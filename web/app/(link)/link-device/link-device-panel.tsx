@@ -1241,7 +1241,9 @@ function Approval({
       const reason = (responseOf(error)?.data as { code?: unknown } | undefined)
         ?.code
       if (status === 400 && reason === 'TYPED_CODE') {
-        // The code must be typed, or the typed one does not match
+        // The code must be typed, or the typed one does not match, so a
+        // code from the address leaves it
+        clearAddressCode()
         setForceAsk(true)
         setTypedError(errorText(error))
         setTimeout(() => document.getElementById(typedId)?.focus(), 0)

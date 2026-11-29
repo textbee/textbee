@@ -660,12 +660,16 @@ describe('link page review fixes', () => {
         { status: 400 }
       ) as Response
     const calls = mockApi({ approve: () => answer() })
+    window.history.replaceState(null, '', '/link-device?code=K7QX-2M9P')
     renderPanel('K7QX-2M9P')
 
     await userEvent.click(
       await screen.findByRole('button', { name: 'Connect device' })
     )
     const field = await screen.findByLabelText('Code from the app')
+    // The code from the address leaves it once it must be typed
+    expect(window.location.search).toBe('')
+    window.history.replaceState(null, '', '/')
     expect(screen.getByText(mismatch)).toBeInTheDocument()
     expect(field).toHaveAccessibleDescription(mismatch)
     expect(screen.queryByText('K7QX-2M9P')).not.toBeInTheDocument()

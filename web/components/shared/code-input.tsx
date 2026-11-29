@@ -156,7 +156,10 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
       }
       if (composing.current) {
         setDraft(raw)
-        onChars(codeCharsFrom(raw).chars, false)
+        // A refused link never reaches the parent, also while composing
+        if (acceptLinks || codeFromLink(raw) === null) {
+          onChars(codeCharsFrom(raw).chars, false)
+        }
         return
       }
       applyRaw(raw, input.selectionStart ?? raw.length)

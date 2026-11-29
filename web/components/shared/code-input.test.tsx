@@ -321,6 +321,15 @@ describe('code field', () => {
       expect(screen.getByTestId('from-link')).toHaveTextContent('false')
     })
 
+    it('does not pass a refused link to the parent while the keyboard composes', () => {
+      render(<Harness acceptLinks={false} />)
+      const input = field()
+      input.focus()
+      fireEvent.compositionStart(input)
+      fireEvent.change(input, { target: { value: '/link-device?code=K7' } })
+      expect(screen.getByTestId('chars')).toHaveTextContent('')
+    })
+
     it.each([
       'app.textbee.dev/link-device?code=k7qx2m9p',
       '/link-device?code=K7QX-2M9P',
