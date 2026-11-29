@@ -3,7 +3,7 @@ import * as bcrypt from 'bcryptjs'
 import { createHash, randomUUID } from 'crypto'
 import axios from 'axios'
 import * as mongoose from 'mongoose'
-import { AuthService, canUseLegacyKeyLookup } from './auth.service'
+import { AuthService, canUseLegacyKeyLookup, keyTailOf } from './auth.service'
 import { USER_EMAIL_EXISTS_ERROR } from '../users/users.service'
 import { UserSchema } from '../users/schemas/user.schema'
 import { ApiKeySchema } from './schemas/api-key.schema'
@@ -221,6 +221,12 @@ describe('AuthService', () => {
 
       expect(getLastApiKeyDoc().keyTail).toBe(result.apiKey.slice(-4))
     })
+
+    it('gives a tail only to a key in the current format', () => {
+      expect(keyTailOf('txb_' + 'a'.repeat(28) + 'Zr4m')).toBe('Zr4m')
+      expect(keyTailOf('3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f')).toBeUndefined()
+      expect(keyTailOf('TXB_' + 'a'.repeat(32))).toBeUndefined()
+    })
   })
 
   describe('verifyApiKey', () => {
@@ -250,18 +256,58 @@ describe('AuthService', () => {
         await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
         expect(apiKeyModel.updateOne).toHaveBeenCalledTimes(1)
         expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
-          { _id: 'key_1', keyTail: { $exists: false } },
+          { _id: 'key_1', keyTail: { $in: [null, ''] } },
           { $set: { keyTail: raw.slice(-4) } },
         )
       })
 
-      it('does not write when the key already has a tail', async () => {
+      it('does not write when the key already has its tail', async () => {
         const { service, apiKeyModel } = build()
         const stored = { _id: 'key_1', user: 'user_1', revokedAt: null, keyTail: 'aaaa' }
         apiKeyModel.findOne.mockResolvedValueOnce(stored)
 
         await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
         expect(apiKeyModel.updateOne).not.toHaveBeenCalled()
+      })
+
+      it('writes for a stored empty or null tail, but only where it is still empty', async () => {
+        for (const keyTail of [null, '']) {
+          const { service, apiKeyModel } = build()
+          const stored = { _id: 'key_1', user: 'user_1', revokedAt: null, keyTail }
+          apiKeyModel.findOne.mockResolvedValueOnce(stored)
+
+          await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+          expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
+            { _id: 'key_1', keyTail: { $in: [null, ''] } },
+            { $set: { keyTail: raw.slice(-4) } },
+          )
+        }
+      })
+
+      it('never stores a tail for an older UUID key, on either lookup path', async () => {
+        const uuidKey = '3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f'
+
+        const byHash = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        byHash.apiKeyModel.findOne.mockResolvedValueOnce(stored)
+        await expect(byHash.service.verifyApiKey(uuidKey)).resolves.toBe(stored)
+        expect(byHash.apiKeyModel.updateOne).not.toHaveBeenCalled()
+
+        const legacy = build()
+        const doc = {
+          _id: 'key_uuid',
+          user: 'user_1',
+          apiKey: `${uuidKey.substring(0, 17)}${'*'.repeat(18)}`,
+          hashedApiKey: bcrypt.hashSync(uuidKey, 4),
+        }
+        legacy.apiKeyModel.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(doc)
+        await expect(legacy.service.verifyApiKey(uuidKey)).resolves.toBe(doc)
+        // Only the sha256 backfill, no tail
+        expect(legacy.apiKeyModel.updateOne).toHaveBeenCalledTimes(1)
+        expect(legacy.apiKeyModel.updateOne).toHaveBeenCalledWith(
+          { _id: 'key_uuid' },
+          { $set: { hashedApiKeySha256: sha256(uuidKey) } },
+        )
       })
 
       it('does not write for a revoked key', async () => {
@@ -309,7 +355,7 @@ describe('AuthService', () => {
 
         await expect(service.verifyApiKey(raw)).resolves.toBe(legacy)
         expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
-          { _id: 'key_legacy', keyTail: { $exists: false } },
+          { _id: 'key_legacy', keyTail: { $in: [null, ''] } },
           { $set: { keyTail: raw.slice(-4) } },
         )
       })

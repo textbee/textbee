@@ -59,9 +59,11 @@ const API_KEY_BODY_ALPHABET =
 const LEGACY_LOOKUP_KEY_START =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{3}|txb_[A-Za-z0-9]{13})/
 
-// The last 4 characters of a full key, stored so the dashboard can show them.
-export function keyTailOf(apiKey: string): string {
-  return apiKey.slice(-4)
+// The last 4 characters of a current-format key, stored so the dashboard
+// can show them. Never for an older UUID key: its stored start already shows
+// much of it, and the tail would leave too few unknown bits beside its hash.
+export function keyTailOf(apiKey: string): string | undefined {
+  return apiKey.startsWith(API_KEY_PREFIX) ? apiKey.slice(-4) : undefined
 }
 
 export function canUseLegacyKeyLookup(apiKeyString: string): boolean {
@@ -919,15 +921,17 @@ export class AuthService {
     return legacyApiKey
   }
 
-  // A key made before keyTail existed saves it on its first use.
+  // A current-format key made before keyTail existed saves it on its first use.
   // Fire and forget: it never delays or fails the request.
   private backfillKeyTail(apiKey: ApiKeyDocument, apiKeyString: string): void {
-    if (apiKey.keyTail) return
+    const keyTail = keyTailOf(apiKeyString)
+    if (!keyTail || (typeof apiKey.keyTail === 'string' && apiKey.keyTail.length === 4)) return
     try {
       this.apiKeyModel
         .updateOne(
-          { _id: apiKey._id, keyTail: { $exists: false } },
-          { $set: { keyTail: keyTailOf(apiKeyString) } },
+          // null also matches a missing field
+          { _id: apiKey._id, keyTail: { $in: [null, ''] } },
+          { $set: { keyTail } },
         )
         .exec()
         .catch((e) => {

@@ -126,7 +126,10 @@ exports[`full trace of older app builds with a hand-made key delete 1`] = `
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -399,7 +402,10 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -857,7 +863,10 @@ exports[`full trace of older app builds with a hand-made key heartbeat of an old
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -1528,7 +1537,10 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -4128,7 +4140,10 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -7397,7 +7412,10 @@ exports[`full trace of older app builds with a hand-made key receive-sms 1`] = `
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -7631,7 +7649,10 @@ exports[`full trace of older app builds with a hand-made key register 1`] = `
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -7869,7 +7890,10 @@ exports[`full trace of older app builds with a hand-made key sms-status 1`] = `
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
@@ -8123,7 +8147,10 @@ exports[`full trace of older app builds with a hand-made key update 1`] = `
       {
         "_id": "665f1c2ab3d4e5f6a7b8c9e1",
         "keyTail": {
-          "$exists": false,
+          "$in": [
+            null,
+            "",
+          ],
         },
       },
       {
