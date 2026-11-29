@@ -428,10 +428,16 @@ describe('DeviceLinksService', () => {
         manualUrl: 'app.textbee.dev/link-device',
         pollToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
         expiresAt: expect.any(String),
+        secondsLeft: expect.any(Number),
         pollIntervalSeconds: 3,
         autoOpenBrowser: true,
       })
       const expires = new Date(created.expiresAt).getTime()
+      // Whole seconds to expiresAt on the server clock, as lookup counts them
+      expect(Number.isInteger(created.secondsLeft)).toBe(true)
+      expect(created.secondsLeft).toBeGreaterThanOrEqual(Math.floor((expires - Date.now()) / 1000))
+      expect(created.secondsLeft).toBeLessThanOrEqual(Math.floor((expires - before) / 1000))
+      expect(created.secondsLeft).toBeGreaterThan(10 * 60 - 5)
       expect(expires - before).toBeGreaterThanOrEqual(10 * 60 * 1000 - 50)
       expect(expires - before).toBeLessThanOrEqual(10 * 60 * 1000 + 1000)
 

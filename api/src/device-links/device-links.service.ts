@@ -221,6 +221,8 @@ export class DeviceLinksService {
       manualUrl: `${base.replace(/^https?:\/\//, '')}/link-device`,
       pollToken,
       expiresAt: expiresAt.toISOString(),
+      // Counted on the server, so a wrong phone clock does not change the countdown
+      secondsLeft: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
       pollIntervalSeconds: POLL_INTERVAL_SECONDS,
       autoOpenBrowser: resolveSetting('deviceLinksAutoOpenBrowser') === true,
     }

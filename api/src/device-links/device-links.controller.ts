@@ -36,7 +36,11 @@ export class DeviceLinksController {
     description:
       'Called by the textbee app. Returns a code to approve in the browser and a poll token that only the phone holds.',
   })
-  @ApiResponse({ status: 201, description: 'The code, the addresses and the poll token.' })
+  @ApiResponse({
+    status: 201,
+    description:
+      'The code, the addresses, the poll token, expiresAt, and secondsLeft: the seconds until the code expires, counted on the server.',
+  })
   @ApiResponse({ status: 400, description: 'A required phone detail is missing or invalid.' })
   @ApiResponse({ status: 429, description: 'Too many sign-in requests from this network.' })
   @ApiResponse({ status: 503, description: 'Sign-in is off or busy.' })
