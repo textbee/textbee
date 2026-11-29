@@ -51,10 +51,10 @@ describe('link page on the server', () => {
       from: 'app',
       app: 'com.vernu.sms.dev',
     })
-    expect(page.props).toMatchObject({
-      preferredDevice: '665f1c2ab3d4e5f6a7b8c9d0',
-      returnUrl: 'intent://device-link/done#Intent;scheme=textbee;package=com.vernu.sms.dev;end',
-    })
+    expect(page.props.preferredDevice).toBe('665f1c2ab3d4e5f6a7b8c9d0')
+    expect(page.props.returnUrl).toMatch(
+      /^intent:\/\/device-link\/done#Intent;scheme=textbee;package=com\.vernu\.sms\.dev;S\.browser_fallback_url=[^;]+%2Fdashboard;end$/
+    )
   })
 
   it.each([

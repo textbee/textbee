@@ -210,10 +210,11 @@ type Retry = { kind: 'lookup'; next: Source } | { kind: 'settle'; code: string }
 
 // The page address without a code that turned out wrong, so a reload or a
 // shared address does not bring it back
-function clearAddressCode() {
+function clearAddressCode(also: string[] = []) {
   const url = new URL(window.location.href)
-  if (!url.searchParams.has('code')) return
-  url.searchParams.delete('code')
+  const names = ['code', ...also].filter((name) => url.searchParams.has(name))
+  if (names.length === 0) return
+  for (const name of names) url.searchParams.delete(name)
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
@@ -416,7 +417,7 @@ function useCountdown(clock: AnswerClock) {
 
 export default function LinkDevicePanel({
   addressCode,
-  preferredDevice,
+  preferredDevice: addressDevice,
   returnUrl = null,
   sessionEmail,
   sessionName = '',
@@ -431,6 +432,9 @@ export default function LinkDevicePanel({
   sessionName?: string
 }) {
   const [view, setView] = useState<View>({ kind: 'starting' })
+  // The device the dashboard's Reconnect named; a new start drops it, so it
+  // is never suggested for another phone
+  const [preferredDevice, setPreferredDevice] = useState(addressDevice)
   const [source, setSource] = useState<Source | null>(null)
   const [email, setEmail] = useState(sessionEmail)
   // A lookup started from the code field runs with the field still shown
@@ -609,7 +613,8 @@ export default function LinkDevicePanel({
 
   // Another code, from an empty field and an address without a code
   const startOver = () => {
-    clearAddressCode()
+    clearAddressCode(['device'])
+    setPreferredDevice(undefined)
     setSource(null)
     enter()
   }
@@ -1197,6 +1202,8 @@ function Approval({
           }
     if (typedCode) body.typedCode = typedCode
     if (choice === 'new' && defaultChoice && makeDefault) body.makeDefault = true
+    // The server compares the choice with the suggestion it made for this device
+    if (preferredDevice) body.device = preferredDevice
     await send(body)
   }
 

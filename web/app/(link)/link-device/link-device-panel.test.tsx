@@ -2219,6 +2219,69 @@ describe('opened from the app', () => {
     expect(screen.queryByRole('button', { name: 'Connect another device' })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['cancelled', () => HttpResponse.json({ data: lookupData({ status: 'denied' }) }), TEXT.cancelledTitle],
+    [
+      'blocked',
+      () =>
+        HttpResponse.json({
+          data: lookupData({ mode: 'blocked', options: [], suggested: null, message: 'This phone is connected to another textbee account.' }),
+        }),
+      'Connect this device?',
+    ],
+  ])('does not go back to the app for a request that is %s', async (_name, lookup, heading) => {
+    mockApi({ lookup })
+    renderWithProviders(
+      <LinkDevicePanel addressCode='K7QX-2M9P' returnUrl={RETURN} sessionEmail='session@example.com' />
+    )
+    await screen.findByRole('heading', { name: heading })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('does not go back to the app when the user cancels', async () => {
+    mockApi()
+    renderWithProviders(
+      <LinkDevicePanel addressCode='K7QX-2M9P' returnUrl={RETURN} sessionEmail='session@example.com' />
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await screen.findByRole('heading', { name: TEXT.cancelledTitle })
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('does not go back to the app when the approval is refused or the code expired', async () => {
+    mockApi({
+      approve: () =>
+        HttpResponse.json({ error: 'The code is not valid or has expired.' }, { status: 404 }),
+      lookup: (() => {
+        let count = 0
+        return () =>
+          ++count === 1
+            ? HttpResponse.json({ data: lookupData() })
+            : HttpResponse.json({ error: 'gone' }, { status: 404 })
+      })(),
+    })
+    renderWithProviders(
+      <LinkDevicePanel addressCode='K7QX-2M9P' returnUrl={RETURN} sessionEmail='session@example.com' />
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+    await screen.findByRole('heading', { name: TEXT.expiredTitle })
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('does not go back to the app for an approval the limit refused', async () => {
+    mockApi({
+      approve: () =>
+        HttpResponse.json({ error: 'Your plan allows 1 active device.', code: 'DEVICE_LIMIT' }, { status: 409 }),
+    })
+    renderWithProviders(
+      <LinkDevicePanel addressCode='K7QX-2M9P' returnUrl={RETURN} sessionEmail='session@example.com' />
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+    expect(await screen.findByText('Your plan allows 1 active device.')).toBeInTheDocument()
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
   it('does not go back to the app for a request approved in another tab', async () => {
     mockApi({ lookup: () => HttpResponse.json({ data: lookupData({ status: 'approved' }) }) })
     renderWithProviders(
@@ -2230,6 +2293,39 @@ describe('opened from the app', () => {
 })
 
 describe('reconnect from the Devices list', () => {
+  it('drops the asked device on "Connect another device", from the state and the address', async () => {
+    window.history.replaceState({}, '', `/link-device?device=${OTHER_ID}&from=web`)
+    const urls: string[] = []
+    const approvals: unknown[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-links/:code`, ({ request }) => {
+        urls.push(new URL(request.url).search)
+        return HttpResponse.json({ data: lookupData() })
+      }),
+      http.post(`${API_BASE_URL}/auth/device-links/:code/approve`, async ({ request }) => {
+        approvals.push(await request.json())
+        return HttpResponse.json({ data: { status: 'approved' } })
+      })
+    )
+    window.sessionStorage.setItem(STORE_KEY, 'K7QX2M9P')
+    renderWithProviders(
+      <LinkDevicePanel preferredDevice={OTHER_ID} sessionEmail='session@example.com' />
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+    await screen.findByRole('heading', { name: TEXT.doneTitle })
+    expect(approvals).toEqual([
+      { action: 'reconnect', deviceId: DEVICE_ID, typedCode: 'K7QX2M9P', device: OTHER_ID },
+    ])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Connect another device' }))
+    expect(window.location.search).toBe('?from=web')
+    await userEvent.type(screen.getByLabelText('Enter the code shown in the app'), 'AAAABBBB')
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByRole('heading', { name: 'Connect this device?' })
+    expect(urls).toEqual([`?device=${OTHER_ID}`, ''])
+    window.history.replaceState({}, '', '/')
+  })
+
   it('asks the server to suggest the device in the lookup', async () => {
     const urls: string[] = []
     mockApi()
