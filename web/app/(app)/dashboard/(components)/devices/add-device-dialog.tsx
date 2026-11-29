@@ -358,6 +358,8 @@ function CodeTab({
         <CodeInput
           id={inputId}
           chars={chars}
+          // The code is stored as typed, so only a typed or pasted code counts
+          acceptLinks={false}
           onChars={(next) => {
             setChars(next)
             setBad(false)
