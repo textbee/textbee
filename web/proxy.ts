@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { Routes } from './config/routes'
 import { safeRedirect } from './lib/auth-redirect'
-import { isLinkDevicePath } from './lib/device-link'
+import { isLinkDevicePath } from './lib/device-link-params'
 
 // Next 16 renamed the "middleware" convention to "proxy". This guards the
 // dashboard: authenticated routing based on the NextAuth session token.

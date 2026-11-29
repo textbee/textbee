@@ -4,7 +4,10 @@
 import { useSyncExternalStore } from 'react'
 import { Routes } from '@/config/routes'
 import { safeRedirect } from '@/lib/auth-redirect'
-import { cleanDeviceId } from '@/lib/device-link-params'
+import { cleanDeviceId, isLinkDeviceAddress, isLinkDevicePath } from '@/lib/device-link-params'
+
+// The proxy needs these without React, so they live in device-link-params
+export { isLinkDeviceAddress, isLinkDevicePath }
 
 const LINK_DEVICE_PATH = Routes.linkDevice
 
@@ -103,32 +106,6 @@ export function takeTypedCode(): string | null {
   }
 }
 
-/**
- * True for the link page, and for any page that returns to it after login.
- * Those addresses can hold a code, so no third-party script may run there.
- */
-export function isLinkDeviceAddress(
-  pathname: string | null | undefined,
-  search: string | null | undefined
-): boolean {
-  if (
-    pathname === LINK_DEVICE_PATH ||
-    pathname?.startsWith(`${LINK_DEVICE_PATH}/`)
-  ) {
-    return true
-  }
-  if (!search) return false
-  const redirect = new URLSearchParams(search).get('redirect')
-  if (!redirect) return false
-  let decoded = redirect
-  try {
-    decoded = decodeURIComponent(redirect)
-  } catch {
-    decoded = redirect
-  }
-  return decoded.includes(LINK_DEVICE_PATH.slice(1))
-}
-
 // Set once this document has shown such an address. Third-party scripts never
 // leave a document, so after a soft navigation away they would still see the
 // address change; the gate stays shut for the rest of the document.
@@ -147,16 +124,6 @@ export function seenLinkDeviceAddress(
   if (typeof window === 'undefined') return now
   if (now) linkAddressSeen = true
   return linkAddressSeen
-}
-
-/** True when a same-origin path goes to the link page. */
-export function isLinkDevicePath(path: string): boolean {
-  try {
-    const url = new URL(path, 'http://localhost')
-    return isLinkDeviceAddress(url.pathname, '')
-  } catch {
-    return false
-  }
 }
 
 /** A fresh page load in this tab, so the page arrives with its own headers. */

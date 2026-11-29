@@ -1,9 +1,11 @@
-// Values of the link page address that the server page reads. No React here:
-// a Server Component imports this module.
+// Values of the link page address that the server page and the proxy read.
+// No React here: a Server Component and the proxy import this module.
 
 import { Routes } from '@/config/routes'
 
 const DEVICE_ID = /^[0-9a-f]{24}$/i
+
+const LINK_DEVICE_PATH = Routes.linkDevice
 
 /** A device id as the link page passes it on, or undefined for anything else. */
 export function cleanDeviceId(value: unknown): string | undefined {
@@ -37,4 +39,40 @@ export function appReturnUrl(from: unknown, app: unknown): string | null {
   if (from !== 'app' || typeof app !== 'string' || !RETURN_APPS.has(app)) return null
   const fallback = encodeURIComponent(dashboardUrl())
   return `intent://device-link/done#Intent;scheme=textbee;package=${app};S.browser_fallback_url=${fallback};end`
+}
+
+/**
+ * True for the link page, and for any page that returns to it after login.
+ * Those addresses can hold a code, so no third-party script may run there.
+ */
+export function isLinkDeviceAddress(
+  pathname: string | null | undefined,
+  search: string | null | undefined
+): boolean {
+  if (
+    pathname === LINK_DEVICE_PATH ||
+    pathname?.startsWith(`${LINK_DEVICE_PATH}/`)
+  ) {
+    return true
+  }
+  if (!search) return false
+  const redirect = new URLSearchParams(search).get('redirect')
+  if (!redirect) return false
+  let decoded = redirect
+  try {
+    decoded = decodeURIComponent(redirect)
+  } catch {
+    decoded = redirect
+  }
+  return decoded.includes(LINK_DEVICE_PATH.slice(1))
+}
+
+/** True when a same-origin path goes to the link page. */
+export function isLinkDevicePath(path: string): boolean {
+  try {
+    const url = new URL(path, 'http://localhost')
+    return isLinkDeviceAddress(url.pathname, '')
+  } catch {
+    return false
+  }
 }
