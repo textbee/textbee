@@ -3,6 +3,7 @@ package com.vernu.sms.ui.onboarding
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.common.GoogleApiAvailability
@@ -69,6 +70,9 @@ data class SignInState(
     val reconnected: Boolean = false,
     // Sign-in cannot be used: the API key tabs open with this text
     val keyFallback: String? = null,
+    // Uptime clock time when the code stops working, or null when the time is not known
+    val codeEndsAtElapsedMs: Long? = null,
+    val codeTotalMs: Long = 0L,
 )
 
 // Sign in with textbee: get a code, wait for the approval, then send the push address with the new key
@@ -94,6 +98,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     private var createJob: Job? = null
     private var pollJob: Job? = null
     private var finishJob: Job? = null
+    private var codeEndsAtElapsedMs: Long? = null
+    private var codeTotalMs = 0L
 
     /** A sign-in that was in progress when the app was stopped. */
     val hasActiveSession: Boolean get() = session != null
@@ -107,6 +113,10 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
             DeviceLinkStore.clear(context)
         } else {
             pollSeconds = restored.pollSeconds
+            // After a restart the time left comes from the phone clock
+            restored.codeEndsAtMs?.let { endsAt ->
+                anchorCountdown(DeviceLink.savedSecondsLeft(endsAt, System.currentTimeMillis()), endsAt - restored.startedAtMs)
+            }
             _state.value = stateOf(restored, if (restored.isApproved) SignInPhase.FINISHING else SignInPhase.WAITING)
             if (restored.isApproved) finish()
         }
@@ -130,14 +140,16 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
             when (val result = DeviceLink.createResult(code, body)) {
                 is DeviceLink.CreateResult.Ready -> {
                     val request = result.request
+                    val startedAt = System.currentTimeMillis()
                     val started = DeviceLinkSession(
                         displayCode = request.displayCode,
                         linkUrl = request.linkUrl,
                         manualUrl = request.manualUrl,
                         pollToken = request.pollToken,
                         pollSeconds = request.pollSeconds,
-                        startedAtMs = System.currentTimeMillis(),
+                        startedAtMs = startedAt,
                         addingApiKey = addingApiKey,
+                        codeEndsAtMs = request.secondsLeft?.let { startedAt + it * 1000 },
                     )
                     // Without the saved state the sign-in cannot survive the browser, so the code is not shown
                     if (!DeviceLinkStore.save(context, started)) {
@@ -149,6 +161,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     session = started
                     pollSeconds = request.pollSeconds
+                    anchorCountdown(request.secondsLeft, (request.secondsLeft ?: 0L) * 1000)
                     _state.value = stateOf(started, SignInPhase.WAITING)
                     if (request.autoOpenBrowser && request.linkUrl != null) _openBrowser.trySend(request.linkUrl)
                     maybePoll()
@@ -311,6 +324,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun endSession() {
         approvalUnsaved = false
+        codeEndsAtElapsedMs = null
+        codeTotalMs = 0L
         pollJob?.cancel()
         session = null
         DeviceLinkStore.clear(context)
@@ -348,6 +363,12 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         return name
     }
 
+    // On the uptime clock, so a wrong or changed phone clock does not move the countdown
+    private fun anchorCountdown(secondsLeft: Long?, totalMs: Long) {
+        codeEndsAtElapsedMs = secondsLeft?.let { SystemClock.elapsedRealtime() + it * 1000 }
+        codeTotalMs = totalMs
+    }
+
     private fun stateOf(session: DeviceLinkSession, phase: SignInPhase) = SignInState(
         phase = phase,
         displayCode = session.displayCode,
@@ -358,6 +379,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         deviceId = session.deviceId,
         deviceName = session.deviceName,
         reconnected = session.reconnected,
+        codeEndsAtElapsedMs = codeEndsAtElapsedMs,
+        codeTotalMs = codeTotalMs,
     )
 
     private fun createInput(): DeviceLinkInputDTO {

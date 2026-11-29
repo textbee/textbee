@@ -3,6 +3,10 @@ package com.vernu.sms.helpers
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.net.URLEncoder
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 // Sign in with textbee: reads the server answers and decides the next step. The server owns the texts,
 // the app's own texts are only used when an answer has none.
@@ -19,6 +23,12 @@ object DeviceLink {
 
     // A clock set back by more than this ends the wait
     private const val CLOCK_SLACK_MS = 60_000L
+
+    // The time left shown under the code is never more than this
+    const val MAX_CODE_SECONDS = 600L
+
+    // Below this the time left shows in the warning colour
+    const val SHORT_TIME_SECONDS = 60L
 
     const val FALLBACK_MANUAL_URL = "app.textbee.dev/link-device"
 
@@ -54,6 +64,8 @@ object DeviceLink {
         val pollToken: String,
         val pollSeconds: Double?,
         val autoOpenBrowser: Boolean,
+        // Seconds the code still works when the answer arrived, or null when the answer does not say
+        val secondsLeft: Long? = null,
     )
 
     sealed class CreateResult {
@@ -90,7 +102,7 @@ object DeviceLink {
     data class FinishResult(val step: FinishStep, val message: String? = null)
 
     /** The answer to the create call. A null code means no answer arrived. */
-    fun createResult(httpCode: Int?, body: String?): CreateResult {
+    fun createResult(httpCode: Int?, body: String?, nowMs: Long = System.currentTimeMillis()): CreateResult {
         if (httpCode == null) return CreateResult.Failed(NO_CONNECTION)
         if (httpCode in 200..299) {
             val data = data(body) ?: return CreateResult.UseApiKey(UNAVAILABLE)
@@ -105,6 +117,7 @@ object DeviceLink {
                     pollToken = token,
                     pollSeconds = data.number("pollIntervalSeconds"),
                     autoOpenBrowser = data.flag("autoOpenBrowser") == true,
+                    secondsLeft = codeSecondsLeft(data.number("secondsLeft"), isoTimeMs(data.text("expiresAt")), nowMs),
                 )
             )
         }
@@ -173,6 +186,53 @@ object DeviceLink {
 
     fun finishTimeUp(startedAtMs: Long, nowMs: Long): Boolean =
         nowMs - startedAtMs >= MAX_FINISH_MS || nowMs < startedAtMs - CLOCK_SLACK_MS
+
+    /**
+     * Seconds the code still works, within 0 and 600: the server's secondsLeft, else its expiresAt minus the
+     * phone clock. Null when the answer has neither. Only shown: the server decides when the code expires.
+     */
+    fun codeSecondsLeft(serverSeconds: Double?, expiresAtMs: Long?, nowMs: Long): Long? {
+        val seconds = serverSeconds?.takeIf { !it.isNaN() }
+            ?: expiresAtMs?.let { (it - nowMs) / 1000.0 }
+            ?: return null
+        return seconds.coerceIn(0.0, MAX_CODE_SECONDS.toDouble()).toLong()
+    }
+
+    /** Seconds left of a saved sign-in after a restart, from the phone clock. Null for a save without an end time. */
+    fun savedSecondsLeft(codeEndsAtMs: Long?, nowMs: Long): Long? =
+        codeEndsAtMs?.let { ((it - nowMs) / 1000).coerceIn(0L, MAX_CODE_SECONDS) }
+
+    /** Whole seconds until [endsAtMs], rounded up and never below 0. */
+    fun countdownSeconds(endsAtMs: Long, nowMs: Long): Long = ((endsAtMs - nowMs + 999) / 1000).coerceAtLeast(0L)
+
+    /** For example "9:41 left". */
+    fun timeLeftText(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0L)
+        return "${s / 60}:${(s % 60).toString().padStart(2, '0')} left"
+    }
+
+    /** The part of the bar that stays filled, from 0 to 1. */
+    fun timeLeftFraction(leftMs: Long, totalMs: Long): Float =
+        if (totalMs <= 0L) 0f else (leftMs.toFloat() / totalMs).coerceIn(0f, 1f)
+
+    fun isTimeShort(seconds: Long): Boolean = seconds < SHORT_TIME_SECONDS
+
+    /** Milliseconds of a time such as 2026-11-26T12:10:00.000Z, or null. Without java.time, which needs API 26. */
+    fun isoTimeMs(text: String?): Long? {
+        if (text == null) return null
+        for (pattern in ISO_PATTERNS) {
+            val format = SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }
+            val position = ParsePosition(0)
+            val date = format.parse(text, position)
+            if (date != null && position.index == text.length) return date.time
+        }
+        return null
+    }
+
+    private val ISO_PATTERNS = listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
 
     enum class VisibilityStep { START, POLL_NOW, KEEP, STOP }
 
