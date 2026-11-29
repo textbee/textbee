@@ -3068,11 +3068,12 @@ export class GatewayService {
       pushToken = undefined
       fcmTokenUpdated = false
     }
+    const requestInstallId = phone.installId || installId
     const otherInstall =
       !signIn &&
       device.turnedOffBy === 'dashboard-disconnect' &&
       !!device.turnedOffInstallId &&
-      (phone.installId || installId) !== device.turnedOffInstallId
+      requestInstallId !== device.turnedOffInstallId
     const revokedKey =
       signIn && !!device.turnedOffKeyId && String(device.turnedOffKeyId) === String(apiKeyId)
     if (otherInstall || revokedKey) dropPushOwner()
@@ -3093,13 +3094,24 @@ export class GatewayService {
 
     const update = () =>
       this.withFlapCount(this.tokenUpdate(device, pushToken, updateData), versionChange)
-    // A sign-in key revoked between the read and the write: the write runs
-    // again without those fields
-    const guarded =
-      signIn && !!apiKeyId && PUSH_OWNER_FIELDS.some((field) => field in updateData)
+    // A dashboard disconnect between the read and the write: the filter
+    // holds the same rules, and on no match the write runs again without
+    // those fields
+    const ownerGuard: Record<string, unknown> | undefined = signIn
+      ? apiKeyId
+        ? { turnedOffKeyId: { $ne: new Types.ObjectId(String(apiKeyId)) } }
+        : undefined
+      : {
+          $or: [
+            { turnedOffBy: { $ne: 'dashboard-disconnect' } },
+            { turnedOffInstallId: { $exists: false } },
+            ...(requestInstallId ? [{ turnedOffInstallId: requestInstallId }] : []),
+          ],
+        }
+    const guarded = !!ownerGuard && PUSH_OWNER_FIELDS.some((field) => field in updateData)
     const written = guarded
       ? await this.deviceModel.findOneAndUpdate(
-          { _id: deviceId, turnedOffKeyId: { $ne: new Types.ObjectId(String(apiKeyId)) } },
+          { _id: deviceId, ...ownerGuard } as Record<string, unknown>,
           update(),
         )
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())

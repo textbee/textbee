@@ -592,8 +592,25 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
     ],
     [
       "devices",
-      "findByIdAndUpdate",
-      "665f1c2ab3d4e5f6a7b8c9d0",
+      "findOneAndUpdate",
+      {
+        "$or": [
+          {
+            "turnedOffBy": {
+              "$ne": "dashboard-disconnect",
+            },
+          },
+          {
+            "turnedOffInstallId": {
+              "$exists": false,
+            },
+          },
+          {
+            "turnedOffInstallId": "install-1",
+          },
+        ],
+        "_id": "665f1c2ab3d4e5f6a7b8c9d0",
+      },
       {
         "$set": {
           "appVersionInfo.lastUpdated": "2026-11-20T10:00:00.000Z",
