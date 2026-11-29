@@ -18,6 +18,7 @@ const ACTIVE_KEYS = [
   {
     _id: 'key_1',
     apiKey: 'tb_live_abcd1234******',
+    keyTail: 'Zr4m',
     name: 'Production',
     status: 'active',
     usageCount: 5,
@@ -45,6 +46,7 @@ const REVOKED_KEYS = [
   {
     _id: 'key_3',
     apiKey: 'tb_live_old00000******',
+    keyTail: 'x2Lq',
     name: 'Old key',
     status: 'revoked',
     createdAt: minutesAgo(60 * 24 * 90),

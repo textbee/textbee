@@ -112,6 +112,8 @@ export interface ApiKeyDevice {
 export interface ApiKey {
   _id: string
   apiKey: string
+  // Last 4 characters; missing on an older key not used since the field was added
+  keyTail?: string
   name?: string
   status?: 'active' | 'revoked'
   lastUsedAt?: string | null
