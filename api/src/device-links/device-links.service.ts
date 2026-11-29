@@ -62,7 +62,8 @@ export const POLL_INTERVAL_SECONDS = 3
 // A last safety net; the cap per network keeps the count well below it
 export const MAX_PENDING = 20000
 export const CREATE_LIMIT_PER_HOUR = 60
-// Unexpired pending requests per network, counted as the hourly limit counts
+// Unexpired pending requests per network: the IPv4 address, or the first 64
+// bits of an IPv6 address. A new start ends the older requests of its install.
 export const MAX_PENDING_PER_NETWORK = 5
 // Per user and hour: calls that name a code, and wrong codes among them
 export const CODE_ATTEMPTS_PER_HOUR = 120
@@ -122,8 +123,8 @@ type PollAnswer = Record<string, unknown> & { status: string }
 const fail = (status: HttpStatus, body: Record<string, string>) =>
   new HttpException(body, status)
 
-// The network the create limits count by: the IPv4 address, or the first
-// 48 bits of an IPv6 address
+// The network the hourly create limit counts by: the IPv4 address, or the
+// first 48 bits of an IPv6 address
 function networkBucket(ip: string | undefined): string {
   const network = canonicalAddress(ip)
   return network?.includes(':')
@@ -177,6 +178,7 @@ export class DeviceLinksService {
   private assertFromApp(req: RequestLike): void {
     const headers = req?.headers ?? {}
     if (BROWSER_HEADERS.some((name) => headers[name] !== undefined)) {
+      this.logger.warn('device link refused: request from a browser')
       throw fail(HttpStatus.FORBIDDEN, { error: ERRORS.appOnly, code: 'DEVICE_LINKS_APP_ONLY' })
     }
   }
@@ -202,15 +204,26 @@ export class DeviceLinksService {
     }
 
     const now = new Date()
-    // A keyed hash, so the record holds no address
-    const netBucket = serverHash('net', bucket)
-    const pendingHere = await this.deviceLinkModel.countDocuments({
-      netBucket,
-      status: 'pending',
-      expiresAt: { $gt: now },
-    })
-    if (pendingHere >= MAX_PENDING_PER_NETWORK) {
-      throw fail(HttpStatus.TOO_MANY_REQUESTS, { error: ERRORS.tooManyRequests })
+    const headers = parseLinkHeaders(req.headers)
+    const network = networkFacts(address.ip, address.asn, address.country)
+    // The app polls only its newest request, so a new start ends the older
+    // ones of the same install, also after Cancel or Try again in the app
+    if (headers.installId) {
+      await this.deviceLinkModel.updateMany(
+        { installId: headers.installId, status: 'pending', expiresAt: { $gt: now } },
+        { $set: { status: 'expired' } },
+      )
+    }
+    if (network.netHash) {
+      const pendingHere = await this.deviceLinkModel.countDocuments({
+        netHash: network.netHash,
+        status: 'pending',
+        expiresAt: { $gt: now },
+      })
+      if (pendingHere >= MAX_PENDING_PER_NETWORK) {
+        this.logger.warn('device link refused: too many pending requests on one network')
+        throw fail(HttpStatus.TOO_MANY_REQUESTS, { error: ERRORS.tooManyRequests })
+      }
     }
     const pending = await this.deviceLinkModel.countDocuments({
       status: 'pending',
@@ -220,7 +233,6 @@ export class DeviceLinksService {
       throw fail(HttpStatus.SERVICE_UNAVAILABLE, { error: ERRORS.off, code: 'DEVICE_LINKS_BUSY' })
     }
 
-    const headers = parseLinkHeaders(req.headers)
     const pollToken = newPollToken()
     const expiresAt = new Date(now.getTime() + APPROVE_WINDOW_MS)
     const { deviceId, ...facts } = input
@@ -232,8 +244,7 @@ export class DeviceLinksService {
       ...(headers.installId && { installId: headers.installId }),
       ...(headers.phoneId && { phoneId: serverHash('phone', headers.phoneId) }),
       ...(headers.phoneSigner && { phoneSigner: headers.phoneSigner }),
-      ...networkFacts(address.ip, address.asn, address.country),
-      netBucket,
+      ...network,
       repeatCount: 0,
       expiresAt,
       deleteAt: new Date(expiresAt.getTime() + NEVER_APPROVED_KEEP_MS),

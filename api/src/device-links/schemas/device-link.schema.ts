@@ -104,11 +104,6 @@ export class DeviceLink {
   @Prop({ type: String })
   country?: string
 
-  // Server hash of the network the create limits count by: the IPv4
-  // address, or the first 48 bits of an IPv6 address
-  @Prop({ type: String })
-  netBucket?: string
-
   // The account that approved the request
   @Prop({ type: SchemaTypes.ObjectId, ref: User.name })
   user?: Types.ObjectId
@@ -189,7 +184,8 @@ DeviceLinkSchema.index({ code: 1 }, { unique: true })
 DeviceLinkSchema.index({ pollTokenHash: 1 }, { unique: true })
 DeviceLinkSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 })
 DeviceLinkSchema.index({ status: 1, expiresAt: 1 })
-// Pending requests of one network, for the create limit
-DeviceLinkSchema.index({ netBucket: 1, status: 1, expiresAt: 1 })
+// Pending requests of one network, and of one install, for the create limits
+DeviceLinkSchema.index({ netHash: 1, status: 1, expiresAt: 1 })
+DeviceLinkSchema.index({ installId: 1, status: 1, expiresAt: 1 })
 // One account's requests, newest first
 DeviceLinkSchema.index({ user: 1, createdAt: -1 })

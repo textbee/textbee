@@ -517,46 +517,75 @@ describe('DeviceLinksService', () => {
         links.rows.push({ _id: new Types.ObjectId(), status: 'pending', expiresAt: future })
       }
       await expect(start()).resolves.toBeDefined()
-      expect(await failure(start())).toEqual({
+      // Another install, so the first request stays pending
+      expect(await failure(start(createBody, phoneRequest(OTHER_IP, { 'x-install-id': 'i2' })))).toEqual({
         status: 503,
         body: { error: ERRORS.off, code: 'DEVICE_LINKS_BUSY' },
       })
     })
 
-    it('allows 5 pending requests per address, counting IPv6 by its first 48 bits', async () => {
-      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) await start()
-      expect(await failure(start())).toEqual({
+    // Each start from another install of the app
+    const fromInstall = (n: number, ip = PHONE_IP) =>
+      start(createBody, phoneRequest(ip, { 'x-install-id': `install-${n}` }))
+
+    it('allows 5 pending requests per network from different installs, counting IPv6 by its first 64 bits', async () => {
+      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) await fromInstall(i)
+      expect(await failure(fromInstall(99))).toEqual({
         status: 429,
         body: { error: ERRORS.tooManyRequests },
       })
       // Another network is not affected
-      await expect(start(createBody, phoneRequest(OTHER_IP))).resolves.toBeDefined()
+      await expect(fromInstall(99, OTHER_IP)).resolves.toBeDefined()
 
       for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) {
-        await start(createBody, phoneRequest(`2001:db8:5:${i}::1`))
+        await fromInstall(i, `2001:db8:5:1::${i + 1}`)
       }
-      expect(await failure(start(createBody, phoneRequest('2001:db8:5:ffff::9')))).toMatchObject({
-        status: 429,
-      })
-      await expect(start(createBody, phoneRequest('2001:db8:6::1'))).resolves.toBeDefined()
+      expect(await failure(fromInstall(99, '2001:db8:5:1::99'))).toMatchObject({ status: 429 })
+      // The next /64 of the same /48 has its own count
+      await expect(fromInstall(99, '2001:db8:5:2::1')).resolves.toBeDefined()
+    })
+
+    it('never stops repeated starts from one install, and ends its older requests', async () => {
+      const made = []
+      for (let i = 0; i < 4 * MAX_PENDING_PER_NETWORK; i++) made.push(await start())
+      const pending = links.rows.filter((row) => row.status === 'pending')
+      expect(pending).toHaveLength(1)
+      expect(pending[0].code).toBe(made[made.length - 1].displayCode.replace('-', ''))
+      expect((await poll(made[0].pollToken)).status).toBe('expired')
+      expect((await poll(made[made.length - 1].pollToken)).status).toBe('pending')
+    })
+
+    it('ends no request of another install, and none for an app that sends no install id', async () => {
+      const other = await fromInstall(1)
+      await start(createBody, { ip: PHONE_IP, headers: {} })
+      await start(createBody, { ip: PHONE_IP, headers: {} })
+      expect(linkOf(other.displayCode).status).toBe('pending')
+      expect(links.rows.filter((row) => row.status === 'pending')).toHaveLength(3)
+    })
+
+    it('leaves an approved request of the same install alone', async () => {
+      const first = await start()
+      await service.approve(alice as any, first.displayCode, { action: 'new' }, browser())
+      await start()
+      expect(linkOf(first.displayCode).status).toBe('approved')
     })
 
     it('counts only requests that are still pending and unexpired', async () => {
       const made = []
-      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) made.push(await start())
+      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) made.push(await fromInstall(i))
       linkOf(made[0].displayCode).expiresAt = new Date(Date.now() - 1000)
-      await expect(start()).resolves.toBeDefined()
+      await expect(fromInstall(10)).resolves.toBeDefined()
       await service.approve(alice as any, made[1].displayCode, { action: 'new' }, browser())
-      await expect(start()).resolves.toBeDefined()
-      expect(await failure(start())).toMatchObject({ status: 429 })
+      await expect(fromInstall(11)).resolves.toBeDefined()
+      expect(await failure(fromInstall(12))).toMatchObject({ status: 429 })
     })
 
-    it('stores the network of the limit as a keyed hash only', async () => {
-      const v4 = linkOf((await start()).displayCode)
-      expect(v4.netBucket).toBe(input.serverHash('net', PHONE_IP))
-      const v6 = linkOf((await start(createBody, phoneRequest('2001:db8:7:1::5'))).displayCode)
-      expect(v6.netBucket).toBe(input.serverHash('net', '2001:db8:7::/48'))
-      expect(JSON.stringify(v6)).not.toContain('2001:db8')
+    it('logs a refusal over the network cap without the address or the code', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) await fromInstall(i)
+      await failure(fromInstall(99))
+      expect(warn).toHaveBeenCalledWith('device link refused: too many pending requests on one network')
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(PHONE_IP)
     })
 
     it.each(BROWSER_HEADERS)('refuses a create with the %s header', async (name, value) => {
@@ -565,6 +594,13 @@ describe('DeviceLinksService', () => {
         body: { error: ERRORS.appOnly, code: 'DEVICE_LINKS_APP_ONLY' },
       })
       expect(links.rows).toHaveLength(0)
+    })
+
+    it('logs a refusal of a browser request without the address or a token', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+      await failure(start(createBody, phoneRequest(PHONE_IP, { origin: 'https://example.com' })))
+      expect(warn).toHaveBeenCalledWith('device link refused: request from a browser')
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(PHONE_IP)
     })
 
     it('makes another code on a collision, up to 5 times', async () => {
