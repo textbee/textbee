@@ -7,11 +7,12 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   Request,
   UseFilters,
   UseGuards,
 } from '@nestjs/common'
-import { ApiBearerAuth, ApiBody, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger'
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger'
 import { AuthGuard } from '../auth/guards/auth.guard'
 import { LoginSessionGuard } from '../auth/guards/login-session.guard'
 import { DeviceLinksService } from './device-links.service'
@@ -79,6 +80,12 @@ export class DeviceLinksController {
     description: 'The phone details and the choices for the link page.',
   })
   @ApiParam(CODE_PARAM)
+  @ApiQuery({
+    name: 'device',
+    required: false,
+    description:
+      'A device of the account to suggest, as the dashboard Reconnect action sends it. It is suggested only when it is one of the choices and the phone and the browser are on the same network; any other value is ignored.',
+  })
   @ApiResponse({ status: 200, description: 'The request and its choices.' })
   @ApiResponse({ status: 401, description: 'No dashboard login, or an API key was sent.' })
   @ApiResponse({ status: 404, description: 'The code is not valid or has expired.' })
@@ -87,8 +94,8 @@ export class DeviceLinksController {
   @ApiBearerAuth()
   @UseGuards(LoginSessionGuard, AuthGuard)
   @Get('/device-links/:code')
-  async lookup(@Param('code') code: string, @Request() req) {
-    const data = await this.deviceLinks.lookup(req.user, code, req)
+  async lookup(@Param('code') code: string, @Query('device') device: unknown, @Request() req) {
+    const data = await this.deviceLinks.lookup(req.user, code, req, device)
     return { data }
   }
 
@@ -123,6 +130,11 @@ export class DeviceLinksController {
         makeDefault: {
           type: 'boolean',
           description: 'For new: make the device the default device. Kept only when true.',
+        },
+        device: {
+          type: 'string',
+          description:
+            'The device the lookup was asked to suggest, as the page got it. Used only to record whether the user changed the suggestion.',
         },
         turnOn: {
           type: 'boolean',

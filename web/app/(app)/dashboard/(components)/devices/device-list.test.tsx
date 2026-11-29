@@ -27,6 +27,8 @@ vi.mock('@/lib/api', () => ({
   useDeleteDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useSetDefaultDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateSimNumbers: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  // Sign-in off: the rows of today, without Reconnect
+  useDeviceLinkSettings: () => ({ data: { enabled: false } }),
 }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('./add-device-dialog', () => {

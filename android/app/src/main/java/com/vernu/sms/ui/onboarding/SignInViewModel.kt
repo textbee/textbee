@@ -98,6 +98,9 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     /** A sign-in that was in progress when the app was stopped. */
     val hasActiveSession: Boolean get() = session != null
 
+    /** True when the screen reconnects this device. Set by the screen; a new sign-in keeps it. */
+    var addingApiKey: Boolean = session?.addingApiKey == true
+
     init {
         val restored = session
         if (restored == null) {
@@ -134,6 +137,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
                         pollToken = request.pollToken,
                         pollSeconds = request.pollSeconds,
                         startedAtMs = System.currentTimeMillis(),
+                        addingApiKey = addingApiKey,
                     )
                     // Without the saved state the sign-in cannot survive the browser, so the code is not shown
                     if (!DeviceLinkStore.save(context, started)) {

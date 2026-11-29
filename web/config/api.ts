@@ -26,8 +26,11 @@ export const ApiEndpoints = {
     deleteApiKey: (id: string) => `/auth/api-keys/${id}`,
 
     deviceLinkSettings: () => '/auth/device-link-settings',
-    deviceLink: (code: string) =>
-      `/auth/device-links/${encodeURIComponent(code)}`,
+    // device: a device of the account to suggest, from the dashboard's Reconnect
+    deviceLink: (code: string, device?: string) =>
+      `/auth/device-links/${encodeURIComponent(code)}${
+        device ? `?device=${encodeURIComponent(device)}` : ''
+      }`,
     approveDeviceLink: (code: string) =>
       `/auth/device-links/${encodeURIComponent(code)}/approve`,
     denyDeviceLink: (code: string) =>

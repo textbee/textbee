@@ -30,6 +30,7 @@ import {
   buildChoices,
 } from './device-link-choices'
 import {
+  cleanObjectId,
   displayCode,
   newCode,
   newPollToken,
@@ -663,6 +664,7 @@ export class DeviceLinksService {
     user: AccountUser,
     req: RequestLike,
     now: Date,
+    preferredDeviceId?: string,
   ): Promise<{
     choices: Choices
     same: boolean
@@ -721,6 +723,7 @@ export class DeviceLinksService {
       activeCount: devices.filter((device) => device.enabled === true).length,
       strongSameNetwork: strong,
       now,
+      preferredDeviceId,
     })
     // The page offers to make a new device the default only when the account
     // has a device already; a first device becomes the default by itself
@@ -739,7 +742,8 @@ export class DeviceLinksService {
     return { choices, same, strong, browserCountry: address.country, defaultChoice }
   }
 
-  async lookup(user: AccountUser, rawCode: unknown, req: RequestLike) {
+  // preferredDevice: the device the dashboard's Reconnect named, if any
+  async lookup(user: AccountUser, rawCode: unknown, req: RequestLike, preferredDevice?: unknown) {
     this.assertOn(user)
     await this.countCodeAttempt(user)
     const now = new Date()
@@ -749,6 +753,7 @@ export class DeviceLinksService {
       user,
       req,
       now,
+      cleanObjectId(preferredDevice),
     )
     return {
       mode: choices.mode,
@@ -786,7 +791,11 @@ export class DeviceLinksService {
     const input = parseApproveBody(body)
     if (!input) throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.choice })
 
-    const { choices, same } = await this.choicesFor(link, user, req, now)
+    // The device the page was asked to suggest, so changedSuggestion compares
+    // with the suggestion the page showed
+    const preferred =
+      body && typeof body === 'object' ? cleanObjectId((body as Record<string, unknown>).device) : undefined
+    const { choices, same } = await this.choicesFor(link, user, req, now, preferred)
     // On another network the page must send the code the user typed
     // TYPED_CODE tells the page to show the code field
     if (!same && input.typedCode === undefined) {

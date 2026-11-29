@@ -22,7 +22,9 @@ describe('DeviceLinksController', () => {
     await expect(controller.poll({})).resolves.toEqual({
       data: { status: 'pending', pollIntervalSeconds: 3 },
     })
-    await expect(controller.lookup('K7QX-2M9P', req)).resolves.toEqual({ data: { status: 'pending' } })
+    await expect(controller.lookup('K7QX-2M9P', undefined, req)).resolves.toEqual({
+      data: { status: 'pending' },
+    })
     await expect(controller.approve('K7QX-2M9P', { action: 'new' }, req)).resolves.toEqual({
       data: { status: 'approved' },
     })
@@ -30,7 +32,13 @@ describe('DeviceLinksController', () => {
     await expect(controller.settings(req)).resolves.toEqual({
       data: { enabled: false, defaultTab: 'key' },
     })
-    expect(service.lookup).toHaveBeenCalledWith(user, 'K7QX-2M9P', req)
+    expect(service.lookup).toHaveBeenCalledWith(user, 'K7QX-2M9P', req, undefined)
+  })
+
+  it('passes the device query of the lookup to the service as it came', async () => {
+    const req = { user, headers: {} }
+    await controller.lookup('K7QX-2M9P', '665f1c2ab3d4e5f6a7b8c9d0', req)
+    expect(service.lookup).toHaveBeenLastCalledWith(user, 'K7QX-2M9P', req, '665f1c2ab3d4e5f6a7b8c9d0')
   })
 
   it('marks the poll answer as not cacheable and answers 200', () => {

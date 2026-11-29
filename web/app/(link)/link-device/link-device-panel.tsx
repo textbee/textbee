@@ -43,7 +43,9 @@ import {
   displayCode,
   isFramed,
   linkPageReturnPath,
+  loadPage,
   normalizeCode,
+  shortDate,
   takeTypedCode,
   useIsFramed,
 } from '@/lib/device-link'
@@ -94,18 +96,9 @@ export const TEXT = {
   openDevices: 'Open Devices',
   checkAgain: 'Check again',
   checking: 'Checking…',
-}
-
-// "27 Nov", with the year when it is not this year
-function shortDate(value: string): string | null {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  const sameYear = date.getFullYear() === new Date().getFullYear()
-  return date.toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    ...(!sameYear && { year: 'numeric' }),
-  })
+  goToDashboard: 'Go to dashboard',
+  connectAnother: 'Connect another device',
+  returnToApp: 'Return to the app',
 }
 
 /** The help line of the turn-on box after a dashboard disconnect. */
@@ -174,6 +167,10 @@ const APPROVE_WINDOW_MS = 10 * 60 * 1000
 const REQUEST_LIMIT_MS = 15_000
 const REQUEST_TIMEOUT = { timeout: REQUEST_LIMIT_MS }
 
+// A quiet next step under the main button
+const textLinkClass =
+  'rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
 // The limit for the whole call, also the session lookup the API client
 // waits for before it sends the request
 function inTime<T>(request: Promise<T>): Promise<T> {
@@ -213,10 +210,11 @@ type Retry = { kind: 'lookup'; next: Source } | { kind: 'settle'; code: string }
 
 // The page address without a code that turned out wrong, so a reload or a
 // shared address does not bring it back
-function clearAddressCode() {
+function clearAddressCode(also: string[] = []) {
   const url = new URL(window.location.href)
-  if (!url.searchParams.has('code')) return
-  url.searchParams.delete('code')
+  const names = ['code', ...also].filter((name) => url.searchParams.has(name))
+  if (names.length === 0) return
+  for (const name of names) url.searchParams.delete(name)
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
@@ -419,15 +417,24 @@ function useCountdown(clock: AnswerClock) {
 
 export default function LinkDevicePanel({
   addressCode,
+  preferredDevice: addressDevice,
+  returnUrl = null,
   sessionEmail,
   sessionName = '',
 }: {
   addressCode?: string
+  // The device the dashboard's Reconnect named; the server decides whether to suggest it
+  preferredDevice?: string
+  // Set when the app opened the page and asked to be sent back after an approval
+  returnUrl?: string | null
   sessionEmail: string
   // The name of the signed-in session; may be empty
   sessionName?: string
 }) {
   const [view, setView] = useState<View>({ kind: 'starting' })
+  // The device the dashboard's Reconnect named; a new start drops it, so it
+  // is never suggested for another phone
+  const [preferredDevice, setPreferredDevice] = useState(addressDevice)
   const [source, setSource] = useState<Source | null>(null)
   const [email, setEmail] = useState(sessionEmail)
   // A lookup started from the code field runs with the field still shown
@@ -462,7 +469,7 @@ export default function LinkDevicePanel({
       try {
         const response = await inTime(
           httpBrowserClient.get(
-            ApiEndpoints.auth.deviceLink(next.code),
+            ApiEndpoints.auth.deviceLink(next.code, preferredDevice),
             REQUEST_TIMEOUT
           )
         )
@@ -505,7 +512,7 @@ export default function LinkDevicePanel({
         setChecking(false)
       }
     },
-    [enter]
+    [enter, preferredDevice]
   )
 
   // An approve or cancel answered 404: the request ended. A fresh lookup
@@ -585,6 +592,15 @@ export default function LinkDevicePanel({
     }
   }, [addressCode, lookup, enter])
 
+  // Opened from the app: back to the app once, right after this approval.
+  // The page stays, with its button as the way back.
+  const returned = useRef(false)
+  useEffect(() => {
+    if (view.kind !== 'done' || !returnUrl || returned.current) return
+    returned.current = true
+    loadPage(returnUrl)
+  }, [view.kind, returnUrl])
+
   // A new state moves focus to its heading, so screen readers announce it.
   // The code field takes focus itself.
   useEffect(() => {
@@ -597,7 +613,8 @@ export default function LinkDevicePanel({
 
   // Another code, from an empty field and an address without a code
   const startOver = () => {
-    clearAddressCode()
+    clearAddressCode(['device'])
+    setPreferredDevice(undefined)
     setSource(null)
     enter()
   }
@@ -657,7 +674,13 @@ export default function LinkDevicePanel({
 
   // A state that ends the request: its own title, a short text and the
   // next steps
-  const endState = (title: string, text: string | undefined, actions: ReactNode) =>
+  const endState = (
+    title: string,
+    text: string | undefined,
+    actions: ReactNode,
+    // A quieter next step under the buttons
+    textLink?: ReactNode
+  ) =>
     shell(
       <>
         <div className='space-y-1.5'>
@@ -671,6 +694,7 @@ export default function LinkDevicePanel({
         {/* The main button comes first: on top on a phone, on the right on
             a wider screen, as on the approval */}
         <div className='flex flex-col gap-2 sm:flex-row-reverse'>{actions}</div>
+        {textLink && <div className='-mt-1 text-center text-sm'>{textLink}</div>}
       </>,
       undefined,
       false
@@ -711,20 +735,28 @@ export default function LinkDevicePanel({
         TEXT.enterLine
       )
     case 'done':
-      return endState(
-        TEXT.doneTitle,
-        TEXT.done,
-        <>
-          {anotherCode('Connect another device')}
-          {source?.fromDashboard ? (
-            <Button asChild variant='outline' className={cn(authButtonClass, 'sm:flex-1')}>
-              <a href={Routes.dashboard}>Back to devices</a>
-            </Button>
-          ) : (
-            backToDashboard
-          )}
-        </>
-      )
+      // Opened from the app: back to the app first; otherwise the dashboard
+      return returnUrl
+        ? endState(
+            TEXT.doneTitle,
+            TEXT.done,
+            <Button asChild className={cn(authButtonClass, 'sm:flex-1')}>
+              <a href={returnUrl}>{TEXT.returnToApp}</a>
+            </Button>,
+            <a href={Routes.dashboard} className={textLinkClass}>
+              {TEXT.goToDashboard}
+            </a>
+          )
+        : endState(
+            TEXT.doneTitle,
+            TEXT.done,
+            <Button asChild className={cn(authButtonClass, 'sm:flex-1')}>
+              <a href={Routes.dashboard}>{TEXT.goToDashboard}</a>
+            </Button>,
+            <button type='button' onClick={startOver} className={textLinkClass}>
+              {TEXT.connectAnother}
+            </button>
+          )
     case 'already':
       return endState(
         TEXT.alreadyTitle,
@@ -787,6 +819,7 @@ export default function LinkDevicePanel({
           data={view.data}
           clock={view.clock}
           source={source as Source}
+          preferredDevice={preferredDevice}
           heading={titleHeading}
           onDone={() => setView({ kind: 'done' })}
           onCancelled={() => setView({ kind: 'cancelled' })}
@@ -914,6 +947,7 @@ function Approval({
   onGone,
   onExpired,
   onStop,
+  preferredDevice,
 }: {
   data: DeviceLinkLookup
   clock: AnswerClock
@@ -927,6 +961,7 @@ function Approval({
   // The countdown reached zero
   onExpired: () => void
   onStop: (text: string) => void
+  preferredDevice?: string
 }) {
   // The choices of the lookup, read again when a device may have been turned
   // off in another tab. The user's own choices stay.
@@ -1090,7 +1125,10 @@ function Approval({
     setRechecking(true)
     try {
       const response = await inTime(
-        httpBrowserClient.get(ApiEndpoints.auth.deviceLink(source.code), REQUEST_TIMEOUT)
+        httpBrowserClient.get(
+          ApiEndpoints.auth.deviceLink(source.code, preferredDevice),
+          REQUEST_TIMEOUT
+        )
       )
       const fresh = response.data?.data as DeviceLinkLookup | undefined
       if (
@@ -1116,7 +1154,7 @@ function Approval({
       recheckRunning.current = false
       setRechecking(false)
     }
-  }, [source.code])
+  }, [source.code, preferredDevice])
 
   // Only while a box is locked by the device limit: coming back from Devices
   // in another tab reads the choices again
@@ -1164,6 +1202,8 @@ function Approval({
           }
     if (typedCode) body.typedCode = typedCode
     if (choice === 'new' && defaultChoice && makeDefault) body.makeDefault = true
+    // The server compares the choice with the suggestion it made for this device
+    if (preferredDevice) body.device = preferredDevice
     await send(body)
   }
 

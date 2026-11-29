@@ -111,6 +111,9 @@ export type ChoiceInput = {
   // only spares the typed code; everything else needs this one.
   strongSameNetwork: boolean
   now: Date
+  // A device of the account the dashboard asked to reconnect; suggested like
+  // any reconnect, so only with a strong network match. Any other id is ignored.
+  preferredDeviceId?: string
 }
 
 const same = (a: string | undefined, b: string | undefined) =>
@@ -317,6 +320,14 @@ export function buildChoices(input: ChoiceInput): Choices {
     newOption,
     ...rest.map((device) => deviceOption(device, 'replace')),
   ]
+
+  const preferred = input.preferredDeviceId
+    ? options.find(
+        (entry): entry is DeviceOption =>
+          entry.type === 'reconnect' && entry.deviceId === input.preferredDeviceId,
+      )
+    : undefined
+  if (preferred) suggested = preferred.deviceId
 
   if (suggested === 'new' && !newOption.allowed) suggested = null
   if (suggested && suggested !== 'new') {

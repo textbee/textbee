@@ -27,6 +27,7 @@ class DeviceLinkStoreTest {
         accountLabel = "jane@example.com",
         reconnected = true,
         enable = true,
+        addingApiKey = true,
     )
 
     @Test
@@ -68,6 +69,20 @@ class DeviceLinkStoreTest {
         assertEquals("jane@example.com", DeviceLinkStore.load(folder.root)?.accountLabel)
         DeviceLinkStore.save(folder.root, session)
         assertTrue(File(folder.root, "device_link.json").readText().contains("\"accountEmail\":\"jane@example.com\""))
+    }
+
+    @Test
+    fun aSignInSavedWithoutTheModeIsAFirstSetup() {
+        File(folder.root, "device_link.json").writeText("""{"displayCode":"K7QX-2M9P","pollToken":"t","startedAtMs":1000000}""")
+        assertFalse(DeviceLinkStore.load(folder.root)!!.addingApiKey)
+    }
+
+    @Test
+    fun aReconnectKeepsItsModeAfterApproval() {
+        val dir = folder.root
+        val pending = DeviceLinkSession(displayCode = "K7QX-2M9P", pollToken = "t", startedAtMs = 1_000_000L, addingApiKey = true)
+        assertTrue(DeviceLinkStore.save(dir, pending.copy(apiKey = "txb_key", deviceId = "665f1c2ab3d4e5f6a7b8c9d0")))
+        assertTrue(DeviceLinkStore.load(dir)!!.addingApiKey)
     }
 
     @Test

@@ -33,10 +33,17 @@ class OnboardingActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_ADD_API_KEY = "add_api_key"
+        private const val EXTRA_RETURN = "device_link_return"
 
         // Opens the connect step for a new API key, keeping this device and its settings
         fun addApiKeyIntent(context: Context): Intent =
             Intent(context, OnboardingActivity::class.java).putExtra(EXTRA_ADD_API_KEY, true)
+
+        // Brings the open sign-in screen forward and closes the browser tab above it in the same task
+        fun returnIntent(context: Context): Intent =
+            Intent(context, OnboardingActivity::class.java)
+                .putExtra(EXTRA_RETURN, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 
     private val viewModel: OnboardingViewModel by viewModels()
@@ -44,7 +51,16 @@ class OnboardingActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val addApiKey = intent.getBooleanExtra(EXTRA_ADD_API_KEY, false)
+        // A return link reaches onCreate only when no sign-in screen was open to bring forward
+        if (intent.getBooleanExtra(EXTRA_RETURN, false) &&
+            DeviceLink.returnOpensAppStart(savedInstanceState != null, signInViewModel.hasActiveSession)
+        ) {
+            exitToApp()
+            return
+        }
+        // Kept with the sign-in, so a return after Android stopped the app still goes back to the app
+        val addApiKey = DeviceLink.addsApiKey(intent.getBooleanExtra(EXTRA_ADD_API_KEY, false), signInViewModel.addingApiKey)
+        signInViewModel.addingApiKey = addApiKey
         // Also after process death, when the saved state may be missing
         if (addApiKey && !viewModel.state.value.isAddingApiKey) {
             viewModel.startAddApiKey(
@@ -65,7 +81,7 @@ class OnboardingActivity : ComponentActivity() {
                     viewModel = viewModel,
                     signInViewModel = signInViewModel,
                     addApiKey = addApiKey,
-                    onExit = { finish() },
+                    onExit = { exitToApp() },
                     onScanQr = {
                         qrLauncher.launch(ScanOptions().apply {
                             setPrompt("Scan the QR code from textbee.dev/dashboard")
@@ -82,6 +98,12 @@ class OnboardingActivity : ComponentActivity() {
             }
         }
     }
+}
+
+// Shows what was open before, or the normal start when this screen is all the app had open
+private fun ComponentActivity.exitToApp() {
+    if (isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
+    finish()
 }
 
 @Composable

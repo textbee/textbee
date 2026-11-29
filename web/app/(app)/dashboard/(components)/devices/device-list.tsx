@@ -19,12 +19,15 @@ import {
   TriangleAlert,
   ArrowUpCircle,
   KeyRound,
+  Link2Off,
+  RefreshCw,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useToast } from '@/hooks/use-toast'
 import { Routes } from '@/config/routes'
 import {
   useDeleteDevice,
+  useDeviceLinkSettings,
   useDevices,
   useSetDefaultDevice,
   useSubscription,
@@ -33,7 +36,7 @@ import {
 import EmptyState from '@/components/shared/empty-state'
 import ErrorState from '@/components/shared/error-state'
 import RelativeTime from '@/components/shared/relative-time'
-import { useId, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -64,7 +67,8 @@ import {
   STATUS_UPDATE_MIN_VERSION_LABEL,
   type DevicePresence,
 } from './device-presence'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { HintPopover, SmartphoneCheck } from './hint-popover'
+import { shortDate } from '@/lib/device-link'
 import {
   DeviceVersionCandidate,
   formatDeviceVersion,
@@ -112,62 +116,22 @@ const PRESENCE: Record<DevicePresence, { label: string; className: string }> = {
 // Opens on hover with a mouse and on tap or Enter otherwise; a tooltip never opens on touch.
 function PresenceStatus({ device }: { device: Device }) {
   const presence = devicePresence(device)
-  const [open, setOpen] = useState(false)
-  const hintId = useId()
-  const pointerType = useRef<string | null>(null)
-
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          {/* Colour and text come from the same field. */}
-          <button
-            type='button'
-            aria-describedby={open ? hintId : undefined}
-            className={cn(
-              // The ::after widens the tap target on phones without moving the text.
-              "relative inline-flex shrink-0 cursor-default items-center gap-1 rounded-sm font-medium after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] underline decoration-dotted underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              PRESENCE[presence].className
-            )}
-            onPointerDown={(e) => {
-              pointerType.current = e.pointerType
-            }}
-            onPointerEnter={(e) => {
-              pointerType.current = e.pointerType
-              if (e.pointerType === 'mouse') setOpen(true)
-            }}
-            onPointerLeave={(e) => {
-              pointerType.current = null
-              if (e.pointerType === 'mouse') setOpen(false)
-            }}
-            onClick={(e) => {
-              // Hover already opened it, so a mouse click must not toggle it
-              // shut. Keyboard clicks have detail 0 and always toggle.
-              if (e.detail > 0 && pointerType.current === 'mouse' && open) {
-                e.preventDefault()
-              }
-            }}
-          >
-            {/* Phones show the status as a dot on the device icon instead. */}
-            <span
-              aria-hidden
-              className='h-1.5 w-1.5 rounded-full bg-current max-md:hidden'
-            />
-            {PRESENCE[presence].label}
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          side='bottom'
-          align='start'
-          id={hintId}
-          role='status'
-          aria-label='Status details'
-          className='w-auto max-w-[280px] rounded-md p-2.5 text-xs leading-relaxed'
-          onOpenAutoFocus={(e) => e.preventDefault()}
-        >
-          {presenceHint(device)}
-        </PopoverContent>
-      </Popover>
+      {/* Colour and text come from the same field. */}
+      <HintPopover
+        hint={presenceHint(device)}
+        contentLabel='Status details'
+        underline
+        className={PRESENCE[presence].className}
+      >
+        {/* Phones show the status as a dot on the device icon instead. */}
+        <span
+          aria-hidden
+          className='h-1.5 w-1.5 rounded-full bg-current max-md:hidden'
+        />
+        {PRESENCE[presence].label}
+      </HintPopover>
       {/* Desktop shows "Last seen" separately; phones get the short form here. */}
       {presence === 'offline' && device.lastHeartbeat && (
         <span className='shrink-0 md:hidden'>
@@ -175,6 +139,23 @@ function PresenceStatus({ device }: { device: Device }) {
         </span>
       )}
     </>
+  )
+}
+
+// The dashboard's Disconnect device turned it off: the status says so, and
+// its explanation says how to get it back
+// signInOn: the row has a Reconnect button; without it the text says where to reconnect
+function DisconnectedStatus({ device, signInOn }: { device: Device; signInOn: boolean }) {
+  const date = shortDate(device.disconnectedAt)
+  return (
+    <HintPopover
+      hint={`Disconnected in the dashboard${date ? ` on ${date}` : ''}. This device cannot send or receive messages until you reconnect it.${signInOn ? '' : ' Reconnect it from the textbee app.'}`}
+      contentLabel='Status details'
+      className='text-warning'
+    >
+      <Link2Off aria-hidden className='h-3.5 w-3.5' />
+      Disconnected
+    </HintPopover>
   )
 }
 
@@ -280,6 +261,10 @@ export default function DeviceList() {
   })
 
   const { data: currentSubscription } = useSubscription()
+  // Reconnect uses the code from the app, so it shows while sign-in is on
+  const signInOn = useDeviceLinkSettings().data?.enabled === true
+  const reconnect = (device: Device) =>
+    addDeviceRef.current?.open({ id: device._id, name: formatDeviceName(device) })
   const simNumbersDevice = devices?.find((d) => d._id === simNumbersDeviceId)
 
   // -1 (or missing) means unlimited; only enabled devices count toward the limit
@@ -471,9 +456,11 @@ export default function DeviceList() {
                       aria-hidden
                       className={cn(
                         'absolute -bottom-[3px] -right-[3px] h-2.5 w-2.5 rounded-full border-2 border-card md:hidden',
-                        showsApiKeyRevoked(device)
-                          ? 'bg-destructive'
-                          : PRESENCE_DOT[devicePresence(device)]
+                        disconnectedInDashboard(device)
+                          ? 'bg-warning'
+                          : showsApiKeyRevoked(device)
+                            ? 'bg-destructive'
+                            : PRESENCE_DOT[devicePresence(device)]
                       )}
                     />
                   </span>
@@ -487,7 +474,9 @@ export default function DeviceList() {
                         report either, so they only ever rendered "unknown"
                         and "-" next to a meaningful-looking icon. */}
                     <p className='mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-md:mt-1 max-md:flex-nowrap max-md:whitespace-nowrap'>
-                      {showsApiKeyRevoked(device) ? (
+                      {disconnectedInDashboard(device) ? (
+                        <DisconnectedStatus device={device} signInOn={signInOn} />
+                      ) : showsApiKeyRevoked(device) ? (
                         <>
                           <span className='inline-flex shrink-0 items-center gap-1 font-medium text-destructive'>
                             <span
@@ -525,6 +514,16 @@ export default function DeviceList() {
                           </>
                         )}
                       </span>
+                      {connectedBySignIn(device) && !device.apiKeyRevoked && (
+                        <HintPopover
+                          hint='Connected with Sign in with textbee. This device has its own key.'
+                          contentLabel='How this device is connected'
+                          triggerLabel='How this device is connected'
+                          className='text-muted-foreground'
+                        >
+                          <SmartphoneCheck aria-hidden className='h-3.5 w-3.5' />
+                        </HintPopover>
+                      )}
                       <span aria-hidden className='hidden md:inline'>
                         ·
                       </span>
@@ -559,11 +558,6 @@ export default function DeviceList() {
                         Registered <RelativeTime value={device.createdAt} />
                       </span>
                     </p>
-                    {connectedBySignIn(device) && !device.apiKeyRevoked && (
-                      <p className='mt-1 text-xs text-muted-foreground'>
-                        Connected by phone sign-in
-                      </p>
-                    )}
                     {/* Full ID on every screen, on its own line. */}
                     <div className='mt-1.5 flex min-w-0 items-center gap-1 max-md:mt-1'>
                       <code
@@ -584,17 +578,6 @@ export default function DeviceList() {
                       </Button>
                     </div>
                     <SimNumbersLine device={device} />
-                    {disconnectedInDashboard(device) && (
-                      <div className='mt-2 rounded-md border border-destructive/30 bg-destructive/[0.07] px-2.5 py-1.5'>
-                        <p className='flex min-w-0 items-start gap-1.5 text-xs text-destructive'>
-                          <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
-                          <span>
-                            Disconnected in the dashboard. Reconnect it from the
-                            textbee app.
-                          </span>
-                        </p>
-                      </div>
-                    )}
                     {!disconnectedInDashboard(device) &&
                       device.apiKeyRevoked === true &&
                       connectedBySignIn(device) && (
@@ -603,7 +586,7 @@ export default function DeviceList() {
                           <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
                           <span>
                             Disconnected. Open the app on the phone and tap
-                            Reconnect this phone.
+                            Reconnect.
                           </span>
                         </p>
                       </div>
@@ -651,6 +634,18 @@ export default function DeviceList() {
                       </div>
                     )}
                   </div>
+                  {signInOn &&
+                    (disconnectedInDashboard(device) || device.apiKeyRevoked === true) && (
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        className='h-8 shrink-0 px-2.5 text-xs max-md:h-11'
+                        onClick={() => reconnect(device)}
+                      >
+                        <RefreshCw aria-hidden className='mr-1 h-3.5 w-3.5' />
+                        Reconnect
+                      </Button>
+                    )}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -669,6 +664,11 @@ export default function DeviceList() {
                           onClick={() => handleSetDefaultDevice(device._id)}
                         >
                           Set as default
+                        </DropdownMenuItem>
+                      )}
+                      {signInOn && (
+                        <DropdownMenuItem onClick={() => reconnect(device)}>
+                          Reconnect
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem

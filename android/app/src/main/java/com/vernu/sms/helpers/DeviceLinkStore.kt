@@ -22,6 +22,8 @@ data class DeviceLinkSession(
     @SerializedName("accountEmail") val accountLabel: String? = null,
     val reconnected: Boolean = false,
     val enable: Boolean = false,
+    // Started to reconnect this device, so finishing goes back to the app. Missing in older saves means a first setup.
+    val addingApiKey: Boolean = false,
 ) {
     val isApproved: Boolean get() = !apiKey.isNullOrEmpty() && !deviceId.isNullOrEmpty()
 
