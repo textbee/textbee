@@ -285,6 +285,14 @@ object DeviceLink {
     fun continuesAfterRestore(startedWithoutSignIn: Boolean, deviceId: String?, apiKey: String?): Boolean =
         startedWithoutSignIn && !deviceId.isNullOrEmpty() && !apiKey.isNullOrEmpty()
 
+    /**
+     * The receive settings to clear when a sign-in connects this phone. A sign-in as another device, maybe in
+     * another account, turns receiving off. A reconnect to the same device keeps the user's choice.
+     */
+    fun receiveKeysToClear(storedDeviceId: String?, approvedDeviceId: String?): Set<String> =
+        if (!storedDeviceId.isNullOrEmpty() && storedDeviceId == approvedDeviceId) emptySet()
+        else DeviceDisconnect.RECEIVE_KEYS
+
     /** The text of a failed last step. An approval that is only in memory says so first, since a restart loses it. */
     fun finishFailureText(approvalSaved: Boolean, message: String?): String =
         if (!approvalSaved) NOT_SAVED else message ?: FINISH_FAILED

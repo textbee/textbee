@@ -30,13 +30,14 @@ object DeviceDisconnect {
         AppConstants.SHARED_PREFS_API_KEY_KEY,
     )
 
-    private val CLEARED_KEYS = REGISTRATION_KEYS + setOf(
+    // A later connection, maybe to another account, must not forward SMS without a new choice
+    val RECEIVE_KEYS = setOf(AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY)
+
+    private val CLEARED_KEYS = REGISTRATION_KEYS + RECEIVE_KEYS + setOf(
         AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY,
         AppConstants.SHARED_PREFS_DEVICE_NAME_KEY,
         AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY,
         AppConstants.SHARED_PREFS_LAST_HEARTBEAT_MS_KEY,
-        // A later connection, maybe to another account, must not forward SMS without a new choice
-        AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY,
         // Pull and recovery poll timers
         AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY,
         AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY,
