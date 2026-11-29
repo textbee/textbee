@@ -570,6 +570,15 @@ export class ApiKeyDTO {
   })
   apiKey: string
 
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Last 4 characters of the key. Absent on an older key that was not used since this field was added.',
+    example: 'Zr4m',
+  })
+  keyTail?: string
+
   @ApiProperty({ type: String, description: 'Label for the key.' })
   name: string
 
