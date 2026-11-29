@@ -14,6 +14,7 @@ const TYPED_CODE_KEY = 'textbee.linkDevice.typedCode'
 
 export const BAD_CODE_TEXT = 'Check the code. It has 8 letters and numbers.'
 export const CONFUSABLE_TEXT = 'Codes do not use the letters O, I or L.'
+export const LINK_REFUSED_TEXT = 'Type the code that the app shows. A link does not work here.'
 
 // The server's alphabet: no 0, O, 1, I or L, so no two characters look alike
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'

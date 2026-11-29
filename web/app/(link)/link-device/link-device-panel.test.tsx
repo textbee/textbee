@@ -39,6 +39,10 @@ vi.mock('@/lib/device-link', async (importOriginal) => ({
 }))
 
 const STORE_KEY = 'textbee.linkDevice.typedCode'
+
+// A span whose whole text is this, also when a name inside it sits in a <bdi>
+const spanText = (text: string) => (_: string, element: Element | null) =>
+  element?.tagName === 'SPAN' && element.textContent === text
 const DEVICE_ID = '665f1c2ab3d4e5f6a7b8c9d0'
 const OTHER_ID = '664a1c2ab3d4e5f6a7b8c9d1'
 
@@ -213,14 +217,15 @@ describe('link page with a code in the address', () => {
     ).toBeInTheDocument()
     // The account row shows the email of the account the server names
     expect(screen.getByTitle('jane@example.com')).toBeInTheDocument()
-    expect(screen.getByText('Google Pixel 8')).toBeInTheDocument()
-    expect(screen.getByText('(name sent by the device)')).toBeInTheDocument()
+    expect(screen.getByText('(name sent by the device)').parentElement).toHaveTextContent(
+      'Google Pixel 8 (name sent by the device)'
+    )
     expect(screen.getByText('Canada (approximate)')).toBeInTheDocument()
     expect(screen.getByText('K7QX-2M9P')).toBeInTheDocument()
 
     const reconnect = screen.getByRole('radio', { name: /Reconnect Pixel 8/ })
     expect(reconnect).toBeChecked()
-    expect(screen.getByText('Google Pixel 8. Last active 2 hours ago.')).toBeInTheDocument()
+    expect(screen.getByText(spanText('Google Pixel 8. Last active 2 hours ago.'))).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Add as a new device' })).not.toBeChecked()
     // The replace group starts closed while something is suggested
     expect(
@@ -869,7 +874,7 @@ describe('make the new phone the default device', () => {
     await screen.findByRole('checkbox', { name: BOX })
     expect(
       screen.getByText(
-        'Sends without a device ID go to the default device. Now: <b>Shop</b>.'
+        spanText('Sends without a device ID go to the default device. Now: <b>Shop</b>.')
       )
     ).toBeInTheDocument()
     expect(container.querySelector('b')).toBeNull()
@@ -1493,8 +1498,8 @@ describe('device second line', () => {
     await userEvent.click(
       await screen.findByText('Use this device in place of an older one')
     )
-    expect(screen.getByText('samsung SM-A346E. Not seen yet.')).toBeInTheDocument()
-    expect(screen.getByText('Google Pixel 8. Last active 2 hours ago.')).toBeInTheDocument()
+    expect(screen.getByText(spanText('samsung SM-A346E. Not seen yet.'))).toBeInTheDocument()
+    expect(screen.getByText(spanText('Google Pixel 8. Last active 2 hours ago.'))).toBeInTheDocument()
   })
 })
 
@@ -2355,5 +2360,74 @@ describe('reconnect from the Devices list', () => {
     renderPanel('K7QX-2M9P')
     await screen.findByRole('button', { name: 'Connect device' })
     expect(urls).toEqual([''])
+  })
+})
+
+describe('codes from links', () => {
+  const LINK = 'https://app.textbee.dev/link-device?code=K7QX-2M9P'
+  const mustType = () =>
+    HttpResponse.json({ data: lookupData({ mustTypeCode: true, sameNetwork: false }) })
+
+  it('counts a code from a link pasted in the code field as not typed, so the code is asked for', async () => {
+    const calls = mockApi({ lookup: mustType })
+    renderPanel()
+    await userEvent.click(await screen.findByLabelText('Enter the code shown in the app'))
+    await userEvent.paste(LINK)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(await screen.findByText(TEXT.typeCode)).toBeInTheDocument()
+    expect(calls.lookups).toEqual(['K7QX2M9P'])
+  })
+
+  it('refuses a link in the field for the typed code, and takes the code typed there', async () => {
+    const calls = mockApi({ lookup: mustType })
+    renderPanel('K7QX-2M9P')
+    const field = await screen.findByLabelText('Code from the app')
+    await userEvent.click(field)
+    await userEvent.paste(LINK)
+    expect(field).toHaveValue('')
+    expect(
+      screen.getByText('Type the code that the app shows. A link does not work here.')
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+    expect(calls.approvals).toEqual([])
+
+    await userEvent.type(field, 'k7qx2m9p')
+    await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+    await screen.findByText(TEXT.done)
+    expect(calls.approvals).toEqual([
+      { action: 'reconnect', deviceId: DEVICE_ID, typedCode: 'K7QX2M9P' },
+    ])
+  })
+
+  it('removes the code from the address when the server asks for the typed code', async () => {
+    window.history.replaceState(null, '', '/link-device?code=K7QX-2M9P&x=1')
+    mockApi({ lookup: mustType })
+    renderPanel('K7QX-2M9P')
+    await screen.findByText(TEXT.typeCode)
+    expect(window.location.search).toBe('?x=1')
+  })
+
+  it('keeps the code in the address when no typed code is asked for', async () => {
+    window.history.replaceState(null, '', '/link-device?code=K7QX-2M9P')
+    mockApi()
+    renderPanel('K7QX-2M9P')
+    await screen.findByRole('heading', { name: 'Connect this device?' })
+    expect(window.location.search).toBe('?code=K7QX-2M9P')
+  })
+})
+
+describe('names sent by a device', () => {
+  it('isolates the direction of the phone name, device names and models', async () => {
+    mockApi()
+    renderPanel('K7QX-2M9P')
+    await screen.findByRole('heading', { name: 'Connect this device?' })
+
+    const phoneLine = screen.getByText('(name sent by the device)').parentElement
+    expect(phoneLine?.querySelector('bdi')).toHaveTextContent('Google Pixel 8')
+    expect(screen.getByText('Pixel 8', { selector: 'bdi' })).toBeInTheDocument()
+    expect(screen.getByText('Shop phone', { selector: 'bdi' })).toBeInTheDocument()
+    expect(screen.getByText('samsung SM-A346E', { selector: 'bdi' })).toBeInTheDocument()
   })
 })
