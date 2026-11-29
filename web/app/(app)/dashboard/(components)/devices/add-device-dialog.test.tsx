@@ -244,8 +244,17 @@ describe('add-device dialog while phone sign-in is on', () => {
     expect(window.sessionStorage.getItem(CODE_KEY)).toBeNull()
 
     await userEvent.clear(field)
-    // The same field as the link page: too long and with a link, it keeps the code
+    // A pasted link is refused: the code is stored as typed
     await userEvent.paste('https://app.textbee.dev/link-device?code=k7qx-2m9p')
+    expect(field).toHaveValue('')
+    expect(
+      screen.getByText('Type the code that the app shows. A link does not work here.')
+    ).toBeInTheDocument()
+    expect(continueButton).toBeDisabled()
+    expect(window.sessionStorage.getItem(CODE_KEY)).toBeNull()
+
+    // A pasted code is taken
+    await userEvent.paste('k7qx-2m9p')
     expect(field).toHaveValue('K7QX-2M9P')
     expect(continueButton).toBeEnabled()
     await userEvent.type(field, '{Enter}')

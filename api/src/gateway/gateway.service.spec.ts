@@ -5614,10 +5614,18 @@ describe('GatewayService', () => {
         _id: deviceId,
         name: 'Pixel',
       })
+      mockDeviceModel.findOneAndUpdate.mockResolvedValue({
+        _id: deviceId,
+        name: 'Pixel',
+      })
     })
 
-    const heartbeatUpdate = () =>
-      mockDeviceModel.findByIdAndUpdate.mock.calls[0][1].$set
+    // The main write: guarded by a filter when it sets the push address or the key
+    const heartbeatWrites = () => [
+      ...mockDeviceModel.findOneAndUpdate.mock.calls,
+      ...mockDeviceModel.findByIdAndUpdate.mock.calls,
+    ]
+    const heartbeatUpdate = () => heartbeatWrites()[0][1].$set
 
     it('stores the android power state', async () => {
       await service.heartbeat(deviceId, {
@@ -5865,7 +5873,7 @@ describe('GatewayService', () => {
       it('records a new key in the same write as the heartbeat', async () => {
         await service.heartbeat(deviceId, {} as any, apiKeyId)
 
-        expect(mockDeviceModel.findByIdAndUpdate).toHaveBeenCalledTimes(1)
+        expect(heartbeatWrites()).toHaveLength(1)
         expect(String(heartbeatUpdate().apiKey)).toBe(String(apiKeyId))
       })
 

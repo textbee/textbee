@@ -104,9 +104,13 @@ export class DeviceLink {
   @Prop({ type: String })
   country?: string
 
-  // The account that approved or cancelled the request
+  // The account that approved the request
   @Prop({ type: SchemaTypes.ObjectId, ref: User.name })
   user?: Types.ObjectId
+
+  // The account that cancelled the request; it does not own the request
+  @Prop({ type: SchemaTypes.ObjectId })
+  deniedBy?: Types.ObjectId
 
   @Prop({ type: String, enum: DEVICE_LINK_ACTIONS })
   action?: DeviceLinkAction
@@ -180,5 +184,8 @@ DeviceLinkSchema.index({ code: 1 }, { unique: true })
 DeviceLinkSchema.index({ pollTokenHash: 1 }, { unique: true })
 DeviceLinkSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 })
 DeviceLinkSchema.index({ status: 1, expiresAt: 1 })
+// Pending requests of one network, and of one install, for the create limits
+DeviceLinkSchema.index({ netHash: 1, status: 1, expiresAt: 1 })
+DeviceLinkSchema.index({ installId: 1, status: 1, expiresAt: 1 })
 // One account's requests, newest first
 DeviceLinkSchema.index({ user: 1, createdAt: -1 })

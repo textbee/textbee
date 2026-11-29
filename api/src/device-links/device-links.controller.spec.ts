@@ -19,9 +19,10 @@ describe('DeviceLinksController', () => {
   it('wraps every answer in the data envelope', async () => {
     const req = { user, headers: {} }
     await expect(controller.create({}, req)).resolves.toEqual({ data: { displayCode: 'K7QX-2M9P' } })
-    await expect(controller.poll({})).resolves.toEqual({
+    await expect(controller.poll({}, req)).resolves.toEqual({
       data: { status: 'pending', pollIntervalSeconds: 3 },
     })
+    expect(service.poll).toHaveBeenCalledWith({}, req)
     await expect(controller.lookup('K7QX-2M9P', undefined, req)).resolves.toEqual({
       data: { status: 'pending' },
     })

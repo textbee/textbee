@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { apiKeyPreview } from './api-key-preview'
 
 describe('apiKeyPreview', () => {
+  it('shows at most the last 4 characters of the tail', () => {
+    expect(
+      apiKeyPreview({ apiKey: `txb_9kQ2abcd1234a${'*'.repeat(18)}`, keyTail: ' abcdZr4m ' })
+    ).toBe('txb_9kQ2••••Zr4m')
+  })
+
   it('shows the first 8 characters, dots and the tail', () => {
     expect(
       apiKeyPreview({ apiKey: `txb_9kQ2abcd1234a${'*'.repeat(18)}`, keyTail: 'Zr4m' })

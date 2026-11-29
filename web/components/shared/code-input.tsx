@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import {
   CODE_LENGTH,
   CONFUSABLE_TEXT,
+  LINK_REFUSED_TEXT,
   codeCharsFrom,
   codeFromLink,
   formatCodeChars,
@@ -26,7 +27,10 @@ type CodeInputProps = {
   id: string
   // The code characters, without the hyphen
   chars: string
-  onChars: (chars: string) => void
+  // fromLink: the code came from a pasted link, not from typing
+  onChars: (chars: string, fromLink: boolean) => void
+  // False: a pasted link is refused, and only a typed or pasted code counts
+  acceptLinks?: boolean
   invalid?: boolean
   // Ids of the error or help texts the parent shows for this field
   describedBy?: string
@@ -49,7 +53,8 @@ function caretAfter(count: number, chars: string): number {
 /**
  * The field for the code the textbee app shows. It keeps only the code's
  * alphabet in upper case, at most 8 characters, and shows the hyphen by
- * itself after the fourth. A pasted code or link gives its code.
+ * itself after the fourth. A pasted code gives its code, and so does a
+ * pasted link unless acceptLinks is false.
  */
 const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
   function CodeInput(
@@ -57,6 +62,7 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
       id,
       chars,
       onChars,
+      acceptLinks = true,
       invalid = false,
       describedBy,
       readOnly = false,
@@ -72,6 +78,7 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
     // field never keeps a character it should drop
     const [, rerender] = useReducer((count: number) => count + 1, 0)
     const [confusable, setConfusable] = useState(false)
+    const [linkRefused, setLinkRefused] = useState(false)
     // The raw value while a keyboard composes text. It is formatted when
     // the composition ends, as some keyboards repeat or lose characters if
     // the value changes under them; the code itself is reported at once.
@@ -97,12 +104,14 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
       next: string,
       before: number,
       dropped: boolean,
-      caret = caretAfter(Math.min(before, next.length), next)
+      caret = caretAfter(Math.min(before, next.length), next),
+      fromLink = false
     ) => {
       setConfusable(dropped)
+      setLinkRefused(false)
       pendingCaret.current = caret
       rerender()
-      onChars(next)
+      onChars(next, fromLink)
     }
 
     // The hyphen is not a character of the code: deleting it deletes the
@@ -112,12 +121,19 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
 
     // A raw value with the caret at rawCaret, as typing or pasting left it
     const applyRaw = (raw: string, rawCaret: number) => {
+      const isLink = codeFromLink(raw) !== null
+      if (isLink && !acceptLinks) {
+        // The field keeps the code it had and says why
+        setLinkRefused(true)
+        rerender()
+        return
+      }
       const { chars: next, droppedConfusable } = codeCharsFrom(raw)
       // A link gives its whole code; the caret goes to the end
-      const before = codeFromLink(raw) !== null
+      const before = isLink
         ? next.length
         : codeCharsFrom(raw.slice(0, rawCaret)).chars.length
-      apply(next, before, droppedConfusable)
+      apply(next, before, droppedConfusable, undefined, isLink)
     }
 
     const onChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -140,7 +156,10 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
       }
       if (composing.current) {
         setDraft(raw)
-        onChars(codeCharsFrom(raw).chars)
+        // A refused link never reaches the parent, also while composing
+        if (acceptLinks || codeFromLink(raw) === null) {
+          onChars(codeCharsFrom(raw).chars, false)
+        }
         return
       }
       applyRaw(raw, input.selectionStart ?? raw.length)
@@ -202,7 +221,7 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
       applyRaw(raw, start + text.length)
     }
 
-    const described = [describedBy, confusable ? hintId : undefined]
+    const described = [describedBy, confusable || linkRefused ? hintId : undefined]
       .filter(Boolean)
       .join(' ')
 
@@ -243,9 +262,9 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
             className
           )}
         />
-        {confusable && (
+        {(confusable || linkRefused) && (
           <p id={hintId} className='text-xs text-muted-foreground'>
-            {CONFUSABLE_TEXT}
+            {linkRefused ? LINK_REFUSED_TEXT : CONFUSABLE_TEXT}
           </p>
         )}
       </>

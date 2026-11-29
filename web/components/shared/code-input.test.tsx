@@ -3,13 +3,29 @@ import { useState } from 'react'
 import { act, fireEvent, render, screen, userEvent } from '@/test/render'
 import CodeInput from './code-input'
 
-function Harness({ initial = '' }: { initial?: string }) {
+function Harness({
+  initial = '',
+  acceptLinks,
+}: {
+  initial?: string
+  acceptLinks?: boolean
+}) {
   const [chars, setChars] = useState(initial)
+  const [fromLink, setFromLink] = useState(false)
   return (
     <>
       <label htmlFor='code'>Code</label>
-      <CodeInput id='code' chars={chars} onChars={setChars} />
+      <CodeInput
+        id='code'
+        chars={chars}
+        onChars={(next, linked) => {
+          setChars(next)
+          setFromLink(linked)
+        }}
+        acceptLinks={acceptLinks}
+      />
       <output data-testid='chars'>{chars}</output>
+      <output data-testid='from-link'>{String(fromLink)}</output>
     </>
   )
 }
@@ -274,6 +290,63 @@ describe('code field', () => {
     expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'K7QX-2M9P')
     rerender(<CodeInput id='code' chars='' onChars={() => {}} invalid />)
     expect(screen.getByRole('textbox')).not.toHaveAttribute('placeholder')
+  })
+
+  it('says when the code came from a pasted link', async () => {
+    render(<Harness />)
+    await userEvent.click(field())
+    await userEvent.paste('https://app.textbee.dev/link-device?code=K7QX-2M9P')
+    expect(screen.getByTestId('chars')).toHaveTextContent('K7QX2M9P')
+    expect(screen.getByTestId('from-link')).toHaveTextContent('true')
+    await userEvent.clear(field())
+    await userEvent.type(field(), 'k7qx2m9p')
+    expect(screen.getByTestId('from-link')).toHaveTextContent('false')
+  })
+
+  describe('with acceptLinks false', () => {
+    const REFUSED = 'Type the code that the app shows. A link does not work here.'
+
+    it('refuses a pasted link, keeps what the field held and says why', async () => {
+      render(<Harness acceptLinks={false} />)
+      await userEvent.type(field(), 'k7')
+      await userEvent.paste('https://app.textbee.dev/link-device?code=K7QX-2M9P')
+      expect(field()).toHaveValue('K7')
+      expect(screen.getByTestId('chars')).toHaveTextContent('K7')
+      expect(field()).toHaveAccessibleDescription(REFUSED)
+
+      // Typing on takes the hint away
+      await userEvent.type(field(), 'qx2m9p')
+      expect(field()).toHaveValue('K7QX-2M9P')
+      expect(screen.queryByText(REFUSED)).not.toBeInTheDocument()
+      expect(screen.getByTestId('from-link')).toHaveTextContent('false')
+    })
+
+    it('does not pass a refused link to the parent while the keyboard composes', () => {
+      render(<Harness acceptLinks={false} />)
+      const input = field()
+      input.focus()
+      fireEvent.compositionStart(input)
+      fireEvent.change(input, { target: { value: '/link-device?code=K7' } })
+      expect(screen.getByTestId('chars')).toHaveTextContent('')
+    })
+
+    it.each([
+      'app.textbee.dev/link-device?code=k7qx2m9p',
+      '/link-device?code=K7QX-2M9P',
+    ])('refuses the link %j in a typed value too', (text) => {
+      render(<Harness acceptLinks={false} />)
+      fireEvent.change(field(), { target: { value: text } })
+      expect(field()).toHaveValue('')
+      expect(screen.getByTestId('chars')).toHaveTextContent('')
+      expect(screen.getByText(REFUSED)).toBeInTheDocument()
+    })
+
+    it('still takes a pasted code', async () => {
+      render(<Harness acceptLinks={false} />)
+      await userEvent.click(field())
+      await userEvent.paste('K7QX-2M9P')
+      expect(field()).toHaveValue('K7QX-2M9P')
+    })
   })
 
   it('has the attributes of a one-time code field', () => {

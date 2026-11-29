@@ -280,6 +280,7 @@ export class GatewayController {
       input,
       req.apiKey?._id,
       parseLinkHeaders(req.headers),
+      !!signInKeyOf(req),
     )
     return data
   }

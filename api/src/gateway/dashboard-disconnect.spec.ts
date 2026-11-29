@@ -430,6 +430,157 @@ describe('dashboard disconnect', () => {
     })
   })
 
+  describe('a heartbeat', () => {
+    const beat = (
+      fields: Row,
+      keyId: unknown,
+      phone: Record<string, string> = {},
+      signIn = false,
+    ) => gateway.heartbeat(String(device._id), fields as any, keyId as any, phone, signIn)
+
+    it('takes the push address and the key from any install while the device is on, as before', async () => {
+      const handMade = handMadeKey()
+      const answer = await beat({ fcmToken: 'push-2', installId: 'install-b' }, handMade._id, {
+        installId: 'install-b',
+      })
+      expect(answer.fcmTokenUpdated).toBe(true)
+      expect(device).toMatchObject({ fcmToken: 'push-2', pushInstallId: 'install-b', installId: 'install-b' })
+      expect(String(device.apiKey)).toBe(String(handMade._id))
+    })
+
+    describe('after a dashboard disconnect', () => {
+      let handMade: Row
+      beforeEach(async () => {
+        await revoke(key)
+        handMade = handMadeKey()
+      })
+
+      it('takes no push address, install or key from another install, and still takes the other facts', async () => {
+        const answer = await beat(
+          { fcmToken: 'push-2', installId: 'install-b', batteryPercentage: 50 },
+          handMade._id,
+          { installId: 'install-b' },
+        )
+        expect(answer.fcmTokenUpdated).toBe(false)
+        expect(device.fcmToken).toBeUndefined()
+        expect(device.fcmTokenUpdatedAt).toBeUndefined()
+        expect(device.pushInstallId).toBeUndefined()
+        expect(device.installId).toBeUndefined()
+        expect(String(device.apiKey)).toBe(String(key._id))
+        expect(device.lastHeartbeat).toBeInstanceOf(Date)
+        expect(device['batteryInfo.percentage']).toBe(50)
+        expect(device).toMatchObject({ enabled: false, turnedOffBy: 'dashboard-disconnect' })
+      })
+
+      it('takes nothing from a build that sends no install id either', async () => {
+        await beat({ fcmToken: 'push-2' }, handMade._id)
+        expect(device.fcmToken).toBeUndefined()
+        expect(String(device.apiKey)).toBe(String(key._id))
+      })
+
+      it('takes the push address from the install that owned the device and leaves it off', async () => {
+        await beat({ fcmToken: 'push-2' }, handMade._id, { installId: 'install-a' })
+        expect(device).toMatchObject({ fcmToken: 'push-2', enabled: false })
+        expect(String(device.apiKey)).toBe(String(handMade._id))
+      })
+
+      it('takes nothing from a late heartbeat of the revoked sign-in key, and still takes the other facts', async () => {
+        const answer = await beat(
+          { fcmToken: 'push-late', installId: 'install-a', batteryPercentage: 40 },
+          key._id,
+          { installId: 'install-a' },
+          true,
+        )
+        expect(answer.fcmTokenUpdated).toBe(false)
+        expect(device.fcmToken).toBeUndefined()
+        expect(device.pushInstallId).toBeUndefined()
+        expect(device['batteryInfo.percentage']).toBe(40)
+      })
+
+      it('takes the push address from a new sign-in key of the device', async () => {
+        const next = signInKey()
+        await beat({ fcmToken: 'push-2' }, next._id, { installId: 'install-b' }, true)
+        expect(device.fcmToken).toBe('push-2')
+        expect(String(device.apiKey)).toBe(String(next._id))
+      })
+    })
+
+    // The dashboard disconnect lands right after the heartbeat read the device
+    const disconnectAfterRead = (record: Row) => {
+      const read = devices.findById.bind(devices)
+      jest.spyOn(devices, 'findById').mockImplementationOnce((id: unknown) => {
+        const row = read(id)
+        return {
+          then: (ok: any, ko: any) =>
+            row.then((value: Row) => {
+              delete device.fcmToken
+              device.enabled = false
+              Object.assign(device, { turnedOffBy: 'dashboard-disconnect', ...record })
+              return value
+            }).then(ok, ko),
+        } as any
+      })
+    }
+
+    it('takes nothing from another install when the disconnect lands between the read and the write', async () => {
+      const handMade = handMadeKey()
+      disconnectAfterRead({ turnedOffInstallId: 'install-a', turnedOffKeyId: key._id })
+      const answer = await beat(
+        { fcmToken: 'push-2', installId: 'install-b', batteryPercentage: 30 },
+        handMade._id,
+        { installId: 'install-b' },
+      )
+      expect(answer.fcmTokenUpdated).toBe(false)
+      expect(device.fcmToken).toBeUndefined()
+      expect(device.pushInstallId).toBeUndefined()
+      expect(String(device.apiKey)).toBe(String(key._id))
+      expect(device['batteryInfo.percentage']).toBe(30)
+      expect(device.lastHeartbeat).toBeInstanceOf(Date)
+    })
+
+    it('takes nothing from a build without an install id in that race either', async () => {
+      const handMade = handMadeKey()
+      disconnectAfterRead({ turnedOffInstallId: 'install-a', turnedOffKeyId: key._id })
+      await beat({ fcmToken: 'push-2' }, handMade._id)
+      expect(device.fcmToken).toBeUndefined()
+    })
+
+    it('takes the push address from the owning install in that race', async () => {
+      const handMade = handMadeKey()
+      disconnectAfterRead({ turnedOffInstallId: 'install-a', turnedOffKeyId: key._id })
+      await beat({ fcmToken: 'push-2' }, handMade._id, { installId: 'install-a' })
+      expect(device.fcmToken).toBe('push-2')
+    })
+
+    it('takes nothing from a sign-in key revoked between the read and the write', async () => {
+      const read = devices.findById.bind(devices)
+      jest.spyOn(devices, 'findById').mockImplementationOnce((id: unknown) => {
+        const row = read(id)
+        return {
+          then: (ok: any, ko: any) =>
+            row.then((value: Row) => {
+              // The dashboard disconnect lands right after the read
+              delete device.fcmToken
+              device.enabled = false
+              device.turnedOffBy = 'dashboard-disconnect'
+              device.turnedOffKeyId = key._id
+              return value
+            }).then(ok, ko),
+        } as any
+      })
+      const answer = await beat(
+        { fcmToken: 'push-late', batteryPercentage: 30 },
+        key._id,
+        { installId: 'install-a' },
+        true,
+      )
+      expect(answer.fcmTokenUpdated).toBe(false)
+      expect(device.fcmToken).toBeUndefined()
+      expect(device['batteryInfo.percentage']).toBe(30)
+      expect(device.lastHeartbeat).toBeInstanceOf(Date)
+    })
+  })
+
   describe('the key the device uses', () => {
     it('records a hand-made key the app reports its push address with', async () => {
       const handMade = handMadeKey()

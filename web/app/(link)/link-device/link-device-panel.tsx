@@ -271,13 +271,20 @@ function deviceTitle(option: DeviceLinkDeviceOption): string {
   )
 }
 
-function deviceLine(option: DeviceLinkDeviceOption): string {
+function deviceLine(option: DeviceLinkDeviceOption): ReactNode {
   const model = [option.brand, option.model].filter(Boolean).join(' ')
   const seen = lastActive(option.lastSeenAt)
   // A device that never reported in says so; the warning no longer does
-  return [model && `${model}.`, seen ? `Last active ${seen}.` : 'Not seen yet.']
-    .filter(Boolean)
-    .join(' ')
+  return (
+    <>
+      {model && (
+        <>
+          <bdi>{model}</bdi>.{' '}
+        </>
+      )}
+      {seen ? `Last active ${seen}.` : 'Not seen yet.'}
+    </>
+  )
 }
 
 function remainingLabel(ms: number): string {
@@ -485,6 +492,8 @@ export default function LinkDevicePanel({
           return
         }
         if (data.accountEmail) setEmail(data.accountEmail)
+        // The code must be typed, so a code that was not typed leaves the address
+        if (data.mustTypeCode === true && !next.typed) clearAddressCode()
         if (data.status === 'approved') setView({ kind: 'already' })
         else if (data.status === 'denied') setView({ kind: 'cancelled' })
         else {
@@ -728,8 +737,8 @@ export default function LinkDevicePanel({
           key={view.entry.id}
           entry={view.entry}
           busy={checking}
-          onCode={(code) =>
-            void lookup({ code, typed: true, fromDashboard: false }, true)
+          onCode={(code, typed) =>
+            void lookup({ code, typed, fromDashboard: false }, true)
           }
         />,
         TEXT.enterLine
@@ -850,9 +859,12 @@ function EnterCode({
 }: {
   entry: Entry
   busy: boolean
-  onCode: (code: string) => void
+  // typed: false for a code that came from a pasted link
+  onCode: (code: string, typed: boolean) => void
 }) {
   const [chars, setChars] = useState(entry.chars)
+  // A code from a link stays not typed until the field is empty again
+  const [fromLink, setFromLink] = useState(false)
   const [error, setError] = useState<string | null>(entry.error)
   const [note, setNote] = useState(entry.note)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -877,7 +889,7 @@ function EnterCode({
       setError(BAD_CODE_TEXT)
       return
     }
-    onCode(chars)
+    onCode(chars, !fromLink)
   }
 
   return (
@@ -902,8 +914,9 @@ function EnterCode({
         ref={inputRef}
         id={inputId}
         chars={chars}
-        onChars={(next) => {
+        onChars={(next, linked) => {
           setChars(next)
+          setFromLink((was) => linked || (was && next.length > 0))
           setError(null)
           setNote(undefined)
         }}
@@ -1228,7 +1241,9 @@ function Approval({
       const reason = (responseOf(error)?.data as { code?: unknown } | undefined)
         ?.code
       if (status === 400 && reason === 'TYPED_CODE') {
-        // The code must be typed, or the typed one does not match
+        // The code must be typed, or the typed one does not match, so a
+        // code from the address leaves it
+        clearAddressCode()
         setForceAsk(true)
         setTypedError(errorText(error))
         setTimeout(() => document.getElementById(typedId)?.focus(), 0)
@@ -1369,7 +1384,7 @@ function Approval({
           />
           <span className='min-w-0 flex-1'>
             <span className='block break-words text-sm font-medium [overflow-wrap:anywhere]'>
-              Reconnect {deviceTitle(option)}
+              Reconnect <bdi>{deviceTitle(option)}</bdi>
               {option.enabled === false && (
                 <span className='ml-1.5 inline-block rounded-full bg-muted px-[7px] py-px align-[1px] text-[11px] font-medium text-muted-foreground'>
                   {TEXT.offTag}
@@ -1396,9 +1411,14 @@ function Approval({
   }
 
   const defaultFullText =
-    currentDefaultName !== null
-      ? `Sends without a device ID go to the default device. Now: ${currentDefaultName}.`
-      : 'Sends without a device ID go to the device that was active last. Tick this to always use this device.'
+    currentDefaultName !== null ? (
+      <>
+        Sends without a device ID go to the default device. Now:{' '}
+        <bdi>{currentDefaultName}</bdi>.
+      </>
+    ) : (
+      'Sends without a device ID go to the device that was active last. Tick this to always use this device.'
+    )
 
   const defaultId = `${idBase}-default`
   const defaultHelpId = `${idBase}-default-help`
@@ -1438,7 +1458,7 @@ function Approval({
               <>
                 {' '}
                 <span className='text-muted-foreground'>
-                  (now: {currentDefaultName})
+                  (now: <bdi>{currentDefaultName}</bdi>)
                 </span>
               </>
             )}
@@ -1504,7 +1524,7 @@ function Approval({
         {heading(TEXT.approveTitle)}
         <div className='space-y-0.5 text-sm text-muted-foreground'>
           <p className='break-words text-foreground [overflow-wrap:anywhere]'>
-            {data.phone?.name}{' '}
+            <bdi>{data.phone?.name}</bdi>{' '}
             <span className='text-muted-foreground/70'>
               (name sent by the device)
             </span>
@@ -1565,6 +1585,8 @@ function Approval({
           <CodeInput
             id={typedId}
             chars={typed}
+            // Only a code typed from the app counts here, never a link
+            acceptLinks={false}
             onChars={(next) => {
               setTyped(next)
               setTypedBad(false)

@@ -39,7 +39,7 @@ const REF_PATHS: Array<[string, Schema, string[]]> = [
   ['WebhookNotification', WebhookNotificationSchema, ['webhookSubscription', 'sms']],
   ['SupportMessage', SupportMessageSchema, ['user']],
   ['NotificationState', NotificationStateSchema, ['user', 'notification']],
-  ['DeviceLink', DeviceLinkSchema, ['user', 'requestDeviceId', 'chosenDeviceId', 'apiKeyId', 'deviceId']],
+  ['DeviceLink', DeviceLinkSchema, ['user', 'deniedBy', 'requestDeviceId', 'chosenDeviceId', 'apiKeyId', 'deviceId']],
 ]
 
 describe('schema reference paths', () => {
