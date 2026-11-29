@@ -17,13 +17,14 @@ class ApiKeyMaskTest {
     }
 
     @Test
-    fun aKeyOf16ShowsTheFullFormat() {
-        assertEquals("abcdefgh••••mnop", ApiKeyMask.format("abcdefghijklmnop"))
+    fun aKeyOf24ShowsTheFullFormat() {
+        assertEquals("abcdefgh••••uvwx", ApiKeyMask.format("abcdefghijklmnopqrstuvwx"))
     }
 
     @Test
     fun aShortKeyShowsOnlyAShortStart() {
-        assertEquals("abcd••••", ApiKeyMask.format("abcdefghijklmno"))
+        assertEquals("abcd••••", ApiKeyMask.format("abcdefghijklmnopqrstuvw"))
+        assertEquals("abcd••••", ApiKeyMask.format("abcdefghijklmnop"))
         assertEquals("abcd••••", ApiKeyMask.format("abcdefgh"))
         assertEquals("••••", ApiKeyMask.format("abcdefg"))
         assertEquals("••••", ApiKeyMask.format("a"))
@@ -40,6 +41,14 @@ class ApiKeyMaskTest {
             val key = "k".repeat(length)
             assertNotEquals(key, ApiKeyMask.format(key))
             assertTrue(ApiKeyMask.format(key).count { it == 'k' } < length)
+        }
+    }
+
+    @Test
+    fun theFullFormatAlwaysHidesAtLeast12() {
+        for (length in 24..64) {
+            val shown = ApiKeyMask.format("k".repeat(length)).count { it == 'k' }
+            assertTrue(length - shown >= 12)
         }
     }
 }

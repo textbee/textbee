@@ -114,8 +114,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             pollSeconds = restored.pollSeconds
             // After a restart the time left comes from the phone clock
-            restored.codeEndsAtMs?.let { endsAt ->
-                anchorCountdown(DeviceLink.savedSecondsLeft(endsAt, System.currentTimeMillis()), endsAt - restored.startedAtMs)
+            DeviceLink.restoredCountdown(restored.codeEndsAtMs, restored.startedAtMs, System.currentTimeMillis())?.let {
+                anchorCountdown(it.secondsLeft, it.totalMs)
             }
             _state.value = stateOf(restored, if (restored.isApproved) SignInPhase.FINISHING else SignInPhase.WAITING)
             if (restored.isApproved) finish()

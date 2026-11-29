@@ -24,8 +24,11 @@ object DeviceLink {
     // A clock set back by more than this ends the wait
     private const val CLOCK_SLACK_MS = 60_000L
 
-    // The time left shown under the code is never more than this
-    const val MAX_CODE_SECONDS = 600L
+    // The server's time left is trusted up to the longest wait
+    const val MAX_SERVER_SECONDS = MAX_WAIT_MS / 1000
+
+    // Time left from expiresAt and the phone clock is trusted only within the life of one code
+    const val MAX_CLOCK_SECONDS = 600L
 
     // Below this the time left shows in the warning colour
     const val SHORT_TIME_SECONDS = 60L
@@ -188,24 +191,38 @@ object DeviceLink {
         nowMs - startedAtMs >= MAX_FINISH_MS || nowMs < startedAtMs - CLOCK_SLACK_MS
 
     /**
-     * Seconds the code still works, within 0 and 600: the server's secondsLeft, else its expiresAt minus the
-     * phone clock. Null when the answer has neither. Only shown: the server decides when the code expires.
+     * Seconds the code still works: the server's secondsLeft, else its expiresAt minus the phone clock.
+     * Null when the answer has neither, or when the phone clock is clearly wrong. Only shown: the server
+     * decides when the code expires.
      */
     fun codeSecondsLeft(serverSeconds: Double?, expiresAtMs: Long?, nowMs: Long): Long? {
-        val seconds = serverSeconds?.takeIf { !it.isNaN() }
-            ?: expiresAtMs?.let { (it - nowMs) / 1000.0 }
-            ?: return null
-        return seconds.coerceIn(0.0, MAX_CODE_SECONDS.toDouble()).toLong()
+        serverSeconds?.takeIf { !it.isNaN() }?.let {
+            return it.coerceIn(0.0, MAX_SERVER_SECONDS.toDouble()).toLong()
+        }
+        val leftMs = expiresAtMs?.let { it - nowMs } ?: return null
+        // A new code that has already ended, or works longer than any code, means a wrong phone clock
+        return if (leftMs <= 0 || leftMs > MAX_CLOCK_SECONDS * 1000) null else leftMs / 1000
     }
 
-    /** Seconds left of a saved sign-in after a restart, from the phone clock. Null for a save without an end time. */
-    fun savedSecondsLeft(codeEndsAtMs: Long?, nowMs: Long): Long? =
-        codeEndsAtMs?.let { ((it - nowMs) / 1000).coerceIn(0L, MAX_CODE_SECONDS) }
+    /** Time left and full length of a countdown, in seconds and milliseconds. */
+    data class Countdown(val secondsLeft: Long, val totalMs: Long)
+
+    /** The countdown of a saved sign-in after a restart, from the phone clock. Null for a save without an end time. */
+    fun restoredCountdown(codeEndsAtMs: Long?, startedAtMs: Long, nowMs: Long): Countdown? {
+        val endsAt = codeEndsAtMs ?: return null
+        return Countdown(
+            secondsLeft = ((endsAt - nowMs) / 1000).coerceIn(0L, MAX_SERVER_SECONDS),
+            totalMs = (endsAt - startedAtMs).coerceIn(0L, MAX_SERVER_SECONDS * 1000),
+        )
+    }
 
     /** Whole seconds until [endsAtMs], rounded up and never below 0. */
     fun countdownSeconds(endsAtMs: Long, nowMs: Long): Long = ((endsAtMs - nowMs + 999) / 1000).coerceAtLeast(0L)
 
-    /** For example "9:41 left". */
+    /** Milliseconds until the shown second changes, or null when the time is up. */
+    fun nextTickMs(leftMs: Long): Long? = if (leftMs <= 0) null else (leftMs - 1) % 1000 + 1
+
+    /** For example "9:41 left". At 0 the screen shows no time. */
     fun timeLeftText(seconds: Long): String {
         val s = seconds.coerceAtLeast(0L)
         return "${s / 60}:${(s % 60).toString().padStart(2, '0')} left"
@@ -216,6 +233,18 @@ object DeviceLink {
         if (totalMs <= 0L) 0f else (leftMs.toFloat() / totalMs).coerceIn(0f, 1f)
 
     fun isTimeShort(seconds: Long): Boolean = seconds < SHORT_TIME_SECONDS
+
+    /** The time left for screen readers, for example "9 minutes 41 seconds left". */
+    fun timeLeftDescription(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0L)
+        val minutes = s / 60
+        val rest = s % 60
+        val parts = listOfNotNull(
+            if (minutes > 0) "$minutes ${if (minutes == 1L) "minute" else "minutes"}" else null,
+            if (rest > 0 || minutes == 0L) "$rest ${if (rest == 1L) "second" else "seconds"}" else null,
+        )
+        return parts.joinToString(" ") + " left"
+    }
 
     /** Milliseconds of a time such as 2026-11-26T12:10:00.000Z, or null. Without java.time, which needs API 26. */
     fun isoTimeMs(text: String?): Long? {

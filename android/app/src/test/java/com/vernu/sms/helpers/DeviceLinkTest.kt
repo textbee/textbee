@@ -444,6 +444,9 @@ class DeviceLinkTest {
         // An older server sends only expiresAt
         val older = DeviceLink.createResult(201, createAnswer, nowMs = expiresAtMs - 300_000L) as CreateResult.Ready
         assertEquals(300L, older.request.secondsLeft)
+        // A fast phone clock shows no time instead of a code that looks expired
+        val fastClock = DeviceLink.createResult(201, createAnswer, nowMs = expiresAtMs + 60_000L) as CreateResult.Ready
+        assertNull(fastClock.request.secondsLeft)
         assertNull(ready("""{"data":{"displayCode":"K7QX-2M9P","pollToken":"abc"}}""").secondsLeft)
     }
 
@@ -462,20 +465,65 @@ class DeviceLinkTest {
     }
 
     @Test
-    fun theTimeLeftStaysWithin0And600Seconds() {
-        assertEquals(600L, DeviceLink.codeSecondsLeft(3_600.0, null, 0L))
+    fun theServerTimeIsTrustedUpToTheLongestWait() {
+        // A later server may give codes longer than 10 minutes
+        assertEquals(1_800L, DeviceLink.codeSecondsLeft(1_800.0, null, 0L))
+        assertEquals(2_700L, DeviceLink.codeSecondsLeft(3_600.0, null, 0L))
+        assertEquals(2_700L, DeviceLink.codeSecondsLeft(Double.POSITIVE_INFINITY, null, 0L))
         assertEquals(0L, DeviceLink.codeSecondsLeft(-5.0, null, 0L))
-        assertEquals(600L, DeviceLink.codeSecondsLeft(null, expiresAtMs, expiresAtMs - 4_200_000L))
-        assertEquals(0L, DeviceLink.codeSecondsLeft(null, expiresAtMs, expiresAtMs + 60_000L))
-        assertEquals(600L, DeviceLink.codeSecondsLeft(Double.POSITIVE_INFINITY, null, 0L))
     }
 
     @Test
-    fun aSavedSignInReadsItsTimeLeftFromThePhoneClock() {
-        assertEquals(120L, DeviceLink.savedSecondsLeft(1_000_000L + 120_000L, 1_000_000L))
-        assertEquals(0L, DeviceLink.savedSecondsLeft(1_000_000L, 1_000_000L + 5_000L))
-        assertEquals(600L, DeviceLink.savedSecondsLeft(1_000_000L + 9_000_000L, 1_000_000L))
-        assertNull(DeviceLink.savedSecondsLeft(null, 1_000_000L))
+    fun aWrongPhoneClockShowsNoTime() {
+        // Already ended, or longer than one code works: the phone clock is wrong
+        assertNull(DeviceLink.codeSecondsLeft(null, expiresAtMs, expiresAtMs + 60_000L))
+        assertNull(DeviceLink.codeSecondsLeft(null, expiresAtMs, expiresAtMs))
+        assertNull(DeviceLink.codeSecondsLeft(null, expiresAtMs, expiresAtMs - 601_000L))
+        assertNull(DeviceLink.codeSecondsLeft(null, expiresAtMs, expiresAtMs - 4_200_000L))
+        assertEquals(600L, DeviceLink.codeSecondsLeft(null, expiresAtMs, expiresAtMs - 600_000L))
+    }
+
+    @Test
+    fun aSavedSignInReadsItsCountdownFromThePhoneClock() {
+        val started = 1_000_000L
+        assertEquals(
+            DeviceLink.Countdown(secondsLeft = 480L, totalMs = 600_000L),
+            DeviceLink.restoredCountdown(started + 600_000L, started, started + 120_000L)
+        )
+        assertEquals(
+            DeviceLink.Countdown(secondsLeft = 0L, totalMs = 600_000L),
+            DeviceLink.restoredCountdown(started + 600_000L, started, started + 700_000L)
+        )
+        // A save made with a long server time keeps it, up to the longest wait
+        assertEquals(
+            DeviceLink.Countdown(secondsLeft = 2_700L, totalMs = 2_700_000L),
+            DeviceLink.restoredCountdown(started + 9_000_000L, started, started)
+        )
+    }
+
+    @Test
+    fun anOlderSaveHasNoCountdown() {
+        assertNull(DeviceLink.restoredCountdown(null, 1_000_000L, 1_200_000L))
+    }
+
+    @Test
+    fun theTickWakesWhenTheShownSecondChanges() {
+        assertEquals(1_000L, DeviceLink.nextTickMs(600_000L))
+        assertEquals(1L, DeviceLink.nextTickMs(599_001L))
+        assertEquals(999L, DeviceLink.nextTickMs(599_999L))
+        assertEquals(500L, DeviceLink.nextTickMs(500L))
+        assertEquals(1L, DeviceLink.nextTickMs(1L))
+        assertNull(DeviceLink.nextTickMs(0L))
+        assertNull(DeviceLink.nextTickMs(-20L))
+    }
+
+    @Test
+    fun screenReadersHearTheTimeInWords() {
+        assertEquals("9 minutes 41 seconds left", DeviceLink.timeLeftDescription(581L))
+        assertEquals("1 minute 1 second left", DeviceLink.timeLeftDescription(61L))
+        assertEquals("10 minutes left", DeviceLink.timeLeftDescription(600L))
+        assertEquals("59 seconds left", DeviceLink.timeLeftDescription(59L))
+        assertEquals("0 seconds left", DeviceLink.timeLeftDescription(0L))
     }
 
     @Test

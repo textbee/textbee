@@ -4,8 +4,8 @@ package com.vernu.sms.helpers
 object ApiKeyMask {
     const val GAP = "••••"
 
-    // Below this length the 8 + 4 format hides too little, so only a short start shows
-    private const val FULL_FORMAT_LENGTH = 16
+    // From this length the 8 + 4 format always hides at least 12 characters. Shorter keys show only a short start.
+    private const val FULL_FORMAT_LENGTH = 24
     private const val SHORT_START = 4
 
     /** The key as the app shows it. Never the full key. */

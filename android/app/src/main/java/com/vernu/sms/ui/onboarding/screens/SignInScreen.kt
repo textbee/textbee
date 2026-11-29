@@ -24,6 +24,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -38,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import com.vernu.sms.BuildConfig
 import com.vernu.sms.helpers.BrowserTab
 import com.vernu.sms.helpers.DeviceLink
@@ -45,6 +50,7 @@ import com.vernu.sms.ui.onboarding.SignInPhase
 import com.vernu.sms.ui.onboarding.SignInState
 import com.vernu.sms.ui.onboarding.SignInViewModel
 import com.vernu.sms.ui.onboarding.TRY_AGAIN
+import com.vernu.sms.ui.theme.Orange600
 import com.vernu.sms.ui.theme.StatusColors
 import kotlinx.coroutines.delay
 
@@ -219,17 +225,22 @@ private fun CodeBox(state: SignInState) {
     val colors = MaterialTheme.colorScheme
     val endsAt = state.codeEndsAtElapsedMs
     var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     if (endsAt != null) {
-        LaunchedEffect(endsAt) {
-            while (true) {
-                nowMs = SystemClock.elapsedRealtime()
-                val leftMs = endsAt - nowMs
-                if (leftMs <= 0) break
-                // Wakes when the shown second changes
-                delay((leftMs - 1) % 1000 + 1)
+        LaunchedEffect(endsAt, lifecycle) {
+            // Ticks only while the screen can be seen, and wakes when the shown second changes
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    nowMs = SystemClock.elapsedRealtime()
+                    delay(DeviceLink.nextTickMs(endsAt - nowMs) ?: break)
+                }
             }
         }
     }
+    // At 0 the time and the bar go away; the server's answer then ends the sign-in
+    val seconds = endsAt?.let { DeviceLink.countdownSeconds(it, nowMs) }?.takeIf { it > 0 }
+    // Amber500 is too light for text on a light background
+    val warning = if (colors.background.luminance() > 0.5f) Orange600 else StatusColors.warning
     val shape = RoundedCornerShape(16.dp)
 
     Column(
@@ -264,23 +275,25 @@ private fun CodeBox(state: SignInState) {
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f)
             )
-            if (endsAt != null) {
-                val seconds = DeviceLink.countdownSeconds(endsAt, nowMs)
+            if (seconds != null) {
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = DeviceLink.timeLeftText(seconds),
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = if (DeviceLink.isTimeShort(seconds)) StatusColors.warning else colors.onSurfaceVariant
+                    color = if (DeviceLink.isTimeShort(seconds)) warning else colors.onSurfaceVariant,
+                    modifier = Modifier.semantics { contentDescription = DeviceLink.timeLeftDescription(seconds) }
                 )
             }
         }
-        if (endsAt != null) {
+        if (endsAt != null && seconds != null) {
             val fraction = DeviceLink.timeLeftFraction(endsAt - nowMs, state.codeTotalMs)
+            // The time text says the same, so screen readers skip the bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp)
                     .background(colors.surfaceVariant)
+                    .clearAndSetSemantics {}
             ) {
                 Box(
                     modifier = Modifier
