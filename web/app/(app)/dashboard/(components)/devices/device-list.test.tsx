@@ -208,7 +208,9 @@ describe('DeviceList row layout', () => {
     devices = [device({ _id: '6720f1c9a4be2d0013a1b2c3', lastHeartbeat: ago(5) })]
     render(<DeviceList />)
 
-    expect(within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3')).toBeInTheDocument()
+    expect(
+      within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3', { selector: 'code' })
+    ).toBeInTheDocument()
   })
 
   it('keeps the name on its own line, apart from the tags', () => {
@@ -248,6 +250,8 @@ describe('DeviceList phone layout', () => {
     // Desktop keeps "A346E (samsung SM-A346E)"; phones hide the part in brackets
     const heading = screen.getByRole('heading', { name: 'A346E (samsung SM-A346E)' })
     expect(within(heading).getByText(/samsung SM-A346E/)).toHaveClass('max-md:hidden')
+    // A name cut on a phone can still be read in full
+    expect(heading).toHaveAttribute('title', 'A346E (samsung SM-A346E)')
     const sub = within(row(/A346E/)).getByText(/^samsung SM-A346E ·/)
     expect(sub).toHaveTextContent('samsung SM-A346E · App 2.11.0')
     expect(sub).toHaveClass('md:hidden')
@@ -289,8 +293,15 @@ describe('DeviceList phone layout', () => {
     render(<DeviceList />)
 
     const r = row(/Pixel 8/)
-    expect(within(r).getByText('6a0811…9046')).toHaveClass('md:hidden')
-    expect(within(r).getByText('6a081173e3544f0d897a9046')).toHaveClass('max-md:hidden')
+    // Screen readers get the full ID, not the shortened one
+    expect(within(r).getByText('6a0811…9046')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(r).getByText('6a081173e3544f0d897a9046', { selector: 'span' })).toHaveClass(
+      'sr-only',
+      'md:hidden'
+    )
+    expect(
+      within(r).getByText('6a081173e3544f0d897a9046', { selector: 'code' })
+    ).toHaveClass('max-md:hidden')
     fireEvent.click(within(r).getByRole('button', { name: 'Copy device ID' }))
     expect(writeText).toHaveBeenCalledWith('6a081173e3544f0d897a9046')
   })

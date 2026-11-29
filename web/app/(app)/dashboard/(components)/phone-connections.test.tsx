@@ -401,11 +401,11 @@ describe('devices list for a phone connected by sign-in', () => {
     mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
     renderWithProviders(<DeviceList />)
 
-    expect(
-      await screen.findByText(
-        'Disconnected. Open the app on the phone and tap Reconnect.'
-      )
-    ).toBeInTheDocument()
+    // One copy for desktop in the text column, one for phones across the card
+    const notices = await screen.findAllByText(
+      'Disconnected. Open the app on the phone and tap Reconnect.'
+    )
+    expect(notices).toHaveLength(2)
     expect(screen.getByText('Disconnected')).toBeInTheDocument()
     expect(screen.queryByText('API key revoked')).not.toBeInTheDocument()
     expect(
@@ -421,6 +421,22 @@ describe('devices list for a phone connected by sign-in', () => {
     mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
     renderWithProviders(<DeviceList />)
     expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeInTheDocument()
+  })
+
+  it('puts the revoked key notice right above Reconnect on phones, with the same edges', async () => {
+    signInSettings()
+    mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
+    renderWithProviders(<DeviceList />)
+    const reconnect = await screen.findByRole('button', { name: 'Reconnect' })
+    const [desktop, phone] = screen
+      .getAllByText('Disconnected. Open the app on the phone and tap Reconnect.')
+      .map((text) => text.closest('div') as HTMLElement)
+
+    expect(desktop).toHaveClass('max-md:hidden')
+    expect(desktop.closest('div.min-w-0.flex-1')).not.toBeNull()
+    expect(phone).toHaveClass('md:hidden', 'max-md:order-last', 'max-md:basis-full', 'max-md:mr-2.5')
+    expect(phone.nextElementSibling).toBe(reconnect)
+    expect(reconnect).toHaveClass('max-md:order-last', 'max-md:basis-full', 'max-md:mr-2.5')
   })
 
   it('puts Reconnect at the bottom of the card on phones, full width and 44px high', async () => {

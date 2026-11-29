@@ -127,7 +127,7 @@ function PresenceStatus({ device }: { device: Device }) {
           PRESENCE_CHIP[presence]
         )}
       >
-        {/* Phones show the status as a dot on the device icon instead. */}
+        {/* Phones show the status as a chip and as a dot on the device icon, so the chip has no dot. */}
         <span
           aria-hidden
           className='h-1.5 w-1.5 rounded-full bg-current max-md:hidden'
@@ -239,6 +239,59 @@ function SimNumbersLine({ device }: { device: Device }) {
         </span>
       ))}
     </p>
+  )
+}
+
+// What to do about a revoked key. Desktop shows it in the text column;
+// phones show it across the card, just above Reconnect.
+function RevokedKeyNotice({
+  device,
+  onCreateKey,
+  className,
+}: {
+  device: Device
+  onCreateKey: () => void
+  className?: string
+}) {
+  if (disconnectedInDashboard(device) || device.apiKeyRevoked !== true) return null
+  if (connectedBySignIn(device)) {
+    return (
+      <div
+        className={cn(
+          'mt-2 rounded-md border border-destructive/30 bg-destructive/[0.07] px-2.5 py-1.5',
+          className
+        )}
+      >
+        <p className='flex min-w-0 items-start gap-1.5 text-xs text-destructive'>
+          <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
+          <span>Disconnected. Open the app on the phone and tap Reconnect.</span>
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div
+      className={cn(
+        'mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-destructive/30 bg-destructive/[0.07] px-2.5 py-1.5',
+        className
+      )}
+    >
+      <p className='flex min-w-0 items-start gap-1.5 text-xs text-destructive'>
+        <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
+        <span>
+          Create a new API key. Then open the textbee app on this phone, enter or
+          scan the new key and save it. If you no longer use this phone, delete
+          it.
+        </span>
+      </p>
+      <button
+        type='button'
+        onClick={onCreateKey}
+        className="relative shrink-0 rounded-sm text-xs font-medium text-primary underline-offset-2 after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Create API key
+      </button>
+    </div>
   )
 }
 
@@ -457,270 +510,253 @@ export default function DeviceList() {
               </div>
             )}
 
-            {devices?.map((device) => (
-              <Card
-                key={device._id}
-                // The target of "View device" on the API keys list
-                {...(connectedBySignIn(device) && { id: `device-${device._id}` })}
-                className='rounded-none border-x-0 border-b-0 border-t bg-transparent p-0 shadow-none first:border-t-0'>
-                {/* Phones wrap, so Reconnect can take its own full-width line at the bottom. */}
-                <CardContent className='flex items-start gap-3 rounded-none border-0 bg-transparent px-0 py-3 shadow-none max-md:flex-wrap max-md:gap-2.5 max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'>
-                  {/* 28px on phones, with the status as a dot on its corner. */}
-                  <span className='relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/60 text-muted-foreground max-md:h-7 max-md:w-7 max-md:rounded-md'>
-                    <Smartphone className='h-4 w-4 max-md:h-3.5 max-md:w-3.5' />
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'absolute -bottom-[3px] -right-[3px] h-2.5 w-2.5 rounded-full border-2 border-card md:hidden',
-                        disconnectedInDashboard(device)
-                          ? 'bg-warning'
-                          : showsApiKeyRevoked(device)
-                            ? 'bg-destructive'
-                            : PRESENCE_DOT[devicePresence(device)]
-                      )}
-                    />
-                  </span>
-                  <div className='min-w-0 flex-1'>
-                    {/* Desktop: the full name wraps. Phones: the name alone on one
-                        line, then the model and app version. Tags sit on their own line. */}
-                    <h3 className='break-words text-sm font-medium leading-snug [overflow-wrap:anywhere] max-md:truncate max-md:pt-1 max-md:text-[15px]'>
-                      {nameParts(device).name}
-                      {nameParts(device).model && (
-                        <>
-                          {' '}
-                          <span className='max-md:hidden'>
-                            ({nameParts(device).model})
-                          </span>
-                        </>
-                      )}
-                    </h3>
-                    {/* Wraps rather than cuts, so "version unknown" stays readable */}
-                    <p className='mt-0.5 break-words text-xs text-muted-foreground md:hidden'>
-                      {nameParts(device).model && <>{nameParts(device).model} · </>}
-                      App{' '}
-                      {formatDeviceVersionShort(device as DeviceVersionCandidate) ??
-                        'version unknown'}
-                    </p>
-                    {/* Phones put the tags and the status chip on one row. */}
-                    <div className='max-md:mt-2 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-1.5'>
-                      <DeviceTags device={device} />
-                      {/* No battery or signal indicators: the app does not
-                          report either, so they only ever rendered "unknown"
-                          and "-" next to a meaningful-looking icon. */}
-                      <p className='mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-md:mt-0 max-md:flex-nowrap max-md:whitespace-nowrap'>
-                        {disconnectedInDashboard(device) ? (
-                          <DisconnectedStatus device={device} signInOn={signInOn} />
-                        ) : showsApiKeyRevoked(device) ? (
+            {devices?.map((device) => {
+              const parts = nameParts(device)
+              return (
+                <Card
+                  key={device._id}
+                  // The target of "View device" on the API keys list
+                  {...(connectedBySignIn(device) && { id: `device-${device._id}` })}
+                  className='rounded-none border-x-0 border-b-0 border-t bg-transparent p-0 shadow-none first:border-t-0'>
+                  {/* Phones wrap, so Reconnect can take its own full-width line at the bottom. */}
+                  <CardContent className='flex items-start gap-3 rounded-none border-0 bg-transparent px-0 py-3 shadow-none max-md:flex-wrap max-md:gap-2.5 max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'>
+                    {/* 28px on phones, with the status as a dot on its corner. */}
+                    <span className='relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/60 text-muted-foreground max-md:h-7 max-md:w-7 max-md:rounded-md'>
+                      <Smartphone className='h-4 w-4 max-md:h-3.5 max-md:w-3.5' />
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'absolute -bottom-[3px] -right-[3px] h-2.5 w-2.5 rounded-full border-2 border-card md:hidden',
+                          disconnectedInDashboard(device)
+                            ? 'bg-warning'
+                            : showsApiKeyRevoked(device)
+                              ? 'bg-destructive'
+                              : PRESENCE_DOT[devicePresence(device)]
+                        )}
+                      />
+                    </span>
+                    <div className='min-w-0 flex-1'>
+                      {/* Desktop: the full name wraps. Phones: the name alone on one
+                          line, then the model and app version. Tags sit on their own line. */}
+                      <h3
+                        className='break-words text-sm font-medium leading-snug [overflow-wrap:anywhere] max-md:truncate max-md:pt-1 max-md:text-[15px]'
+                        title={formatDeviceName(device)}
+                      >
+                        {parts.name}
+                        {parts.model && (
                           <>
-                            <span className='inline-flex shrink-0 items-center gap-1 font-medium text-destructive max-md:rounded-full max-md:bg-destructive/10 max-md:px-2 max-md:leading-5'>
-                              <span
-                                aria-hidden
-                                className='h-1.5 w-1.5 rounded-full bg-current max-md:hidden'
-                              />
-                              {connectedBySignIn(device)
-                                ? 'Disconnected'
-                                : 'API key revoked'}
-                            </span>
-                            {/* Phones keep the short last seen time, as PresenceStatus does. */}
-                            {devicePresence(device) === 'offline' &&
-                              device.lastHeartbeat && (
-                                <span className='shrink-0 md:hidden'>
-                                  <RelativeTime value={device.lastHeartbeat} compact />
-                                </span>
-                              )}
+                            {' '}
+                            <span className='max-md:hidden'>({parts.model})</span>
                           </>
-                        ) : (
-                          <PresenceStatus device={device} />
                         )}
-                        <span aria-hidden className='max-md:hidden'>·</span>
-                        <span className='hidden md:inline'>
-                          App{' '}
-                          {formatDeviceVersion(device as DeviceVersionCandidate) ??
-                            'version unknown'}
-                        </span>
-                        {connectedBySignIn(device) && !device.apiKeyRevoked && (
-                          <HintPopover
-                            hint='Connected with Sign in with textbee. This device has its own key.'
-                            contentLabel='How this device is connected'
-                            triggerLabel='How this device is connected'
-                            className='text-muted-foreground'
-                          >
-                            <SmartphoneCheck aria-hidden className='h-3.5 w-3.5' />
-                          </HintPopover>
-                        )}
-                        <span aria-hidden className='hidden md:inline'>
-                          ·
-                        </span>
-                        {/* Online already says the phone is reachable; the time
-                            only adds information once it has gone quiet. Disabled
-                            keeps it in the status explanation instead. */}
-                        {devicePresence(device) === 'offline' &&
-                          device.lastHeartbeat && (
+                      </h3>
+                      {/* Wraps rather than cuts, so "version unknown" stays readable */}
+                      <p className='mt-0.5 break-words text-xs text-muted-foreground md:hidden'>
+                        {parts.model && <>{parts.model} · </>}
+                        App{' '}
+                        {formatDeviceVersionShort(device as DeviceVersionCandidate) ??
+                          'version unknown'}
+                      </p>
+                      {/* Phones put the tags and the status chip on one row. */}
+                      <div className='max-md:mt-2 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-1.5'>
+                        <DeviceTags device={device} />
+                        {/* No battery or signal indicators: the app does not
+                            report either, so they only ever rendered "unknown"
+                            and "-" next to a meaningful-looking icon. */}
+                        <p className='mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-md:mt-0 max-md:flex-nowrap max-md:whitespace-nowrap'>
+                          {disconnectedInDashboard(device) ? (
+                            <DisconnectedStatus device={device} signInOn={signInOn} />
+                          ) : showsApiKeyRevoked(device) ? (
+                            <>
+                              <span className='inline-flex shrink-0 items-center gap-1 font-medium text-destructive max-md:rounded-full max-md:bg-destructive/10 max-md:px-2 max-md:leading-5'>
+                                <span
+                                  aria-hidden
+                                  className='h-1.5 w-1.5 rounded-full bg-current max-md:hidden'
+                                />
+                                {connectedBySignIn(device)
+                                  ? 'Disconnected'
+                                  : 'API key revoked'}
+                              </span>
+                              {/* Phones keep the short last seen time, as PresenceStatus does. */}
+                              {devicePresence(device) === 'offline' &&
+                                device.lastHeartbeat && (
+                                  <span className='shrink-0 md:hidden'>
+                                    <RelativeTime value={device.lastHeartbeat} compact />
+                                  </span>
+                                )}
+                            </>
+                          ) : (
+                            <PresenceStatus device={device} />
+                          )}
+                          <span aria-hidden className='max-md:hidden'>·</span>
+                          <span className='hidden md:inline'>
+                            App{' '}
+                            {formatDeviceVersion(device as DeviceVersionCandidate) ??
+                              'version unknown'}
+                          </span>
+                          {connectedBySignIn(device) && !device.apiKeyRevoked && (
+                            <HintPopover
+                              hint='Connected with Sign in with textbee. This device has its own key.'
+                              contentLabel='How this device is connected'
+                              triggerLabel='How this device is connected'
+                              className='text-muted-foreground'
+                            >
+                              <SmartphoneCheck aria-hidden className='h-3.5 w-3.5' />
+                            </HintPopover>
+                          )}
+                          <span aria-hidden className='hidden md:inline'>
+                            ·
+                          </span>
+                          {/* Online already says the phone is reachable; the time
+                              only adds information once it has gone quiet. Disabled
+                              keeps it in the status explanation instead. */}
+                          {devicePresence(device) === 'offline' &&
+                            device.lastHeartbeat && (
+                              <>
+                                <span className='hidden md:inline'>
+                                  Last seen{' '}
+                                  <RelativeTime value={device.lastHeartbeat} />
+                                </span>
+                                <span aria-hidden className='hidden md:inline'>
+                                  ·
+                                </span>
+                              </>
+                            )}
+                          {/* Builds older than 2.7.0 never send status updates. */}
+                          {needsNewerAppForPresence(device) && (
                             <>
                               <span className='hidden md:inline'>
-                                Last seen{' '}
-                                <RelativeTime value={device.lastHeartbeat} />
+                                Online status needs app{' '}
+                                {STATUS_UPDATE_MIN_VERSION_LABEL}+
                               </span>
                               <span aria-hidden className='hidden md:inline'>
                                 ·
                               </span>
                             </>
                           )}
-                        {/* Builds older than 2.7.0 never send status updates. */}
-                        {needsNewerAppForPresence(device) && (
-                          <>
-                            <span className='hidden md:inline'>
-                              Online status needs app{' '}
-                              {STATUS_UPDATE_MIN_VERSION_LABEL}+
-                            </span>
-                            <span aria-hidden className='hidden md:inline'>
-                              ·
-                            </span>
-                          </>
-                        )}
-                        <span className='hidden md:inline'>
-                          Registered <RelativeTime value={device.createdAt} />
-                        </span>
-                      </p>
-                    </div>
-                    {/* The ID on its own line: in full on desktop, shortened in the middle on phones. */}
-                    <div className='mt-1.5 flex min-w-0 items-center gap-1 max-md:mt-2 max-md:gap-1.5'>
-                      <span className='text-xs text-muted-foreground md:hidden'>ID</span>
-                      <code
-                        className='min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground max-md:hidden'
-                        title={device._id}
-                      >
-                        {device._id}
-                      </code>
-                      <code
-                        className='shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground md:hidden'
-                        title={device._id}
-                      >
-                        {shortId(device._id)}
-                      </code>
-                      <Button
-                        variant='ghost'
-                        size='icon'
-                        className="relative h-6 w-6 shrink-0 after:absolute after:-inset-x-2.5 after:-inset-y-1 after:content-[''] max-md:h-7 max-md:w-7"
-                        aria-label='Copy device ID'
-                        title='Copy device ID'
-                        onClick={() => handleCopyId(device._id)}
-                      >
-                        <Copy className='h-3 w-3' />
-                      </Button>
-                    </div>
-                    <SimNumbersLine device={device} />
-                    {!disconnectedInDashboard(device) &&
-                      device.apiKeyRevoked === true &&
-                      connectedBySignIn(device) && (
-                      <div className='mt-2 rounded-md border border-destructive/30 bg-destructive/[0.07] px-2.5 py-1.5'>
-                        <p className='flex min-w-0 items-start gap-1.5 text-xs text-destructive'>
-                          <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
-                          <span>
-                            Disconnected. Open the app on the phone and tap
-                            Reconnect.
+                          <span className='hidden md:inline'>
+                            Registered <RelativeTime value={device.createdAt} />
                           </span>
                         </p>
                       </div>
-                    )}
-                    {!disconnectedInDashboard(device) &&
-                      device.apiKeyRevoked === true &&
-                      !connectedBySignIn(device) && (
-                      <div className='mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-destructive/30 bg-destructive/[0.07] px-2.5 py-1.5'>
-                        <p className='flex min-w-0 items-start gap-1.5 text-xs text-destructive'>
-                          <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
-                          <span>
-                            Create a new API key. Then open the textbee app on
-                            this phone, enter or scan the new key and save it.
-                            If you no longer use this phone, delete it.
-                          </span>
-                        </p>
-                        <button
-                          type='button'
-                          onClick={() => generateApiKeyRef.current?.open()}
-                          className="relative shrink-0 rounded-sm text-xs font-medium text-primary underline-offset-2 after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      {/* The ID on its own line: in full on desktop, shortened in the middle on phones. */}
+                      <div className='mt-1.5 flex min-w-0 items-center gap-1 max-md:mt-2 max-md:gap-1.5'>
+                        <span className='text-xs text-muted-foreground md:hidden'>ID</span>
+                        <code
+                          className='min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground max-md:hidden'
+                          title={device._id}
                         >
-                          Create API key
-                        </button>
+                          {device._id}
+                        </code>
+                        <code
+                          aria-hidden
+                          className='shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground md:hidden'
+                          title={device._id}
+                        >
+                          {shortId(device._id)}
+                        </code>
+                        <span className='sr-only md:hidden'>{device._id}</span>
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          className="relative h-6 w-6 shrink-0 after:absolute after:-inset-x-2.5 after:-inset-y-1 after:content-[''] max-md:h-7 max-md:w-7"
+                          aria-label='Copy device ID'
+                          title='Copy device ID'
+                          onClick={() => handleCopyId(device._id)}
+                        >
+                          <Copy className='h-3 w-3' />
+                        </Button>
                       </div>
-                    )}
-                    {isDeviceOutdated(device as DeviceVersionCandidate) && (
-                      <div className='mt-2 hidden flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-warning/30 bg-warning/[0.08] px-2.5 py-1.5 md:flex'>
-                        <p className='flex min-w-0 items-center gap-1.5 text-xs text-warning'>
-                          <ArrowUpCircle aria-hidden className='h-3.5 w-3.5 shrink-0' />
-                          <span>
-                            Update available:{' '}
-                            <span className='font-medium'>
-                              {latestAppVersionLabel}
+                      <SimNumbersLine device={device} />
+                      <RevokedKeyNotice
+                        device={device}
+                        onCreateKey={() => generateApiKeyRef.current?.open()}
+                        className='max-md:hidden'
+                      />
+                      {isDeviceOutdated(device as DeviceVersionCandidate) && (
+                        <div className='mt-2 hidden flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-warning/30 bg-warning/[0.08] px-2.5 py-1.5 md:flex'>
+                          <p className='flex min-w-0 items-center gap-1.5 text-xs text-warning'>
+                            <ArrowUpCircle aria-hidden className='h-3.5 w-3.5 shrink-0' />
+                            <span>
+                              Update available:{' '}
+                              <span className='font-medium'>
+                                {latestAppVersionLabel}
+                              </span>
                             </span>
-                          </span>
-                        </p>
-                        <a
-                          href={Routes.downloadAndroidApp}
-                          target='_blank'
-                          rel='noreferrer'
-                          className='shrink-0 text-xs font-medium text-primary underline-offset-2 hover:underline'
-                        >
-                          Update app
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                  {signInOn &&
-                    (disconnectedInDashboard(device) || device.apiKeyRevoked === true) && (
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        className='h-8 shrink-0 px-2.5 text-xs max-md:order-last max-md:mb-1 max-md:mr-2.5 max-md:h-11 max-md:shrink max-md:basis-full max-md:border-warning/45 max-md:bg-warning/10 max-md:text-sm max-md:text-warning max-md:hover:bg-warning/15 max-md:hover:text-warning'
-                        onClick={() => reconnect(device)}
-                      >
-                        <RefreshCw aria-hidden className='mr-1 h-3.5 w-3.5' />
-                        Reconnect
-                      </Button>
-                    )}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant='ghost'
-                        size='icon'
-                        className='h-8 w-8 shrink-0 max-md:h-11 max-md:w-11'
-                        aria-label='Device actions'
-                      >
-                        <MoreVertical className='h-4 w-4' />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align='end'>
-                      {!device.isDefault && device.enabled && (
-                        <DropdownMenuItem
-                          disabled={isSettingDefaultDevice}
-                          onClick={() => handleSetDefaultDevice(device._id)}
-                        >
-                          Set as default
-                        </DropdownMenuItem>
+                          </p>
+                          <a
+                            href={Routes.downloadAndroidApp}
+                            target='_blank'
+                            rel='noreferrer'
+                            className='shrink-0 text-xs font-medium text-primary underline-offset-2 hover:underline'
+                          >
+                            Update app
+                          </a>
+                        </div>
                       )}
-                      {signInOn && (
-                        <DropdownMenuItem onClick={() => reconnect(device)}>
+                    </div>
+                    {/* Same edges as Reconnect, which comes next */}
+                    <RevokedKeyNotice
+                      device={device}
+                      onCreateKey={() => generateApiKeyRef.current?.open()}
+                      className='md:hidden max-md:order-last max-md:mr-2.5 max-md:mt-0 max-md:basis-full'
+                    />
+                    {signInOn &&
+                      (disconnectedInDashboard(device) || device.apiKeyRevoked === true) && (
+                        <Button
+                          variant='outline'
+                          size='sm'
+                          className='h-8 shrink-0 px-2.5 text-xs max-md:order-last max-md:mb-1 max-md:mr-2.5 max-md:h-11 max-md:shrink max-md:basis-full max-md:border-warning/45 max-md:bg-warning/10 max-md:text-sm max-md:text-warning max-md:hover:bg-warning/15 max-md:hover:text-warning'
+                          onClick={() => reconnect(device)}
+                        >
+                          <RefreshCw aria-hidden className='mr-1 h-3.5 w-3.5' />
                           Reconnect
-                        </DropdownMenuItem>
+                        </Button>
                       )}
-                      <DropdownMenuItem
-                        onClick={() => setSimNumbersDeviceId(device._id)}
-                      >
-                        SIM numbers
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        className='text-destructive focus:text-destructive'
-                        onClick={() =>
-                          setDevicePendingDelete(device as DeviceRow)
-                        }
-                      >
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </CardContent>
-              </Card>
-            ))}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          className='h-8 w-8 shrink-0 max-md:h-11 max-md:w-11'
+                          aria-label='Device actions'
+                        >
+                          <MoreVertical className='h-4 w-4' />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align='end'>
+                        {!device.isDefault && device.enabled && (
+                          <DropdownMenuItem
+                            disabled={isSettingDefaultDevice}
+                            onClick={() => handleSetDefaultDevice(device._id)}
+                          >
+                            Set as default
+                          </DropdownMenuItem>
+                        )}
+                        {signInOn && (
+                          <DropdownMenuItem onClick={() => reconnect(device)}>
+                            Reconnect
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem
+                          onClick={() => setSimNumbersDeviceId(device._id)}
+                        >
+                          SIM numbers
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          className='text-destructive focus:text-destructive'
+                          onClick={() =>
+                            setDevicePendingDelete(device as DeviceRow)
+                          }
+                        >
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </CardContent>
+                </Card>
+              )
+            })}
           </div>
       </CardContent>
       </Card>
