@@ -59,8 +59,11 @@ export const REPEAT_WINDOW_MS = 2 * MINUTE_MS
 export const MAX_REPEATS = 3
 export const POLL_MIN_GAP_MS = 1500
 export const POLL_INTERVAL_SECONDS = 3
-export const MAX_PENDING = 3000
+// A last safety net; the cap per network keeps the count well below it
+export const MAX_PENDING = 20000
 export const CREATE_LIMIT_PER_HOUR = 60
+// Unexpired pending requests per network, counted as the hourly limit counts
+export const MAX_PENDING_PER_NETWORK = 5
 // Per user and hour: calls that name a code, and wrong codes among them
 export const CODE_ATTEMPTS_PER_HOUR = 120
 export const WRONG_CODES_PER_HOUR = 20
@@ -86,7 +89,12 @@ export const ERRORS = {
   codeMismatch: 'The code does not match the code on the phone.',
   cannotConnect: 'This account cannot connect a device. Contact support.',
   tooManyCodes: 'Too many wrong codes. Try again later.',
+  appOnly: 'Start the sign-in in the textbee app.',
 }
+
+// Browsers send at least one of these on every request a page makes; the
+// app sends none of them
+const BROWSER_HEADERS = ['origin', 'sec-fetch-mode', 'sec-fetch-site']
 
 export const POLL_TEXTS = {
   denied: 'The request was cancelled.',
@@ -113,6 +121,15 @@ type PollAnswer = Record<string, unknown> & { status: string }
 
 const fail = (status: HttpStatus, body: Record<string, string>) =>
   new HttpException(body, status)
+
+// The network the create limits count by: the IPv4 address, or the first
+// 48 bits of an IPv6 address
+function networkBucket(ip: string | undefined): string {
+  const network = canonicalAddress(ip)
+  return network?.includes(':')
+    ? `${network.split(':').slice(0, 3).join(':')}::/48`
+    : (network ?? 'unknown')
+}
 
 const isDuplicateCode = (error: any) =>
   error?.code === 11000 && !!(error?.keyPattern?.code ?? /code_1/.test(String(error?.message)))
@@ -156,7 +173,16 @@ export class DeviceLinksService {
     }
   }
 
+  // Create and poll are for the app only, never for a page in a browser
+  private assertFromApp(req: RequestLike): void {
+    const headers = req?.headers ?? {}
+    if (BROWSER_HEADERS.some((name) => headers[name] !== undefined)) {
+      throw fail(HttpStatus.FORBIDDEN, { error: ERRORS.appOnly, code: 'DEVICE_LINKS_APP_ONLY' })
+    }
+  }
+
   async create(body: unknown, req: RequestLike) {
+    this.assertFromApp(req)
     const testers = parseTesters(resolveSetting('deviceLinksTesters'))
     if (
       !linkHashSecret() ||
@@ -166,7 +192,8 @@ export class DeviceLinksService {
     }
 
     const address = resolveClientAddress(req)
-    await this.limitCreate(address.ip ?? req.ip)
+    const bucket = networkBucket(address.ip ?? req.ip)
+    await this.limitCreate(bucket)
 
     const input = parseCreateBody(body)
     if (!input) throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.invalidPhone })
@@ -175,6 +202,16 @@ export class DeviceLinksService {
     }
 
     const now = new Date()
+    // A keyed hash, so the record holds no address
+    const netBucket = serverHash('net', bucket)
+    const pendingHere = await this.deviceLinkModel.countDocuments({
+      netBucket,
+      status: 'pending',
+      expiresAt: { $gt: now },
+    })
+    if (pendingHere >= MAX_PENDING_PER_NETWORK) {
+      throw fail(HttpStatus.TOO_MANY_REQUESTS, { error: ERRORS.tooManyRequests })
+    }
     const pending = await this.deviceLinkModel.countDocuments({
       status: 'pending',
       expiresAt: { $gt: now },
@@ -196,6 +233,7 @@ export class DeviceLinksService {
       ...(headers.phoneId && { phoneId: serverHash('phone', headers.phoneId) }),
       ...(headers.phoneSigner && { phoneSigner: headers.phoneSigner }),
       ...networkFacts(address.ip, address.asn, address.country),
+      netBucket,
       repeatCount: 0,
       expiresAt,
       deleteAt: new Date(expiresAt.getTime() + NEVER_APPROVED_KEEP_MS),
@@ -230,12 +268,8 @@ export class DeviceLinksService {
     }
   }
 
-  // 60 a hour per address; IPv6 counts by its first 48 bits
-  private async limitCreate(ip: string | undefined): Promise<void> {
-    const network = canonicalAddress(ip)
-    const bucket = network?.includes(':')
-      ? `${network.split(':').slice(0, 3).join(':')}::/48`
-      : (network ?? 'unknown')
+  // 60 a hour per network bucket
+  private async limitCreate(bucket: string): Promise<void> {
     const { isBlocked } = await this.throttlerStorage.increment(
       `device-link-create:${bucket}`,
       HOUR_MS,
@@ -248,7 +282,8 @@ export class DeviceLinksService {
     }
   }
 
-  async poll(body: unknown): Promise<PollAnswer> {
+  async poll(body: unknown, req: RequestLike): Promise<PollAnswer> {
+    this.assertFromApp(req)
     const token = parsePollToken(body)
     const link = token
       ? await this.deviceLinkModel.findOne({ pollTokenHash: sha256(token) }).lean()
@@ -646,6 +681,10 @@ export class DeviceLinksService {
     return !!link.user && String(link.user) === String(user._id)
   }
 
+  private deniedBy(link: DeviceLink, user: AccountUser): boolean {
+    return !!link.deniedBy && String(link.deniedBy) === String(user._id)
+  }
+
   // The request a code names, as this user may see it, or a 404
   private async findForUser(
     user: AccountUser,
@@ -661,7 +700,9 @@ export class DeviceLinksService {
       if (this.isMine(link, user) && APPROVED_STATES.includes(link.status)) {
         return { link, view: 'approved' }
       }
-      if (this.isMine(link, user) && link.status === 'denied') return { link, view: 'denied' }
+      if (link.status === 'denied' && (this.isMine(link, user) || this.deniedBy(link, user))) {
+        return { link, view: 'denied' }
+      }
     }
     throw this.wrongCode(user)
   }
@@ -851,13 +892,15 @@ export class DeviceLinksService {
   }
 
   async deny(user: AccountUser, rawCode: unknown) {
+    this.assertOn(user)
     await this.countCodeAttempt(user)
     const now = new Date()
     const code = normalizeCode(rawCode)
     const denied = code
       ? await this.deviceLinkModel.findOneAndUpdate(
           { code, status: 'pending', expiresAt: { $gt: now } },
-          { $set: { status: 'denied', user: user._id } },
+          // A pending request has no owner; the cancel does not make one
+          { $set: { status: 'denied', deniedBy: user._id } },
         )
       : null
     if (denied) return { status: 'denied' }

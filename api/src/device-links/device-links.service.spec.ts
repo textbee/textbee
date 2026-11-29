@@ -8,6 +8,7 @@ import {
   DeviceLinksService,
   ERRORS,
   MAX_PENDING,
+  MAX_PENDING_PER_NETWORK,
   POLL_TEXTS,
 } from './device-links.service'
 import { DeviceLinkCreatedDTO } from './device-links.dto'
@@ -179,6 +180,13 @@ const phoneRequest = (ip = PHONE_IP, headers: Row = {}): { ip: string; headers: 
   headers: { 'x-phone-id': 'raw-phone-id', 'x-app-signer': 'S1', 'x-install-id': 'i1', ...headers },
 })
 const browser = (ip = PHONE_IP) => ({ ip, headers: {} })
+// A poll as the app sends it: none of the headers a browser adds
+const appRequest = { headers: { 'x-install-id': 'i1' } }
+const BROWSER_HEADERS: Array<[string, string]> = [
+  ['origin', 'https://example.com'],
+  ['sec-fetch-mode', 'cors'],
+  ['sec-fetch-site', 'cross-site'],
+]
 
 describe('DeviceLinksService', () => {
   let links: FakeModel
@@ -324,7 +332,7 @@ describe('DeviceLinksService', () => {
   const poll = async (pollToken: string, gapMs = 2000) => {
     // Each poll comes after the minimum gap unless a test says otherwise
     for (const row of links.rows) if (row.lastPolledAt) backdate(row, 'lastPolledAt', gapMs)
-    return service.poll({ pollToken })
+    return service.poll({ pollToken }, appRequest)
   }
   const status = (error: any) => ({ status: error.getStatus(), body: error.getResponse() })
   const failure = async (promise: Promise<unknown>) => {
@@ -390,12 +398,22 @@ describe('DeviceLinksService', () => {
       expect(await failure(start())).toMatchObject({ status: 503, body: { code: 'DEVICE_LINKS_OFF' } })
     })
 
-    it('lets poll and deny finish a sign-in after the switch goes off', async () => {
+    it('lets poll finish a sign-in after the switch goes off', async () => {
       const first = await start()
-      const second = await start()
       setPlatformValues({})
       expect((await poll(first.pollToken)).status).toBe('pending')
-      expect(await service.deny(alice as any, second.displayCode)).toEqual({ status: 'denied' })
+    })
+
+    it('refuses a cancel while sign-in is off for the account, as lookup and approve do', async () => {
+      const created = await start()
+      setPlatformValues({})
+      expect(await failure(service.deny(alice as any, created.displayCode))).toEqual({
+        status: 503,
+        body: { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' },
+      })
+      expect(linkOf(created.displayCode).status).toBe('pending')
+      setPlatformValues({ deviceLinksTesters: String(alice._id) })
+      expect(await service.deny(alice as any, created.displayCode)).toEqual({ status: 'denied' })
     })
 
     it.each([
@@ -481,7 +499,11 @@ describe('DeviceLinksService', () => {
     })
 
     it('allows 60 a hour per address, counting IPv6 by its first 48 bits', async () => {
-      for (let i = 0; i < 60; i++) await start(createBody, phoneRequest(`2001:db8:1:${i}::1`))
+      for (let i = 0; i < 60; i++) {
+        const created = await start(createBody, phoneRequest(`2001:db8:1:${i}::1`))
+        // Ended at once, so only the hourly limit counts here
+        linkOf(created.displayCode).status = 'expired'
+      }
       expect(await failure(start(createBody, phoneRequest('2001:db8:1:ffff::9')))).toEqual({
         status: 429,
         body: { error: ERRORS.tooManyRequests },
@@ -499,6 +521,50 @@ describe('DeviceLinksService', () => {
         status: 503,
         body: { error: ERRORS.off, code: 'DEVICE_LINKS_BUSY' },
       })
+    })
+
+    it('allows 5 pending requests per address, counting IPv6 by its first 48 bits', async () => {
+      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) await start()
+      expect(await failure(start())).toEqual({
+        status: 429,
+        body: { error: ERRORS.tooManyRequests },
+      })
+      // Another network is not affected
+      await expect(start(createBody, phoneRequest(OTHER_IP))).resolves.toBeDefined()
+
+      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) {
+        await start(createBody, phoneRequest(`2001:db8:5:${i}::1`))
+      }
+      expect(await failure(start(createBody, phoneRequest('2001:db8:5:ffff::9')))).toMatchObject({
+        status: 429,
+      })
+      await expect(start(createBody, phoneRequest('2001:db8:6::1'))).resolves.toBeDefined()
+    })
+
+    it('counts only requests that are still pending and unexpired', async () => {
+      const made = []
+      for (let i = 0; i < MAX_PENDING_PER_NETWORK; i++) made.push(await start())
+      linkOf(made[0].displayCode).expiresAt = new Date(Date.now() - 1000)
+      await expect(start()).resolves.toBeDefined()
+      await service.approve(alice as any, made[1].displayCode, { action: 'new' }, browser())
+      await expect(start()).resolves.toBeDefined()
+      expect(await failure(start())).toMatchObject({ status: 429 })
+    })
+
+    it('stores the network of the limit as a keyed hash only', async () => {
+      const v4 = linkOf((await start()).displayCode)
+      expect(v4.netBucket).toBe(input.serverHash('net', PHONE_IP))
+      const v6 = linkOf((await start(createBody, phoneRequest('2001:db8:7:1::5'))).displayCode)
+      expect(v6.netBucket).toBe(input.serverHash('net', '2001:db8:7::/48'))
+      expect(JSON.stringify(v6)).not.toContain('2001:db8')
+    })
+
+    it.each(BROWSER_HEADERS)('refuses a create with the %s header', async (name, value) => {
+      expect(await failure(start(createBody, phoneRequest(PHONE_IP, { [name]: value })))).toEqual({
+        status: 403,
+        body: { error: ERRORS.appOnly, code: 'DEVICE_LINKS_APP_ONLY' },
+      })
+      expect(links.rows).toHaveLength(0)
     })
 
     it('makes another code on a collision, up to 5 times', async () => {
@@ -519,12 +585,24 @@ describe('DeviceLinksService', () => {
       return { created, row: linkOf(created.displayCode) }
     }
 
+    it.each(BROWSER_HEADERS)('refuses a poll with the %s header and changes nothing', async (name, value) => {
+      const created = await start()
+      expect(
+        await failure(service.poll({ pollToken: created.pollToken }, { headers: { [name]: value } })),
+      ).toEqual({
+        status: 403,
+        body: { error: ERRORS.appOnly, code: 'DEVICE_LINKS_APP_ONLY' },
+      })
+      expect(linkOf(created.displayCode).lastPolledAt).toBeUndefined()
+      expect((await poll(created.pollToken)).status).toBe('pending')
+    })
+
     it('answers 404 for an unknown token', async () => {
-      expect(await failure(service.poll({ pollToken: 'x'.repeat(43) }))).toEqual({
+      expect(await failure(service.poll({ pollToken: 'x'.repeat(43) }, appRequest))).toEqual({
         status: 404,
         body: { error: ERRORS.pollNotFound },
       })
-      expect(await failure(service.poll({}))).toMatchObject({ status: 404 })
+      expect(await failure(service.poll({}, appRequest))).toMatchObject({ status: 404 })
     })
 
     it('pending before expiresAt: pending', async () => {
@@ -536,17 +614,17 @@ describe('DeviceLinksService', () => {
       const t0 = new Date('2026-11-26T12:00:00.000Z')
       freezeClock(t0)
       const created = await start()
-      await service.poll({ pollToken: created.pollToken })
+      await service.poll({ pollToken: created.pollToken }, appRequest)
       await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
       jest.setSystemTime(new Date(t0.getTime() + 1499))
-      expect(await service.poll({ pollToken: created.pollToken })).toEqual({
+      expect(await service.poll({ pollToken: created.pollToken }, appRequest)).toEqual({
         status: 'pending',
         pollIntervalSeconds: 3,
       })
       expect(apiKeys.rows).toHaveLength(0)
       expect(linkOf(created.displayCode).status).toBe('approved')
       jest.setSystemTime(new Date(t0.getTime() + 1500))
-      expect((await service.poll({ pollToken: created.pollToken })).status).toBe('approved')
+      expect((await service.poll({ pollToken: created.pollToken }, appRequest)).status).toBe('approved')
     })
 
     it('pending after expiresAt: expired, and stored as expired', async () => {
@@ -554,9 +632,9 @@ describe('DeviceLinksService', () => {
       freezeClock(t0)
       const created = await start()
       jest.setSystemTime(new Date(t0.getTime() + 10 * 60 * 1000 - 1))
-      expect((await service.poll({ pollToken: created.pollToken })).status).toBe('pending')
+      expect((await service.poll({ pollToken: created.pollToken }, appRequest)).status).toBe('pending')
       jest.setSystemTime(new Date(t0.getTime() + 10 * 60 * 1000 + 2000))
-      expect(await service.poll({ pollToken: created.pollToken })).toEqual({
+      expect(await service.poll({ pollToken: created.pollToken }, appRequest)).toEqual({
         status: 'expired',
         message: POLL_TEXTS.expired,
       })
@@ -982,7 +1060,7 @@ describe('DeviceLinksService', () => {
         return real(...args)
       })
       jest.setSystemTime(new Date(t0.getTime() + 2000))
-      await service.poll({ pollToken: created.pollToken })
+      await service.poll({ pollToken: created.pollToken }, appRequest)
       expect(linkOf(created.displayCode).deliveredAt).toEqual(new Date(t0.getTime() + 5000))
     })
 
@@ -1109,8 +1187,8 @@ describe('DeviceLinksService', () => {
       const created = await start()
       await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
       const answers = await Promise.all([
-        service.poll({ pollToken: created.pollToken }),
-        service.poll({ pollToken: created.pollToken }),
+        service.poll({ pollToken: created.pollToken }, appRequest),
+        service.poll({ pollToken: created.pollToken }, appRequest),
       ])
       expect(answers.map((answer) => answer.status).sort()).toEqual(['approved', 'pending'])
       expect(devices.rows).toHaveLength(1)
@@ -1425,10 +1503,18 @@ describe('DeviceLinksService', () => {
       })
     })
 
-    it('the user who cancelled sees denied', async () => {
+    it('the user who cancelled sees denied, and the request gets no owner', async () => {
       const created = await start()
       await service.deny(alice as any, created.displayCode)
       expect((await service.lookup(alice as any, created.displayCode, browser())).status).toBe('denied')
+      const row = linkOf(created.displayCode)
+      expect(row.user).toBeUndefined()
+      expect(String(row.deniedBy)).toBe(String(alice._id))
+      expect(await failure(service.lookup(bob as any, created.displayCode, browser()))).toEqual({
+        status: 404,
+        body: { error: ERRORS.codeNotFound },
+      })
+      expect((await poll(created.pollToken)).status).toBe('denied')
     })
 
     it('approves against the time right before the write, not the time of the reads', async () => {

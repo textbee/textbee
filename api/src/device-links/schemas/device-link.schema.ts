@@ -104,9 +104,18 @@ export class DeviceLink {
   @Prop({ type: String })
   country?: string
 
-  // The account that approved or cancelled the request
+  // Server hash of the network the create limits count by: the IPv4
+  // address, or the first 48 bits of an IPv6 address
+  @Prop({ type: String })
+  netBucket?: string
+
+  // The account that approved the request
   @Prop({ type: SchemaTypes.ObjectId, ref: User.name })
   user?: Types.ObjectId
+
+  // The account that cancelled the request; it does not own the request
+  @Prop({ type: SchemaTypes.ObjectId })
+  deniedBy?: Types.ObjectId
 
   @Prop({ type: String, enum: DEVICE_LINK_ACTIONS })
   action?: DeviceLinkAction
@@ -180,5 +189,7 @@ DeviceLinkSchema.index({ code: 1 }, { unique: true })
 DeviceLinkSchema.index({ pollTokenHash: 1 }, { unique: true })
 DeviceLinkSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 })
 DeviceLinkSchema.index({ status: 1, expiresAt: 1 })
+// Pending requests of one network, for the create limit
+DeviceLinkSchema.index({ netBucket: 1, status: 1, expiresAt: 1 })
 // One account's requests, newest first
 DeviceLinkSchema.index({ user: 1, createdAt: -1 })
