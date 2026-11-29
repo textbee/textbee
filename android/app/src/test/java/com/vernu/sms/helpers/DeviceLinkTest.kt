@@ -376,4 +376,48 @@ class DeviceLinkTest {
         assertFalse(session.canResume(start + 24 * 3_600_000L))
         assertFalse(session.canResume(start - 10 * 60_000L))
     }
+
+    // Return to the app
+
+    @Test
+    fun theLinkOpenedOnThisPhoneCarriesTheAppMarker() {
+        assertEquals(
+            "https://app.textbee.dev/link-device?code=K7QX-2M9P&from=app&app=com.vernu.sms",
+            DeviceLink.appLink("https://app.textbee.dev/link-device?code=K7QX-2M9P", "com.vernu.sms"),
+        )
+        assertEquals(
+            "https://app.textbee.dev/link-device?code=K7QX-2M9P&from=app&app=com.vernu.sms.dev",
+            DeviceLink.appLink("https://app.textbee.dev/link-device?code=K7QX-2M9P", "com.vernu.sms.dev"),
+        )
+    }
+
+    @Test
+    fun theMarkerFitsAnyLinkShape() {
+        assertEquals("https://a.example/x?from=app&app=com.vernu.sms", DeviceLink.appLink("https://a.example/x", "com.vernu.sms"))
+        assertEquals("https://a.example/x?from=app&app=com.vernu.sms", DeviceLink.appLink("https://a.example/x?", "com.vernu.sms"))
+        assertEquals("https://a.example/x?a=1&from=app&app=com.vernu.sms", DeviceLink.appLink("https://a.example/x?a=1&", "com.vernu.sms"))
+        assertEquals(
+            "https://a.example/x?code=1&from=app&app=com.vernu.sms#top",
+            DeviceLink.appLink("https://a.example/x?code=1#top", "com.vernu.sms"),
+        )
+        assertEquals("https://a.example/x?from=app&app=a%26b%3Dc", DeviceLink.appLink("https://a.example/x", "a&b=c"))
+    }
+
+    @Test
+    fun onlyTheExactReturnLinkBringsTheAppForward() {
+        assertTrue(DeviceLink.isReturnLink("textbee", "device-link", "/done"))
+        assertFalse(DeviceLink.isReturnLink("https", "device-link", "/done"))
+        assertFalse(DeviceLink.isReturnLink("textbee", "device-health", "/done"))
+        assertFalse(DeviceLink.isReturnLink("textbee", "device-link", "/done/x"))
+        assertFalse(DeviceLink.isReturnLink("textbee", "device-link", ""))
+        assertFalse(DeviceLink.isReturnLink(null, null, null))
+    }
+
+    @Test
+    fun aReturnWithNothingToShowOpensTheAppStart() {
+        assertTrue(DeviceLink.returnOpensAppStart(restored = false, hasActiveSession = false))
+        assertFalse(DeviceLink.returnOpensAppStart(restored = false, hasActiveSession = true))
+        assertFalse(DeviceLink.returnOpensAppStart(restored = true, hasActiveSession = false))
+        assertFalse(DeviceLink.returnOpensAppStart(restored = true, hasActiveSession = true))
+    }
 }

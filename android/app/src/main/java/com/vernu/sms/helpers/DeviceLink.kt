@@ -2,6 +2,7 @@ package com.vernu.sms.helpers
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.net.URLEncoder
 
 // Sign in with textbee: reads the server answers and decides the next step. The server owns the texts,
 // the app's own texts are only used when an answer has none.
@@ -202,6 +203,32 @@ object DeviceLink {
     /** A poll answer counts only for the sign-in it was asked for, not for one started after a Cancel. */
     fun isSameAttempt(currentPollToken: String?, polledToken: String): Boolean =
         currentPollToken != null && currentPollToken == polledToken
+
+    /**
+     * The approval link as this phone opens it. The marker lets the page send the user back to this app
+     * with textbee://device-link/done. Links shown for another device stay as the server sent them.
+     */
+    fun appLink(url: String, appId: String): String {
+        val hashAt = url.indexOf('#')
+        val base = if (hashAt >= 0) url.substring(0, hashAt) else url
+        val fragment = if (hashAt >= 0) url.substring(hashAt) else ""
+        val separator = when {
+            !base.contains('?') -> "?"
+            base.endsWith("?") || base.endsWith("&") -> ""
+            else -> "&"
+        }
+        return base + separator + "from=app&app=" + URLEncoder.encode(appId, "UTF-8") + fragment
+    }
+
+    /** The link the approval page opens to bring the app forward. It carries no data, so all else is ignored. */
+    fun isReturnLink(scheme: String?, host: String?, path: String?): Boolean =
+        scheme == "textbee" && host == "device-link" && path == "/done"
+
+    /**
+     * A return link that starts a new sign-in screen with no sign-in to show opens the app's normal start,
+     * so a connected phone never lands on the welcome step.
+     */
+    fun returnOpensAppStart(restored: Boolean, hasActiveSession: Boolean): Boolean = !restored && !hasActiveSession
 
     /** At most [max] characters, never cutting a character that takes two UTF-16 units in half. */
     fun cut(text: String, max: Int): String {
