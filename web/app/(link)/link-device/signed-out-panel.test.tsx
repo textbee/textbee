@@ -41,11 +41,12 @@ describe('link page while signed out', () => {
     }
   })
 
-  it('renders no buttons on the server and while it hydrates', async () => {
+  it('renders the buttons on the server, so the page works before scripts run, and removes them in a frame', async () => {
     const panel = <SignedOutPanel returnTo='/link-device' />
     const html = renderToString(panel)
     expect(html).toContain('Log in or create a free account to connect this device')
-    expect(html).not.toContain('href=')
+    expect(html).toContain('href="/login?redirect=%2Flink-device"')
+    expect(html).toContain('href="/register?redirect=%2Flink-device"')
 
     for (const inFrame of [true, false]) {
       const container = document.createElement('div')
