@@ -133,7 +133,7 @@ fun SettingsScreen(
 
             SettingsRow(
                 icon = Icons.Default.Key,
-                title = "Reconnect this phone",
+                title = "Reconnect this device",
                 subtitle = if (state.isApiKeyRejected) "Disconnected. Tap to reconnect." else null,
                 subtitleColor = if (state.isApiKeyRejected) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant,

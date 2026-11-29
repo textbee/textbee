@@ -122,16 +122,17 @@ class DeviceHealthRowsTest {
     @Test
     fun aWorkingApiKeyIsGreen() {
         val row = DeviceHealthRows.apiKeyRow(0L)
-        assertEquals("API key", row.title)
+        assertEquals("Connection", row.title)
         assertEquals("Working", row.detail)
         assertEquals(HealthStatus.GREEN, row.status)
         assertEquals(HealthAction.NONE, row.action)
     }
 
     @Test
-    fun aRejectedApiKeyIsRedAndCounts() {
+    fun aRejectedApiKeyIsAmberAndCounts() {
         val row = DeviceHealthRows.apiKeyRow(now) { "Nov 12, 2026, 3:04 PM" }
-        assertEquals(HealthStatus.RED, row.status)
+        assertEquals("Connection", row.title)
+        assertEquals(HealthStatus.AMBER, row.status)
         assertEquals("Disconnected since Nov 12, 2026, 3:04 PM. textbee cannot send or receive messages on this device until you reconnect it.", row.detail)
         assertEquals(HealthAction.ADD_API_KEY, row.action)
         assertEquals("Reconnect", row.actionLabel)
