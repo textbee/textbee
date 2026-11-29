@@ -586,7 +586,7 @@ export default function DeviceList() {
                           <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
                           <span>
                             Disconnected. Open the app on the phone and tap
-                            Reconnect this phone.
+                            Reconnect.
                           </span>
                         </p>
                       </div>

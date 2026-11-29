@@ -163,7 +163,7 @@ describe('API keys list of an account with a phone sign-in key', () => {
       name: 'Disconnect Pixel 8?',
     })
     expect(dialog).toHaveTextContent(
-      'The device is turned off, unless another key is still in use on it. A device that is off stops sending and receiving SMS, and its waiting messages fail. To use it again, open the app and tap "Reconnect this phone". Your own API keys are not changed.'
+      'The device is turned off, unless another key is still in use on it. A device that is off stops sending and receiving SMS, and its waiting messages fail. To use it again, open the app and tap "Reconnect". Your own API keys are not changed.'
     )
     expect(calls.revoked).toEqual([])
 
@@ -338,7 +338,7 @@ describe('devices list for a phone connected by sign-in', () => {
       screen.queryByText('Disconnected in the dashboard. Reconnect it from the textbee app.')
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByText('Disconnected. Open the app on the phone and tap Reconnect this phone.')
+      screen.queryByText('Disconnected. Open the app on the phone and tap Reconnect.')
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Create API key' })).not.toBeInTheDocument()
 
@@ -390,7 +390,7 @@ describe('devices list for a phone connected by sign-in', () => {
 
     expect(
       await screen.findByText(
-        'Disconnected. Open the app on the phone and tap Reconnect this phone.'
+        'Disconnected. Open the app on the phone and tap Reconnect.'
       )
     ).toBeInTheDocument()
     expect(screen.getByText('Disconnected')).toBeInTheDocument()
