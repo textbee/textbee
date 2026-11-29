@@ -346,11 +346,14 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         // A device the user turned off stays off unless the server asked to turn it on
         val gatewayOn = approved.enable || (device?.get("enabled") as? Boolean
             ?: prefs.getBoolean(AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, false))
+        val storedDeviceId = prefs.getString(AppConstants.SHARED_PREFS_DEVICE_ID_KEY, null)
         val edit = prefs.edit()
             .putString(AppConstants.SHARED_PREFS_DEVICE_ID_KEY, approved.deviceId)
             .putString(AppConstants.SHARED_PREFS_API_KEY_KEY, approved.apiKey)
             .putString(AppConstants.SHARED_PREFS_DEVICE_NAME_KEY, name)
             .putBoolean(AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, gatewayOn)
+        // When the gateway is on, the heartbeat below reports the cleared value to the server
+        DeviceLink.receiveKeysToClear(storedDeviceId, approved.deviceId).forEach { edit.remove(it) }
         if (approved.accountLabel != null) edit.putString(AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY, approved.accountLabel)
         else edit.remove(AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY)
         if (!edit.commit()) return null

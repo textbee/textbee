@@ -124,12 +124,7 @@ fun SettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Key,
                 title = "API Key",
-                subtitle = if (state.apiKey.isEmpty()) "Not set" else ApiKeyMask.format(state.apiKey),
-                trailing = {
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(state.apiKey)) }) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp))
-                    }
-                }
+                subtitle = if (state.apiKey.isEmpty()) "Not set" else ApiKeyMask.format(state.apiKey)
             )
 
             SettingsRow(

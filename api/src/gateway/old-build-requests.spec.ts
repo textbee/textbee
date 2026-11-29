@@ -153,6 +153,7 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
       findOne: (filter) => (filter?.model ? null : storedDevice()),
       findById: () => storedDevice(),
       findByIdAndUpdate: () => storedDevice(),
+      findOneAndUpdate: () => storedDevice(),
       countDocuments: () => 1,
       create: (doc) => ({ _id: new Types.ObjectId(DEVICE_ID), ...doc }),
       updateOne: () => ({ matchedCount: 1, modifiedCount: 1 }),

@@ -43,6 +43,7 @@ export class DeviceLinksController {
     type: DeviceLinkCreatedResponseDTO,
   })
   @ApiResponse({ status: 400, description: 'A required phone detail is missing or invalid.' })
+  @ApiResponse({ status: 403, description: 'The request came from a browser. Only the app can start a sign-in.' })
   @ApiResponse({ status: 429, description: 'Too many sign-in requests from this network.' })
   @ApiResponse({ status: 503, description: 'Sign-in is off or busy.' })
   @Post('/device-links')
@@ -57,12 +58,13 @@ export class DeviceLinksController {
       'Called by the textbee app with its poll token. Answers pending, denied, expired, or approved with the key for the phone.',
   })
   @ApiResponse({ status: 200, description: 'The state of the sign-in request.' })
+  @ApiResponse({ status: 403, description: 'The request came from a browser. Only the app can ask.' })
   @ApiResponse({ status: 404, description: 'No sign-in request for this token.' })
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   @Post('/device-links/poll')
-  async poll(@Body() body: unknown) {
-    const data = await this.deviceLinks.poll(body)
+  async poll(@Body() body: unknown, @Request() req) {
+    const data = await this.deviceLinks.poll(body, req)
     return { data }
   }
 
@@ -173,6 +175,8 @@ export class DeviceLinksController {
   @ApiResponse({ status: 200, description: 'The request is cancelled.' })
   @ApiResponse({ status: 401, description: 'No dashboard login, or an API key was sent.' })
   @ApiResponse({ status: 404, description: 'The code is not valid or has expired.' })
+  @ApiResponse({ status: 429, description: 'Too many wrong codes.' })
+  @ApiResponse({ status: 503, description: 'Sign-in is off for this account.' })
   @ApiBearerAuth()
   @UseGuards(LoginSessionGuard, AuthGuard)
   @HttpCode(HttpStatus.OK)

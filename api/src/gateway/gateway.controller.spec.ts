@@ -38,7 +38,15 @@ describe('GatewayController API key recording', () => {
       {},
       apiKeyId,
       {},
+      false,
     )
+  })
+
+  it('says when the key of a heartbeat is a phone sign-in key', async () => {
+    const signInRequest = { user, apiKey: { _id: apiKeyId, user: user._id, source: 'device-link' } }
+    await controller.heartbeat(deviceId, {} as any, signInRequest)
+
+    expect(gatewayService.heartbeat).toHaveBeenCalledWith(deviceId, {}, apiKeyId, {}, true)
   })
 
   it('passes no key id for a heartbeat signed in with a dashboard session', async () => {
@@ -49,6 +57,7 @@ describe('GatewayController API key recording', () => {
       {},
       undefined,
       {},
+      false,
     )
   })
 

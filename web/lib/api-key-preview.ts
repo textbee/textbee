@@ -11,6 +11,6 @@ export function apiKeyPreview(key: {
   keyTail?: string | null
 }): string {
   const start = (key.apiKey ?? '').split('*')[0].slice(0, SHOWN_START)
-  const tail = typeof key.keyTail === 'string' ? key.keyTail.trim() : ''
+  const tail = typeof key.keyTail === 'string' ? key.keyTail.trim().slice(-4) : ''
   return `${start}${DOTS}${tail}`
 }

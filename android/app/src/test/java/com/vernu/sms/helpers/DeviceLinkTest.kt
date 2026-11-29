@@ -1,5 +1,6 @@
 package com.vernu.sms.helpers
 
+import com.vernu.sms.AppConstants
 import com.vernu.sms.helpers.DeviceLink.CreateResult
 import com.vernu.sms.helpers.DeviceLink.FinishStep
 import com.vernu.sms.helpers.DeviceLink.PollStep
@@ -325,6 +326,24 @@ class DeviceLinkTest {
         assertFalse(DeviceLink.continuesAfterRestore(true, "665f1c2ab3d4e5f6a7b8c9d0", null))
         // Cancel, or sign-in not available, leaves for the connect step even on a connected phone
         assertFalse(DeviceLink.continuesAfterRestore(false, "665f1c2ab3d4e5f6a7b8c9d0", "txb_key"))
+    }
+
+    @Test
+    fun aReconnectToTheSameDeviceKeepsTheReceiveChoice() {
+        assertTrue(DeviceLink.receiveKeysToClear("665f1c2ab3d4e5f6a7b8c9d0", "665f1c2ab3d4e5f6a7b8c9d0").isEmpty())
+    }
+
+    @Test
+    fun aSignInAsAnotherDeviceTurnsReceivingOff() {
+        val receive = setOf(AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY)
+        assertEquals(receive, DeviceLink.receiveKeysToClear("665f1c2ab3d4e5f6a7b8c9d0", "775f1c2ab3d4e5f6a7b8c9d1"))
+        // No device was stored: first setup, or after a disconnect
+        assertEquals(receive, DeviceLink.receiveKeysToClear(null, "665f1c2ab3d4e5f6a7b8c9d0"))
+        assertEquals(receive, DeviceLink.receiveKeysToClear("", "665f1c2ab3d4e5f6a7b8c9d0"))
+        // The new connection itself is never cleared
+        val cleared = DeviceLink.receiveKeysToClear("665f1c2ab3d4e5f6a7b8c9d0", "775f1c2ab3d4e5f6a7b8c9d1")
+        assertFalse(AppConstants.SHARED_PREFS_DEVICE_ID_KEY in cleared)
+        assertFalse(AppConstants.SHARED_PREFS_API_KEY_KEY in cleared)
     }
 
     @Test
