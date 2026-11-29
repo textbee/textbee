@@ -791,7 +791,11 @@ export class DeviceLinksService {
     const input = parseApproveBody(body)
     if (!input) throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.choice })
 
-    const { choices, same } = await this.choicesFor(link, user, req, now)
+    // The device the page was asked to suggest, so changedSuggestion compares
+    // with the suggestion the page showed
+    const preferred =
+      body && typeof body === 'object' ? cleanObjectId((body as Record<string, unknown>).device) : undefined
+    const { choices, same } = await this.choicesFor(link, user, req, now, preferred)
     // On another network the page must send the code the user typed
     // TYPED_CODE tells the page to show the code field
     if (!same && input.typedCode === undefined) {

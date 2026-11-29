@@ -131,6 +131,11 @@ export class DeviceLinksController {
           type: 'boolean',
           description: 'For new: make the device the default device. Kept only when true.',
         },
+        device: {
+          type: 'string',
+          description:
+            'The device the lookup was asked to suggest, as the page got it. Used only to record whether the user changed the suggestion.',
+        },
         turnOn: {
           type: 'boolean',
           description:

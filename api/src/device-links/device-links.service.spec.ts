@@ -1251,6 +1251,27 @@ describe('DeviceLinksService', () => {
       expect(await suggested([String(shop._id)])).toBe('new')
     })
 
+    it('records no changed suggestion when the user approves the asked device', async () => {
+      const shop = devices.seed({ user: alice._id, name: 'Shop', brand: 'samsung', model: 'SM-A346E', enabled: true })
+      const asked = await start()
+      await service.approve(
+        alice as any,
+        asked.displayCode,
+        { action: 'reconnect', deviceId: String(shop._id), device: String(shop._id) },
+        browser(),
+      )
+      expect(linkOf(asked.displayCode).changedSuggestion).toBe(false)
+      // Without the device the suggestion was a new device, so this one changed it
+      const plain = await start()
+      await service.approve(
+        alice as any,
+        plain.displayCode,
+        { action: 'reconnect', deviceId: String(shop._id) },
+        browser(),
+      )
+      expect(linkOf(plain.displayCode).changedSuggestion).toBe(true)
+    })
+
     it('does not suggest the asked device from another network', async () => {
       const shop = devices.seed({ user: alice._id, name: 'Shop', brand: 'samsung', model: 'SM-A346E', enabled: true })
       const created = await start()
