@@ -24,6 +24,8 @@ data class DeviceLinkSession(
     val enable: Boolean = false,
     // Started to reconnect this device, so finishing goes back to the app. Missing in older saves means a first setup.
     val addingApiKey: Boolean = false,
+    // Phone clock time when the code stops working, for the time left after a restart. Missing in older saves.
+    val codeEndsAtMs: Long? = null,
 ) {
     val isApproved: Boolean get() = !apiKey.isNullOrEmpty() && !deviceId.isNullOrEmpty()
 

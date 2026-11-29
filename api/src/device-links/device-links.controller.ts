@@ -17,6 +17,7 @@ import { AuthGuard } from '../auth/guards/auth.guard'
 import { LoginSessionGuard } from '../auth/guards/login-session.guard'
 import { DeviceLinksService } from './device-links.service'
 import { DeviceLinkErrorFilter } from './device-link-error.filter'
+import { DeviceLinkCreatedResponseDTO } from './device-links.dto'
 
 const CODE_PARAM = {
   name: 'code',
@@ -36,12 +37,16 @@ export class DeviceLinksController {
     description:
       'Called by the textbee app. Returns a code to approve in the browser and a poll token that only the phone holds.',
   })
-  @ApiResponse({ status: 201, description: 'The code, the addresses and the poll token.' })
+  @ApiResponse({
+    status: 201,
+    description: 'The code, the addresses, the poll token and the time left to approve.',
+    type: DeviceLinkCreatedResponseDTO,
+  })
   @ApiResponse({ status: 400, description: 'A required phone detail is missing or invalid.' })
   @ApiResponse({ status: 429, description: 'Too many sign-in requests from this network.' })
   @ApiResponse({ status: 503, description: 'Sign-in is off or busy.' })
   @Post('/device-links')
-  async create(@Body() body: unknown, @Request() req) {
+  async create(@Body() body: unknown, @Request() req): Promise<DeviceLinkCreatedResponseDTO> {
     const data = await this.deviceLinks.create(body, req)
     return { data }
   }

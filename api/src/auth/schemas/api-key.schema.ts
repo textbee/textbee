@@ -16,6 +16,11 @@ export class ApiKey {
   @Prop({ type: String })
   apiKey: string // save first few chars only [ abc123****** ]
 
+  // Last 4 characters of the key, shown after the stored start.
+  // Missing on an older key until its first use after this field shipped.
+  @Prop({ type: String })
+  keyTail?: string
+
   @Prop({ type: String, default: 'API Key' })
   name: string
   

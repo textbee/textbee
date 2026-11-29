@@ -28,6 +28,7 @@ class DeviceLinkStoreTest {
         reconnected = true,
         enable = true,
         addingApiKey = true,
+        codeEndsAtMs = 1_600_000L,
     )
 
     @Test
@@ -75,6 +76,12 @@ class DeviceLinkStoreTest {
     fun aSignInSavedWithoutTheModeIsAFirstSetup() {
         File(folder.root, "device_link.json").writeText("""{"displayCode":"K7QX-2M9P","pollToken":"t","startedAtMs":1000000}""")
         assertFalse(DeviceLinkStore.load(folder.root)!!.addingApiKey)
+    }
+
+    @Test
+    fun aSignInSavedWithoutTheEndTimeHasNoTimeLeft() {
+        File(folder.root, "device_link.json").writeText("""{"displayCode":"K7QX-2M9P","pollToken":"t","startedAtMs":1000000}""")
+        assertNull(DeviceLinkStore.load(folder.root)!!.codeEndsAtMs)
     }
 
     @Test

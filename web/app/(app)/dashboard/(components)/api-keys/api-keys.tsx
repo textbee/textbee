@@ -43,10 +43,11 @@ import GenerateApiKey, {
   type GenerateApiKeyHandle,
 } from './generate-api-key'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { formatDeviceName } from '@/lib/utils'
+import { cn, formatDeviceName } from '@/lib/utils'
+import { apiKeyPreview } from '@/lib/api-key-preview'
 import { keyDevicesWarning, lastSeenLabel } from './key-devices'
 import { Routes } from '@/config/routes'
-import { devicePresence } from '../devices/device-presence'
+import { devicePresence, PRESENCE, PRESENCE_CHIP } from '../devices/device-presence'
 
 // Was a local duplicate of the shared ApiKey type, which meant the list
 // callback annotated its rows as one type while the hook returned the other.
@@ -73,19 +74,45 @@ function phoneName(key: ApiKeyRow): string {
   return device?.name?.trim() || model || key.name || 'Device'
 }
 
-function PhoneLabel() {
+function PhoneLabel({ className }: { className?: string }) {
   return (
-    <span className='shrink-0 rounded-full border px-1.5 text-[11px] font-medium leading-[18px] text-muted-foreground'>
+    <span
+      className={cn(
+        'shrink-0 rounded-full border px-1.5 text-[11px] font-medium leading-[18px] text-muted-foreground',
+        className
+      )}
+    >
       Device
     </span>
   )
 }
 
-function GroupHeading({ id, title, line }: { id: string; title: string; line: string }) {
+// The stored key in one format: first 8, dots, last 4
+function KeyChip({ apiKey }: { apiKey: ApiKeyRow }) {
+  return (
+    <code className='inline-block min-w-0 max-w-full truncate rounded bg-muted px-1.5 py-0.5 align-middle font-mono text-xs text-muted-foreground'>
+      {apiKeyPreview(apiKey)}
+    </code>
+  )
+}
+
+function GroupHeading({
+  id,
+  title,
+  phoneTitle,
+  line,
+}: {
+  id: string
+  title: string
+  // A shorter title for phones
+  phoneTitle: string
+  line: string
+}) {
   return (
     <div className='px-2 pt-2 max-md:px-3.5 max-md:py-3'>
       <h3 id={id} className='text-sm font-semibold'>
-        {title}
+        <span className='max-md:hidden'>{title}</span>
+        <span className='md:hidden'>{phoneTitle}</span>
       </h3>
       <p className='text-xs text-muted-foreground'>{line}</p>
     </div>
@@ -141,7 +168,9 @@ export default function ApiKeys() {
     revokeApiKey(id, {
       onSuccess: () => {
         setIsRevokeDialogOpen(false)
-        toast({ title: `API key "${selectedKey?.apiKey}" has been revoked` })
+        toast({
+          title: `API key "${selectedKey ? apiKeyPreview(selectedKey) : ''}" has been revoked`,
+        })
       },
       onError: (err) => {
         toast({
@@ -267,27 +296,19 @@ export default function ApiKeys() {
             {apiKey.name || 'API Key'}
           </h3>
         </div>
-        {/* inline-block so the tinted background hugs the key
-            instead of stretching into a full-width bar. */}
-        <code className='hidden max-w-full truncate rounded bg-muted px-1.5 py-0.5 align-middle font-mono text-xs text-muted-foreground md:inline-block'>
-          {apiKey.apiKey}
-        </code>
-        <p className='flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground md:hidden'>
-          <span className='font-mono'>
-            {apiKey.apiKey.slice(0, 8)}…
-          </span>
-          <span aria-hidden>·</span>
-          <span className='truncate'>
+        {/* Phones put the use time at the right of the key, so it lines up down the list. */}
+        <div className='flex min-w-0 items-center gap-2'>
+          <KeyChip apiKey={apiKey} />
+          <span className='ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground md:hidden'>
             {apiKey?.lastUsedAt && apiKey.usageCount ? (
               <>
-                used{' '}
-                <RelativeTime value={apiKey.lastUsedAt} compact />
+                Used <RelativeTime value={apiKey.lastUsedAt} compact />
               </>
             ) : (
-              'never used'
+              'Never used'
             )}
           </span>
-        </p>
+        </div>
         <p className='hidden text-xs text-muted-foreground md:block'>
           Created <RelativeTime value={apiKey.createdAt} />
           <span className='mx-1.5 opacity-50'>·</span>
@@ -343,12 +364,13 @@ export default function ApiKeys() {
     const removed = deviceRemoved(apiKey)
     const name = phoneName(apiKey)
     const model = [device?.brand, device?.model].filter(Boolean).join(' ')
-    const online =
-      !!device &&
-      devicePresence({
-        enabled: device.enabled,
-        lastHeartbeat: device.lastHeartbeat,
-      }) === 'online'
+    const presence = device
+      ? devicePresence({
+          enabled: device.enabled,
+          lastHeartbeat: device.lastHeartbeat,
+        })
+      : null
+    const online = presence === 'online'
     return (
       <div
         key={apiKey._id}
@@ -357,13 +379,14 @@ export default function ApiKeys() {
         <Smartphone className='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground max-md:mt-0' />
         <div className='min-w-0 flex-1 space-y-1 max-md:space-y-0.5'>
           <div className='flex min-w-0 items-center gap-2'>
-            <PhoneLabel />
+            {/* Phones name the group "Device sign-in keys" instead */}
+            <PhoneLabel className='max-md:hidden' />
             <h3 className='truncate text-sm font-medium'>
               {removed ? 'Device removed' : name}
             </h3>
           </div>
           {device && (
-            <p className='text-xs text-muted-foreground'>
+            <p className='text-xs text-muted-foreground max-md:hidden'>
               {model && `${model}. `}
               {online ? (
                 'Online'
@@ -378,9 +401,20 @@ export default function ApiKeys() {
               Connected <RelativeTime value={apiKey.createdAt} />
             </p>
           )}
-          <code className='inline-block max-w-full truncate rounded bg-muted px-1 py-px align-middle font-mono text-[11px] text-muted-foreground'>
-            {apiKey.apiKey}
-          </code>
+          <div className='flex min-w-0 items-center gap-2'>
+            <KeyChip apiKey={apiKey} />
+            {presence && (
+              <span
+                className={cn(
+                  'ml-auto shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium leading-5 md:hidden',
+                  PRESENCE[presence].className,
+                  PRESENCE_CHIP[presence]
+                )}
+              >
+                {PRESENCE[presence].label}
+              </span>
+            )}
+          </div>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -520,6 +554,7 @@ export default function ApiKeys() {
                   <GroupHeading
                     id={ownGroupId}
                     title='Your API keys'
+                    phoneTitle='Your keys'
                     line='For your own code, scripts and integrations.'
                   />
                   {ownKeys.map(keyRow)}
@@ -532,6 +567,7 @@ export default function ApiKeys() {
                   <GroupHeading
                     id={phoneGroupId}
                     title='Device connections'
+                    phoneTitle='Device sign-in keys'
                     line='Made by the textbee app when a device signs in. Each one works only on its own device.'
                   />
                   {phoneKeys.map(phoneRow)}
@@ -773,9 +809,9 @@ export default function ApiKeys() {
                         {k.name || 'API Key'}
                       </div>
                     )}
-                    <code className='text-xs text-muted-foreground'>
-                      {k.apiKey}
-                    </code>
+                    <div className='mt-1 flex min-w-0'>
+                      <KeyChip apiKey={k} />
+                    </div>
                     <div className='text-xs text-muted-foreground mt-1'>
                       Revoked <RelativeTime value={k.revokedAt} fallback='' />
                     </div>

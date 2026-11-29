@@ -208,7 +208,9 @@ describe('DeviceList row layout', () => {
     devices = [device({ _id: '6720f1c9a4be2d0013a1b2c3', lastHeartbeat: ago(5) })]
     render(<DeviceList />)
 
-    expect(within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3')).toBeInTheDocument()
+    expect(
+      within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3', { selector: 'code' })
+    ).toBeInTheDocument()
   })
 
   it('keeps the name on its own line, apart from the tags', () => {
@@ -223,9 +225,85 @@ describe('DeviceList row layout', () => {
     render(<DeviceList />)
 
     const heading = screen.getByRole('heading', { name: /Redmi Note 12 Pro\+ 5G/ })
-    expect(heading.className).not.toContain('truncate')
+    // Desktop wraps the name; only phones cut it to one line
+    expect(heading.className.split(' ')).not.toContain('truncate')
+    expect(heading).toHaveClass('max-md:truncate')
     expect(within(heading).queryByText('Default')).not.toBeInTheDocument()
     expect(within(row(/Redmi Note/)).getByText('Default')).toBeInTheDocument()
+  })
+})
+
+describe('DeviceList phone layout', () => {
+  it('puts the model and the full short app version under the name', () => {
+    devices = [
+      device({
+        name: 'A346E',
+        brand: 'samsung',
+        model: 'SM-A346E',
+        appVersionCode: 23,
+        appVersionName: '2.11.0',
+        lastHeartbeat: ago(5),
+      }),
+    ]
+    render(<DeviceList />)
+
+    // Desktop keeps "A346E (samsung SM-A346E)"; phones hide the part in brackets
+    const heading = screen.getByRole('heading', { name: 'A346E (samsung SM-A346E)' })
+    expect(within(heading).getByText(/samsung SM-A346E/)).toHaveClass('max-md:hidden')
+    // A name cut on a phone can still be read in full
+    expect(heading).toHaveAttribute('title', 'A346E (samsung SM-A346E)')
+    const sub = within(row(/A346E/)).getByText(/^samsung SM-A346E ·/)
+    expect(sub).toHaveTextContent('samsung SM-A346E · App 2.11.0')
+    expect(sub).toHaveClass('md:hidden')
+  })
+
+  it('shows only the app version under a device without its own name', () => {
+    devices = [device({ appVersionCode: 23, appVersionName: '2.11.0', lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(within(row(/Pixel 8/)).getByText(/^App/, { selector: 'p' })).toHaveTextContent(
+      /^App 2\.11\.0$/
+    )
+  })
+
+  it('says when the app version is unknown', () => {
+    devices = [device({ lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(within(row(/Pixel 8/)).getByText(/^App/, { selector: 'p' })).toHaveTextContent(
+      'App version unknown'
+    )
+  })
+
+  it('puts the status beside the tags as a chip', () => {
+    devices = [device({ isDefault: true, lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    const status = within(r).getByRole('button', { name: 'Online' })
+    expect(status).toHaveClass('max-md:rounded-full', 'max-md:bg-success/10')
+    const tagsRow = within(r).getByText('Default').closest('div.max-md\\:flex') as HTMLElement
+    expect(tagsRow).toContainElement(status)
+  })
+
+  it('shortens the ID in the middle and copies all of it', () => {
+    const writeText = vi.fn()
+    Object.assign(navigator, { clipboard: { writeText } })
+    devices = [device({ _id: '6a081173e3544f0d897a9046', lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    // Screen readers get the full ID, not the shortened one
+    expect(within(r).getByText('6a0811…9046')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(r).getByText('6a081173e3544f0d897a9046', { selector: 'span' })).toHaveClass(
+      'sr-only',
+      'md:hidden'
+    )
+    expect(
+      within(r).getByText('6a081173e3544f0d897a9046', { selector: 'code' })
+    ).toHaveClass('max-md:hidden')
+    fireEvent.click(within(r).getByRole('button', { name: 'Copy device ID' }))
+    expect(writeText).toHaveBeenCalledWith('6a081173e3544f0d897a9046')
   })
 })
 

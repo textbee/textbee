@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vernu.sms.BuildConfig
+import com.vernu.sms.helpers.ApiKeyMask
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.PreferredSim
 import com.vernu.sms.helpers.SmsPermissionHelp
@@ -123,7 +124,7 @@ fun SettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Key,
                 title = "API Key",
-                subtitle = if (state.apiKey.isEmpty()) "Not set" else "••••••••" + state.apiKey.takeLast(4),
+                subtitle = if (state.apiKey.isEmpty()) "Not set" else ApiKeyMask.format(state.apiKey),
                 trailing = {
                     IconButton(onClick = { clipboard.setText(AnnotatedString(state.apiKey)) }) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp))

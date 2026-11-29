@@ -9,9 +9,10 @@ const HOUR_MS = 60 * 60 * 1000
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR_MS).toISOString()
 
 let apiKeys: ApiKey[] = []
-const { refetch, revokeApiKey } = vi.hoisted(() => ({
+const { refetch, revokeApiKey, toast } = vi.hoisted(() => ({
   refetch: vi.fn(),
   revokeApiKey: vi.fn(),
+  toast: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -20,7 +21,7 @@ vi.mock('@/lib/api', () => ({
   useDeleteApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useRenameApiKey: () => ({ mutate: vi.fn(), isPending: false }),
 }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('./generate-api-key', () => {
   const GenerateApiKey = forwardRef(() => null)
   GenerateApiKey.displayName = 'GenerateApiKey'
@@ -235,5 +236,38 @@ describe('ApiKeys revoke dialog', () => {
       )
     ).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Revoke key' })).toBeEnabled()
+  })
+})
+
+describe('ApiKeys key format', () => {
+  it('shows the key as first 8, dots and last 4 on every screen size', () => {
+    apiKeys = [key({ keyTail: 'Zr4m', usageCount: 3, lastUsedAt: ago(48) })]
+    render(<ApiKeys />)
+
+    expect(screen.getByText('tb_live_••••Zr4m')).toBeInTheDocument()
+    expect(screen.queryByText(/\*/)).not.toBeInTheDocument()
+    // Phones show the use time at the right of the key
+    expect(screen.getByText(/^Used/)).toHaveTextContent('Used 2d ago')
+    expect(screen.getByText(/^Used/)).toHaveClass('md:hidden', 'ml-auto')
+  })
+
+  it('shows no last part for an older key without a tail, and says never used', () => {
+    apiKeys = [key({})]
+    render(<ApiKeys />)
+
+    expect(screen.getByText('tb_live_••••')).toBeInTheDocument()
+    expect(screen.getByText('Never used')).toHaveClass('md:hidden')
+  })
+
+  it('names the revoked key in the same format', async () => {
+    apiKeys = [key({ devices: [], keyTail: 'Zr4m' })]
+    revokeApiKey.mockImplementation((_id, options) => options?.onSuccess?.())
+    render(<ApiKeys />)
+
+    const { user, dialog } = await openRevokeDialog()
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke key' }))
+    expect(toast).toHaveBeenCalledWith({
+      title: 'API key "tb_live_••••Zr4m" has been revoked',
+    })
   })
 })

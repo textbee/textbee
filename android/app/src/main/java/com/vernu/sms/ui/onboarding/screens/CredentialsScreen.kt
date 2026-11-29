@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.vernu.sms.helpers.ApiKeyInput
+import com.vernu.sms.helpers.ApiKeyMask
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.ui.onboarding.OnboardingViewModel
 import com.vernu.sms.ui.components.AppOutlinedButton
@@ -323,7 +324,7 @@ private fun QrTab(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = apiKey.take(8) + "••••••••",
+                            text = ApiKeyMask.format(apiKey),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -11,6 +11,8 @@ import {
   isOnline,
   m2Text,
   networkFacts,
+  emailDeviceNames,
+  knownPlace,
   placeLabel,
   sameNetwork,
   strongSameNetwork,
@@ -619,6 +621,30 @@ describe('texts', () => {
   it('names the place approximately', () => {
     expect(placeLabel('CA')).toBe('Canada (approximate)')
     expect(placeLabel(undefined)).toBe('Unknown place')
+  })
+
+  it('names the device in the email by brand and model, with the sent name only when it adds something', () => {
+    expect(emailDeviceNames('samsung', 'SM-A346E', 'A346E')).toEqual({
+      deviceModel: 'samsung SM-A346E',
+      customName: 'A346E',
+    })
+    expect(emailDeviceNames('Google', 'Pixel 8', 'Google Pixel 8')).toEqual({
+      deviceModel: 'Google Pixel 8',
+      customName: '',
+    })
+    expect(emailDeviceNames('samsung', 'SM-A346E', '  ')).toEqual({ deviceModel: 'samsung SM-A346E', customName: '' })
+    expect(emailDeviceNames(undefined, undefined, 'Shop phone')).toEqual({ deviceModel: 'Shop phone', customName: '' })
+  })
+
+  it('gives the email an empty place when the region is not known', () => {
+    expect(knownPlace('CA')).toBe('Canada (approximate)')
+    expect(knownPlace(undefined)).toBe('')
+    // Cloudflare sends XX for no region and T1 for Tor
+    expect(knownPlace('XX')).toBe('')
+    expect(knownPlace('T1')).toBe('')
+    expect(placeLabel('XX')).toBe('Unknown place')
+    expect(knownPlace('ZZ')).toBe('')
+    expect(placeLabel('ZZ')).toBe('Unknown place')
   })
 
   it('writes short warnings without the last activity, which the page shows itself', () => {

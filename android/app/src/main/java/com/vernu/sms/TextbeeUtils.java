@@ -151,16 +151,6 @@ public class TextbeeUtils {
                 SimInfoDTO simInfo = new SimInfoDTO();
                 simInfo.setSubscriptionId(subscriptionInfo.getSubscriptionId());
 
-                // Get ICCID (may be null for eSIM)
-                try {
-                    String iccId = subscriptionInfo.getIccId();
-                    if (iccId != null && !iccId.isEmpty()) {
-                        simInfo.setIccId(iccId);
-                    }
-                } catch (Exception e) {
-                    Log.d(TAG, "Could not get ICCID for subscription " + subscriptionInfo.getSubscriptionId());
-                }
-
                 // Get Card ID
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
