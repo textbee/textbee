@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  appReturnUrl,
+  cleanDeviceId,
+  shortDate,
   CODE_ALPHABET,
   codeCharsFrom,
   codeFromLink,
@@ -158,5 +161,39 @@ describe('codeFromLink', () => {
     expect(codeFromLink('K7QX-2M9P')).toBeNull()
     expect(codeFromLink('https://app.textbee.dev/link-device?code=K7QX-2M9P')).toBe('K7QX-2M9P')
     expect(codeFromLink('/link-device')).toBe('')
+  })
+})
+
+describe('appReturnUrl', () => {
+  it('builds the intent address for the two textbee apps only', () => {
+    expect(appReturnUrl('app', 'com.vernu.sms')).toBe(
+      'intent://device-link/done#Intent;scheme=textbee;package=com.vernu.sms;end'
+    )
+    expect(appReturnUrl('app', 'com.vernu.sms.dev')).toBe(
+      'intent://device-link/done#Intent;scheme=textbee;package=com.vernu.sms.dev;end'
+    )
+    expect(appReturnUrl('app', 'com.vernu.sms;end')).toBeNull()
+    expect(appReturnUrl('app', undefined)).toBeNull()
+    expect(appReturnUrl('APP', 'com.vernu.sms')).toBeNull()
+    expect(appReturnUrl(undefined, 'com.vernu.sms')).toBeNull()
+  })
+})
+
+describe('cleanDeviceId', () => {
+  it('keeps a 24 character hex id in small letters and drops anything else', () => {
+    expect(cleanDeviceId('665F1C2AB3D4E5F6A7B8C9D0')).toBe('665f1c2ab3d4e5f6a7b8c9d0')
+    expect(cleanDeviceId('665f1c2ab3d4e5f6a7b8c9d')).toBeUndefined()
+    expect(cleanDeviceId('665f1c2ab3d4e5f6a7b8c9d0&x=1')).toBeUndefined()
+    expect(cleanDeviceId(42)).toBeUndefined()
+  })
+})
+
+describe('shortDate', () => {
+  it('writes day and month, the year only when it is another year', () => {
+    const thisYear = new Date().getFullYear()
+    expect(shortDate(new Date(thisYear, 10, 27, 12).toISOString())).toBe('27 Nov')
+    expect(shortDate('2024-11-27T12:00:00.000Z')).toBe('27 Nov 2024')
+    expect(shortDate('not a date')).toBeNull()
+    expect(shortDate(null)).toBeNull()
   })
 })

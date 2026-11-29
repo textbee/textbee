@@ -36,9 +36,48 @@ describe('link page on the server', () => {
     expect(page.type).toBe(LinkDevicePanel)
     expect(page.props).toEqual({
       addressCode: 'K7QX-2M9P',
+      preferredDevice: undefined,
+      returnUrl: null,
       sessionEmail: 'jane@example.com',
       sessionName: '',
     })
+  })
+
+  it('hands a valid device id and the way back to a known app to the panel', async () => {
+    getServerSession.mockResolvedValue({ user: { email: 'jane@example.com' } })
+    const page = await renderPage({
+      code: 'K7QX-2M9P',
+      device: '665F1C2AB3D4E5F6A7B8C9D0',
+      from: 'app',
+      app: 'com.vernu.sms.dev',
+    })
+    expect(page.props).toMatchObject({
+      preferredDevice: '665f1c2ab3d4e5f6a7b8c9d0',
+      returnUrl: 'intent://device-link/done#Intent;scheme=textbee;package=com.vernu.sms.dev;end',
+    })
+  })
+
+  it.each([
+    [{ from: 'app', app: 'com.example.other' }],
+    [{ from: 'web', app: 'com.vernu.sms' }],
+    [{ app: 'com.vernu.sms' }],
+    [{ from: 'app' }],
+  ])('ignores %p as a way back to the app', async (params) => {
+    getServerSession.mockResolvedValue({ user: { email: 'jane@example.com' } })
+    const page = await renderPage({ code: 'K7QX-2M9P', ...params })
+    expect(page.props.returnUrl).toBeNull()
+  })
+
+  it('ignores a device value that is not a device id', async () => {
+    getServerSession.mockResolvedValue({ user: { email: 'jane@example.com' } })
+    const page = await renderPage({ code: 'K7QX-2M9P', device: 'x"><script>' })
+    expect(page.props.preferredDevice).toBeUndefined()
+  })
+
+  it('keeps the app markers in the way back through login', async () => {
+    getServerSession.mockResolvedValue(null)
+    const page = await renderPage({ code: 'K7QX-2M9P', from: 'app', app: 'com.vernu.sms' })
+    expect(page.props.returnTo).toBe('/link-device?code=K7QX-2M9P&from=app&app=com.vernu.sms')
   })
 
   it('passes no code when the address has none', async () => {

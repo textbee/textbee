@@ -194,9 +194,10 @@ describe('link page without a code', () => {
     expect(calls.approvals).toEqual([
       { action: 'reconnect', deviceId: DEVICE_ID, typedCode: 'K7QX2M9P' },
     ])
-    expect(
-      screen.queryByRole('link', { name: 'Back to devices' })
-    ).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to dashboard' })).toHaveAttribute(
+      'href',
+      '/dashboard'
+    )
   })
 })
 
@@ -535,7 +536,7 @@ describe('code handed over by the dashboard', () => {
       { action: 'reconnect', deviceId: DEVICE_ID, typedCode: 'K7QX2M9P' },
     ])
     expect(
-      screen.getByRole('link', { name: 'Back to devices' })
+      screen.getByRole('link', { name: 'Go to dashboard' })
     ).toHaveAttribute('href', '/dashboard')
   })
 
@@ -2028,27 +2029,28 @@ describe('every state has a next step', () => {
     expect(lookups).toBe(2)
   })
 
-  it('done from a link: another phone, or back to the dashboard', async () => {
+  it('done: "Go to dashboard" first, "Connect another device" as a text link', async () => {
     mockApi()
     renderPanel('K7QX-2M9P')
     await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
     expect(await screen.findByRole('heading', { name: TEXT.doneTitle })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to dashboard' })).toBeInTheDocument()
+    const links = screen.getAllByRole('link')
+    expect(links.map((link) => link.textContent)).toContain('Go to dashboard')
+    expect(screen.getByRole('link', { name: 'Go to dashboard' })).toHaveAttribute('href', '/dashboard')
+    expect(screen.queryByRole('link', { name: 'Back to dashboard' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: TEXT.returnToApp })).not.toBeInTheDocument()
+    expect(loadPage).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Connect another device' }))
     expect(screen.getByLabelText(FIELD)).toHaveValue('')
   })
 
-  it('done from the dashboard: back to devices, or another phone', async () => {
+  it('done from the dashboard: the same two steps', async () => {
     window.sessionStorage.setItem(STORE_KEY, 'K7QX2M9P')
     mockApi()
     renderPanel()
     await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
     await screen.findByRole('heading', { name: TEXT.doneTitle })
-    expect(screen.getByRole('link', { name: 'Back to devices' })).toHaveAttribute(
-      'href',
-      '/dashboard'
-    )
-    expect(screen.queryByRole('link', { name: 'Back to dashboard' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to dashboard' })).toHaveAttribute('href', '/dashboard')
     expect(screen.getByRole('button', { name: 'Connect another device' })).toBeInTheDocument()
   })
 })
@@ -2197,5 +2199,65 @@ describe('requests that never answer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await screen.findByRole('heading', { name: TEXT.doneTitle })
     expect(calls.approvals).toHaveLength(1)
+  })
+})
+
+describe('opened from the app', () => {
+  const RETURN = 'intent://device-link/done#Intent;scheme=textbee;package=com.vernu.sms;end'
+
+  it('sends the user back to the app once after the approval, with a button as the fallback', async () => {
+    mockApi()
+    renderWithProviders(
+      <LinkDevicePanel addressCode='K7QX-2M9P' returnUrl={RETURN} sessionEmail='session@example.com' />
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+    await screen.findByRole('heading', { name: TEXT.doneTitle })
+    expect(loadPage).toHaveBeenCalledTimes(1)
+    expect(loadPage).toHaveBeenCalledWith(RETURN)
+    expect(screen.getByRole('link', { name: TEXT.returnToApp })).toHaveAttribute('href', RETURN)
+    expect(screen.getByRole('link', { name: 'Go to dashboard' })).toHaveAttribute('href', '/dashboard')
+    expect(screen.queryByRole('button', { name: 'Connect another device' })).not.toBeInTheDocument()
+  })
+
+  it('does not go back to the app for a request approved in another tab', async () => {
+    mockApi({ lookup: () => HttpResponse.json({ data: lookupData({ status: 'approved' }) }) })
+    renderWithProviders(
+      <LinkDevicePanel addressCode='K7QX-2M9P' returnUrl={RETURN} sessionEmail='session@example.com' />
+    )
+    await screen.findByRole('heading', { name: TEXT.alreadyTitle })
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+})
+
+describe('reconnect from the Devices list', () => {
+  it('asks the server to suggest the device in the lookup', async () => {
+    const urls: string[] = []
+    mockApi()
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-links/:code`, ({ request }) => {
+        urls.push(new URL(request.url).search)
+        return HttpResponse.json({ data: lookupData() })
+      })
+    )
+    window.sessionStorage.setItem(STORE_KEY, 'K7QX2M9P')
+    renderWithProviders(
+      <LinkDevicePanel preferredDevice={OTHER_ID} sessionEmail='session@example.com' />
+    )
+    await screen.findByRole('button', { name: 'Connect device' })
+    expect(urls).toEqual([`?device=${OTHER_ID}`])
+  })
+
+  it('sends no device without one', async () => {
+    const urls: string[] = []
+    mockApi()
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-links/:code`, ({ request }) => {
+        urls.push(new URL(request.url).search)
+        return HttpResponse.json({ data: lookupData() })
+      })
+    )
+    renderPanel('K7QX-2M9P')
+    await screen.findByRole('button', { name: 'Connect device' })
+    expect(urls).toEqual([''])
   })
 })
