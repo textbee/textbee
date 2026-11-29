@@ -95,7 +95,7 @@ fun DashboardScreen(
 
     val permissions = rememberPermissionBanners(state.isReceiveSmsEnabled)
 
-    fun openAddApiKey() = context.startActivity(OnboardingActivity.addApiKeyIntent(context))
+    fun openReconnect() = context.startActivity(OnboardingActivity.addApiKeyIntent(context))
 
     // The main frame already applies the navigation bar
     Scaffold(
@@ -155,11 +155,11 @@ fun DashboardScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (state.isApiKeyRejected) {
                         DashboardBanner(
-                            tone = BannerTone.ERROR,
-                            title = null,
-                            lines = listOf("The API key of this device no longer works. textbee cannot report or receive messages."),
-                            actionLabel = "Add API key",
-                            onAction = { openAddApiKey() }
+                            tone = BannerTone.WARNING,
+                            title = "This device is disconnected",
+                            lines = listOf("textbee cannot send or receive messages on this device until you reconnect it."),
+                            actionLabel = "Reconnect",
+                            onAction = { openReconnect() }
                         )
                     }
                     RedPermissionCard(permissions)

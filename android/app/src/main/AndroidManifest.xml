@@ -114,6 +114,18 @@
             android:exported="false"
             android:theme="@style/Theme.SMSGateway.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
+        <!-- The approval page opens intent://device-link/done with this app's package, so each build answers only its own link -->
+        <activity
+            android:name=".ui.onboarding.DeviceLinkReturnActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="textbee" android:host="device-link" android:path="/done" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".ui.main.NewMainActivity"
             android:exported="false"

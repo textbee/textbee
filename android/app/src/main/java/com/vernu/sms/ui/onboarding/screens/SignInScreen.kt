@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.vernu.sms.BuildConfig
 import com.vernu.sms.helpers.BrowserTab
 import com.vernu.sms.helpers.DeviceLink
 import com.vernu.sms.ui.components.AppOutlinedButton
@@ -69,8 +70,12 @@ fun SignInScreen(
         onDispose { view.keepScreenOn = false }
     }
 
+    // Opened on this phone, so the page can send the user back here after approval
+    val openLink = { url: String ->
+        viewModel.onBrowserResult(BrowserTab.open(context, DeviceLink.appLink(url, BuildConfig.APPLICATION_ID)))
+    }
     LaunchedEffect(Unit) {
-        viewModel.openBrowser.collect { url -> viewModel.onBrowserResult(BrowserTab.open(context, url)) }
+        viewModel.openBrowser.collect { url -> openLink(url) }
     }
 
     // A normal start always comes with a sign-in in progress
@@ -105,7 +110,7 @@ fun SignInScreen(
                 SignInPhase.WAITING -> Waiting(
                     state = state,
                     onOpenBrowser = {
-                        state.linkUrl?.let { viewModel.onBrowserResult(BrowserTab.open(context, it)) }
+                        state.linkUrl?.let { openLink(it) }
                     },
                     onCancel = onCancel
                 )
