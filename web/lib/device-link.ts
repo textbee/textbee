@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react'
 import { Routes } from '@/config/routes'
 import { safeRedirect } from '@/lib/auth-redirect'
+import { cleanDeviceId } from '@/lib/device-link-params'
 
 const LINK_DEVICE_PATH = Routes.linkDevice
 
@@ -171,9 +172,26 @@ export function linkPageReturnPath(path: string, origin: string): string {
   return safe && isLinkDevicePath(safe) ? safe : LINK_DEVICE_PATH
 }
 
-/** Opens the link page in this tab, as a fresh page load. */
-export function openLinkPage(): void {
-  loadPage(LINK_DEVICE_PATH)
+/**
+ * Opens the link page in this tab, as a fresh page load. With a device id,
+ * the page asks the server to suggest that device.
+ */
+export function openLinkPage(deviceId?: string): void {
+  const device = cleanDeviceId(deviceId)
+  loadPage(device ? `${LINK_DEVICE_PATH}?device=${device}` : LINK_DEVICE_PATH)
+}
+
+/** "27 Nov", with the year when it is not this year; null for a value that is not a date. */
+export function shortDate(value: string | null | undefined): string | null {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  const sameYear = date.getFullYear() === new Date().getFullYear()
+  return date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...(!sameYear && { year: 'numeric' }),
+  })
 }
 
 /** True when this page is shown inside a frame of another page. */

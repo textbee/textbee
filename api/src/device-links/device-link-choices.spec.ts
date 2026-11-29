@@ -381,6 +381,56 @@ describe('another network in mode choose', () => {
   })
 })
 
+describe('the device the dashboard asked to reconnect', () => {
+  it('is suggested in place of a new device, with W1 for an unknown match', () => {
+    const result = choices({
+      devices: [device(1, { model: 'Pixel 6' })],
+      preferredDeviceId: id(1),
+    })
+    expect(result.suggested).toBe(id(1))
+    expect(deviceOption(result, 1)?.warning).toMatchObject({ code: 'W1' })
+  })
+
+  it('is suggested in place of another candidate', () => {
+    const result = choices({
+      devices: [device(1, samePhone), device(2)],
+      preferredDeviceId: id(2),
+    })
+    expect(result.suggested).toBe(id(2))
+  })
+
+  it('is not suggested without a strong network match', () => {
+    const result = choices({
+      devices: [device(1, { model: 'Pixel 6' })],
+      preferredDeviceId: id(1),
+      strongSameNetwork: false,
+    })
+    expect(result.suggested).toBeNull()
+    expect(result.message).toBe(TEXTS.differentNetwork)
+  })
+
+  it('is ignored when it is not one of the account devices', () => {
+    const result = choices({ devices: [device(1, { model: 'Pixel 6' })], preferredDeviceId: id(9) })
+    expect(result.suggested).toBe('new')
+  })
+
+  it('changes nothing in reconnect-only and blocked mode', () => {
+    const only = choices({
+      request: { ...request, requestDeviceId: id(1) },
+      devices: [device(1, samePhone), device(2)],
+      preferredDeviceId: id(2),
+    })
+    expect(only.mode).toBe('reconnect-only')
+    expect(only.suggested).toBe(id(1))
+    const blocked = choices({
+      request: { ...request, requestDeviceId: id(9) },
+      otherAccountDevice: device(9, samePhone),
+      preferredDeviceId: id(9),
+    })
+    expect(blocked.suggested).toBeNull()
+  })
+})
+
 describe('checkChoice', () => {
   it('accepts an allowed choice and names the reason for a refused one', () => {
     const result = choices({ devices: [device(1, samePhone)], limit: 1 })

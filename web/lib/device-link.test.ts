@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  shortDate,
   CODE_ALPHABET,
   codeCharsFrom,
   codeFromLink,
@@ -158,5 +159,18 @@ describe('codeFromLink', () => {
     expect(codeFromLink('K7QX-2M9P')).toBeNull()
     expect(codeFromLink('https://app.textbee.dev/link-device?code=K7QX-2M9P')).toBe('K7QX-2M9P')
     expect(codeFromLink('/link-device')).toBe('')
+  })
+})
+
+
+
+
+describe('shortDate', () => {
+  it('writes day and month, the year only when it is another year', () => {
+    const thisYear = new Date().getFullYear()
+    expect(shortDate(new Date(thisYear, 10, 27, 12).toISOString())).toBe('27 Nov')
+    expect(shortDate('2024-11-27T12:00:00.000Z')).toBe('27 Nov 2024')
+    expect(shortDate('not a date')).toBeNull()
+    expect(shortDate(null)).toBeNull()
   })
 })

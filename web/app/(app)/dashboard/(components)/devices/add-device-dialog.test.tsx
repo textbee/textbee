@@ -365,3 +365,39 @@ describe('add-device dialog while phone sign-in is on', () => {
     })
   })
 })
+
+describe('add-device dialog as a reconnect', () => {
+  const target = { id: '665f1c2ab3d4e5f6a7b8c9d0', name: 'Shop phone' }
+
+  it('opens on the code tab with the reconnect step and hands the device to the link page', async () => {
+    settings({ enabled: true, defaultTab: 'key' })
+    const mounted = await mount()
+    act(() => mounted.ref.current?.open(target))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('Reconnect Shop phone')
+    expect(screen.getByRole('tab', { name: 'Enter code' })).toHaveAttribute('aria-selected', 'true')
+    expect(
+      screen.getByText('Open the textbee app on Shop phone. Tap Reconnect, or Sign in with textbee if the app shows that.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Install the textbee app on your phone/)).not.toBeInTheDocument()
+
+    const field = screen.getByLabelText('Code from the app')
+    await userEvent.type(field, 'k7qx2m9p{Enter}')
+    expect(window.sessionStorage.getItem(CODE_KEY)).toBe('K7QX2M9P')
+    expect(openLinkPage).toHaveBeenCalledWith(target.id)
+    // The reconnect does not change the tab the dialog remembers
+    expect(window.localStorage.getItem(TAB_KEY)).toBeNull()
+  })
+
+  it('opens as a plain add-device dialog again after a reconnect', async () => {
+    settings({ enabled: true, defaultTab: 'code' })
+    const mounted = await mount()
+    act(() => mounted.ref.current?.open(target))
+    await userEvent.keyboard('{Escape}')
+    act(() => mounted.ref.current?.open())
+    expect(screen.getByRole('dialog')).toHaveTextContent('Add a device')
+    expect(screen.getByText(/Install the textbee app on your phone/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Code from the app'), 'k7qx2m9p{Enter}')
+    expect(openLinkPage).toHaveBeenCalledWith(undefined)
+  })
+})

@@ -1,6 +1,7 @@
 import { getServerSession, Session } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { Routes } from '@/config/routes'
+import { appReturnUrl, cleanDeviceId } from '@/lib/device-link-params'
 import LinkDevicePanel from './link-device-panel'
 import SignedOutPanel from './signed-out-panel'
 
@@ -28,10 +29,13 @@ export default async function LinkDevicePage({
 
   if (!session?.user) return <SignedOutPanel returnTo={back} />
 
-  const code = params.code
+  const first = (value: string | string[] | undefined) =>
+    Array.isArray(value) ? value[0] : value
   return (
     <LinkDevicePanel
-      addressCode={Array.isArray(code) ? code[0] : code}
+      addressCode={first(params.code)}
+      preferredDevice={cleanDeviceId(first(params.device))}
+      returnUrl={appReturnUrl(first(params.from), first(params.app))}
       sessionEmail={session.user.email ?? ''}
       sessionName={session.user.name ?? ''}
     />

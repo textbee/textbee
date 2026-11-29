@@ -567,8 +567,7 @@ export default function ApiKeys() {
                 The device is turned off, unless another key is still in use on
                 it. A device that is off stops sending and receiving SMS, and
                 its waiting messages fail. To use it again, open the app and
-                tap &quot;Reconnect this phone&quot;. Your own API keys are not
-                changed.
+                tap &quot;Reconnect&quot;. Your own API keys are not changed.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
