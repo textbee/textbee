@@ -643,6 +643,8 @@ describe('texts', () => {
     expect(knownPlace('XX')).toBe('')
     expect(knownPlace('T1')).toBe('')
     expect(placeLabel('XX')).toBe('Unknown place')
+    expect(knownPlace('ZZ')).toBe('')
+    expect(placeLabel('ZZ')).toBe('Unknown place')
   })
 
   it('writes short warnings without the last activity, which the page shows itself', () => {

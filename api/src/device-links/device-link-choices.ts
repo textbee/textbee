@@ -454,7 +454,8 @@ export function emailDeviceNames(
 
 /** "Canada (approximate)", or "" when the region is not known. */
 export function knownPlace(country: string | undefined): string {
-  if (!country) return ''
+  // ZZ is the standard code for an unknown region
+  if (!country || country.toUpperCase() === 'ZZ') return ''
   let name: string | undefined
   try {
     name = regionNames.of(country)
