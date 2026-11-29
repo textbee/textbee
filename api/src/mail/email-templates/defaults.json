@@ -99,17 +99,19 @@
       "listUnsubscribeHeader": false,
       "variables": {
         "firstName": "Sam",
-        "deviceName": "Pixel 8",
+        "deviceName": "A346E",
+        "deviceModel": "samsung SM-A346E",
+        "customName": "A346E",
         "connectedAt": "26 Nov 2026, 12:10 UTC",
         "requestedFrom": "Canada (approximate)",
         "action": "added as a new device",
-        "keyName": "Device sign-in: Pixel 8",
+        "keyName": "Device sign-in: A346E",
         "apiKeysUrl": "https://app.textbee.dev/dashboard",
         "changePasswordUrl": "https://app.textbee.dev/dashboard/account/change-password"
       },
       "subject": "A device was connected to your textbee account",
       "preheader": "A device was connected to your account.",
-      "body": "# A device was connected\n\nHi {{firstName}},\n\nA device was connected to your textbee account.\n\nDevice: {{deviceName}} (name sent by the device)\n\nWhen: {{connectedAt}}\n\n{{#requestedFrom}}Where: {{requestedFrom}}\n\n{{/requestedFrom}}Action: {{action}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard and choose \"Disconnect device\" for this device. Then change your password: {{changePasswordUrl}}."
+      "body": "# A device was connected\n\nHi {{firstName}},\n\nA device was connected to your textbee account.\n\nDevice: {{deviceModel}}{{#customName}} ({{customName}}){{/customName}}\n\nWhen: {{connectedAt}}\n\n{{#requestedFrom}}Where: {{requestedFrom}}\n\n{{/requestedFrom}}Action: {{action}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard and choose \"Disconnect device\" for this device. Then change your password: {{changePasswordUrl}}."
     },
     {
       "key": "U1",

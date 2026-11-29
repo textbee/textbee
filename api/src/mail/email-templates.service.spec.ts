@@ -133,6 +133,8 @@ describe('EmailTemplatesService', () => {
       resetUrl: 'https://app.test/r',
       otp: '123456',
       deviceName: 'Pixel 8',
+      deviceModel: 'Google Pixel 8',
+      customName: 'Pixel 8',
       connectedAt: '26 Nov 2026, 12:10 UTC',
       requestedFrom: 'Unknown place',
       action: 'added as a new device',
@@ -153,6 +155,8 @@ describe('EmailTemplatesService', () => {
     const vars = {
       ...T3_VARS,
       deviceName: 'Pixel 8',
+      deviceModel: 'Google Pixel 8',
+      customName: 'Pixel 8',
       connectedAt: '26 Nov 2026, 12:10 UTC',
       action: 'added as a new device',
       keyName: 'Device sign-in: Pixel 8',

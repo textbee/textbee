@@ -438,6 +438,20 @@ export function sameNetwork(phone: NetworkFacts, browser: NetworkFacts): boolean
 
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })
 
+/**
+ * The email names the device by the brand and model the phone reported, which every
+ * Android build sends. The name the phone sent goes in brackets, and is empty when it adds nothing.
+ */
+export function emailDeviceNames(
+  brand: string | undefined,
+  model: string | undefined,
+  name: string,
+): { deviceModel: string; customName: string } {
+  const deviceModel = [brand, model].map((part) => part?.trim()).filter(Boolean).join(' ') || name
+  const same = name.trim().toLowerCase() === deviceModel.toLowerCase()
+  return { deviceModel, customName: name.trim() && !same ? name.trim() : '' }
+}
+
 /** "Canada (approximate)", or "" when the region is not known. */
 export function knownPlace(country: string | undefined): string {
   if (!country) return ''

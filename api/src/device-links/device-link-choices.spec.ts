@@ -11,6 +11,7 @@ import {
   isOnline,
   m2Text,
   networkFacts,
+  emailDeviceNames,
   knownPlace,
   placeLabel,
   sameNetwork,
@@ -620,6 +621,19 @@ describe('texts', () => {
   it('names the place approximately', () => {
     expect(placeLabel('CA')).toBe('Canada (approximate)')
     expect(placeLabel(undefined)).toBe('Unknown place')
+  })
+
+  it('names the device in the email by brand and model, with the sent name only when it adds something', () => {
+    expect(emailDeviceNames('samsung', 'SM-A346E', 'A346E')).toEqual({
+      deviceModel: 'samsung SM-A346E',
+      customName: 'A346E',
+    })
+    expect(emailDeviceNames('Google', 'Pixel 8', 'Google Pixel 8')).toEqual({
+      deviceModel: 'Google Pixel 8',
+      customName: '',
+    })
+    expect(emailDeviceNames('samsung', 'SM-A346E', '  ')).toEqual({ deviceModel: 'samsung SM-A346E', customName: '' })
+    expect(emailDeviceNames(undefined, undefined, 'Shop phone')).toEqual({ deviceModel: 'Shop phone', customName: '' })
   })
 
   it('gives the email an empty place when the region is not known', () => {
