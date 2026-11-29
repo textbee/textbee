@@ -24,6 +24,8 @@ import {
   checkChoice,
   m2Text,
   networkFacts,
+  emailDeviceNames,
+  knownPlace,
   placeLabel,
   sameNetwork,
   strongSameNetwork,
@@ -567,9 +569,12 @@ export class DeviceLinksService {
       key: EMAIL_TEMPLATE_KEY,
       userId: user._id,
       vars: {
+        // deviceName stays for copy that still uses it
         deviceName,
+        ...emailDeviceNames(link.brand, link.model, deviceName),
         connectedAt: `${dateTimeFormat.format(now)} UTC`,
-        requestedFrom: placeLabel(link.country),
+        // Empty leaves the Where line out of the email
+        requestedFrom: knownPlace(link.country),
         action: replaced ? `took the place of ${replaced}` : 'added as a new device',
         keyName,
         apiKeysUrl: `${base}/dashboard`,

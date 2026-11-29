@@ -612,7 +612,9 @@ describe('DeviceLinksService', () => {
         userId: alice._id,
         vars: {
           deviceName: 'Google Pixel 8',
-          requestedFrom: 'Unknown place',
+          deviceModel: 'Google Pixel 8',
+          customName: '',
+          requestedFrom: '',
           action: 'added as a new device',
           keyName: 'Device sign-in: Google Pixel 8',
           connectedAt: expect.stringMatching(/ UTC$/),
