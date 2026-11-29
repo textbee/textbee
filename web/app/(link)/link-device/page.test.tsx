@@ -90,13 +90,20 @@ describe('link page on the server', () => {
 })
 
 describe('link page headers', () => {
-  it('sends no referrer and refuses frames on the link page only', async () => {
+  it('refuses frames on every page and sends no referrer from the link page', async () => {
     const loadConfig = (await import('../../../next.config.js')).default as (
       phase: string
     ) => { headers: () => Promise<Array<{ source: string; headers: unknown[] }>> }
     const config = loadConfig('phase-development-server')
     const rules = await config.headers()
     expect(rules).toEqual([
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        ],
+      },
       {
         source: '/link-device',
         headers: [

@@ -29,10 +29,18 @@ const nextConfig = {
   reactStrictMode: true,
   output: 'standalone',
 
-  // The phone sign-in page shows a code: no referrer leaves it, and no other
-  // site may show it inside a frame.
+  // No other site may show a page inside a frame. The phone sign-in page
+  // shows a code, so no referrer leaves it either; its entry comes last, so
+  // its own values win where both entries set the same header.
   async headers() {
     return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        ],
+      },
       {
         source: '/link-device',
         headers: [
