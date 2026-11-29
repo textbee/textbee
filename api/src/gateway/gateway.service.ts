@@ -182,6 +182,9 @@ function ownerUpdate(
   return input?.fcmToken && phone.installId ? { ownerInstallId: phone.installId } : {}
 }
 
+// The heartbeat fields that make a call the device's push address, install or key
+const PUSH_OWNER_FIELDS = ['fcmToken', 'fcmTokenUpdatedAt', 'pushInstallId', 'installId', 'apiKey']
+
 // Off since the dashboard's Disconnect device; only a reconnect clears it
 function disconnectedInDashboard(device: { enabled?: boolean; turnedOffBy?: string }): boolean {
   return device.enabled === false && device.turnedOffBy === 'dashboard-disconnect'
@@ -2813,6 +2816,8 @@ export class GatewayService {
     input: HeartbeatInputDTO,
     apiKeyId?: Types.ObjectId | string,
     phone: LinkHeaders = {},
+    // The request's key is a phone sign-in key
+    signIn = false,
   ): Promise<HeartbeatResponseDTO> {
     const device = await this.deviceModel.findById(deviceId, {
       '+apiKey': 1,
@@ -3054,6 +3059,24 @@ export class GatewayService {
 
     Object.assign(updateData, apiKeyUsageUpdate(device, apiKeyId))
 
+    // After a dashboard disconnect, the rules of updateDevice: another
+    // install, or the revoked sign-in key, cannot make itself the device's
+    // push address, install or key. The other fields still update.
+    let pushToken = input.fcmToken
+    const dropPushOwner = () => {
+      for (const field of PUSH_OWNER_FIELDS) delete updateData[field]
+      pushToken = undefined
+      fcmTokenUpdated = false
+    }
+    const otherInstall =
+      !signIn &&
+      device.turnedOffBy === 'dashboard-disconnect' &&
+      !!device.turnedOffInstallId &&
+      (phone.installId || installId) !== device.turnedOffInstallId
+    const revokedKey =
+      signIn && !!device.turnedOffKeyId && String(device.turnedOffKeyId) === String(apiKeyId)
+    if (otherInstall || revokedKey) dropPushOwner()
+
     const versionChange = appVersionHistoryChange(
       device,
       {
@@ -3068,14 +3091,22 @@ export class GatewayService {
       updateData.appVersionLastSeenAt = now
     }
 
-    // Update device with all changes
-    await this.deviceModel.findByIdAndUpdate(
-      deviceId,
-      this.withFlapCount(
-        this.tokenUpdate(device, input.fcmToken, updateData),
-        versionChange,
-      ),
-    )
+    const update = () =>
+      this.withFlapCount(this.tokenUpdate(device, pushToken, updateData), versionChange)
+    // A sign-in key revoked between the read and the write: the write runs
+    // again without those fields
+    const guarded =
+      signIn && !!apiKeyId && PUSH_OWNER_FIELDS.some((field) => field in updateData)
+    const written = guarded
+      ? await this.deviceModel.findOneAndUpdate(
+          { _id: deviceId, turnedOffKeyId: { $ne: new Types.ObjectId(String(apiKeyId)) } },
+          update(),
+        )
+      : await this.deviceModel.findByIdAndUpdate(deviceId, update())
+    if (guarded && !written) {
+      dropPushOwner()
+      await this.deviceModel.findByIdAndUpdate(deviceId, update())
+    }
 
     if (appVersionChanged) {
       this.userRollup.refreshQuietly(device.user as any)
