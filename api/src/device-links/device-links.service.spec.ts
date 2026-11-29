@@ -10,6 +10,7 @@ import {
   MAX_PENDING,
   POLL_TEXTS,
 } from './device-links.service'
+import { DeviceLinkCreatedDTO } from './device-links.dto'
 
 // An in-memory collection with the filter and update operators the service
 // uses. Each call runs to its end before it returns, like one database write.
@@ -438,6 +439,12 @@ describe('DeviceLinksService', () => {
       expect(created.secondsLeft).toBeGreaterThanOrEqual(Math.floor((expires - Date.now()) / 1000))
       expect(created.secondsLeft).toBeLessThanOrEqual(Math.floor((expires - before) / 1000))
       expect(created.secondsLeft).toBeGreaterThan(10 * 60 - 5)
+      // Swagger documents every field of the answer, and no other
+      const documented = Reflect.getMetadata(
+        'swagger/apiModelPropertiesArray',
+        DeviceLinkCreatedDTO.prototype,
+      ).map((name: string) => name.replace(/^:/, ''))
+      expect([...documented].sort()).toEqual(Object.keys(created).sort())
       expect(expires - before).toBeGreaterThanOrEqual(10 * 60 * 1000 - 50)
       expect(expires - before).toBeLessThanOrEqual(10 * 60 * 1000 + 1000)
 
