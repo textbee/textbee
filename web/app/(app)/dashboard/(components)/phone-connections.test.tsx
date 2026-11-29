@@ -365,8 +365,14 @@ describe('devices list for a phone connected by sign-in', () => {
     signInSettings(false)
     mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
     renderWithProviders(<DeviceList />)
-    await screen.findByRole('button', { name: 'Disconnected' })
+    const status = await screen.findByRole('button', { name: 'Disconnected' })
     expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+    await userEvent.click(status)
+    expect(
+      await screen.findByText(
+        /This device cannot send or receive messages until you reconnect it\. Reconnect it from the textbee app\.$/
+      )
+    ).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Device actions' }))
     expect(screen.queryByRole('menuitem', { name: 'Reconnect' })).not.toBeInTheDocument()
   })

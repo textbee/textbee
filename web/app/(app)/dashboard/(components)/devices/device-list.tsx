@@ -144,11 +144,12 @@ function PresenceStatus({ device }: { device: Device }) {
 
 // The dashboard's Disconnect device turned it off: the status says so, and
 // its explanation says how to get it back
-function DisconnectedStatus({ device }: { device: Device }) {
+// signInOn: the row has a Reconnect button; without it the text says where to reconnect
+function DisconnectedStatus({ device, signInOn }: { device: Device; signInOn: boolean }) {
   const date = shortDate(device.disconnectedAt)
   return (
     <HintPopover
-      hint={`Disconnected in the dashboard${date ? ` on ${date}` : ''}. This device cannot send or receive messages until you reconnect it.`}
+      hint={`Disconnected in the dashboard${date ? ` on ${date}` : ''}. This device cannot send or receive messages until you reconnect it.${signInOn ? '' : ' Reconnect it from the textbee app.'}`}
       contentLabel='Status details'
       className='text-warning'
     >
@@ -474,7 +475,7 @@ export default function DeviceList() {
                         and "-" next to a meaningful-looking icon. */}
                     <p className='mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-md:mt-1 max-md:flex-nowrap max-md:whitespace-nowrap'>
                       {disconnectedInDashboard(device) ? (
-                        <DisconnectedStatus device={device} />
+                        <DisconnectedStatus device={device} signInOn={signInOn} />
                       ) : showsApiKeyRevoked(device) ? (
                         <>
                           <span className='inline-flex shrink-0 items-center gap-1 font-medium text-destructive'>
