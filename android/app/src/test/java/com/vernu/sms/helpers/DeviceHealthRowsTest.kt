@@ -132,12 +132,12 @@ class DeviceHealthRowsTest {
     fun aRejectedApiKeyIsRedAndCounts() {
         val row = DeviceHealthRows.apiKeyRow(now) { "Nov 12, 2026, 3:04 PM" }
         assertEquals(HealthStatus.RED, row.status)
-        assertEquals("Rejected since Nov 12, 2026, 3:04 PM. Create a new API key in the dashboard and add it here.", row.detail)
+        assertEquals("Disconnected since Nov 12, 2026, 3:04 PM. textbee cannot send or receive messages on this device until you reconnect it.", row.detail)
         assertEquals(HealthAction.ADD_API_KEY, row.action)
-        assertEquals("Add API key", row.actionLabel)
+        assertEquals("Reconnect", row.actionLabel)
 
         val rows = DeviceHealthRows.build(inputs().copy(apiKeyRejectedAtMs = now, timeText = { "then" }))
-        assertEquals("Rejected since then. Create a new API key in the dashboard and add it here.",
+        assertEquals("Disconnected since then. textbee cannot send or receive messages on this device until you reconnect it.",
             rows.first { it.id == "api_key" }.detail)
         assertEquals(1, DeviceHealthRows.issueCount(rows))
     }
