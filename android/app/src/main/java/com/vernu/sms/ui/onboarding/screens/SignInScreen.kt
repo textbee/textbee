@@ -1,8 +1,19 @@
 package com.vernu.sms.ui.onboarding.screens
 
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -11,6 +22,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -25,14 +42,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import com.vernu.sms.BuildConfig
 import com.vernu.sms.helpers.BrowserTab
 import com.vernu.sms.helpers.DeviceLink
-import com.vernu.sms.ui.components.AppOutlinedButton
 import com.vernu.sms.ui.onboarding.SignInPhase
 import com.vernu.sms.ui.onboarding.SignInState
 import com.vernu.sms.ui.onboarding.SignInViewModel
 import com.vernu.sms.ui.onboarding.TRY_AGAIN
+import com.vernu.sms.ui.theme.Orange600
+import com.vernu.sms.ui.theme.StatusColors
+import kotlinx.coroutines.delay
 
 @Composable
 fun SignInScreen(
@@ -158,32 +178,12 @@ private fun Waiting(state: SignInState, onOpenBrowser: () -> Unit, onCancel: () 
     )
     Spacer(modifier = Modifier.height(24.dp))
 
-    // The code reads left to right in every language
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Text(
-            text = state.displayCode,
-            style = MaterialTheme.typography.displaySmall,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 4.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-    Spacer(modifier = Modifier.height(24.dp))
-
-    ChoiceCard(heading = "On your computer") {
-        Text(
-            text = "Open ${state.manualUrl} and enter the code.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    CodeBox(state)
+    Spacer(modifier = Modifier.height(16.dp))
 
     if (state.linkUrl != null) {
-        Spacer(modifier = Modifier.height(12.dp))
         ChoiceCard(heading = "On this phone") {
-            AppOutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth()) {
                 Text(if (state.browserOpened) "Open browser again" else "Continue on this phone")
             }
             if (state.noBrowser) {
@@ -201,21 +201,145 @@ private fun Waiting(state: SignInState, onOpenBrowser: () -> Unit, onCancel: () 
                 }
             }
         }
+        Spacer(modifier = Modifier.height(12.dp))
     }
 
-    Spacer(modifier = Modifier.height(24.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        Spacer(modifier = Modifier.width(12.dp))
+    ChoiceCard(heading = "On a computer") {
         Text(
-            text = "Waiting for your approval",
+            text = "Open ${state.manualUrl} and enter the code.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+
     Spacer(modifier = Modifier.height(24.dp))
     TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
         Text("Cancel")
+    }
+}
+
+// The code with its state: waiting, the time left and a bar that runs down with it.
+// The time is only shown; the server decides when the code expires.
+@Composable
+private fun CodeBox(state: SignInState) {
+    val colors = MaterialTheme.colorScheme
+    val endsAt = state.codeEndsAtElapsedMs
+    var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    if (endsAt != null) {
+        LaunchedEffect(endsAt, lifecycle) {
+            // Ticks only while the screen can be seen, and wakes when the shown second changes
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    nowMs = SystemClock.elapsedRealtime()
+                    delay(DeviceLink.nextTickMs(endsAt - nowMs) ?: break)
+                }
+            }
+        }
+    }
+    // At 0 the time and the bar go away; the server's answer then ends the sign-in
+    val seconds = endsAt?.let { DeviceLink.countdownSeconds(it, nowMs) }?.takeIf { it > 0 }
+    // Amber500 is too light for text on a light background
+    val warning = if (colors.background.luminance() > 0.5f) Orange600 else StatusColors.warning
+    val shape = RoundedCornerShape(16.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, colors.outline, shape)
+    ) {
+        // The code reads left to right in every language
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Text(
+                text = state.displayCode,
+                style = MaterialTheme.typography.displaySmall,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 4.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+            )
+        }
+        HorizontalDivider(color = colors.outline)
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PulseDot()
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = "Waiting for your approval",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            if (seconds != null) {
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = DeviceLink.timeLeftText(seconds),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = if (DeviceLink.isTimeShort(seconds)) warning else colors.onSurfaceVariant,
+                    modifier = Modifier.semantics { contentDescription = DeviceLink.timeLeftDescription(seconds) }
+                )
+            }
+        }
+        if (endsAt != null && seconds != null) {
+            val fraction = DeviceLink.timeLeftFraction(endsAt - nowMs, state.codeTotalMs)
+            // The time text says the same, so screen readers skip the bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(colors.surfaceVariant)
+                    .clearAndSetSemantics {}
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .background(colors.primary)
+                )
+            }
+        }
+    }
+}
+
+// A dot with a ring that grows and fades. Still when the phone turns animations off.
+@Composable
+private fun PulseDot() {
+    val primary = MaterialTheme.colorScheme.primary
+    val context = LocalContext.current
+    val animate = remember {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
+    Box(modifier = Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+        if (animate) {
+            val pulse = rememberInfiniteTransition(label = "pulse")
+            val progress by pulse.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(durationMillis = 1800, easing = LinearOutSlowInEasing)),
+                label = "ring"
+            )
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer {
+                        val scale = 0.4f + progress
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = 0.8f * (1f - progress)
+                    }
+                    .border(2.dp, primary, CircleShape)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .background(primary, CircleShape)
+        )
     }
 }
 
