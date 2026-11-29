@@ -1237,6 +1237,28 @@ describe('DeviceLinksService', () => {
       expect(after).toMatchObject({ status: 'approved', secondsLeft: 0, expiresAt: created.expiresAt })
     })
 
+    it('suggests the device the dashboard asked to reconnect, and ignores a foreign or bad id', async () => {
+      const shop = devices.seed({ user: alice._id, name: 'Shop', brand: 'samsung', model: 'SM-A346E', enabled: false })
+      const foreign = devices.seed({ user: bob._id, name: 'Other', brand: 'Google', model: 'Pixel 8', enabled: true })
+      const created = await start()
+      const suggested = async (device?: unknown) =>
+        (await service.lookup(alice as any, created.displayCode, browser(), device)).suggested
+      expect(await suggested()).toBe('new')
+      expect(await suggested(String(shop._id))).toBe(String(shop._id))
+      expect(await suggested(String(shop._id).toUpperCase())).toBe(String(shop._id))
+      expect(await suggested(String(foreign._id))).toBe('new')
+      expect(await suggested('not-an-id')).toBe('new')
+      expect(await suggested([String(shop._id)])).toBe('new')
+    })
+
+    it('does not suggest the asked device from another network', async () => {
+      const shop = devices.seed({ user: alice._id, name: 'Shop', brand: 'samsung', model: 'SM-A346E', enabled: true })
+      const created = await start()
+      const lookup = await service.lookup(alice as any, created.displayCode, browser('198.51.100.7'), String(shop._id))
+      expect(lookup.suggested).not.toBe(String(shop._id))
+      expect(lookup.mustTypeCode).toBe(true)
+    })
+
     it('answers the documented lookup shape with no hidden value', async () => {
       devices.seed({
         user: alice._id,
