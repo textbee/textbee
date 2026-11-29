@@ -63,6 +63,8 @@ import { savedSimNumbers } from '@/lib/sim-slots'
 import {
   devicePresence,
   needsNewerAppForPresence,
+  PRESENCE,
+  PRESENCE_CHIP,
   presenceHint,
   STATUS_UPDATE_MIN_VERSION_LABEL,
   type DevicePresence,
@@ -105,13 +107,9 @@ const disconnectedInDashboard = (device: Device) =>
 const connectedBySignIn = (device: Device) =>
   device.apiKeySource === SIGN_IN_KEY_SOURCE
 
-const PRESENCE: Record<DevicePresence, { label: string; className: string }> = {
-  online: { label: 'Online', className: 'text-success' },
-  offline: { label: 'Offline', className: 'text-warning' },
-  disabled: { label: 'Disabled', className: 'text-muted-foreground' },
-  // No heartbeat yet, so only the enabled flag is known.
-  unknown: { label: 'Enabled', className: 'text-success' },
-}
+// Phones show the status as a tinted chip on the tags row
+const STATUS_CHIP =
+  'max-md:rounded-full max-md:px-2 max-md:text-xs max-md:leading-5 max-md:no-underline'
 
 // Opens on hover with a mouse and on tap or Enter otherwise; a tooltip never opens on touch.
 function PresenceStatus({ device }: { device: Device }) {
@@ -123,7 +121,11 @@ function PresenceStatus({ device }: { device: Device }) {
         hint={presenceHint(device)}
         contentLabel='Status details'
         underline
-        className={PRESENCE[presence].className}
+        className={cn(
+          PRESENCE[presence].className,
+          STATUS_CHIP,
+          PRESENCE_CHIP[presence]
+        )}
       >
         {/* Phones show the status as a dot on the device icon instead. */}
         <span
@@ -151,7 +153,7 @@ function DisconnectedStatus({ device, signInOn }: { device: Device; signInOn: bo
     <HintPopover
       hint={`Disconnected in the dashboard${date ? ` on ${date}` : ''}. This device cannot send or receive messages until you reconnect it.${signInOn ? '' : ' Reconnect it from the textbee app.'}`}
       contentLabel='Status details'
-      className='text-warning'
+      className={cn('text-warning', STATUS_CHIP, 'max-md:bg-warning/10')}
     >
       <Link2Off aria-hidden className='h-3.5 w-3.5' />
       Disconnected
@@ -176,7 +178,7 @@ function DeviceTags({ device }: { device: Device }) {
   return (
     <div
       className={cn(
-        'mt-1 flex flex-wrap items-center gap-1 max-md:mb-0.5',
+        'mt-1 flex flex-wrap items-center gap-1 max-md:mt-0',
         // The Update chip is phone only, so without other tags the line is empty on desktop.
         !device.isDefault && !smsOff && 'md:hidden'
       )}
@@ -239,6 +241,19 @@ function SimNumbersLine({ device }: { device: Device }) {
     </p>
   )
 }
+
+// formatDeviceName in two parts, so phones can put the model on the next line
+function nameParts(device: Device): { name: string; model: string | null } {
+  const model = `${device.brand ?? ''} ${device.model ?? ''}`.trim()
+  const custom = device.name?.trim()
+  return custom && custom !== model
+    ? { name: custom, model: model || null }
+    : { name: model, model: null }
+}
+
+// "6a0811…9046" for phones; the copy button still copies the full ID
+const shortId = (id: string) =>
+  id.length > 12 ? `${id.slice(0, 6)}…${id.slice(-4)}` : id
 
 const errorMessage = (err: unknown) =>
   err &&
@@ -448,7 +463,8 @@ export default function DeviceList() {
                 // The target of "View device" on the API keys list
                 {...(connectedBySignIn(device) && { id: `device-${device._id}` })}
                 className='rounded-none border-x-0 border-b-0 border-t bg-transparent p-0 shadow-none first:border-t-0'>
-                <CardContent className='flex items-start gap-3 rounded-none border-0 bg-transparent px-0 py-3 shadow-none max-md:gap-2.5 max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'>
+                {/* Phones wrap, so Reconnect can take its own full-width line at the bottom. */}
+                <CardContent className='flex items-start gap-3 rounded-none border-0 bg-transparent px-0 py-3 shadow-none max-md:flex-wrap max-md:gap-2.5 max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'>
                   {/* 28px on phones, with the status as a dot on its corner. */}
                   <span className='relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/60 text-muted-foreground max-md:h-7 max-md:w-7 max-md:rounded-md'>
                     <Smartphone className='h-4 w-4 max-md:h-3.5 max-md:w-3.5' />
@@ -465,106 +481,122 @@ export default function DeviceList() {
                     />
                   </span>
                   <div className='min-w-0 flex-1'>
-                    {/* The name gets the full width and wraps; tags sit on their own line. */}
-                    <h3 className='break-words text-sm font-medium leading-snug [overflow-wrap:anywhere]'>
-                      {formatDeviceName(device)}
-                    </h3>
-                    <DeviceTags device={device} />
-                    {/* No battery or signal indicators: the app does not
-                        report either, so they only ever rendered "unknown"
-                        and "-" next to a meaningful-looking icon. */}
-                    <p className='mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-md:mt-1 max-md:flex-nowrap max-md:whitespace-nowrap'>
-                      {disconnectedInDashboard(device) ? (
-                        <DisconnectedStatus device={device} signInOn={signInOn} />
-                      ) : showsApiKeyRevoked(device) ? (
+                    {/* Desktop: the full name wraps. Phones: the name alone on one
+                        line, then the model and app version. Tags sit on their own line. */}
+                    <h3 className='break-words text-sm font-medium leading-snug [overflow-wrap:anywhere] max-md:truncate max-md:pt-1 max-md:text-[15px]'>
+                      {nameParts(device).name}
+                      {nameParts(device).model && (
                         <>
-                          <span className='inline-flex shrink-0 items-center gap-1 font-medium text-destructive'>
-                            <span
-                              aria-hidden
-                              className='h-1.5 w-1.5 rounded-full bg-current max-md:hidden'
-                            />
-                            {connectedBySignIn(device)
-                              ? 'Disconnected'
-                              : 'API key revoked'}
+                          {' '}
+                          <span className='max-md:hidden'>
+                            ({nameParts(device).model})
                           </span>
-                          {/* Phones keep the short last seen time, as PresenceStatus does. */}
-                          {devicePresence(device) === 'offline' &&
-                            device.lastHeartbeat && (
-                              <span className='shrink-0 md:hidden'>
-                                <RelativeTime value={device.lastHeartbeat} compact />
-                              </span>
-                            )}
                         </>
-                      ) : (
-                        <PresenceStatus device={device} />
                       )}
-                      <span aria-hidden>·</span>
-                      <span className='hidden md:inline'>
-                        App{' '}
-                        {formatDeviceVersion(device as DeviceVersionCandidate) ??
-                          'version unknown'}
-                      </span>
-                      {/* "version unknown" does not fit beside the short ID at phone width. */}
-                      <span className='truncate md:hidden'>
-                        {formatDeviceVersionShort(
-                          device as DeviceVersionCandidate
-                        ) ?? (
+                    </h3>
+                    {/* Wraps rather than cuts, so "version unknown" stays readable */}
+                    <p className='mt-0.5 break-words text-xs text-muted-foreground md:hidden'>
+                      {nameParts(device).model && <>{nameParts(device).model} · </>}
+                      App{' '}
+                      {formatDeviceVersionShort(device as DeviceVersionCandidate) ??
+                        'version unknown'}
+                    </p>
+                    {/* Phones put the tags and the status chip on one row. */}
+                    <div className='max-md:mt-2 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-1.5'>
+                      <DeviceTags device={device} />
+                      {/* No battery or signal indicators: the app does not
+                          report either, so they only ever rendered "unknown"
+                          and "-" next to a meaningful-looking icon. */}
+                      <p className='mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-md:mt-0 max-md:flex-nowrap max-md:whitespace-nowrap'>
+                        {disconnectedInDashboard(device) ? (
+                          <DisconnectedStatus device={device} signInOn={signInOn} />
+                        ) : showsApiKeyRevoked(device) ? (
                           <>
-                            <span className='sr-only'>version </span>unknown
+                            <span className='inline-flex shrink-0 items-center gap-1 font-medium text-destructive max-md:rounded-full max-md:bg-destructive/10 max-md:px-2 max-md:leading-5'>
+                              <span
+                                aria-hidden
+                                className='h-1.5 w-1.5 rounded-full bg-current max-md:hidden'
+                              />
+                              {connectedBySignIn(device)
+                                ? 'Disconnected'
+                                : 'API key revoked'}
+                            </span>
+                            {/* Phones keep the short last seen time, as PresenceStatus does. */}
+                            {devicePresence(device) === 'offline' &&
+                              device.lastHeartbeat && (
+                                <span className='shrink-0 md:hidden'>
+                                  <RelativeTime value={device.lastHeartbeat} compact />
+                                </span>
+                              )}
                           </>
+                        ) : (
+                          <PresenceStatus device={device} />
                         )}
-                      </span>
-                      {connectedBySignIn(device) && !device.apiKeyRevoked && (
-                        <HintPopover
-                          hint='Connected with Sign in with textbee. This device has its own key.'
-                          contentLabel='How this device is connected'
-                          triggerLabel='How this device is connected'
-                          className='text-muted-foreground'
-                        >
-                          <SmartphoneCheck aria-hidden className='h-3.5 w-3.5' />
-                        </HintPopover>
-                      )}
-                      <span aria-hidden className='hidden md:inline'>
-                        ·
-                      </span>
-                      {/* Online already says the phone is reachable; the time
-                          only adds information once it has gone quiet. Disabled
-                          keeps it in the status explanation instead. */}
-                      {devicePresence(device) === 'offline' &&
-                        device.lastHeartbeat && (
+                        <span aria-hidden className='max-md:hidden'>·</span>
+                        <span className='hidden md:inline'>
+                          App{' '}
+                          {formatDeviceVersion(device as DeviceVersionCandidate) ??
+                            'version unknown'}
+                        </span>
+                        {connectedBySignIn(device) && !device.apiKeyRevoked && (
+                          <HintPopover
+                            hint='Connected with Sign in with textbee. This device has its own key.'
+                            contentLabel='How this device is connected'
+                            triggerLabel='How this device is connected'
+                            className='text-muted-foreground'
+                          >
+                            <SmartphoneCheck aria-hidden className='h-3.5 w-3.5' />
+                          </HintPopover>
+                        )}
+                        <span aria-hidden className='hidden md:inline'>
+                          ·
+                        </span>
+                        {/* Online already says the phone is reachable; the time
+                            only adds information once it has gone quiet. Disabled
+                            keeps it in the status explanation instead. */}
+                        {devicePresence(device) === 'offline' &&
+                          device.lastHeartbeat && (
+                            <>
+                              <span className='hidden md:inline'>
+                                Last seen{' '}
+                                <RelativeTime value={device.lastHeartbeat} />
+                              </span>
+                              <span aria-hidden className='hidden md:inline'>
+                                ·
+                              </span>
+                            </>
+                          )}
+                        {/* Builds older than 2.7.0 never send status updates. */}
+                        {needsNewerAppForPresence(device) && (
                           <>
                             <span className='hidden md:inline'>
-                              Last seen{' '}
-                              <RelativeTime value={device.lastHeartbeat} />
+                              Online status needs app{' '}
+                              {STATUS_UPDATE_MIN_VERSION_LABEL}+
                             </span>
                             <span aria-hidden className='hidden md:inline'>
                               ·
                             </span>
                           </>
                         )}
-                      {/* Builds older than 2.7.0 never send status updates. */}
-                      {needsNewerAppForPresence(device) && (
-                        <>
-                          <span className='hidden md:inline'>
-                            Online status needs app{' '}
-                            {STATUS_UPDATE_MIN_VERSION_LABEL}+
-                          </span>
-                          <span aria-hidden className='hidden md:inline'>
-                            ·
-                          </span>
-                        </>
-                      )}
-                      <span className='hidden md:inline'>
-                        Registered <RelativeTime value={device.createdAt} />
-                      </span>
-                    </p>
-                    {/* Full ID on every screen, on its own line. */}
-                    <div className='mt-1.5 flex min-w-0 items-center gap-1 max-md:mt-1'>
+                        <span className='hidden md:inline'>
+                          Registered <RelativeTime value={device.createdAt} />
+                        </span>
+                      </p>
+                    </div>
+                    {/* The ID on its own line: in full on desktop, shortened in the middle on phones. */}
+                    <div className='mt-1.5 flex min-w-0 items-center gap-1 max-md:mt-2 max-md:gap-1.5'>
+                      <span className='text-xs text-muted-foreground md:hidden'>ID</span>
                       <code
-                        className='min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground max-md:whitespace-normal max-md:break-all'
+                        className='min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground max-md:hidden'
                         title={device._id}
                       >
                         {device._id}
+                      </code>
+                      <code
+                        className='shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground md:hidden'
+                        title={device._id}
+                      >
+                        {shortId(device._id)}
                       </code>
                       <Button
                         variant='ghost'
@@ -639,7 +671,7 @@ export default function DeviceList() {
                       <Button
                         variant='outline'
                         size='sm'
-                        className='h-8 shrink-0 px-2.5 text-xs max-md:h-11'
+                        className='h-8 shrink-0 px-2.5 text-xs max-md:order-last max-md:mb-1 max-md:mr-2.5 max-md:h-11 max-md:shrink max-md:basis-full max-md:border-warning/45 max-md:bg-warning/10 max-md:text-sm max-md:text-warning max-md:hover:bg-warning/15 max-md:hover:text-warning'
                         onClick={() => reconnect(device)}
                       >
                         <RefreshCw aria-hidden className='mr-1 h-3.5 w-3.5' />

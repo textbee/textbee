@@ -19,6 +19,7 @@ const minutesAgo = (minutes: number) =>
 const HAND_MADE = {
   _id: 'key_own',
   apiKey: 'tb_live_abcd1234******',
+  keyTail: 'Zr4m',
   name: 'Production',
   status: 'active',
   createdAt: minutesAgo(60 * 24 * 40),
@@ -98,14 +99,17 @@ describe('API keys list of an account with a phone sign-in key', () => {
     mockKeys([HAND_MADE, PHONE_KEY, QUIET_PHONE_KEY])
     renderWithProviders(<ApiKeys />)
 
-    const own = await screen.findByRole('group', { name: 'Your API keys' })
+    // Each heading holds the desktop title and a shorter phone title; CSS shows one
+    const own = await screen.findByRole('group', { name: /^Your API keys/ })
+    expect(within(own).getByText('Your keys')).toHaveClass('md:hidden')
     expect(
       within(own).getByText('For your own code, scripts and integrations.')
     ).toBeInTheDocument()
     expect(within(own).getByText('Production')).toBeInTheDocument()
     expect(within(own).queryByText('Pixel 8')).not.toBeInTheDocument()
 
-    const phones = screen.getByRole('group', { name: 'Device connections' })
+    const phones = screen.getByRole('group', { name: /^Device connections/ })
+    expect(within(phones).getByText('Device sign-in keys')).toHaveClass('md:hidden')
     expect(
       within(phones).getByText(
         'Made by the textbee app when a device signs in. Each one works only on its own device.'
@@ -122,6 +126,15 @@ describe('API keys list of an account with a phone sign-in key', () => {
     expect(rowOf('Shop phone')).toHaveTextContent(
       'samsung SM-A346E. Last active 5 hours ago·Connected 2 days ago'
     )
+    // The key in one format, with the device status as a chip on phones
+    expect(within(rowOf('Production')).getByText('tb_live_••••Zr4m')).toBeInTheDocument()
+    expect(within(rowOf('Pixel 8')).getByText('tb_live_••••')).toBeInTheDocument()
+    expect(
+      within(rowOf('Pixel 8')).getByText('Online', { selector: 'span' })
+    ).toHaveClass('md:hidden', 'text-success')
+    expect(
+      within(rowOf('Shop phone')).getByText('Offline', { selector: 'span' })
+    ).toHaveClass('md:hidden', 'text-warning')
     // The count in the title is of the user's own keys
     expect(screen.getByText('API Keys').textContent).toBe('API Keys1')
   })
@@ -408,5 +421,19 @@ describe('devices list for a phone connected by sign-in', () => {
     mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
     renderWithProviders(<DeviceList />)
     expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeInTheDocument()
+  })
+
+  it('puts Reconnect at the bottom of the card on phones, full width and 44px high', async () => {
+    signInSettings()
+    mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
+    renderWithProviders(<DeviceList />)
+    const reconnect = await screen.findByRole('button', { name: 'Reconnect' })
+    expect(reconnect).toHaveClass(
+      'max-md:order-last',
+      'max-md:basis-full',
+      'max-md:h-11',
+      'max-md:text-warning'
+    )
+    expect(reconnect.parentElement).toHaveClass('max-md:flex-wrap')
   })
 })
