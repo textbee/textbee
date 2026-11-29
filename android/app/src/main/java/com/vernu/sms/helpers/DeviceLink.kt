@@ -230,6 +230,12 @@ object DeviceLink {
      */
     fun returnOpensAppStart(restored: Boolean, hasActiveSession: Boolean): Boolean = !restored && !hasActiveSession
 
+    /**
+     * Reconnect mode comes from the intent, or from the sign-in in progress when Android started the screen
+     * again without it. With neither, it is a first setup, which goes on to the setup steps.
+     */
+    fun addsApiKey(fromIntent: Boolean, fromSignIn: Boolean): Boolean = fromIntent || fromSignIn
+
     /** At most [max] characters, never cutting a character that takes two UTF-16 units in half. */
     fun cut(text: String, max: Int): String {
         if (text.length <= max) return text

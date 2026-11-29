@@ -55,12 +55,12 @@ class OnboardingActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_RETURN, false) &&
             DeviceLink.returnOpensAppStart(savedInstanceState != null, signInViewModel.hasActiveSession)
         ) {
-            // Shows what was open before, or the normal start when the app had nothing open
-            if (isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
-            finish()
+            exitToApp()
             return
         }
-        val addApiKey = intent.getBooleanExtra(EXTRA_ADD_API_KEY, false)
+        // Kept with the sign-in, so a return after Android stopped the app still goes back to the app
+        val addApiKey = DeviceLink.addsApiKey(intent.getBooleanExtra(EXTRA_ADD_API_KEY, false), signInViewModel.addingApiKey)
+        signInViewModel.addingApiKey = addApiKey
         // Also after process death, when the saved state may be missing
         if (addApiKey && !viewModel.state.value.isAddingApiKey) {
             viewModel.startAddApiKey(
@@ -81,7 +81,7 @@ class OnboardingActivity : ComponentActivity() {
                     viewModel = viewModel,
                     signInViewModel = signInViewModel,
                     addApiKey = addApiKey,
-                    onExit = { finish() },
+                    onExit = { exitToApp() },
                     onScanQr = {
                         qrLauncher.launch(ScanOptions().apply {
                             setPrompt("Scan the QR code from textbee.dev/dashboard")
@@ -98,6 +98,12 @@ class OnboardingActivity : ComponentActivity() {
             }
         }
     }
+}
+
+// Shows what was open before, or the normal start when this screen is all the app had open
+private fun ComponentActivity.exitToApp() {
+    if (isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
+    finish()
 }
 
 @Composable

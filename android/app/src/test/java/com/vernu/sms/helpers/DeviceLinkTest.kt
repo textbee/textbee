@@ -414,6 +414,16 @@ class DeviceLinkTest {
     }
 
     @Test
+    fun reconnectModeComesFromTheIntentOrTheSignInInProgress() {
+        assertTrue(DeviceLink.addsApiKey(fromIntent = true, fromSignIn = false))
+        // Android started the screen again from the return link, without the intent extra
+        assertTrue(DeviceLink.addsApiKey(fromIntent = false, fromSignIn = true))
+        assertTrue(DeviceLink.addsApiKey(fromIntent = true, fromSignIn = true))
+        // A first setup has neither and goes on to the setup steps
+        assertFalse(DeviceLink.addsApiKey(fromIntent = false, fromSignIn = false))
+    }
+
+    @Test
     fun aReturnWithNothingToShowOpensTheAppStart() {
         assertTrue(DeviceLink.returnOpensAppStart(restored = false, hasActiveSession = false))
         assertFalse(DeviceLink.returnOpensAppStart(restored = false, hasActiveSession = true))
