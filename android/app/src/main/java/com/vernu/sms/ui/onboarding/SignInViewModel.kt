@@ -352,7 +352,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
             .putString(AppConstants.SHARED_PREFS_API_KEY_KEY, approved.apiKey)
             .putString(AppConstants.SHARED_PREFS_DEVICE_NAME_KEY, name)
             .putBoolean(AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, gatewayOn)
-        // The heartbeat below reports the cleared value to the server
+        // When the gateway is on, the heartbeat below reports the cleared value to the server
         DeviceLink.receiveKeysToClear(storedDeviceId, approved.deviceId).forEach { edit.remove(it) }
         if (approved.accountLabel != null) edit.putString(AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY, approved.accountLabel)
         else edit.remove(AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY)
