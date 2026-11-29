@@ -345,7 +345,7 @@ describe('devices list for a phone connected by sign-in', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
     expect(await screen.findByRole('dialog')).toHaveTextContent('Reconnect Pixel 8 (Google Pixel 8)')
     expect(
-      screen.getByText('Open the textbee app on Pixel 8 (Google Pixel 8) and tap Reconnect.')
+      screen.getByText('Open the textbee app on Pixel 8 (Google Pixel 8). Tap Reconnect, or Sign in with textbee if the app shows that.')
     ).toBeInTheDocument()
   })
 

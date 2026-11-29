@@ -377,7 +377,7 @@ describe('add-device dialog as a reconnect', () => {
     expect(dialog).toHaveTextContent('Reconnect Shop phone')
     expect(screen.getByRole('tab', { name: 'Enter code' })).toHaveAttribute('aria-selected', 'true')
     expect(
-      screen.getByText('Open the textbee app on Shop phone and tap Reconnect.')
+      screen.getByText('Open the textbee app on Shop phone. Tap Reconnect, or Sign in with textbee if the app shows that.')
     ).toBeInTheDocument()
     expect(screen.queryByText(/Install the textbee app on your phone/)).not.toBeInTheDocument()
 

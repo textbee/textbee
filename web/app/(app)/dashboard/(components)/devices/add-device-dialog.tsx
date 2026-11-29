@@ -313,7 +313,7 @@ function CodeTab({
       {target ? (
         <ol className='list-decimal space-y-3 pl-5 text-left text-sm text-muted-foreground'>
           <li className='break-words [overflow-wrap:anywhere]'>
-            Open the textbee app on {target.name} and tap Reconnect.
+            Open the textbee app on {target.name}. Tap Reconnect, or Sign in with textbee if the app shows that.
           </li>
           <li>Enter the code that the app shows.</li>
         </ol>
