@@ -59,6 +59,11 @@ const API_KEY_BODY_ALPHABET =
 const LEGACY_LOOKUP_KEY_START =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{3}|txb_[A-Za-z0-9]{13})/
 
+// The last 4 characters of a full key, stored so the dashboard can show them.
+export function keyTailOf(apiKey: string): string {
+  return apiKey.slice(-4)
+}
+
 export function canUseLegacyKeyLookup(apiKeyString: string): boolean {
   return LEGACY_LOOKUP_KEY_START.test(apiKeyString)
 }
@@ -709,6 +714,7 @@ export class AuthService {
 
     const newApiKey = new this.apiKeyModel({
       apiKey: apiKey.substr(0, 17) + '*'.repeat(18),
+      keyTail: keyTailOf(apiKey),
       hashedApiKey,
       hashedApiKeySha256: this.sha256(apiKey),
       user: currentUser._id,
@@ -740,6 +746,7 @@ export class AuthService {
     const apiKey = this.generateApiKeyString()
     const created = await this.apiKeyModel.create({
       apiKey: apiKey.substr(0, 17) + '*'.repeat(18),
+      keyTail: keyTailOf(apiKey),
       name,
       hashedApiKey: await bcrypt.hash(apiKey, 10),
       hashedApiKeySha256: this.sha256(apiKey),
@@ -881,7 +888,9 @@ export class AuthService {
     const byHash = await this.apiKeyModel.findOne({ hashedApiKeySha256 })
     if (byHash) {
       // A hash match identifies the key outright, so a revoked hit is final.
-      return byHash.revokedAt ? null : byHash
+      if (byHash.revokedAt) return null
+      this.backfillKeyTail(byHash, apiKeyString)
+      return byHash
     }
 
     // Keys stored before the sha256 hash all start with one of these formats
@@ -905,8 +914,30 @@ export class AuthService {
         console.log('Failed to backfill api key sha256 hash')
         console.log(e)
       })
+    this.backfillKeyTail(legacyApiKey, apiKeyString)
 
     return legacyApiKey
+  }
+
+  // A key made before keyTail existed saves it on its first use.
+  // Fire and forget: it never delays or fails the request.
+  private backfillKeyTail(apiKey: ApiKeyDocument, apiKeyString: string): void {
+    if (apiKey.keyTail) return
+    try {
+      this.apiKeyModel
+        .updateOne(
+          { _id: apiKey._id, keyTail: { $exists: false } },
+          { $set: { keyTail: keyTailOf(apiKeyString) } },
+        )
+        .exec()
+        .catch((e) => {
+          console.log('Failed to backfill api key tail')
+          console.log(e)
+        })
+    } catch (e) {
+      console.log('Failed to backfill api key tail')
+      console.log(e)
+    }
   }
 
   async getUserApiKeys(currentUser: User, statusParam?: string) {

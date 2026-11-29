@@ -213,6 +213,14 @@ describe('AuthService', () => {
       expect(doc.hashedApiKeySha256).toBe(sha256(result.apiKey))
       expect(doc.hashedApiKeySha256).not.toBe(result.apiKey)
     })
+
+    it('stores the last 4 characters of the raw key', async () => {
+      const { service, getLastApiKeyDoc } = build()
+
+      const result = await service.generateApiKey({ _id: 'user_1' } as any)
+
+      expect(getLastApiKeyDoc().keyTail).toBe(result.apiKey.slice(-4))
+    })
   })
 
   describe('verifyApiKey', () => {
@@ -231,6 +239,80 @@ describe('AuthService', () => {
         hashedApiKeySha256: sha256(raw),
       })
       expect(compare).not.toHaveBeenCalled()
+    })
+
+    describe('key tail backfill', () => {
+      it('saves the tail once for an older key that has none', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+        expect(apiKeyModel.updateOne).toHaveBeenCalledTimes(1)
+        expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
+          { _id: 'key_1', keyTail: { $exists: false } },
+          { $set: { keyTail: raw.slice(-4) } },
+        )
+      })
+
+      it('does not write when the key already has a tail', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null, keyTail: 'aaaa' }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+        expect(apiKeyModel.updateOne).not.toHaveBeenCalled()
+      })
+
+      it('does not write for a revoked key', async () => {
+        const { service, apiKeyModel } = build()
+        apiKeyModel.findOne.mockResolvedValueOnce({
+          _id: 'key_1',
+          user: 'user_1',
+          revokedAt: new Date(),
+        })
+
+        await expect(service.verifyApiKey(raw)).resolves.toBeNull()
+        expect(apiKeyModel.updateOne).not.toHaveBeenCalled()
+      })
+
+      it('still authenticates when the tail write fails', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+        apiKeyModel.updateOne.mockReturnValueOnce({
+          exec: jest.fn().mockRejectedValue(new Error('mongo down')),
+        })
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+      })
+
+      it('still authenticates when the tail write throws at once', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+        apiKeyModel.updateOne.mockImplementationOnce(() => {
+          throw new Error('bad query')
+        })
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+      })
+
+      it('saves the tail of a legacy key next to its sha256 hash', async () => {
+        const { service, apiKeyModel } = build()
+        const legacy = {
+          _id: 'key_legacy',
+          user: 'user_1',
+          hashedApiKey: bcrypt.hashSync(raw, 4),
+        }
+        apiKeyModel.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(legacy)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(legacy)
+        expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
+          { _id: 'key_legacy', keyTail: { $exists: false } },
+          { $set: { keyTail: raw.slice(-4) } },
+        )
+      })
     })
 
     it('rejects a revoked key on the fast path without a legacy lookup', async () => {
@@ -496,6 +578,7 @@ describe('AuthService', () => {
       expect(projection).toContain('-hashedApiKey')
       expect(projection).toContain('-hashedApiKeySha256')
       expect(projection).toContain('-deviceLink')
+      expect(projection).not.toContain('keyTail')
     })
   })
 
@@ -570,6 +653,27 @@ describe('AuthService', () => {
       ])
       expect(result[1].devices).toEqual([])
       expect(result[2]).not.toHaveProperty('devices')
+    })
+
+    it('returns the key tail of active and revoked keys', async () => {
+      const { service } = setup(
+        [],
+        [
+          stored({ _id: activeKeyId, apiKey: 'tb_abc******', keyTail: 'Zr4m' }),
+          stored({
+            _id: revokedKeyId,
+            apiKey: 'tb_ghi******',
+            keyTail: 'x2Lq',
+            revokedAt: new Date('2026-09-01T00:00:00.000Z'),
+          }),
+        ],
+      )
+
+      const result = asJson(
+        await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all'),
+      )
+
+      expect(result.map((apiKey: any) => apiKey.keyTail)).toEqual(['Zr4m', 'x2Lq'])
     })
 
     it('counts a device as recent from exactly 7 days before now', async () => {
@@ -731,6 +835,7 @@ describe('AuthService', () => {
       expect(key.apiKey).toMatch(/^txb_[A-Za-z0-9]{32}$/)
       const [doc] = apiKeyModel.create.mock.calls[0]
       expect(doc).toMatchObject({
+        keyTail: key.apiKey.slice(-4),
         name: 'Device sign-in: Pixel 8',
         user: userId,
         source: 'device-link',
