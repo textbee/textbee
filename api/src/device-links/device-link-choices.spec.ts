@@ -11,6 +11,7 @@ import {
   isOnline,
   m2Text,
   networkFacts,
+  knownPlace,
   placeLabel,
   sameNetwork,
   strongSameNetwork,
@@ -619,6 +620,15 @@ describe('texts', () => {
   it('names the place approximately', () => {
     expect(placeLabel('CA')).toBe('Canada (approximate)')
     expect(placeLabel(undefined)).toBe('Unknown place')
+  })
+
+  it('gives the email an empty place when the region is not known', () => {
+    expect(knownPlace('CA')).toBe('Canada (approximate)')
+    expect(knownPlace(undefined)).toBe('')
+    // Cloudflare sends XX for no region and T1 for Tor
+    expect(knownPlace('XX')).toBe('')
+    expect(knownPlace('T1')).toBe('')
+    expect(placeLabel('XX')).toBe('Unknown place')
   })
 
   it('writes short warnings without the last activity, which the page shows itself', () => {

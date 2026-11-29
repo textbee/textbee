@@ -438,14 +438,19 @@ export function sameNetwork(phone: NetworkFacts, browser: NetworkFacts): boolean
 
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })
 
-/** "Canada (approximate)", or "Unknown place". */
-export function placeLabel(country: string | undefined): string {
-  if (!country) return 'Unknown place'
+/** "Canada (approximate)", or "" when the region is not known. */
+export function knownPlace(country: string | undefined): string {
+  if (!country) return ''
   let name: string | undefined
   try {
     name = regionNames.of(country)
   } catch {
     name = undefined
   }
-  return name && name !== country ? `${name} (approximate)` : 'Unknown place'
+  return name && name !== country ? `${name} (approximate)` : ''
+}
+
+/** "Canada (approximate)", or "Unknown place". */
+export function placeLabel(country: string | undefined): string {
+  return knownPlace(country) || 'Unknown place'
 }

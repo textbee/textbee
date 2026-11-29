@@ -148,6 +148,26 @@ describe('EmailTemplatesService', () => {
     expect(warn).toHaveBeenCalledWith(`email_template_disable_ignored key=${key}`)
   })
 
+  it('leaves the Where line out of T4 when the place is unknown', async () => {
+    const { service } = build([])
+    const vars = {
+      ...T3_VARS,
+      deviceName: 'Pixel 8',
+      connectedAt: '26 Nov 2026, 12:10 UTC',
+      action: 'added as a new device',
+      keyName: 'Device sign-in: Pixel 8',
+      apiKeysUrl: 'https://app.test/dashboard',
+      changePasswordUrl: 'https://app.test/dashboard/account/change-password',
+    }
+
+    const unknown = (await service.render('T4', { ...vars, requestedFrom: '' })).document.text
+    expect(unknown).not.toContain('Where')
+    expect(unknown).toMatch(/When: [^\n]+\n\nAction: /)
+    expect((await service.render('T4', { ...vars, requestedFrom: 'Canada (approximate)' })).document.text).toContain(
+      'Where: Canada (approximate)',
+    )
+  })
+
   it('applies a footer override and ignores one with a foreign placeholder', async () => {
     const good = build([{ key: 'footer_notice', body: 'Footer {{year}}', version: 2 }])
     expect((await good.service.render('T3', T3_VARS)).document.text).toContain(
