@@ -1,7 +1,7 @@
 import { getServerSession, Session } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { Routes } from '@/config/routes'
-import { appReturnUrl, cleanDeviceId } from '@/lib/device-link'
+import { appReturnUrl, cleanDeviceId } from '@/lib/device-link-params'
 import LinkDevicePanel from './link-device-panel'
 import SignedOutPanel from './signed-out-panel'
 
