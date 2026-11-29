@@ -275,54 +275,107 @@ describe('devices list for a phone connected by sign-in', () => {
     createdAt: minutesAgo(60 * 24 * 2),
   }
 
-  it('says the phone is connected by phone sign-in', async () => {
+  const signInSettings = (enabled = true) =>
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-link-settings`, () =>
+        HttpResponse.json({ data: { enabled, defaultTab: 'code' } })
+      )
+    )
+  const SIGN_IN_HINT = 'Connected with Sign in with textbee. This device has its own key.'
+
+  it('shows how the device is connected as an icon whose text opens on tap', async () => {
     mockDevices([SIGNED_IN])
     const { container } = renderWithProviders(<DeviceList />)
-    expect(
-      await screen.findByText('Connected by phone sign-in')
-    ).toBeInTheDocument()
+    const icon = await screen.findByRole('button', { name: 'How this device is connected' })
+    expect(screen.queryByText(SIGN_IN_HINT)).not.toBeInTheDocument()
+    await userEvent.click(icon)
+    expect(await screen.findByText(SIGN_IN_HINT)).toBeInTheDocument()
+    expect(screen.queryByText('Connected by phone sign-in')).not.toBeInTheDocument()
     // The target of "View device"
     expect(container.querySelector('#device-device_phone')).not.toBeNull()
   })
 
-  it('says a device the dashboard disconnected is reconnected from the app', async () => {
+  it('opens the connection text from the keyboard', async () => {
+    mockDevices([SIGNED_IN])
+    renderWithProviders(<DeviceList />)
+    const icon = await screen.findByRole('button', { name: 'How this device is connected' })
+    icon.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByText(SIGN_IN_HINT)).toBeInTheDocument()
+  })
+
+  it('shows no connection icon for a device on a hand-made key', async () => {
+    mockDevices([{ ...SIGNED_IN, apiKeySource: undefined }])
+    renderWithProviders(<DeviceList />)
+    await screen.findByText('Online')
+    expect(
+      screen.queryByRole('button', { name: 'How this device is connected' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows a device the dashboard disconnected as Disconnected, with the date on tap and Reconnect', async () => {
+    signInSettings()
+    const at = new Date(new Date().getFullYear(), 10, 27, 12).toISOString()
     mockDevices([
       {
         ...SIGNED_IN,
         enabled: false,
         apiKeyRevoked: true,
-        disconnectedAt: minutesAgo(10),
+        disconnectedAt: at,
       },
     ])
     renderWithProviders(<DeviceList />)
 
+    const status = await screen.findByRole('button', { name: 'Disconnected' })
+    expect(screen.queryByText('Disabled')).not.toBeInTheDocument()
+    await userEvent.click(status)
     expect(
       await screen.findByText(
-        'Disconnected in the dashboard. Reconnect it from the textbee app.'
+        'Disconnected in the dashboard on 27 Nov. This device cannot send or receive messages until you reconnect it.'
       )
     ).toBeInTheDocument()
     expect(
-      screen.queryByText(
-        'Disconnected. Open the app on the phone and tap Reconnect this phone.'
-      )
+      screen.queryByText('Disconnected in the dashboard. Reconnect it from the textbee app.')
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Create API key' })
+      screen.queryByText('Disconnected. Open the app on the phone and tap Reconnect this phone.')
     ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create API key' })).not.toBeInTheDocument()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Reconnect Pixel 8 (Google Pixel 8)')
+    expect(
+      screen.getByText('Open the textbee app on Pixel 8 (Google Pixel 8) and tap Reconnect.')
+    ).toBeInTheDocument()
   })
 
-  it('shows no dashboard disconnect line without disconnectedAt', async () => {
+  it('offers Reconnect in every device menu while sign-in is on', async () => {
+    signInSettings()
+    mockDevices([SIGNED_IN])
+    renderWithProviders(<DeviceList />)
+    await screen.findByText('Online')
+    // A working device has no Reconnect button on its row
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Device actions' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Reconnect' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Reconnect Pixel 8')
+  })
+
+  it('offers no Reconnect while sign-in is off', async () => {
+    signInSettings(false)
+    mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
+    renderWithProviders(<DeviceList />)
+    await screen.findByRole('button', { name: 'Disconnected' })
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Device actions' }))
+    expect(screen.queryByRole('menuitem', { name: 'Reconnect' })).not.toBeInTheDocument()
+  })
+
+  it('shows the usual status without disconnectedAt', async () => {
     mockDevices([{ ...SIGNED_IN, enabled: false, disconnectedAt: null }])
     renderWithProviders(<DeviceList />)
-
-    expect(
-      await screen.findByText('Connected by phone sign-in')
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByText(
-        'Disconnected in the dashboard. Reconnect it from the textbee app.'
-      )
-    ).not.toBeInTheDocument()
+    expect(await screen.findByText('Disabled')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Disconnected' })).not.toBeInTheDocument()
   })
 
   it('tells how to reconnect a disconnected phone instead of asking for a key', async () => {
@@ -340,7 +393,14 @@ describe('devices list for a phone connected by sign-in', () => {
       screen.queryByRole('button', { name: 'Create API key' })
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByText('Connected by phone sign-in')
+      screen.queryByRole('button', { name: 'How this device is connected' })
     ).not.toBeInTheDocument()
+  })
+
+  it('shows Reconnect on the row of a device whose key no longer works', async () => {
+    signInSettings()
+    mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
+    renderWithProviders(<DeviceList />)
+    expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeInTheDocument()
   })
 })

@@ -40,8 +40,12 @@ import {
 import CodeInput, { incompleteCodeButtonClass } from '@/components/shared/code-input'
 import GenerateApiKey, { type GenerateApiKeyHandle } from '../api-keys/generate-api-key'
 
+// The device that Reconnect in the Devices list names
+export type ReconnectTarget = { id: string; name: string }
+
 export type AddDeviceHandle = {
-  open: () => void
+  // With a target, the dialog opens on the code tab to reconnect that device
+  open: (target?: ReconnectTarget) => void
 }
 
 const linkClass = 'font-medium text-primary underline-offset-4 hover:underline'
@@ -67,6 +71,7 @@ const AddDeviceDialog = forwardRef<AddDeviceHandle>(function AddDeviceDialog(
   // Decided when the dialog opens and kept until it closes
   const [signInOn, setSignInOn] = useState(false)
   const [pickedTab, setPickedTab] = useState<AddDeviceTab | null>(null)
+  const [target, setTarget] = useState<ReconnectTarget | null>(null)
   const apiKeyRef = useRef<GenerateApiKeyHandle>(null)
 
   // The answer the dashboard already has: until one with enabled: true is
@@ -78,8 +83,11 @@ const AddDeviceDialog = forwardRef<AddDeviceHandle>(function AddDeviceDialog(
   useImperativeHandle(
     ref,
     () => ({
-      open: () => {
+      open: (next?: ReconnectTarget) => {
         setSignInOn(settingsOn)
+        // A reconnect needs the code from the app; the tab is not remembered
+        setTarget(settingsOn && next ? next : null)
+        if (settingsOn && next) setPickedTab('code')
         setInstructionsOpen(true)
       },
     }),
@@ -107,7 +115,10 @@ const AddDeviceDialog = forwardRef<AddDeviceHandle>(function AddDeviceDialog(
 
   const onOpenChange = (open: boolean) => {
     setInstructionsOpen(open)
-    if (!open) setPickedTab(null)
+    if (!open) {
+      setPickedTab(null)
+      setTarget(null)
+    }
   }
 
   const continueWithKey = () => {
@@ -183,7 +194,9 @@ const AddDeviceDialog = forwardRef<AddDeviceHandle>(function AddDeviceDialog(
     content = (
       <>
         <DialogHeader>
-          <DialogTitle>Add a device</DialogTitle>
+          <DialogTitle className='break-words [overflow-wrap:anywhere]'>
+            {target ? `Reconnect ${target.name}` : 'Add a device'}
+          </DialogTitle>
         </DialogHeader>
         <Tabs value={tab} onValueChange={pickTab}>
           <TabsList className='grid w-full grid-cols-2'>
@@ -191,7 +204,7 @@ const AddDeviceDialog = forwardRef<AddDeviceHandle>(function AddDeviceDialog(
             <TabsTrigger value='key'>QR code or API key</TabsTrigger>
           </TabsList>
           <TabsContent value='code' className='mt-4'>
-            <CodeTab onShowKeyTab={() => pickTab('key')} />
+            <CodeTab target={target} onShowKeyTab={() => pickTab('key')} />
           </TabsContent>
           <TabsContent value='key' className='mt-4 space-y-4'>
             <p className='rounded-lg border px-3 py-2 text-xs text-muted-foreground'>
@@ -255,7 +268,13 @@ const AddDeviceDialog = forwardRef<AddDeviceHandle>(function AddDeviceDialog(
   )
 })
 
-function CodeTab({ onShowKeyTab }: { onShowKeyTab: () => void }) {
+function CodeTab({
+  target,
+  onShowKeyTab,
+}: {
+  target: ReconnectTarget | null
+  onShowKeyTab: () => void
+}) {
   const [chars, setChars] = useState('')
   const [bad, setBad] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -285,27 +304,37 @@ function CodeTab({ onShowKeyTab }: { onShowKeyTab: () => void }) {
     setLeaving(true)
     // The page takes the code from session storage, never from the address
     storeTypedCode(code)
-    openLinkPage()
+    // The link page asks the server to suggest the device to reconnect
+    openLinkPage(target?.id)
   }
 
   return (
     <div className='space-y-4'>
-      <ol className='list-decimal space-y-3 pl-5 text-left text-sm text-muted-foreground'>
-        <li>
-          Install the textbee app on your phone:{' '}
-          <a
-            href={Routes.downloadAndroidApp}
-            target='_blank'
-            rel='noreferrer'
-            className={linkClass}
-          >
-            textbee.dev/download
-          </a>
-          .
-        </li>
-        <li>Open the app and tap Sign in with textbee.</li>
-        <li>Enter the code that the app shows.</li>
-      </ol>
+      {target ? (
+        <ol className='list-decimal space-y-3 pl-5 text-left text-sm text-muted-foreground'>
+          <li className='break-words [overflow-wrap:anywhere]'>
+            Open the textbee app on {target.name} and tap Reconnect.
+          </li>
+          <li>Enter the code that the app shows.</li>
+        </ol>
+      ) : (
+        <ol className='list-decimal space-y-3 pl-5 text-left text-sm text-muted-foreground'>
+          <li>
+            Install the textbee app on your phone:{' '}
+            <a
+              href={Routes.downloadAndroidApp}
+              target='_blank'
+              rel='noreferrer'
+              className={linkClass}
+            >
+              textbee.dev/download
+            </a>
+            .
+          </li>
+          <li>Open the app and tap Sign in with textbee.</li>
+          <li>Enter the code that the app shows.</li>
+        </ol>
+      )}
       <form
         onSubmit={submit}
         // Continue is off until the code is complete, so Enter would do
