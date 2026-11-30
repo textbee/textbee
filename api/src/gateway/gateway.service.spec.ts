@@ -552,6 +552,44 @@ describe('GatewayService', () => {
       expect(mockDeviceModel.create).not.toHaveBeenCalled()
     })
 
+    describe('device limit message', () => {
+      const limitMessage = async (installerPackage?: string) => {
+        mockDeviceModel.findOne.mockResolvedValue(null)
+        mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+        mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+        mockDeviceModel.countDocuments.mockResolvedValue(1)
+        const error: any = await service
+          .registerDevice({ ...mockDeviceInput, installerPackage }, mockUser)
+          .catch((e) => e)
+        return error.getResponse().message as string
+      }
+
+      it('keeps the pricing address for an APK install', async () => {
+        expect(await limitMessage('com.example.files')).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address when the installer name has spaces around it', async () => {
+        const message = await limitMessage(' com.android.vending ')
+        expect(message).not.toContain('pricing')
+      })
+
+      it('keeps the pricing address when the installer is not reported', async () => {
+        expect(await limitMessage(undefined)).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address for a play_store install', async () => {
+        const message = await limitMessage('com.android.vending')
+        expect(message).not.toContain('pricing')
+        expect(message).toBe(
+          'Active device limit reached: your plan allows up to 1 active device(s) and you have 1. Disable or delete another device',
+        )
+      })
+    })
+
     it('should mark the first device of a user as the default', async () => {
       mockDeviceModel.findOne.mockResolvedValue(null)
       mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: -1 })
@@ -1150,6 +1188,62 @@ describe('GatewayService', () => {
       _id: mockDeviceId,
       ...mockDeviceInput,
     }
+
+    it('leaves out the pricing address when a play_store install is blocked by the device limit', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, {
+          ...mockDeviceInput,
+          enabled: true,
+          installerPackage: 'com.android.vending',
+        })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('uses the stored install source when the request only turns the device on', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+        appVersionHistory: [{ versionCode: 22, installSource: 'play_store' }],
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('keeps the pricing address for a device with no stored install source', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).toContain('https://textbee.dev/pricing')
+    })
 
     it('should update device if it exists', async () => {
       mockDeviceModel.findById.mockResolvedValue(mockDevice)
