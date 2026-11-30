@@ -301,15 +301,18 @@ fun SettingsScreen(
 
             SettingsSectionHeader("Community")
 
+            val supportByEmail = ChannelLinks.SUPPORT.startsWith("mailto:")
             SettingsRow(
-                icon = Icons.Default.SupportAgent,
+                icon = if (supportByEmail) Icons.Default.Email else Icons.Default.SupportAgent,
                 title = "Get Support",
                 onClick = {
                     Links.open(context, ChannelLinks.SUPPORT)
                 },
-                trailing = {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                trailing = if (supportByEmail) null else {
+                    {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
                 }
             )
 

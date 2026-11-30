@@ -18,4 +18,7 @@ object ChannelLinks {
     // Fixed texts for limit errors. Null shows the server message.
     val sendLimitText: String? = null
     val deviceLimitText: String? = null
+
+    // Intro of the restricted settings steps. Null keeps the shared text.
+    val restrictedSettingsIntro: String? = null
 }

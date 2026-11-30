@@ -15,6 +15,9 @@ object ChannelLinks {
     const val SUPPORT = "mailto:support@textbee.dev"
 
     // Fixed texts for limit errors. Null shows the server message.
-    val sendLimitText: String? = "Monthly message limit reached."
+    val sendLimitText: String? = "Message limit reached."
     val deviceLimitText: String? = "Device limit reached. Disable or delete another device to connect this one."
+
+    // Intro of the restricted settings steps. Null keeps the shared text.
+    val restrictedSettingsIntro: String? = "Android may lock SMS for this app until you allow restricted settings."
 }

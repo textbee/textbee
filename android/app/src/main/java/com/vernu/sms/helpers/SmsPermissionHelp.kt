@@ -26,6 +26,9 @@ object SmsPermissionHelp {
     )
 
     fun intro(restricted: Boolean = needsRestrictedSettings): String =
+        ChannelLinks.restrictedSettingsIntro?.takeIf { restricted } ?: sharedIntro(restricted)
+
+    private fun sharedIntro(restricted: Boolean): String =
         if (restricted) "Android can lock SMS for apps installed outside the Play Store until you allow restricted settings."
         else "Android does not ask again after a denial. Allow SMS in the app settings."
 
