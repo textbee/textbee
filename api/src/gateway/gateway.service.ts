@@ -1055,10 +1055,12 @@ export class GatewayService {
       return [
         {
           updateOne: {
-            // The phone may report before this write lands
+            // The phone may report before this write lands, and an
+            // interrupted send stays unknown: the phone won't resend it
             filter: {
               _id: smsIds[i],
               status: { $in: ['pending', 'dispatched', 'unknown'] },
+              errorCode: { $ne: SEND_INTERRUPTED_ERROR_CODE },
             },
             update: {
               $set: {

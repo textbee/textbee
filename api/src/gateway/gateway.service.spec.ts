@@ -1709,6 +1709,8 @@ describe('GatewayService', () => {
       expect(ops[0].updateOne.filter).toEqual({
         _id: firstSmsId,
         status: { $in: ['pending', 'dispatched', 'unknown'] },
+        // An interrupted send the phone reported first stays unknown
+        errorCode: { $ne: 'SEND_INTERRUPTED' },
       })
       expect(ops[0].updateOne.update).toEqual({
         $set: {
