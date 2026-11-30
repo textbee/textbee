@@ -221,6 +221,17 @@ export class UsersService {
     }
 
     if (input.currentStepId) {
+      // No global ValidationPipe, so the service checks the id
+      if (
+        !ONBOARDING_STEP_ORDER.includes(
+          input.currentStepId as (typeof ONBOARDING_STEP_ORDER)[number],
+        )
+      ) {
+        throw new HttpException(
+          { error: 'Unknown step' },
+          HttpStatus.BAD_REQUEST,
+        )
+      }
       u.onboarding.currentStepId = input.currentStepId
     }
 

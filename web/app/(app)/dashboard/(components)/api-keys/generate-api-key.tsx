@@ -10,7 +10,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Routes } from '@/config/routes'
 import { useToast } from '@/hooks/use-toast'
 import { useDeviceLinkSettings, useGenerateApiKey } from '@/lib/api'
-import { QrCode, Copy, Smartphone, Download, AlertTriangle } from 'lucide-react'
+import { QrCode, KeyRound, Copy, Smartphone, Download, AlertTriangle } from 'lucide-react'
 import React, { forwardRef, useImperativeHandle, useState } from 'react'
 import QRCode from 'react-qr-code'
 
@@ -76,7 +76,12 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
       <>
         {showTrigger ? (
           <Button variant={triggerVariant} onClick={handleConfirmGenerateKey}>
-            <QrCode className='mr-2 h-4 w-4' />
+            {/* With sign-in the key is for code only, not a QR code to scan */}
+            {signInOn ? (
+              <KeyRound className='mr-2 h-4 w-4' />
+            ) : (
+              <QrCode className='mr-2 h-4 w-4' />
+            )}
             {triggerLabel}
           </Button>
         ) : null}

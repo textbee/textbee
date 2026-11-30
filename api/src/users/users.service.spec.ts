@@ -406,3 +406,68 @@ describe('UsersService - client on a real document', () => {
     })
   })
 })
+
+describe('UsersService - updateOnboarding', () => {
+  let service: UsersService
+  const userModel = { findOne: jest.fn() }
+
+  const account = () => {
+    const doc: any = {
+      onboarding: { currentStepId: 'api_key', skippedStepIds: [] },
+      markModified: jest.fn(),
+    }
+    doc.save = jest.fn().mockResolvedValue(doc)
+    return doc
+  }
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getModelToken(User.name), useValue: userModel },
+      ],
+    }).compile()
+
+    service = module.get<UsersService>(UsersService)
+    jest.clearAllMocks()
+  })
+
+  it('lets the API key step be skipped, as a device can connect without one', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await service.updateOnboarding({ skipStepId: 'api_key' }, { _id: 'user-1' } as any)
+
+    expect(doc.onboarding.skippedStepIds).toEqual(['api_key'])
+  })
+
+  it('keeps the step the dashboard sends over the fixed next step', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await service.updateOnboarding(
+      { skipStepId: 'api_key', currentStepId: 'choose_plan' },
+      { _id: 'user-1' } as any,
+    )
+
+    expect(doc.onboarding.currentStepId).toBe('choose_plan')
+  })
+
+  it('refuses a step id that does not exist', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await expect(
+      service.updateOnboarding({ currentStepId: 'nope' }, { _id: 'user-1' } as any),
+    ).rejects.toThrow()
+    expect(doc.save).not.toHaveBeenCalled()
+  })
+
+  it('refuses to skip a required step', async () => {
+    userModel.findOne.mockResolvedValue(account())
+
+    await expect(
+      service.updateOnboarding({ skipStepId: 'register_device' }, { _id: 'user-1' } as any),
+    ).rejects.toThrow()
+  })
+})
