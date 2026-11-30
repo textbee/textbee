@@ -10,6 +10,7 @@ import { useCallback, useState } from 'react'
 import axios, { type AxiosError } from 'axios'
 import { useSession } from 'next-auth/react'
 import httpBrowserClient from '@/lib/httpBrowserClient'
+import { toast } from '@/hooks/use-toast'
 import { ApiEndpoints } from '@/config/api'
 import { queryKeys } from './query-keys'
 import type {
@@ -453,6 +454,13 @@ export function useUpdateOnboarding() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
       void queryClient.invalidateQueries({ queryKey: queryKeys.stats })
       void queryClient.invalidateQueries({ queryKey: queryKeys.subscription })
+    },
+    // A failed skip or step change must not look like nothing happened
+    onError: () => {
+      toast({
+        variant: 'destructive',
+        title: 'Could not update setup. Try again.',
+      })
     },
   })
 }

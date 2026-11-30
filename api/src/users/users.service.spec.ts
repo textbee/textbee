@@ -453,6 +453,16 @@ describe('UsersService - updateOnboarding', () => {
     expect(doc.onboarding.currentStepId).toBe('choose_plan')
   })
 
+  it('refuses a step id that does not exist', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await expect(
+      service.updateOnboarding({ currentStepId: 'nope' }, { _id: 'user-1' } as any),
+    ).rejects.toThrow()
+    expect(doc.save).not.toHaveBeenCalled()
+  })
+
   it('refuses to skip a required step', async () => {
     userModel.findOne.mockResolvedValue(account())
 

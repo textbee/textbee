@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { renderWithProviders, screen, waitFor } from '@/test/render'
 import { server } from '@/test/msw/server'
 import { API_BASE_URL, mockUser } from '@/test/fixtures'
+import { Toaster } from '@/components/ui/toaster'
 import GetStartedCard from './index'
 
 // Fail-closed policy: the checklist may only render from complete data. A
@@ -164,7 +165,7 @@ describe('GetStartedCard states', () => {
     expect(screen.queryByText('Generate an API key')).not.toBeInTheDocument()
   })
 
-  it('keeps the wording it first showed when the settings answer comes later', async () => {
+  it('waits for a late settings answer and then uses the sign-in mode', async () => {
     let answered = false
     server.use(
       http.get(`${API_BASE_URL}/auth/device-link-settings`, async () => {
@@ -174,12 +175,22 @@ describe('GetStartedCard states', () => {
       })
     )
     renderWithProviders(<GetStartedCard />)
+    expect(await screen.findByText('Connect your phone')).toBeInTheDocument()
+    // The steps showed only after the answer, so they never changed on screen
+    expect(answered).toBe(true)
+    expect(screen.getByText('Create an API key for your code')).toBeInTheDocument()
+    expect(screen.queryByText('Generate an API key')).not.toBeInTheDocument()
+  })
+
+  it('uses the old mode when the settings query fails', async () => {
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-link-settings`, () =>
+        HttpResponse.json({ message: 'down' }, { status: 500 })
+      )
+    )
+    renderWithProviders(<GetStartedCard />)
     await waitFor(() => expect(screen.getByText('6 of 6')).toBeInTheDocument())
     expect(screen.getByText('Generate an API key')).toBeInTheDocument()
-    await waitFor(() => expect(answered).toBe(true))
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(screen.getByText('Generate an API key')).toBeInTheDocument()
-    expect(screen.queryByText('Connect your phone')).not.toBeInTheDocument()
   })
 
   // A user who connected by sign-in and has no key of their own
@@ -262,5 +273,66 @@ describe('GetStartedCard states', () => {
     renderWithProviders(<GetStartedCard />)
 
     await waitFor(() => expect(patches).toContainEqual({ complete: true }))
+  })
+
+  it('keeps the key step required with a skipped key while sign-in is off', async () => {
+    const patches: unknown[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/auth/who-am-i`, () =>
+        HttpResponse.json({
+          data: {
+            ...mockUser,
+            onboarding: { currentStepId: 'api_key', skippedStepIds: ['api_key'] },
+          },
+        })
+      ),
+      http.get(`${API_BASE_URL}/gateway/stats`, () =>
+        HttpResponse.json({
+          data: {
+            totalSentSMSCount: 1,
+            totalReceivedSMSCount: 0,
+            totalDeviceCount: 1,
+            totalApiKeyCount: 0,
+          },
+        })
+      ),
+      http.patch(`${API_BASE_URL}/auth/onboarding`, async ({ request }) => {
+        patches.push(await request.json())
+        return HttpResponse.json({ data: {} })
+      })
+    )
+    renderWithProviders(<GetStartedCard />)
+
+    await waitFor(() => expect(screen.getByText('5 of 6')).toBeInTheDocument())
+    expect(
+      screen.getByRole('button', { name: /^generate api key$/i })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
+    // Give the auto-complete effects a chance to run
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(patches).not.toContainEqual({ complete: true })
+  })
+
+  it('tells the user when a skip fails', async () => {
+    const user = userEvent.setup()
+    signedInNoKey({ onboarding: { currentStepId: 'api_key' } })
+    server.use(
+      http.patch(`${API_BASE_URL}/auth/onboarding`, () =>
+        HttpResponse.json({ message: 'down' }, { status: 500 })
+      )
+    )
+    renderWithProviders(
+      <>
+        <GetStartedCard />
+        <Toaster />
+      </>
+    )
+
+    await waitFor(() => expect(screen.getByText('5 of 6')).toBeInTheDocument())
+    await user.click(await screen.findByRole('button', { name: /Skip/ }))
+
+    expect(
+      await screen.findByText('Could not update setup. Try again.')
+    ).toBeInTheDocument()
   })
 })
