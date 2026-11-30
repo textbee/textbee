@@ -115,8 +115,10 @@ android {
 
 // Fail release packaging early with a clear message when signing values are missing.
 // Debug builds, unit tests and lint do not run these tasks.
+// Android Studio's signed build wizard passes its own values as android.injected.signing.*.
+def wizardSigning = project.hasProperty('android.injected.signing.store.file')
 tasks.configureEach { task ->
-    if (!missingReleaseSigningKeys.isEmpty() &&
+    if (!wizardSigning && !missingReleaseSigningKeys.isEmpty() &&
             task.name ==~ /(validateSigning\w*Release|package\w*Release(Bundle)?|sign\w*ReleaseBundle)/) {
         task.doFirst {
             throw new GradleException(
