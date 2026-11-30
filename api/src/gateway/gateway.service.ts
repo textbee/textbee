@@ -411,7 +411,9 @@ export class GatewayService {
     } else {
       Object.assign(deviceData, ownerUpdate(input, phone))
       await this.assertDeviceLimitNotReached(user._id, {
-        installSource: installSourceFor(input.installerPackage),
+        installSource: installSourceFor(
+          cleanAppInstallReport(input).installerPackage,
+        ),
       })
       deviceData.enabled = input.enabled ?? true
 
@@ -621,12 +623,13 @@ export class GatewayService {
     // enforce the device limit only on the disabled -> enabled transition so
     // routine updates of already-enabled devices are never blocked
     if (!device.enabled && input.enabled) {
+      const reportedInstaller = cleanAppInstallReport(input).installerPackage
       await this.assertDeviceLimitNotReached(device.user as Types.ObjectId, {
         excludeDeviceId: device._id,
         // A call that only turns the device on reports no installer: use the stored one
         installSource:
-          input.installerPackage !== undefined
-            ? installSourceFor(input.installerPackage)
+          reportedInstaller !== undefined
+            ? installSourceFor(reportedInstaller)
             : device.appVersionHistory?.at(-1)?.installSource ?? 'unknown',
       })
     }

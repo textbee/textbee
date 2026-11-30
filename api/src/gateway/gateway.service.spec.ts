@@ -570,6 +570,11 @@ describe('GatewayService', () => {
         )
       })
 
+      it('leaves out the pricing address when the installer name has spaces around it', async () => {
+        const message = await limitMessage(' com.android.vending ')
+        expect(message).not.toContain('pricing')
+      })
+
       it('keeps the pricing address when the installer is not reported', async () => {
         expect(await limitMessage(undefined)).toContain(
           'https://textbee.dev/pricing',
