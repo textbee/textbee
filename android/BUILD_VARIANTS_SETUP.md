@@ -86,7 +86,7 @@ Release builds are signed with the key named by these values:
 
 | Variable | Value |
 |----------|-------|
-| `TEXTBEE_KEYSTORE_PATH` | Path to the keystore file (relative paths start at `android/`) |
+| `TEXTBEE_KEYSTORE_PATH` | Path to the keystore file (relative paths start at `android/`, a leading `~` means your home folder) |
 | `TEXTBEE_KEYSTORE_PASSWORD` | Keystore password |
 | `TEXTBEE_KEY_ALIAS` | Key alias |
 | `TEXTBEE_KEY_PASSWORD` | Key password |
@@ -94,6 +94,17 @@ Release builds are signed with the key named by these values:
 Set them as environment variables, or put them in `android/keystore.properties` (same keys, one `KEY=value` per line). That file is gitignored. Environment variables win over the file.
 
 When a value is missing, release packaging stops with an error that names the missing values. Debug builds, unit tests and lint do not need them.
+
+Sign both channels (`direct` and `store`) with the existing release key. A build signed with another key cannot update an installed app. Its certificate SHA-256 digest starts with `280d3c30` and ends with `af733`.
+
+Before you publish a release build, check the certificate:
+
+```bash
+apksigner verify --print-certs app/build/outputs/apk/prodDirect/release/app-prod-direct-release.apk
+apksigner verify --print-certs app/build/outputs/apk/prodStore/release/app-prod-store-release.apk
+```
+
+Each command must print `Signer #1 certificate SHA-256 digest: 280d3c30...af733`. Stop if it prints anything else.
 
 ## Installation
 

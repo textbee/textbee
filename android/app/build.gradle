@@ -14,6 +14,10 @@ if (keystorePropertiesFile.exists()) {
 }
 def releaseSigningValue = { String key -> System.getenv(key) ?: keystoreProperties.getProperty(key) }
 def missingReleaseSigningKeys = releaseSigningKeys.findAll { !releaseSigningValue(it) }
+// Gradle does not expand a leading "~" in a path
+def expandHome = { String path ->
+    (path == '~' || path.startsWith('~/')) ? System.getProperty('user.home') + path.substring(1) : path
+}
 
 android {
     compileSdk = 37
@@ -41,7 +45,7 @@ android {
         }
         release {
             if (missingReleaseSigningKeys.isEmpty()) {
-                storeFile rootProject.file(releaseSigningValue('TEXTBEE_KEYSTORE_PATH'))
+                storeFile rootProject.file(expandHome(releaseSigningValue('TEXTBEE_KEYSTORE_PATH')))
                 storePassword releaseSigningValue('TEXTBEE_KEYSTORE_PASSWORD')
                 keyAlias releaseSigningValue('TEXTBEE_KEY_ALIAS')
                 keyPassword releaseSigningValue('TEXTBEE_KEY_PASSWORD')
