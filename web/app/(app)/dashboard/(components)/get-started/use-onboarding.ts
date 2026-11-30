@@ -206,10 +206,10 @@ export function useOnboarding() {
     const cutoff = new Date('2026-01-01T00:00:00.000Z')
     if (createdAt >= cutoff) return
 
+    // No key check: a device that connected by sign-in has no key of the user's
     const hasDevice = (stats.totalDeviceCount ?? 0) >= 1
-    const hasApiKey = (stats.totalApiKeyCount ?? 0) >= 1
     const hasSent = (stats.totalSentSMSCount ?? 0) >= 1
-    if (!hasDevice || !hasApiKey || !hasSent) return
+    if (!hasDevice || !hasSent) return
 
     legacyAutoCompletedRef.current = true
     updateOnboarding({ complete: true })

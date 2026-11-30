@@ -288,6 +288,19 @@ describe('UserRollupService.backfillMilestones', () => {
     expect(t.smsModel.findOne).not.toHaveBeenCalled()
   })
 
+  it('derives the first API key date from hand-made keys only', async () => {
+    const t = build()
+    t.userModel.find
+      .mockImplementationOnce(() => chain([{ _id: USER_ID, milestones: {} }]))
+      .mockImplementationOnce(() => chain([]))
+
+    await t.service.backfillMilestones({ batchSize: 1 })
+
+    // The live rule skips a phone's sign-in key, so the backfill must too
+    const [pipeline] = t.apiKeyModel.aggregate.mock.calls[0]
+    expect(pipeline[0].$match.source).toEqual({ $ne: 'device-link' })
+  })
+
   it('reports what changed, not what was attempted', async () => {
     const t = build()
     t.userModel.find

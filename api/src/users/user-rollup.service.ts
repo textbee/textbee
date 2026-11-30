@@ -382,7 +382,12 @@ export class UserRollupService {
 
     const [devices, apiKeys, sms, paid] = await Promise.all([
       firstBy(this.deviceModel, {}, 'firstDeviceAt'),
-      firstBy(this.apiKeyModel, {}, 'firstApiKeyAt'),
+      // A phone's sign-in key does not set the live milestone either
+      firstBy(
+        this.apiKeyModel,
+        { source: { $ne: DEVICE_LINK_KEY_SOURCE } },
+        'firstApiKeyAt',
+      ),
       firstBy(this.smsModel, {}, 'firstSmsAt'),
       // The provider's start date where it reported one, else when we recorded
       // the row, taken across every paid subscription rather than off whichever

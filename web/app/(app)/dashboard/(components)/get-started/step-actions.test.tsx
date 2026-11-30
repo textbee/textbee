@@ -72,3 +72,49 @@ describe('StepActions register_device', () => {
     ).toBeInTheDocument()
   })
 })
+
+describe('StepActions api_key', () => {
+  it('offers Skip while sign-in is on, since a device connects without a key', async () => {
+    const onSkipStep = vi.fn()
+    renderWithProviders(
+      <StepActions
+        stepId='api_key'
+        isSaving={false}
+        subLoading={false}
+        signIn
+        onSkipStep={onSkipStep}
+      />
+    )
+    await userEvent.click(screen.getByRole('button', { name: /Skip/ }))
+    expect(onSkipStep).toHaveBeenCalledWith('api_key')
+  })
+
+  it('offers no Skip while sign-in is off', () => {
+    renderWithProviders(
+      <StepActions
+        stepId='api_key'
+        isSaving={false}
+        subLoading={false}
+        onSkipStep={vi.fn()}
+      />
+    )
+    expect(
+      screen.getByRole('button', { name: /Generate API Key/ })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
+  })
+
+  it('offers no Skip once the user has a key', () => {
+    renderWithProviders(
+      <StepActions
+        stepId='api_key'
+        isDone
+        isSaving={false}
+        subLoading={false}
+        signIn
+        onSkipStep={vi.fn()}
+      />
+    )
+    expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
+  })
+})

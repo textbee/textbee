@@ -99,4 +99,26 @@ describe('onboarding steps', () => {
       byIdOn('api_key').checkDone({}, { totalDeviceCount: 1, totalApiKeyCount: 0 }, null, [])
     ).toBe(false)
   })
+
+  it('makes the key step optional and skippable only while sign-in is on', () => {
+    const on = stepsFor(true).find((s) => s.id === 'api_key')!
+    const off = byId('api_key')
+    const noKey = { totalDeviceCount: 1, totalApiKeyCount: 0 }
+    expect(on.optional).toBe(true)
+    expect(on.checkDone({}, noKey, null, ['api_key'])).toBe(true)
+    expect(on.checkDone({}, { totalApiKeyCount: 1 }, null, [])).toBe(true)
+    expect(off.optional).toBe(false)
+    expect(off.checkDone({}, noKey, null, ['api_key'])).toBe(false)
+  })
+
+  it('marks a signed-in user with a skipped key step as all done', () => {
+    const states = computeStepStates(
+      { emailVerifiedAt: '2026-01-01' },
+      { totalApiKeyCount: 0, totalDeviceCount: 1, totalSentSMSCount: 1 },
+      { plan: { name: 'Pro' } },
+      ['api_key'],
+      true
+    )
+    expect(states.every((s) => s.isDone)).toBe(true)
+  })
 })

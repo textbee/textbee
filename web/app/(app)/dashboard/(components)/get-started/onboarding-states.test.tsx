@@ -181,4 +181,86 @@ describe('GetStartedCard states', () => {
     expect(screen.getByText('Generate an API key')).toBeInTheDocument()
     expect(screen.queryByText('Connect your phone')).not.toBeInTheDocument()
   })
+
+  // A user who connected by sign-in and has no key of their own
+  const signedInNoKey = (user: Record<string, unknown>) => {
+    const patches: unknown[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-link-settings`, () =>
+        HttpResponse.json({ data: { enabled: true, defaultTab: 'code' } })
+      ),
+      http.get(`${API_BASE_URL}/auth/who-am-i`, async () => {
+        await delay(150)
+        return HttpResponse.json({ data: { ...mockUser, ...user } })
+      }),
+      http.get(`${API_BASE_URL}/gateway/stats`, () =>
+        HttpResponse.json({
+          data: {
+            totalSentSMSCount: 1,
+            totalReceivedSMSCount: 0,
+            totalDeviceCount: 1,
+            totalApiKeyCount: 0,
+          },
+        })
+      ),
+      http.patch(`${API_BASE_URL}/auth/onboarding`, async ({ request }) => {
+        patches.push(await request.json())
+        return HttpResponse.json({ data: {} })
+      })
+    )
+    return patches
+  }
+
+  it('skips the key step to the next step shown while sign-in is on', async () => {
+    const user = userEvent.setup()
+    const patches = signedInNoKey({ onboarding: { currentStepId: 'api_key' } })
+    renderWithProviders(<GetStartedCard />)
+
+    await waitFor(() => expect(screen.getByText('5 of 6')).toBeInTheDocument())
+    await user.click(await screen.findByRole('button', { name: /Skip/ }))
+
+    await waitFor(() =>
+      expect(patches).toContainEqual({
+        skipStepId: 'api_key',
+        currentStepId: 'choose_plan',
+      })
+    )
+  })
+
+  it('completes setup with a skipped key step while sign-in is on', async () => {
+    const patches = signedInNoKey({
+      onboarding: { currentStepId: 'choose_plan', skippedStepIds: ['api_key'] },
+    })
+    renderWithProviders(<GetStartedCard />)
+
+    await waitFor(() => expect(patches).toContainEqual({ complete: true }))
+  })
+
+  it('completes an account from before 2026 that has a device and sent SMS but no key', async () => {
+    const patches: unknown[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/auth/who-am-i`, () =>
+        HttpResponse.json({
+          data: { ...mockUser, createdAt: '2025-06-01T00:00:00.000Z' },
+        })
+      ),
+      http.get(`${API_BASE_URL}/gateway/stats`, () =>
+        HttpResponse.json({
+          data: {
+            totalSentSMSCount: 5,
+            totalReceivedSMSCount: 0,
+            totalDeviceCount: 1,
+            totalApiKeyCount: 0,
+          },
+        })
+      ),
+      http.patch(`${API_BASE_URL}/auth/onboarding`, async ({ request }) => {
+        patches.push(await request.json())
+        return HttpResponse.json({ data: {} })
+      })
+    )
+    renderWithProviders(<GetStartedCard />)
+
+    await waitFor(() => expect(patches).toContainEqual({ complete: true }))
+  })
 })

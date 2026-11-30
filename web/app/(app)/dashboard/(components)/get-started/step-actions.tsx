@@ -145,10 +145,24 @@ export default function StepActions({
       )
     case 'api_key':
       return (
-        <GenerateApiKey
-          triggerLabel={isDone ? 'Generate another API key' : 'Generate API Key'}
-          triggerVariant={isDone ? 'outline' : 'default'}
-        />
+        <>
+          <GenerateApiKey
+            triggerLabel={isDone ? 'Generate another API key' : 'Generate API Key'}
+            triggerVariant={isDone ? 'outline' : 'default'}
+          />
+          {/* With sign-in, a device connects without a key */}
+          {signIn && !isDone && (
+            <Button
+              variant='link'
+              size='sm'
+              className='h-auto px-2 text-muted-foreground'
+              disabled={isSaving}
+              onClick={() => onSkipStep('api_key')}
+            >
+              Skip →
+            </Button>
+          )}
+        </>
       )
     case 'register_device':
       return signIn ? <ConnectPhoneAction /> : <InlineRegisterPanel />

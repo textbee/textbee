@@ -100,11 +100,11 @@ export const STEPS: StepDef[] = [
 ]
 
 // While phone sign-in is on for the account, a phone connects without an API
-// key: connecting comes first, and the key is for the user's own code. The
-// done rules stay the same.
-const SIGN_IN_WORDING: Record<
+// key: connecting comes first, and the key is for the user's own code, so the
+// key step is optional.
+const SIGN_IN_CHANGES: Record<
   string,
-  Pick<StepDef, 'label' | 'description' | 'doneDescription'>
+  Partial<Pick<StepDef, 'label' | 'description' | 'doneDescription' | 'optional' | 'checkDone'>>
 > = {
   register_device: {
     label: 'Connect your phone',
@@ -117,12 +117,15 @@ const SIGN_IN_WORDING: Record<
     description: 'Your own code and integrations use the key to send SMS.',
     doneDescription:
       'You already have a key. Create another if you need to replace it.',
+    optional: true,
+    checkDone: (_u, stats, _s, skipped) =>
+      (stats?.totalApiKeyCount ?? 0) > 0 || skipped.includes('api_key'),
   },
 }
 
 const SIGN_IN_STEPS: StepDef[] = (() => {
   const steps = STEPS.map((step) =>
-    SIGN_IN_WORDING[step.id] ? { ...step, ...SIGN_IN_WORDING[step.id] } : step
+    SIGN_IN_CHANGES[step.id] ? { ...step, ...SIGN_IN_CHANGES[step.id] } : step
   )
   const key = steps.findIndex((step) => step.id === 'api_key')
   const device = steps.findIndex((step) => step.id === 'register_device')

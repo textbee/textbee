@@ -303,7 +303,14 @@ export default function GetStartedCard() {
                           subLoading={subLoading}
                           userEmail={userData?.email}
                           signIn={signIn}
-                          onSkipStep={(id) => updateOnboarding({ skipStepId: id })}
+                          // The server moves to the next step of the old order,
+                          // so send the next step of the order shown here
+                          onSkipStep={(id) =>
+                            updateOnboarding({
+                              skipStepId: id,
+                              currentStepId: stepStates[index + 1]?.id,
+                            })
+                          }
                         />
                       </div>
                     </div>
