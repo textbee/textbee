@@ -19,8 +19,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import com.vernu.sms.AppConstants
 import com.vernu.sms.helpers.DeviceLink
 import com.vernu.sms.helpers.Diagnostics
@@ -67,11 +65,7 @@ class OnboardingActivity : ComponentActivity() {
                 SharedPreferenceHelper.getSharedPreferenceString(this, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, "") ?: ""
             )
         }
-        val qrLauncher = registerForActivityResult(ScanContract()) { result ->
-            result?.contents?.let { scanned ->
-                viewModel.onQrScanned(scanned.trim())
-            }
-        }
+        val scanQr = QrScanner.register(this) { scanned -> viewModel.onQrScanned(scanned) }
 
         setContent {
             TextbeeTheme {
@@ -82,13 +76,7 @@ class OnboardingActivity : ComponentActivity() {
                     signInViewModel = signInViewModel,
                     addApiKey = addApiKey,
                     onExit = { exitToApp() },
-                    onScanQr = {
-                        qrLauncher.launch(ScanOptions().apply {
-                            setPrompt("Scan the QR code from textbee.dev/dashboard")
-                            setBeepEnabled(true)
-                            setOrientationLocked(false)
-                        })
-                    },
+                    onScanQr = scanQr,
                     onComplete = {
                         val intent = Intent(this, NewMainActivity::class.java)
                         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -113,7 +101,7 @@ private fun OnboardingNavGraph(
     signInViewModel: SignInViewModel,
     addApiKey: Boolean,
     onExit: () -> Unit,
-    onScanQr: () -> Unit,
+    onScanQr: (() -> Unit)?,
     onComplete: () -> Unit
 ) {
     val context = LocalContext.current

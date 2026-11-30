@@ -152,6 +152,13 @@ class DeviceHealthRowsTest {
     }
 
     @Test
+    fun noStickyRowWithoutTheService() {
+        val rows = DeviceHealthRows.build(inputs(allGood.copy(stickyNotificationEnabled = false)).copy(stickyAvailable = false))
+        assertNull(rows.find { it.id == "sticky" })
+        assertEquals(0, DeviceHealthRows.issueCount(rows))
+    }
+
+    @Test
     fun sendDelayUsesThePlaybookNumbers() {
         assertEquals(
             "At 5 seconds, about 12 messages a minute. 500 recipients takes 41 minutes.",
