@@ -10,8 +10,8 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Expedited send work runs as a foreground service on Android 11 and below -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -68,12 +68,6 @@
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
-        </service>
-        <service
-            android:name=".services.StickyNotificationService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="remoteMessaging">
         </service>
         <receiver
             android:name=".receivers.SMSBroadcastReceiver"
@@ -135,10 +129,6 @@
             android:name=".activities.MainActivity"
             android:targetActivity=".ui.splash.SplashActivity"
             android:exported="true" />
-        <activity
-            android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="portrait"
-            tools:replace="screenOrientation" />
     </application>
 
 </manifest>

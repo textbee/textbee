@@ -56,6 +56,8 @@ data class HealthInputs(
     val receiveSmsEnabled: Boolean = false,
     // 0 while the key works
     val apiKeyRejectedAtMs: Long = 0L,
+    // False in builds without the sticky notification service
+    val stickyAvailable: Boolean = true,
     val timeText: (Long) -> String = DeviceHealthRows::timeText,
 )
 
@@ -79,12 +81,14 @@ object DeviceHealthRows {
             null -> HealthRow("battery", "Battery usage", "Could not read", HealthStatus.AMBER, countsAsIssue = false)
         }
 
-        rows += if (s.stickyNotificationEnabled) {
-            HealthRow("sticky", "Sticky notification", "On. A permanent notification tells Android to keep textbee running.", HealthStatus.GREEN)
-        } else {
-            HealthRow("sticky", "Sticky notification",
-                "Off. Turning it on keeps a permanent notification, which is what tells Android not to shut the app down.",
-                HealthStatus.AMBER, HealthAction.TOGGLE_STICKY, "Turn on")
+        if (i.stickyAvailable) {
+            rows += if (s.stickyNotificationEnabled) {
+                HealthRow("sticky", "Sticky notification", "On. A permanent notification tells Android to keep textbee running.", HealthStatus.GREEN)
+            } else {
+                HealthRow("sticky", "Sticky notification",
+                    "Off. Turning it on keeps a permanent notification, which is what tells Android not to shut the app down.",
+                    HealthStatus.AMBER, HealthAction.TOGGLE_STICKY, "Turn on")
+            }
         }
 
         val powerNow = listOfNotNull(

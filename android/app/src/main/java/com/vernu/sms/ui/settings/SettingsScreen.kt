@@ -1,7 +1,6 @@
 package com.vernu.sms.ui.settings
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,11 +24,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.vernu.sms.BuildConfig
 import com.vernu.sms.helpers.ApiKeyMask
+import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.PreferredSim
 import com.vernu.sms.helpers.SmsPermissionHelp
+import com.vernu.sms.helpers.UpdateNotifier
+import com.vernu.sms.services.KeepAlive
 import com.vernu.sms.ui.components.rememberReceiveSmsPermission
 import com.vernu.sms.ui.onboarding.OnboardingActivity
 import com.vernu.sms.ui.components.AppOutlinedButton
@@ -259,13 +260,15 @@ fun SettingsScreen(
                 }
             )
 
-            SettingsSwitchRow(
-                icon = Icons.Default.NotificationsActive,
-                title = "Sticky Notification",
-                subtitle = "Keeps the gateway alive in the background",
-                checked = state.isStickyNotificationEnabled,
-                onCheckedChange = { viewModel.setStickyNotification(it) }
-            )
+            if (KeepAlive.AVAILABLE) {
+                SettingsSwitchRow(
+                    icon = Icons.Default.NotificationsActive,
+                    title = "Sticky Notification",
+                    subtitle = "Keeps the gateway alive in the background",
+                    checked = state.isStickyNotificationEnabled,
+                    onCheckedChange = { viewModel.setStickyNotification(it) }
+                )
+            }
 
             SettingsRow(
                 icon = Icons.Default.Info,
@@ -284,19 +287,17 @@ fun SettingsScreen(
                 }
             )
 
-            SettingsRow(
-                icon = Icons.Default.SystemUpdate,
-                title = "Check for Updates",
-                onClick = {
-                    val versionInfo = "${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})"
-                    val url = "https://textbee.dev/download?currentVersion=${Uri.encode(versionInfo)}"
-                    Links.open(context, url)
-                },
-                trailing = {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                }
-            )
+            UpdateNotifier.downloadUrl()?.let { url ->
+                SettingsRow(
+                    icon = Icons.Default.SystemUpdate,
+                    title = "Check for Updates",
+                    onClick = { Links.open(context, url) },
+                    trailing = {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                )
+            }
 
             SettingsSectionHeader("Community")
 
@@ -304,7 +305,7 @@ fun SettingsScreen(
                 icon = Icons.Default.SupportAgent,
                 title = "Get Support",
                 onClick = {
-                    Links.open(context, "https://app.textbee.dev/dashboard/account/get-support")
+                    Links.open(context, ChannelLinks.SUPPORT)
                 },
                 trailing = {
                     Icon(Icons.Default.OpenInBrowser, contentDescription = null,
@@ -312,18 +313,22 @@ fun SettingsScreen(
                 }
             )
 
-            SettingsRow(
-                icon = Icons.Default.Forum,
-                title = "Join our Discord",
-                subtitle = "Get help from the community",
-                onClick = {
-                    Links.open(context, "https://textbee.dev/discord")
-                },
-                trailing = {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                }
-            )
+            val communityUrl = ChannelLinks.community
+            val communityTitle = ChannelLinks.communityTitle
+            if (communityUrl != null && communityTitle != null) {
+                SettingsRow(
+                    icon = Icons.Default.Forum,
+                    title = communityTitle,
+                    subtitle = "Get help from the community",
+                    onClick = {
+                        Links.open(context, communityUrl)
+                    },
+                    trailing = {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                )
+            }
 
             SettingsRow(
                 icon = Icons.Default.Share,
@@ -352,7 +357,7 @@ fun SettingsScreen(
                 icon = Icons.Default.Gavel,
                 title = "Terms of Service",
                 onClick = {
-                    Links.open(context, "https://textbee.dev/terms-of-service")
+                    Links.open(context, "https://textbee.dev/terms-of-service?view=app")
                 },
                 trailing = {
                     Icon(Icons.Default.OpenInBrowser, contentDescription = null,
@@ -364,7 +369,7 @@ fun SettingsScreen(
                 icon = Icons.Default.Policy,
                 title = "Privacy Policy",
                 onClick = {
-                    Links.open(context, "https://textbee.dev/privacy-policy")
+                    Links.open(context, "https://textbee.dev/privacy-policy?view=app")
                 },
                 trailing = {
                     Icon(Icons.Default.OpenInBrowser, contentDescription = null,
@@ -448,12 +453,14 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppOutlinedButton(
-                            onClick = {
-                                Links.open(context, "https://textbee.dev")
+                        ChannelLinks.home?.let { url ->
+                            AppOutlinedButton(
+                                onClick = {
+                                    Links.open(context, url)
+                                }
+                            ) {
+                                Text("textbee.dev")
                             }
-                        ) {
-                            Text("textbee.dev")
                         }
                         AppOutlinedButton(
                             onClick = {

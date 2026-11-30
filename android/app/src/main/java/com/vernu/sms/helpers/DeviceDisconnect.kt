@@ -6,8 +6,8 @@ import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import com.vernu.sms.ApiManagerKt
 import com.vernu.sms.AppConstants
-import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.workers.SmsSendWorker
+import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -119,7 +119,7 @@ object DeviceDisconnect {
         // A queued send would go out for the old connection and lose its status
         safely("send jobs") { SmsSendWorker.cancelAll(app) }
         safely("heartbeat") { HeartbeatManager.cancelHeartbeat(app) }
-        safely("sticky service") { TextbeeUtils.stopStickyNotificationService(app) }
+        safely("sticky service") { KeepAlive.stop(app) }
         safely("API key state") { ApiKeyStatus.clear(app) }
         safely("notifications") { NotificationManagerCompat.from(app).cancelAll() }
 

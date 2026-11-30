@@ -54,6 +54,7 @@ import com.vernu.sms.dtos.SimInfoDTO
 import com.vernu.sms.dtos.SubscriptionResponse
 import com.vernu.sms.dtos.UserProfile
 import com.vernu.sms.helpers.AppNotice
+import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.NoticeAction
 import com.vernu.sms.helpers.NoticeLevel
@@ -505,7 +506,7 @@ internal fun DashboardBanner(
                     ) {
                         Text(if (stepsShown) "Hide steps" else "Show steps")
                     }
-                    if (stepsShown) {
+                    if (stepsShown && ChannelLinks.smsPermissionGuide != null) {
                         TextButton(
                             onClick = onOpenGuide,
                             colors = ButtonDefaults.textButtonColors(contentColor = content)
@@ -691,18 +692,20 @@ private fun SubscriptionCard(
                                 )
                             }
                         }
-                        if (isFree) {
+                        val pricingUrl = ChannelLinks.pricing
+                        val accountUrl = ChannelLinks.account
+                        if (isFree && pricingUrl != null) {
                             AppOutlinedButton(
                                 onClick = {
-                                    Links.open(context, "https://textbee.dev/pricing?ref=android-dashboard")
+                                    Links.open(context, pricingUrl)
                                 }
                             ) {
                                 Text("Upgrade")
                             }
-                        } else {
+                        } else if (!isFree && accountUrl != null) {
                             TextButton(
                                 onClick = {
-                                    Links.open(context, "https://app.textbee.dev/dashboard/account")
+                                    Links.open(context, accountUrl)
                                 }
                             ) {
                                 Text("Manage")
@@ -711,12 +714,14 @@ private fun SubscriptionCard(
                     }
 
                     if (isFree) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Unlock higher limits, more devices & priority support",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (ChannelLinks.pricing != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Unlock higher limits, more devices & priority support",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     } else {
                         subscription.usage?.let { usage ->
                             Spacer(modifier = Modifier.height(16.dp))
@@ -790,6 +795,9 @@ private fun UsageRow(label: String, used: Int?, limit: Int?, pct: Int?) {
 @Composable
 private fun QuickActionsSection() {
     val context = LocalContext.current
+    val dashboardUrl = ChannelLinks.dashboard
+    val docsUrl = ChannelLinks.docs
+    if (dashboardUrl == null && docsUrl == null) return
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -801,9 +809,9 @@ private fun QuickActionsSection() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            AppOutlinedButton(
+            if (dashboardUrl != null) AppOutlinedButton(
                 onClick = {
-                    Links.open(context, "https://app.textbee.dev/dashboard")
+                    Links.open(context, dashboardUrl)
                 },
                 modifier = Modifier.weight(1f)
             ) {
@@ -811,9 +819,9 @@ private fun QuickActionsSection() {
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Dashboard")
             }
-            AppOutlinedButton(
+            if (docsUrl != null) AppOutlinedButton(
                 onClick = {
-                    Links.open(context, "https://textbee.dev/docs")
+                    Links.open(context, docsUrl)
                 },
                 modifier = Modifier.weight(1f)
             ) {

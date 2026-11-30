@@ -64,8 +64,8 @@ android {
         }
     }
 
-    flavorDimensions "environment"
-    
+    flavorDimensions "environment", "channel"
+
     productFlavors {
         dev {
             dimension "environment"
@@ -82,6 +82,17 @@ android {
             buildConfigField "String", "API_BASE_URL", '"https://api.textbee.dev/api/v1/"'
             buildConfigField "String", "ENVIRONMENT", '"production"'
             resValue "string", "app_name", "textbee.dev"
+        }
+
+        // direct: the build offered as a download, with self-update and website links
+        direct {
+            dimension "channel"
+            isDefault = true
+        }
+
+        // store: a lean build without self-update, website links, keep-alive service or QR scanner
+        store {
+            dimension "channel"
         }
     }
 
@@ -132,7 +143,7 @@ dependencies {
     // Declared rather than taken transitively from Retrofit: the app builds its
     // own client to name itself in outgoing requests.
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    directImplementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     // Opens the sign-in page in a browser tab over the app
     implementation 'androidx.browser:browser:1.10.0'
 

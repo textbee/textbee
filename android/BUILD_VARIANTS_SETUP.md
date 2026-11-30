@@ -45,6 +45,17 @@ dev {
 }
 ```
 
+## Channels
+
+A second flavor dimension, `channel`, sets what the build includes. Variant names combine both, for example `prodDirectRelease` or `devStoreDebug`.
+
+| Channel | What it includes |
+|---------|------------------|
+| `direct` (default) | Update check, website links, sticky notification service, QR scanner |
+| `store` | None of these. Settings has an email support link. Limit errors show fixed texts. |
+
+Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. Each file has the same API in both folders, so `app/src/main/` compiles with either. Tests for direct-only code live in `app/src/testDirect/`.
+
 ## Building the App
 
 ### Using Android Studio:

@@ -218,7 +218,7 @@ fun PermissionsScreen(
             )
             TextButton(
                 onClick = {
-                    Links.open(context, "https://textbee.dev/privacy-policy")
+                    Links.open(context, "https://textbee.dev/privacy-policy?view=app")
                 },
                 contentPadding = PaddingValues(0.dp)
             ) {
