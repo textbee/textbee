@@ -60,25 +60,25 @@ Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. E
 
 ### Using Android Studio:
 1. Open the "Build Variants" panel (View → Tool Windows → Build Variants)
-2. Select the desired variant:
-   - `devDebug` - Development build for debugging
-   - `devRelease` - Development release build
-   - `prodDebug` - Production build for debugging
-   - `prodRelease` - Production release build
+2. Select the desired variant. Each name is environment, then channel, then build type:
+   - `devDirectDebug` or `devStoreDebug`: development build for debugging
+   - `devDirectRelease` or `devStoreRelease`: development release build
+   - `prodDirectDebug` or `prodStoreDebug`: production build for debugging
+   - `prodDirectRelease` or `prodStoreRelease`: production release build
 
 ### Using Command Line:
 ```bash
 # Build dev debug
-./gradlew assembleDevDebug
+./gradlew assembleDevDirectDebug assembleDevStoreDebug
 
 # Build dev release
-./gradlew assembleDevRelease
+./gradlew assembleDevDirectRelease assembleDevStoreRelease
 
 # Build prod debug
-./gradlew assembleProdDebug
+./gradlew assembleProdDirectDebug assembleProdStoreDebug
 
-# Build prod release
-./gradlew assembleProdRelease
+# Build prod release (APKs, and an app bundle of the store channel)
+./gradlew assembleProdDirectRelease assembleProdStoreRelease bundleProdStoreRelease
 ```
 
 ### Release signing:

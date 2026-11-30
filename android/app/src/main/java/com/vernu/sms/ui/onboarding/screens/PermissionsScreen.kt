@@ -276,8 +276,8 @@ fun PermissionsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                // A way out for a phone that cannot grant it, shown after a real attempt or "Not now"
-                if (!sendSmsGranted && (requestedSendSms || disclosureDeclined)) {
+                // A way out for a phone that cannot grant it, shown after any real attempt or "Not now"
+                if (!sendSmsGranted && (requested.isNotEmpty() || disclosureDeclined)) {
                     TextButton(onClick = onContinue) {
                         Text("Skip for now. This phone will not send SMS.", style = MaterialTheme.typography.bodySmall)
                     }
