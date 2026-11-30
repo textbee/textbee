@@ -28,8 +28,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vernu.sms.helpers.Links
+import com.vernu.sms.helpers.SmsDisclosure
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.RestrictedSettingsCard
+import com.vernu.sms.ui.components.SmsDisclosureDialog
 import com.vernu.sms.ui.components.StringSetSaver
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,6 +124,27 @@ fun PermissionsScreen(
         launcher.launch(toRequest)
     }
 
+    var disclosureAccepted by remember { mutableStateOf(SmsDisclosure.isAccepted(context)) }
+    // The permissions waiting for the disclosure dialog
+    var disclosureFor by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
+
+    fun acceptDisclosure() {
+        SmsDisclosure.accept(context)
+        disclosureAccepted = true
+    }
+
+    if (disclosureFor.isNotEmpty()) {
+        SmsDisclosureDialog(
+            onAgree = {
+                val toRequest = disclosureFor.toTypedArray()
+                disclosureFor = emptySet()
+                acceptDisclosure()
+                request(toRequest)
+            },
+            onDismiss = { disclosureFor = emptySet() }
+        )
+    }
+
     val allGranted = grantedMap.values.all { it }
     val sendSmsGranted = grantedMap[Manifest.permission.SEND_SMS] == true
     val sendSmsGrantedAtStart = remember { sendSmsGranted }
@@ -160,12 +183,12 @@ fun PermissionsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
-                text = "Grant Permissions",
+                text = SmsDisclosure.TITLE,
                 style = MaterialTheme.typography.headlineMedium
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "textbee needs the SMS permission to send messages. The others are optional.",
+                text = SmsDisclosure.BODY,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -185,13 +208,14 @@ fun PermissionsScreen(
                             .filter { grantedMap[it.permission] == false }
                             .map { it.permission }
                             .toTypedArray()
+                        acceptDisclosure()
                         request(missing)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text("Grant All Permissions")
+                    Text(SmsDisclosure.AGREE)
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -202,7 +226,13 @@ fun PermissionsScreen(
                     item = item,
                     isGranted = isGranted,
                     isBlocked = item.permission in blocked,
-                    onGrant = { request(arrayOf(item.permission)) },
+                    onGrant = {
+                        if (SmsDisclosure.needed(disclosureAccepted, listOf(item.permission))) {
+                            disclosureFor = setOf(item.permission)
+                        } else {
+                            request(arrayOf(item.permission))
+                        }
+                    },
                     onOpenSettings = { SmsPermissionHelp.openAppSettings(context) }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
