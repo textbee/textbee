@@ -33,6 +33,7 @@ import { UserRollupService } from '../users/user-rollup.service'
 import { SmsQueueService, jobsKeptAfter } from './queue/sms-queue.service'
 import { escapeRegExp } from '../common/escape-regexp'
 import { normalizeOsFields } from './os-version'
+import { InstallSource, installSourceFor } from './install-source'
 import { assertValidRecipients } from './recipients'
 import { encodeCursor } from './cursor'
 import {
@@ -264,7 +265,13 @@ export class GatewayService {
   // count toward the limit. Fails open if the limit lookup itself errors.
   private async assertDeviceLimitNotReached(
     userId: Types.ObjectId | string,
-    { excludeDeviceId }: { excludeDeviceId?: Types.ObjectId | string } = {},
+    {
+      excludeDeviceId,
+      installSource,
+    }: {
+      excludeDeviceId?: Types.ObjectId | string
+      installSource?: InstallSource
+    } = {},
   ): Promise<void> {
     const reached = await this.deviceLimitReached(userId, excludeDeviceId)
     if (reached) {
@@ -275,9 +282,14 @@ export class GatewayService {
           console.error('failed to send device limit notification', error)
         })
 
+      // The pricing address is left out for installs that cannot open it
+      const upgradeHint =
+        installSource === 'play_store'
+          ? ''
+          : ', or upgrade your plan at https://textbee.dev/pricing'
       throw new HttpException(
         {
-          message: `Active device limit reached: your plan allows up to ${deviceLimit} active device(s) and you have ${activeDeviceCount}. Disable or delete another device, or upgrade your plan at https://textbee.dev/pricing`,
+          message: `Active device limit reached: your plan allows up to ${deviceLimit} active device(s) and you have ${activeDeviceCount}. Disable or delete another device${upgradeHint}`,
           hasReachedLimit: true,
           deviceLimit,
           activeDeviceCount,
@@ -398,7 +410,9 @@ export class GatewayService {
       )
     } else {
       Object.assign(deviceData, ownerUpdate(input, phone))
-      await this.assertDeviceLimitNotReached(user._id)
+      await this.assertDeviceLimitNotReached(user._id, {
+        installSource: installSourceFor(input.installerPackage),
+      })
       deviceData.enabled = input.enabled ?? true
 
       const existingDeviceCount = await this.deviceModel.countDocuments({
@@ -609,6 +623,11 @@ export class GatewayService {
     if (!device.enabled && input.enabled) {
       await this.assertDeviceLimitNotReached(device.user as Types.ObjectId, {
         excludeDeviceId: device._id,
+        // A call that only turns the device on reports no installer: use the stored one
+        installSource:
+          input.installerPackage !== undefined
+            ? installSourceFor(input.installerPackage)
+            : device.appVersionHistory?.at(-1)?.installSource ?? 'unknown',
       })
     }
 
