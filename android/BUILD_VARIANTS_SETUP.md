@@ -70,6 +70,20 @@ dev {
 ./gradlew assembleProdRelease
 ```
 
+### Release signing:
+Release builds are signed with the key named by these values:
+
+| Variable | Value |
+|----------|-------|
+| `TEXTBEE_KEYSTORE_PATH` | Path to the keystore file (relative paths start at `android/`) |
+| `TEXTBEE_KEYSTORE_PASSWORD` | Keystore password |
+| `TEXTBEE_KEY_ALIAS` | Key alias |
+| `TEXTBEE_KEY_PASSWORD` | Key password |
+
+Set them as environment variables, or put them in `android/keystore.properties` (same keys, one `KEY=value` per line). That file is gitignored. Environment variables win over the file.
+
+When a value is missing, release packaging stops with an error that names the missing values. Debug builds, unit tests and lint do not need them.
+
 ## Installation
 
 Both variants can be installed simultaneously on the same device since they have different package names:

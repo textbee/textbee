@@ -5,6 +5,16 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+// Release signing reads environment variables first, then android/keystore.properties.
+def releaseSigningKeys = ['TEXTBEE_KEYSTORE_PATH', 'TEXTBEE_KEYSTORE_PASSWORD', 'TEXTBEE_KEY_ALIAS', 'TEXTBEE_KEY_PASSWORD']
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def releaseSigningValue = { String key -> System.getenv(key) ?: keystoreProperties.getProperty(key) }
+def missingReleaseSigningKeys = releaseSigningKeys.findAll { !releaseSigningValue(it) }
+
 android {
     compileSdk = 37
 
@@ -29,14 +39,21 @@ android {
             keyAlias "androiddebugkey"
             keyPassword "android"
         }
+        release {
+            if (missingReleaseSigningKeys.isEmpty()) {
+                storeFile rootProject.file(releaseSigningValue('TEXTBEE_KEYSTORE_PATH'))
+                storePassword releaseSigningValue('TEXTBEE_KEYSTORE_PASSWORD')
+                keyAlias releaseSigningValue('TEXTBEE_KEY_ALIAS')
+                keyPassword releaseSigningValue('TEXTBEE_KEY_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // TODO: Change to release signing config
-            signingConfig = signingConfigs.debug
+            signingConfig = signingConfigs.release
             manifestPlaceholders = [crashReportsEnabled: "true"]
         }
         debug {
@@ -79,6 +96,19 @@ android {
         resValues = true
     }
     namespace = 'com.vernu.sms'
+}
+
+// Fail release packaging early with a clear message when signing values are missing.
+// Debug builds, unit tests and lint do not run these tasks.
+tasks.configureEach { task ->
+    if (!missingReleaseSigningKeys.isEmpty() &&
+            task.name ==~ /(validateSigning\w*Release|package\w*Release(Bundle)?|sign\w*ReleaseBundle)/) {
+        task.doFirst {
+            throw new GradleException(
+                "Release signing is not configured. Missing: ${missingReleaseSigningKeys.join(', ')}. " +
+                "Set these environment variables or add them to android/keystore.properties.")
+        }
+    }
 }
 
 dependencies {

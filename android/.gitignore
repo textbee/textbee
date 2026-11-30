@@ -1,6 +1,8 @@
 *.iml
 .gradle
 /local.properties
+# release signing values
+keystore.properties
 /.idea/
 .DS_Store
 /build
