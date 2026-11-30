@@ -1655,7 +1655,87 @@ describe('GatewayService', () => {
       expect(mockSmsBatchModel.create).toHaveBeenCalled()
       expect(mockSmsModel.create).toHaveBeenCalled()
       expect(firebaseAdmin.messaging().sendEach).toHaveBeenCalled()
-      expect(result).toEqual(mockFcmResponse)
+      expect(result).toEqual({
+        ...mockFcmResponse,
+        success: true,
+        message: 'SMS sent to the device',
+        smsBatchId: mockSmsBatch._id,
+        recipientCount: 1,
+      })
+    })
+
+    it('returns the queued response fields when sending without the queue', async () => {
+      const result = await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+
+      expect(result).toMatchObject({
+        success: true,
+        smsBatchId: mockSmsBatch._id,
+        recipientCount: 2,
+        successCount: 1,
+        failureCount: 0,
+      })
+      expect(typeof result.message).toBe('string')
+    })
+
+    it('marks each accepted push as dispatched when sending without the queue', async () => {
+      const firstSmsId = new Types.ObjectId()
+      const secondSmsId = new Types.ObjectId()
+      mockSmsModel.create
+        .mockResolvedValueOnce({ ...mockSms, _id: firstSmsId })
+        .mockResolvedValueOnce({ ...mockSms, _id: secondSmsId })
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 1,
+        responses: [
+          { success: true, messageId: 'projects/p/messages/1' },
+          {
+            success: false,
+            error: { code: 'messaging/internal-error' } as any,
+          },
+        ],
+      })
+
+      await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+
+      expect(mockSmsModel.bulkWrite).toHaveBeenCalledTimes(1)
+      const ops = mockSmsModel.bulkWrite.mock.calls[0][0]
+      expect(ops).toHaveLength(1)
+      expect(ops[0].updateOne.filter).toEqual({
+        _id: firstSmsId,
+        status: { $in: ['pending', 'dispatched', 'unknown'] },
+      })
+      expect(ops[0].updateOne.update).toEqual({
+        $set: {
+          status: 'dispatched',
+          dispatchedAt: expect.any(Date),
+          'metadata.fcmMessageId': 'projects/p/messages/1',
+        },
+        $inc: { dispatchAttempts: 1 },
+      })
+    })
+
+    it('still answers with success when the dispatched write fails', async () => {
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        responses: [{ success: true, messageId: 'projects/p/messages/1' }],
+      })
+      mockSmsModel.bulkWrite.mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+
+      const result = await service.sendSMS(mockDeviceId, mockSmsInput)
+
+      expect(result).toHaveProperty('success', true)
+      expect(result).toHaveProperty('smsBatchId', mockSmsBatch._id)
+      consoleError.mockRestore()
     })
 
     it('saves the request details on the batch', async () => {
