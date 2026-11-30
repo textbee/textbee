@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -127,6 +126,8 @@ fun PermissionsScreen(
     var disclosureAccepted by remember { mutableStateOf(SmsDisclosure.isAccepted(context)) }
     // The permissions waiting for the disclosure dialog
     var disclosureFor by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
+    // "Not now" on the dialog also offers the skip path
+    var disclosureDeclined by rememberSaveable { mutableStateOf(false) }
 
     fun acceptDisclosure() {
         SmsDisclosure.accept(context)
@@ -141,7 +142,10 @@ fun PermissionsScreen(
                 acceptDisclosure()
                 request(toRequest)
             },
-            onDismiss = { disclosureFor = emptySet() }
+            onDismiss = {
+                disclosureFor = emptySet()
+                disclosureDeclined = true
+            }
         )
     }
 
@@ -208,7 +212,8 @@ fun PermissionsScreen(
                             .filter { grantedMap[it.permission] == false }
                             .map { it.permission }
                             .toTypedArray()
-                        acceptDisclosure()
+                        // This screen shows the disclosure, so the tap is the agreement
+                        if (SmsDisclosure.needed(disclosureAccepted, missing.toList())) acceptDisclosure()
                         request(missing)
                     },
                     modifier = Modifier
@@ -240,12 +245,6 @@ fun PermissionsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Text(
-                text = "These permissions are only used to send and receive SMS on your behalf. textbee never accesses your existing message history.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
             TextButton(
                 onClick = {
                     Links.open(context, "https://textbee.dev/privacy-policy?view=app")
@@ -277,8 +276,8 @@ fun PermissionsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                // A way out for a phone that cannot grant it, shown only after a real attempt
-                if (!sendSmsGranted && requestedSendSms) {
+                // A way out for a phone that cannot grant it, shown after a real attempt or "Not now"
+                if (!sendSmsGranted && (requestedSendSms || disclosureDeclined)) {
                     TextButton(onClick = onContinue) {
                         Text("Skip for now. This phone will not send SMS.", style = MaterialTheme.typography.bodySmall)
                     }
