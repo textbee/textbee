@@ -121,4 +121,19 @@ describe('onboarding steps', () => {
     )
     expect(states.every((s) => s.isDone)).toBe(true)
   })
+
+  it('flags a key step that only a skip marks done', () => {
+    const verified = { emailVerifiedAt: '2026-01-01' }
+    const keyStep = (keys: number) =>
+      computeStepStates(
+        verified,
+        { totalApiKeyCount: keys, totalDeviceCount: 1, totalSentSMSCount: 1 },
+        null,
+        ['api_key'],
+        true
+      ).find((s) => s.id === 'api_key')!
+    expect(keyStep(0)).toMatchObject({ isDone: true, isSkipped: true })
+    // A real key wins over the skip
+    expect(keyStep(1)).toMatchObject({ isDone: true, isSkipped: false })
+  })
 })

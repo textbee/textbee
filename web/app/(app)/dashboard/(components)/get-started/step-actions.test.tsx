@@ -117,4 +117,22 @@ describe('StepActions api_key', () => {
     )
     expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
   })
+
+  it('offers a first key, not another, when the step was only skipped', () => {
+    renderWithProviders(
+      <StepActions
+        stepId='api_key'
+        isDone
+        isSkipped
+        isSaving={false}
+        subLoading={false}
+        signIn
+        onSkipStep={vi.fn()}
+      />
+    )
+    expect(
+      screen.getByRole('button', { name: /^generate api key$/i })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
+  })
 })

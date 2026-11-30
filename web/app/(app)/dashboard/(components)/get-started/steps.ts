@@ -27,6 +27,8 @@ export type StepDef = {
   // Shown instead of `description` when the step is already done and the user
   // has reopened it, so the copy does not tell them to do what they have done.
   doneDescription?: string
+  // Shown instead of `doneDescription` when only a skip marks the step done
+  skippedDescription?: string
   optional: boolean
   // Shown as a small chip; sets expectations and reduces abandonment.
   timeEstimate: string
@@ -104,7 +106,17 @@ export const STEPS: StepDef[] = [
 // key step is optional.
 const SIGN_IN_CHANGES: Record<
   string,
-  Partial<Pick<StepDef, 'label' | 'description' | 'doneDescription' | 'optional' | 'checkDone'>>
+  Partial<
+    Pick<
+      StepDef,
+      | 'label'
+      | 'description'
+      | 'doneDescription'
+      | 'skippedDescription'
+      | 'optional'
+      | 'checkDone'
+    >
+  >
 > = {
   register_device: {
     label: 'Connect your phone',
@@ -117,6 +129,8 @@ const SIGN_IN_CHANGES: Record<
     description: 'Your own code and integrations use the key to send SMS.',
     doneDescription:
       'You already have a key. Create another if you need to replace it.',
+    skippedDescription:
+      'Skipped. Your device has its own key. Create a key when your code needs one.',
     optional: true,
     checkDone: (_u, stats, _s, skipped) =>
       (stats?.totalApiKeyCount ?? 0) > 0 || skipped.includes('api_key'),
@@ -137,7 +151,8 @@ export function stepsFor(signIn: boolean): StepDef[] {
   return signIn ? SIGN_IN_STEPS : STEPS
 }
 
-export type StepState = StepDef & { isDone: boolean }
+// isSkipped: done only because the user skipped it
+export type StepState = StepDef & { isDone: boolean; isSkipped: boolean }
 
 export function computeStepStates(
   user: UserShape | undefined,
@@ -146,8 +161,12 @@ export function computeStepStates(
   skipped: string[],
   signIn = false
 ): StepState[] {
-  return stepsFor(signIn).map((s) => ({
-    ...s,
-    isDone: s.checkDone(user, stats, sub, skipped),
-  }))
+  return stepsFor(signIn).map((s) => {
+    const isDone = s.checkDone(user, stats, sub, skipped)
+    return {
+      ...s,
+      isDone,
+      isSkipped: isDone && !s.checkDone(user, stats, sub, []),
+    }
+  })
 }

@@ -291,14 +291,16 @@ export default function GetStartedCard() {
                   {isActive && (
                     <div className='animate-fade-in'>
                       <p className='mt-1 text-sm text-muted-foreground'>
-                        {step.isDone
-                          ? step.doneDescription ?? step.description
-                          : step.description}
+                        {!step.isDone
+                          ? step.description
+                          : (step.isSkipped && step.skippedDescription) ||
+                            (step.doneDescription ?? step.description)}
                       </p>
                       <div className='mt-3 flex flex-wrap items-center gap-2'>
                         <StepActions
                           stepId={step.id}
                           isDone={step.isDone}
+                          isSkipped={step.isSkipped}
                           isSaving={savingOnboarding}
                           subLoading={subLoading}
                           userEmail={userData?.email}

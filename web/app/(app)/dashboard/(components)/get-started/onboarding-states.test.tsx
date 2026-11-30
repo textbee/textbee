@@ -335,4 +335,29 @@ describe('GetStartedCard states', () => {
       await screen.findByText('Could not update setup. Try again.')
     ).toBeInTheDocument()
   })
+
+  it('shows the skipped copy, not "already have a key", on a skipped key step', async () => {
+    const user = userEvent.setup()
+    signedInNoKey({
+      onboarding: { currentStepId: 'choose_plan', skippedStepIds: ['api_key'] },
+    })
+    renderWithProviders(<GetStartedCard />)
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Create an API key for your code' })
+    )
+
+    expect(
+      await screen.findByText(
+        'Skipped. Your device has its own key. Create a key when your code needs one.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/You already have a key/)).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /^generate api key$/i })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /generate another api key/i })
+    ).not.toBeInTheDocument()
+  })
 })
