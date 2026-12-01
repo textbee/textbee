@@ -217,6 +217,7 @@ private fun FlatCard(content: @Composable ColumnScope.() -> Unit) {
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, hairlineColor()),
         content = content
     )
 }
@@ -277,7 +278,7 @@ private fun DeviceControlsCard(
     }
 }
 
-/** Outlined phone glyph with no padding, so it can match the height of the text beside it. */
+/** Outlined phone glyph with no padding, so its drawn size is its laid-out size. */
 private val TallPhoneOutline: ImageVector = ImageVector.Builder(
     name = "TallPhoneOutline",
     defaultWidth = 14.dp,
@@ -302,19 +303,17 @@ private fun DeviceIdentityHeader(deviceName: String, deviceId: String) {
     val showModel = customName.isNotEmpty() &&
                     customName.lowercase() != hardwareModel.lowercase()
 
-    // Intrinsic height lets the icon span the full text block, device ID included.
+    // Fixed-size icon, aligned to the top of the text
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)
-            .height(IntrinsicSize.Min)
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.Top
     ) {
         Icon(
             imageVector = TallPhoneOutline,
             contentDescription = null,
-            modifier = Modifier
-                .width(30.dp)
-                .fillMaxHeight(),
+            modifier = Modifier.size(30.dp, 47.dp),
             tint = MaterialTheme.colorScheme.primary
         )
         Spacer(modifier = Modifier.width(16.dp))
@@ -635,8 +634,10 @@ private fun SimCardsSection(sims: List<SimInfoDTO>) {
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
-                        .background(MaterialTheme.colorScheme.background, RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
                 IconButton(
@@ -701,12 +702,15 @@ private fun SubscriptionCard(
                             style = MaterialTheme.typography.titleMedium,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         Surface(
                             color = if (isFree) Color.Transparent
                                     else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
                             shape = RoundedCornerShape(50),
+                            modifier = Modifier.widthIn(max = 140.dp),
                             border = if (isFree) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
                         ) {
                             Text(
@@ -715,6 +719,8 @@ private fun SubscriptionCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 color = if (isFree) MaterialTheme.colorScheme.onSurfaceVariant
                                         else MaterialTheme.colorScheme.primary
                             )
