@@ -1551,11 +1551,11 @@ function Approval({
               ))}
               {networkNote && (
                 <>
-                  {facts.length > 0 && ' '}
+                  {facts.length > 0 && '\u00a0'}
                   <HintPopover
                     hint={networkNote}
-                    contentLabel='Why nothing is selected'
-                    triggerLabel='Why nothing is selected'
+                    contentLabel='About this request'
+                    triggerLabel='About this request'
                     className='translate-y-[2px] text-muted-foreground hover:text-foreground'
                   >
                     <Info aria-hidden className='h-3.5 w-3.5' />

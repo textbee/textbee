@@ -337,7 +337,7 @@ describe('link page with a code in the address', () => {
     renderPanel('K7QX-2M9P')
 
     // No warning box: the text opens from the icon
-    const hint = await screen.findByRole('button', { name: 'Why nothing is selected' })
+    const hint = await screen.findByRole('button', { name: 'About this request' })
     expect(screen.queryByText(message)).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await userEvent.click(hint)
@@ -428,7 +428,11 @@ describe('link page with a code in the address', () => {
     })
     renderPanel('K7QX-2M9P')
 
-    expect(await screen.findByText(m1)).toBeInTheDocument()
+    // A blocked request keeps its warning box, never the quiet hint
+    expect(await screen.findByRole('alert')).toHaveTextContent(m1)
+    expect(
+      screen.queryByRole('button', { name: 'About this request' })
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Connect device' })
     ).not.toBeInTheDocument()
