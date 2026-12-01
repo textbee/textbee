@@ -8,6 +8,7 @@ import { AuthModule } from '../auth/auth.module'
 import { UsersModule } from '../users/users.module'
 import { SMS, SMSSchema } from './schemas/sms.schema'
 import { SMSBatch, SMSBatchSchema } from './schemas/sms-batch.schema'
+import { SMSPartReport, SMSPartReportSchema } from './schemas/sms-part-report.schema'
 import { WebhookModule } from '../webhook/webhook.module'
 import { BillingModule } from '../billing/billing.module'
 import { BullModule } from '@nestjs/bull'
@@ -18,6 +19,12 @@ import { SmsStatusUpdateTask } from './tasks/sms-status-update.task'
 import { HeartbeatCheckTask } from './tasks/heartbeat-check.task'
 import { SmsBatchStatusService } from './sms-batch-status.service'
 import { SEND_JOB_TIMEOUT_MS } from './queue/send-timeout'
+import { AppConfig, AppConfigSchema } from './schemas/app-config.schema'
+import { appConfigProviderFactory } from './app-config.provider'
+import {
+  DeviceLink,
+  DeviceLinkSchema,
+} from '../device-links/schemas/device-link.schema'
 
 @Module({
   imports: [
@@ -38,6 +45,16 @@ import { SEND_JOB_TIMEOUT_MS } from './queue/send-timeout'
         name: SMSBatch.name,
         schema: SMSBatchSchema,
       },
+      {
+        name: SMSPartReport.name,
+        schema: SMSPartReportSchema,
+      },
+      {
+        name: AppConfig.name,
+        schema: AppConfigSchema,
+      },
+      // Read and updated when a phone sign-in completes
+      { name: DeviceLink.name, schema: DeviceLinkSchema },
     ]),
     BullModule.registerQueueAsync({
       name: 'sms',
@@ -50,11 +67,6 @@ import { SEND_JOB_TIMEOUT_MS } from './queue/send-timeout'
         },
         defaultJobOptions: {
           timeout: SEND_JOB_TIMEOUT_MS,
-          attempts: 2,
-          backoff: {
-            type: 'exponential',
-            delay: 1000,
-          },
           removeOnComplete: { age: 24 * 3600 }, // 24 hours
           removeOnFail: { age: 72 * 3600 }, // 72 hours
         },
@@ -74,6 +86,7 @@ import { SEND_JOB_TIMEOUT_MS } from './queue/send-timeout'
     SmsStatusUpdateTask,
     HeartbeatCheckTask,
     SmsBatchStatusService,
+    appConfigProviderFactory,
   ],
   exports: [MongooseModule, GatewayService, SmsQueueService],
 })

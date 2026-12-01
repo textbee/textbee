@@ -22,6 +22,7 @@ import {
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger'
+import { Throttle } from '@nestjs/throttler'
 import { AuthGuard } from '../auth/guards/auth.guard'
 import {
   CursorPaginationMetaDTO,
@@ -51,8 +52,19 @@ import {
   HeartbeatResponseDTO,
 } from './gateway.dto'
 import { GatewayService } from './gateway.service'
+import { batchRequestDetails } from './batch-request'
 import { CanModifyDevice } from './guards/can-modify-device.guard'
+import {
+  DeviceRouteThrottleGuard,
+  deviceRouteIpLimit,
+} from './guards/device-route-throttle.guard'
 import { parseMessageQuery } from './message-query'
+import { parseLinkHeaders } from '../device-links/device-link-input'
+import { DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
+
+// The key of a request when it is a phone sign-in key
+const signInKeyOf = (req: any) =>
+  req?.apiKey?.source === DEVICE_LINK_KEY_SOURCE ? req.apiKey : undefined
 
 const DEVICE_ID_PARAM = {
   name: 'id',
@@ -153,6 +165,8 @@ export class GatewayController {
     const data = await this.gatewayService.registerDevice(
       pickDeviceWritableFields(input),
       req.user,
+      req.apiKey?._id,
+      parseLinkHeaders(req.headers),
     )
     return { data }
   }
@@ -224,11 +238,18 @@ export class GatewayController {
   async updateDevice(
     @Param('id') deviceId: string,
     @Body() input: UpdateDeviceInputDTO,
+    @Request() req,
   ) {
+    const signInKey = signInKeyOf(req)
+    const phone = parseLinkHeaders(req.headers)
     const data = await this.gatewayService.updateDevice(
       deviceId,
       pickDeviceUpdateFields(input),
+      { apiKeyId: signInKey?._id, requestKeyId: req.apiKey?._id, phone },
     )
+    if (signInKey) {
+      await this.gatewayService.completeSignInConnect(deviceId, signInKey, phone)
+    }
     return { data }
   }
 
@@ -252,9 +273,38 @@ export class GatewayController {
   async heartbeat(
     @Param('id') deviceId: string,
     @Body() input: HeartbeatInputDTO,
+    @Request() req,
   ): Promise<HeartbeatResponseDTO> {
-    const data = await this.gatewayService.heartbeat(deviceId, input)
+    const data = await this.gatewayService.heartbeat(
+      deviceId,
+      input,
+      req.apiKey?._id,
+      parseLinkHeaders(req.headers),
+      !!signInKeyOf(req),
+    )
     return data
+  }
+
+  @ApiOperation({
+    summary: 'Disconnect a device',
+    description:
+      'Called by the textbee app when the user disconnects the device. The device is turned off, loses its push address, and its waiting messages fail. A call from an app install that no longer owns the device changes nothing on the device. A sign-in key is revoked.',
+  })
+  @ApiParam(DEVICE_ID_PARAM)
+  @ApiResponse({ status: 200, description: 'The device is disconnected.' })
+  @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
+  @UseGuards(AuthGuard, CanModifyDevice)
+  @Post('/devices/:id/disconnect')
+  @HttpCode(HttpStatus.OK)
+  async disconnectDevice(@Param('id') deviceId: string, @Request() req) {
+    const data = await this.gatewayService.disconnectDevice(
+      deviceId,
+      req.apiKey,
+      parseLinkHeaders(req.headers),
+    )
+    return { data }
   }
 
   @ApiOperation({
@@ -314,7 +364,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, simSlotIndex is invalid or the textbee app on the device cannot send from that slot, or the message could not be pushed to the phone.',
+      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the message could not be pushed to the phone.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
@@ -331,7 +381,11 @@ export class GatewayController {
       req.user,
       body.deviceId,
     )
-    const data = await this.gatewayService.sendSMS(device._id.toString(), body)
+    const data = await this.gatewayService.sendSMS(
+      device._id.toString(),
+      body,
+      batchRequestDetails(req),
+    )
     return { data }
   }
 
@@ -348,7 +402,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, a simSlotIndex is invalid or the textbee app on the device cannot send from that slot, or the batch could not be pushed to the phone. Nothing in the batch is sent when one entry is refused.',
+      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the batch could not be pushed to the phone. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
@@ -371,6 +425,7 @@ export class GatewayController {
     const data = await this.gatewayService.sendBulkSMS(
       device._id.toString(),
       body,
+      batchRequestDetails(req),
     )
     return { data }
   }
@@ -393,8 +448,13 @@ export class GatewayController {
   async sendSMS(
     @Param('id') deviceId: string,
     @Body() smsData: SendSMSInputDTO,
+    @Request() req,
   ) {
-    const data = await this.gatewayService.sendSMS(deviceId, smsData)
+    const data = await this.gatewayService.sendSMS(
+      deviceId,
+      smsData,
+      batchRequestDetails(req),
+    )
     return { data }
   }
 
@@ -415,8 +475,13 @@ export class GatewayController {
   async sendBulkSMS(
     @Param('id') deviceId: string,
     @Body() body: SendBulkSMSInputDTO,
+    @Request() req,
   ) {
-    const data = await this.gatewayService.sendBulkSMS(deviceId, body)
+    const data = await this.gatewayService.sendBulkSMS(
+      deviceId,
+      body,
+      batchRequestDetails(req),
+    )
     return { data }
   }
 
@@ -442,7 +507,8 @@ export class GatewayController {
   @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
   @HttpCode(HttpStatus.OK)
   @Post('/devices/:id/receive-sms')
-  @UseGuards(AuthGuard, CanModifyDevice)
+  @UseGuards(AuthGuard, CanModifyDevice, DeviceRouteThrottleGuard)
+  @Throttle({ default: { limit: deviceRouteIpLimit } })
   async receiveSMS(
     @Param('id') deviceId: string,
     @Body() dto: ReceivedSMSDTO,
@@ -465,7 +531,7 @@ export class GatewayController {
       'The message was stored, or acknowledged and ignored when it has no text or no sender.',
   })
   @HttpCode(HttpStatus.OK)
-  // legacy alias kept for older app versions and integrations
+  // Legacy alias for very old builds: plain per-IP limit and no device guard, on purpose
   @Post('/devices/:id/receiveSMS')
   @UseGuards(AuthGuard, CanModifyDevice)
   async receiveSMSLegacy(
@@ -777,7 +843,8 @@ export class GatewayController {
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
-  @UseGuards(AuthGuard, CanModifyDevice)
+  @UseGuards(AuthGuard, CanModifyDevice, DeviceRouteThrottleGuard)
+  @Throttle({ default: { limit: deviceRouteIpLimit } })
   @HttpCode(HttpStatus.OK)
   @Patch('/devices/:id/sms-status')
   async updateSMSStatus(

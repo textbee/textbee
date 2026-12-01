@@ -1,0 +1,952 @@
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
+import { InjectModel } from '@nestjs/mongoose'
+import { InjectThrottlerStorage, ThrottlerStorage } from '@nestjs/throttler'
+import { Model, Types } from 'mongoose'
+import { AuthService } from '../auth/auth.service'
+import {
+  ApiKey,
+  ApiKeyDocument,
+  DEVICE_LINK_KEY_SOURCE,
+} from '../auth/schemas/api-key.schema'
+import { BillingService } from '../billing/billing.service'
+import { canonicalAddress, resolveClientAddress } from '../common/client-address'
+import { resolveSetting } from '../gateway/app-settings'
+import { normalizeOsFields } from '../gateway/os-version'
+import { deviceVersionCode } from '../gateway/push-ownership'
+import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
+import { appPublicUrl } from '../mail/email-links'
+import { MailService } from '../mail/mail.service'
+import { UserRollupService } from '../users/user-rollup.service'
+import { UsersService } from '../users/users.service'
+import {
+  ChoiceDevice,
+  Choices,
+  checkChoice,
+  m2Text,
+  networkFacts,
+  emailDeviceNames,
+  knownPlace,
+  placeLabel,
+  sameNetwork,
+  strongSameNetwork,
+  buildChoices,
+} from './device-link-choices'
+import {
+  cleanObjectId,
+  displayCode,
+  newCode,
+  newPollToken,
+  normalizeCode,
+  parseApproveBody,
+  parseCreateBody,
+  parseLinkHeaders,
+  parsePollToken,
+  parseTesters,
+  linkHashSecret,
+  serverHash,
+  sha256,
+} from './device-link-input'
+import { DeviceLink, DeviceLinkDocument } from './schemas/device-link.schema'
+
+const MINUTE_MS = 60 * 1000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+
+export const APPROVE_WINDOW_MS = 10 * MINUTE_MS
+export const COLLECT_WINDOW_MS = 30 * MINUTE_MS
+export const DELIVERING_STALE_MS = 30 * 1000
+export const REPEAT_WINDOW_MS = 2 * MINUTE_MS
+export const MAX_REPEATS = 3
+export const POLL_MIN_GAP_MS = 1500
+export const POLL_INTERVAL_SECONDS = 3
+// A last safety net; the cap per network keeps the count well below it
+export const MAX_PENDING = 20000
+export const CREATE_LIMIT_PER_HOUR = 60
+// Unexpired pending requests per network: the IPv4 address, or the first 64
+// bits of an IPv6 address. A new start ends the older requests of its install.
+export const MAX_PENDING_PER_NETWORK = 5
+// Per user and hour: calls that name a code, and wrong codes among them
+export const CODE_ATTEMPTS_PER_HOUR = 120
+export const WRONG_CODES_PER_HOUR = 20
+// Users the wrong-code count keeps at most; the oldest entries go first
+const WRONG_CODE_USERS_MAX = 10_000
+const CODE_TRIES = 5
+const NEVER_APPROVED_KEEP_MS = DAY_MS
+const KEEP_MS = 30 * DAY_MS
+// The first app build with sign-in
+export const SIGN_IN_MIN_VERSION_CODE = 23
+const RECENT_DEVICE_MS = 30 * DAY_MS
+const THROTTLER_NAME = 'device-link'
+export const EMAIL_TEMPLATE_KEY = 'T4'
+
+export const ERRORS = {
+  invalidPhone: 'Invalid phone details.',
+  tooManyRequests: 'Too many sign-in requests. Try again later.',
+  off: 'Sign-in is not available right now. Use an API key instead.',
+  pollNotFound: 'This sign-in request was not found. Start again.',
+  // The link page keeps the code field open, so the user can type the code again
+  codeNotFound: 'This code is not valid or has expired. Check the code in the app.',
+  choice: 'This choice is not available. Reload the page.',
+  codeMismatch: 'The code does not match the code on the phone.',
+  cannotConnect: 'This account cannot connect a device. Contact support.',
+  tooManyCodes: 'Too many wrong codes. Try again later.',
+  appOnly: 'Start the sign-in in the textbee app.',
+}
+
+// Browsers send at least one of these on every request a page makes; the
+// app sends none of them
+const BROWSER_HEADERS = ['origin', 'sec-fetch-mode', 'sec-fetch-site']
+
+export const POLL_TEXTS = {
+  denied: 'The request was cancelled.',
+  limit: 'Your plan has no room for another active device. Start again and choose a device to replace.',
+  expired: 'The code expired. Tap "Sign in with textbee" to try again.',
+}
+
+const APPROVED_STATES = ['approved', 'delivering', 'delivered', 'completed']
+
+type AccountUser = {
+  _id: Types.ObjectId
+  email?: string
+  emailVerifiedAt?: Date
+  isBanned?: boolean
+  accountDeletionRequestedAt?: Date
+}
+
+type RequestLike = {
+  ip?: string
+  headers?: Record<string, any>
+}
+
+type PollAnswer = Record<string, unknown> & { status: string }
+
+const fail = (status: HttpStatus, body: Record<string, string>) =>
+  new HttpException(body, status)
+
+// The network the hourly create limit counts by: the IPv4 address, or the
+// first 48 bits of an IPv6 address
+function networkBucket(ip: string | undefined): string {
+  const network = canonicalAddress(ip)
+  return network?.includes(':')
+    ? `${network.split(':').slice(0, 3).join(':')}::/48`
+    : (network ?? 'unknown')
+}
+
+const isDuplicateCode = (error: any) =>
+  error?.code === 11000 && !!(error?.keyPattern?.code ?? /code_1/.test(String(error?.message)))
+
+const dateTimeFormat = new Intl.DateTimeFormat('en-GB', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'UTC',
+})
+
+@Injectable()
+export class DeviceLinksService {
+  private readonly logger = new Logger(DeviceLinksService.name)
+  // Wrong codes per user in the current hour, in this process
+  private readonly wrongCodes = new Map<string, { count: number; resetAt: number }>()
+
+  constructor(
+    @InjectModel(DeviceLink.name)
+    private readonly deviceLinkModel: Model<DeviceLinkDocument>,
+    @InjectModel(Device.name) private readonly deviceModel: Model<DeviceDocument>,
+    @InjectModel(ApiKey.name) private readonly apiKeyModel: Model<ApiKeyDocument>,
+    @InjectThrottlerStorage() private readonly throttlerStorage: ThrottlerStorage,
+    private readonly authService: AuthService,
+    private readonly billingService: BillingService,
+    private readonly usersService: UsersService,
+    private readonly userRollup: UserRollupService,
+    private readonly mailService: MailService,
+  ) {}
+
+  // On for the whole platform, or for the accounts in the tester list.
+  // Never on without a secret for the server hashes.
+  private signInOnFor(userId: Types.ObjectId | string): boolean {
+    if (!linkHashSecret()) return false
+    if (resolveSetting('deviceLinksEnabled') === true) return true
+    return parseTesters(resolveSetting('deviceLinksTesters')).has(String(userId).toLowerCase())
+  }
+
+  private assertOn(user: AccountUser): void {
+    if (!this.signInOnFor(user._id)) {
+      throw fail(HttpStatus.SERVICE_UNAVAILABLE, { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' })
+    }
+  }
+
+  // Create and poll are for the app only, never for a page in a browser
+  private assertFromApp(req: RequestLike): void {
+    const headers = req?.headers ?? {}
+    if (BROWSER_HEADERS.some((name) => headers[name] !== undefined)) {
+      this.logger.warn('device link refused: request from a browser')
+      throw fail(HttpStatus.FORBIDDEN, { error: ERRORS.appOnly, code: 'DEVICE_LINKS_APP_ONLY' })
+    }
+  }
+
+  async create(body: unknown, req: RequestLike) {
+    this.assertFromApp(req)
+    const testers = parseTesters(resolveSetting('deviceLinksTesters'))
+    if (
+      !linkHashSecret() ||
+      (resolveSetting('deviceLinksEnabled') !== true && testers.size === 0)
+    ) {
+      throw fail(HttpStatus.SERVICE_UNAVAILABLE, { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' })
+    }
+
+    const address = resolveClientAddress(req)
+    const bucket = networkBucket(address.ip ?? req.ip)
+    await this.limitCreate(bucket)
+
+    const input = parseCreateBody(body)
+    if (!input) throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.invalidPhone })
+    if (input.appVersionCode < (resolveSetting('deviceLinksMinVersionCode') as number)) {
+      throw fail(HttpStatus.SERVICE_UNAVAILABLE, { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' })
+    }
+
+    const now = new Date()
+    const headers = parseLinkHeaders(req.headers)
+    const network = networkFacts(address.ip, address.asn, address.country)
+    // The app polls only its newest request, so a new start ends the older
+    // ones of the same install, also after Cancel or Try again in the app
+    if (headers.installId) {
+      await this.deviceLinkModel.updateMany(
+        { installId: headers.installId, status: 'pending', expiresAt: { $gt: now } },
+        { $set: { status: 'expired' } },
+      )
+    }
+    if (network.netHash) {
+      const pendingHere = await this.deviceLinkModel.countDocuments({
+        netHash: network.netHash,
+        status: 'pending',
+        expiresAt: { $gt: now },
+      })
+      if (pendingHere >= MAX_PENDING_PER_NETWORK) {
+        this.logger.warn('device link refused: too many pending requests on one network')
+        throw fail(HttpStatus.TOO_MANY_REQUESTS, { error: ERRORS.tooManyRequests })
+      }
+    }
+    const pending = await this.deviceLinkModel.countDocuments({
+      status: 'pending',
+      expiresAt: { $gt: now },
+    })
+    if (pending > MAX_PENDING) {
+      throw fail(HttpStatus.SERVICE_UNAVAILABLE, { error: ERRORS.off, code: 'DEVICE_LINKS_BUSY' })
+    }
+
+    const pollToken = newPollToken()
+    const expiresAt = new Date(now.getTime() + APPROVE_WINDOW_MS)
+    const { deviceId, ...facts } = input
+    const record: Partial<DeviceLink> = {
+      ...facts,
+      pollTokenHash: sha256(pollToken),
+      status: 'pending',
+      ...(deviceId && { requestDeviceId: new Types.ObjectId(deviceId) }),
+      ...(headers.installId && { installId: headers.installId }),
+      ...(headers.phoneId && { phoneId: serverHash('phone', headers.phoneId) }),
+      ...(headers.phoneSigner && { phoneSigner: headers.phoneSigner }),
+      ...network,
+      repeatCount: 0,
+      expiresAt,
+      deleteAt: new Date(expiresAt.getTime() + NEVER_APPROVED_KEEP_MS),
+    }
+
+    let code: string | undefined
+    for (let attempt = 0; attempt < CODE_TRIES && !code; attempt++) {
+      const candidate = newCode()
+      try {
+        // The schema's `model` field collides with Mongoose's own typing; the cast is types only
+        await this.deviceLinkModel.create({ ...record, code: candidate } as any)
+        code = candidate
+      } catch (error) {
+        if (!isDuplicateCode(error)) throw error
+      }
+    }
+    if (!code) {
+      throw fail(HttpStatus.SERVICE_UNAVAILABLE, { error: ERRORS.off, code: 'DEVICE_LINKS_BUSY' })
+    }
+
+    const base = appPublicUrl()
+    return {
+      displayCode: displayCode(code),
+      linkUrl: `${base}/link-device?code=${displayCode(code)}`,
+      manualUrl: `${base.replace(/^https?:\/\//, '')}/link-device`,
+      pollToken,
+      expiresAt: expiresAt.toISOString(),
+      // Counted on the server, so a wrong phone clock does not change the countdown
+      secondsLeft: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
+      pollIntervalSeconds: POLL_INTERVAL_SECONDS,
+      autoOpenBrowser: resolveSetting('deviceLinksAutoOpenBrowser') === true,
+    }
+  }
+
+  // 60 a hour per network bucket
+  private async limitCreate(bucket: string): Promise<void> {
+    const { isBlocked } = await this.throttlerStorage.increment(
+      `device-link-create:${bucket}`,
+      HOUR_MS,
+      CREATE_LIMIT_PER_HOUR,
+      0,
+      THROTTLER_NAME,
+    )
+    if (isBlocked) {
+      throw fail(HttpStatus.TOO_MANY_REQUESTS, { error: ERRORS.tooManyRequests })
+    }
+  }
+
+  async poll(body: unknown, req: RequestLike): Promise<PollAnswer> {
+    this.assertFromApp(req)
+    const token = parsePollToken(body)
+    const link = token
+      ? await this.deviceLinkModel.findOne({ pollTokenHash: sha256(token) }).lean()
+      : null
+    if (!link) throw fail(HttpStatus.NOT_FOUND, { error: ERRORS.pollNotFound })
+
+    const now = new Date()
+    const paced = await this.deviceLinkModel.updateOne(
+      {
+        _id: link._id,
+        $or: [
+          { lastPolledAt: { $exists: false } },
+          { lastPolledAt: null },
+          { lastPolledAt: { $lte: new Date(now.getTime() - POLL_MIN_GAP_MS) } },
+        ],
+      },
+      { $set: { lastPolledAt: now } },
+    )
+    // Too soon after the last poll: no step runs, the phone just asks again
+    if (paced.matchedCount === 0) return this.pendingAnswer()
+    return this.answerFor(link, now)
+  }
+
+  // The poll answer for the stored state of a request
+  private async answerFor(link: DeviceLink, now: Date): Promise<PollAnswer> {
+    switch (link.status) {
+      case 'pending': {
+        if (link.expiresAt.getTime() > now.getTime()) return this.pendingAnswer()
+        const ended = await this.deviceLinkModel.updateOne(
+          { _id: link._id, status: 'pending' },
+          { $set: { status: 'expired' } },
+        )
+        if (ended.matchedCount > 0) return this.expired()
+        // An approval or a cancel came first: answer from the state it left
+        const fresh = await this.deviceLinkModel.findOne({ _id: link._id }).lean()
+        return fresh && fresh.status !== 'pending' ? this.answerFor(fresh, now) : this.expired()
+      }
+      case 'denied':
+        return this.deniedAnswer(link)
+      case 'approved':
+        if (now.getTime() - link.approvedAt.getTime() > COLLECT_WINDOW_MS) return this.expired()
+        return this.deliver(link, now)
+      case 'delivering':
+        if (now.getTime() - link.approvedAt.getTime() > COLLECT_WINDOW_MS) return this.expired()
+        if (now.getTime() - link.deliveringAt.getTime() < DELIVERING_STALE_MS) {
+          return this.pendingAnswer()
+        }
+        return this.deliver(link, now)
+      case 'delivered':
+        if (
+          !link.completedAt &&
+          now.getTime() - link.deliveredAt.getTime() <= REPEAT_WINDOW_MS &&
+          (link.repeatCount ?? 0) < MAX_REPEATS
+        ) {
+          return this.repeat(link)
+        }
+        return this.expired()
+      default:
+        return this.expired()
+    }
+  }
+
+  private expired(): PollAnswer {
+    return { status: 'expired', message: POLL_TEXTS.expired }
+  }
+
+  private async deniedAnswer(link: DeviceLink): Promise<PollAnswer> {
+    if (link.deniedReason === 'account') {
+      return { status: 'denied', message: ERRORS.cannotConnect }
+    }
+    if (link.deniedReason === 'device-limit') {
+      const limit = link.user ? await this.deviceLimit(link.user) : null
+      return { status: 'denied', message: limit !== null ? m2Text(limit) : POLL_TEXTS.limit }
+    }
+    return { status: 'denied', message: POLL_TEXTS.denied }
+  }
+
+  private pendingAnswer(): PollAnswer {
+    return { status: 'pending', pollIntervalSeconds: POLL_INTERVAL_SECONDS }
+  }
+
+  // The first poll to claim an approved request makes the device and the key
+  private async deliver(link: DeviceLink, now: Date): Promise<PollAnswer> {
+    const claimed = await this.deviceLinkModel
+      .findOneAndUpdate(
+        {
+          _id: link._id,
+          $or: [
+            {
+              status: 'approved',
+              approvedAt: { $gte: new Date(now.getTime() - COLLECT_WINDOW_MS) },
+            },
+            {
+              status: 'delivering',
+              approvedAt: { $gte: new Date(now.getTime() - COLLECT_WINDOW_MS) },
+              deliveringAt: { $lte: new Date(now.getTime() - DELIVERING_STALE_MS) },
+            },
+          ],
+        },
+        { $set: { status: 'delivering', deliveringAt: now } },
+        { returnDocument: 'after' },
+      )
+      .lean()
+    if (!claimed) return this.pendingAnswer()
+    try {
+      return await this.runDelivery(claimed, now)
+    } catch (error) {
+      // The request stays delivering; a poll after DELIVERING_STALE_MS repeats the steps
+      this.logger.error(`device link delivery failed: ${error?.message ?? error}`)
+      return this.pendingAnswer()
+    }
+  }
+
+  private async runDelivery(link: DeviceLink, now: Date): Promise<PollAnswer> {
+    const mine = { _id: link._id, status: 'delivering' as const, deliveringAt: link.deliveringAt }
+    const user = (await this.usersService.findOne({ _id: link.user })) as AccountUser | null
+    if (!user) {
+      await this.deviceLinkModel.updateOne(mine, { $set: { status: 'denied' } })
+      return { status: 'denied', message: POLL_TEXTS.denied }
+    }
+    if (user.isBanned || user.accountDeletionRequestedAt) {
+      await this.deviceLinkModel.updateOne(mine, {
+        $set: { status: 'denied', deniedReason: 'account' },
+      })
+      return { status: 'denied', message: ERRORS.cannotConnect }
+    }
+
+    let deviceId = link.deviceId
+    let deviceName: string
+    let replaced: string | undefined
+    if (link.action === 'new') {
+      // A retry that saved an id but never made the device checks the limit again
+      const mustCheckLimit = !deviceId || !(await this.deviceModel.exists({ _id: deviceId }))
+      if (mustCheckLimit) {
+        const limit = await this.deviceLimit(user._id)
+        if (limit !== null) {
+          const active = await this.deviceModel.countDocuments({ user: user._id, enabled: true })
+          if (active >= limit) {
+            await this.deviceLinkModel.updateOne(mine, {
+              $set: { status: 'denied', deniedReason: 'device-limit' },
+            })
+            return { status: 'denied', message: m2Text(limit) }
+          }
+        }
+      }
+      if (!deviceId) {
+        deviceId = new Types.ObjectId()
+        const saved = await this.deviceLinkModel.updateOne(
+          { ...mine, deviceId: { $exists: false } },
+          { $set: { deviceId } },
+        )
+        if (saved.matchedCount === 0) return this.pendingAnswer()
+      }
+      deviceName = link.chosenName
+      await this.ensureDevice(deviceId, user, link)
+    } else {
+      deviceId = link.chosenDeviceId
+      const device = await this.deviceModel
+        .findOne({ _id: deviceId, user: user._id }, 'name brand model')
+        .lean()
+      if (!device) {
+        // The device was deleted after approval
+        await this.deviceLinkModel.updateOne(mine, { $set: { status: 'denied' } })
+        return { status: 'denied', message: POLL_TEXTS.denied }
+      }
+      deviceName = device.name || `${device.brand ?? ''} ${device.model ?? ''}`.trim()
+      replaced = deviceName
+    }
+
+    const keyName = `Device sign-in: ${deviceName}`
+    const key = await this.authService.createSignInKey(user._id, deviceId, keyName, link._id)
+    // The repeat window starts when the key is stored, not when the work began
+    const done = await this.deviceLinkModel.updateOne(mine, {
+      $set: { status: 'delivered', apiKeyId: key.id, deviceId, deliveredAt: new Date() },
+    })
+    if (done.matchedCount === 0) {
+      // Another poll took the delivery over; this key is never handed out
+      await this.authService.revokeApiKeyIfLive(key.id)
+      return this.pendingAnswer()
+    }
+
+    this.sendEmail(user, link, deviceName, keyName, replaced, now).catch((error) =>
+      this.logger.error(`device link email failed: ${error?.message ?? error}`),
+    )
+    if (!(await this.keepCurrentKey(link._id, key.id))) return this.pendingAnswer()
+    return this.approvedAnswer(link, key.apiKey, deviceId, deviceName, user.email)
+  }
+
+  private approvedAnswer(
+    link: DeviceLink,
+    apiKey: string,
+    deviceId: Types.ObjectId,
+    deviceName: string,
+    email: string | undefined,
+  ): PollAnswer {
+    return {
+      status: 'approved',
+      apiKey,
+      deviceId: deviceId.toString(),
+      deviceName,
+      // In full: the phone's key can read it from who-am-i anyway
+      accountEmail: email ?? '',
+      reconnected: link.action === 'reconnect',
+      // Chosen at approval for a device that was off; otherwise the rule of the mode
+      enable: link.turnOn ?? link.mode !== 'reconnect-only',
+    }
+  }
+
+  // Creates the device with the saved id, or leaves the existing one alone.
+  // Only the first device of an account becomes its default.
+  private async ensureDevice(deviceId: Types.ObjectId, user: AccountUser, link: DeviceLink) {
+    // As the register route: the first device of an account is its default,
+    // and no other device is touched
+    const existing = await this.deviceModel.countDocuments({ user: user._id })
+    const fields: Record<string, unknown> = {
+      user: user._id,
+      enabled: true,
+      isDefault: existing === 0,
+      name: link.chosenName,
+      brand: link.brand,
+      model: link.model,
+      appVersionCode: link.appVersionCode,
+      ...(link.manufacturer && { manufacturer: link.manufacturer }),
+      ...(link.appVersionName && { appVersionName: link.appVersionName }),
+      ...normalizeOsFields({ osApiLevel: link.osApiLevel }),
+    }
+    const result = await this.deviceModel.updateOne(
+      { _id: deviceId },
+      { $setOnInsert: fields },
+      { upsert: true },
+    )
+    if (result.upsertedCount) {
+      this.usersService.markMilestone(user._id, 'firstDeviceAt').catch(() => undefined)
+      this.userRollup.refreshQuietly(user._id)
+    }
+  }
+
+  // A lost answer is repaired with a fresh key for the same device, a few times
+  private async repeat(link: DeviceLink): Promise<PollAnswer> {
+    const claimed = await this.deviceLinkModel
+      .findOneAndUpdate(
+        { _id: link._id, status: 'delivered', repeatCount: link.repeatCount ?? 0 },
+        { $inc: { repeatCount: 1 } },
+        { returnDocument: 'after' },
+      )
+      .lean()
+    if (!claimed) return this.pendingAnswer()
+    if (claimed.apiKeyId) await this.authService.revokeApiKeyIfLive(claimed.apiKeyId)
+
+    const [user, device] = await Promise.all([
+      this.usersService.findOne({ _id: claimed.user }) as Promise<AccountUser | null>,
+      this.deviceModel.findOne({ _id: claimed.deviceId, user: claimed.user }, 'name').lean(),
+    ])
+    if (!user || !device) return this.expired()
+    if (user.isBanned || user.accountDeletionRequestedAt) {
+      return { status: 'denied', message: ERRORS.cannotConnect }
+    }
+
+    const deviceName = device.name || claimed.chosenName || ''
+    const key = await this.authService.createSignInKey(
+      user._id,
+      claimed.deviceId,
+      `Device sign-in: ${deviceName}`,
+      claimed._id,
+    )
+    const saved = await this.deviceLinkModel.updateOne(
+      { _id: claimed._id, status: 'delivered', repeatCount: claimed.repeatCount },
+      { $set: { apiKeyId: key.id } },
+    )
+    if (saved.matchedCount === 0) {
+      await this.authService.revokeApiKeyIfLive(key.id)
+      return this.pendingAnswer()
+    }
+    if (!(await this.keepCurrentKey(claimed._id, key.id))) return this.pendingAnswer()
+    return this.approvedAnswer(claimed, key.apiKey, claimed.deviceId, deviceName, user.email)
+  }
+
+  /**
+   * After a key is stored: revokes the keys of the request made before the
+   * one the request names now. Answers whether this key may be handed out:
+   * only when the request still names it and it is still live. A later
+   * delivery or repeat may have replaced or revoked it. When the request
+   * cannot be read, nothing is handed out. Only a failed cleanup for our own
+   * current key is logged and ignored.
+   */
+  private async keepCurrentKey(linkId: Types.ObjectId, keyId: Types.ObjectId): Promise<boolean> {
+    let currentId: Types.ObjectId
+    try {
+      const current = await this.deviceLinkModel.findOne({ _id: linkId }, 'apiKeyId').lean()
+      currentId = current?.apiKeyId ?? keyId
+    } catch (error) {
+      this.logger.error(`device link key check failed: ${error?.message ?? error}`)
+      return false
+    }
+    const ours = String(currentId) === String(keyId)
+    try {
+      await this.authService.revokeOtherLinkKeys(linkId, currentId)
+    } catch (error) {
+      this.logger.error(`device link key cleanup failed: ${error?.message ?? error}`)
+    }
+    if (!ours) return false
+    try {
+      return await this.authService.isKeyLive(keyId)
+    } catch (error) {
+      this.logger.error(`device link key check failed: ${error?.message ?? error}`)
+      return false
+    }
+  }
+
+  private async sendEmail(
+    user: AccountUser,
+    link: DeviceLink,
+    deviceName: string,
+    keyName: string,
+    replaced: string | undefined,
+    now: Date,
+  ) {
+    const base = appPublicUrl()
+    await this.mailService.sendTemplated({
+      key: EMAIL_TEMPLATE_KEY,
+      userId: user._id,
+      vars: {
+        // deviceName stays for copy that still uses it
+        deviceName,
+        ...emailDeviceNames(link.brand, link.model, deviceName),
+        connectedAt: `${dateTimeFormat.format(now)} UTC`,
+        // Empty leaves the Where line out of the email
+        requestedFrom: knownPlace(link.country),
+        action: replaced ? `took the place of ${replaced}` : 'added as a new device',
+        keyName,
+        apiKeysUrl: `${base}/dashboard`,
+        changePasswordUrl: `${base}/dashboard/account/change-password`,
+      },
+      meta: { deviceLinkId: String(link._id) },
+    })
+  }
+
+  // The plan's device limit, or null for no limit. A failed lookup means no limit, as elsewhere.
+  private async deviceLimit(userId: Types.ObjectId): Promise<number | null> {
+    try {
+      const limits = await this.billingService.getUserLimits(String(userId))
+      const limit = limits?.deviceLimit
+      return typeof limit === 'number' && limit >= 0 ? limit : null
+    } catch (error) {
+      this.logger.error(`device link limit lookup failed: ${error?.message ?? error}`)
+      return null
+    }
+  }
+
+  // Each lookup, approve and deny counts before the code is read, in one
+  // increment, so a parallel burst cannot pass the cap. A user who reached
+  // the wrong-code limit is refused before the code is read as well.
+  private async countCodeAttempt(user: AccountUser): Promise<void> {
+    const { isBlocked } = await this.throttlerStorage.increment(
+      `device-link-code-attempt:${String(user._id)}`,
+      HOUR_MS,
+      CODE_ATTEMPTS_PER_HOUR,
+      0,
+      THROTTLER_NAME,
+    )
+    if (isBlocked || this.wrongCodeCount(user, Date.now()) >= WRONG_CODES_PER_HOUR) {
+      throw fail(HttpStatus.TOO_MANY_REQUESTS, { error: ERRORS.tooManyCodes })
+    }
+  }
+
+  private wrongCodeCount(user: AccountUser, now: number): number {
+    const entry = this.wrongCodes.get(String(user._id))
+    return entry && entry.resetAt > now ? entry.count : 0
+  }
+
+  // Counts the wrong code as soon as it is known and answers the 404
+  private wrongCode(user: AccountUser): HttpException {
+    const now = Date.now()
+    const key = String(user._id)
+    const entry = this.wrongCodes.get(key)
+    if (entry && entry.resetAt > now) {
+      entry.count += 1
+    } else {
+      this.wrongCodes.delete(key)
+      this.wrongCodes.set(key, { count: 1, resetAt: now + HOUR_MS })
+    }
+    if (this.wrongCodes.size > WRONG_CODE_USERS_MAX) {
+      for (const [other, value] of this.wrongCodes) {
+        if (value.resetAt <= now) this.wrongCodes.delete(other)
+      }
+      for (const other of this.wrongCodes.keys()) {
+        if (this.wrongCodes.size <= WRONG_CODE_USERS_MAX) break
+        this.wrongCodes.delete(other)
+      }
+    }
+    return fail(HttpStatus.NOT_FOUND, { error: ERRORS.codeNotFound })
+  }
+
+  private isMine(link: DeviceLink, user: AccountUser): boolean {
+    return !!link.user && String(link.user) === String(user._id)
+  }
+
+  private deniedBy(link: DeviceLink, user: AccountUser): boolean {
+    return !!link.deniedBy && String(link.deniedBy) === String(user._id)
+  }
+
+  // The request a code names, as this user may see it, or a 404
+  private async findForUser(
+    user: AccountUser,
+    rawCode: unknown,
+    now: Date,
+  ): Promise<{ link: DeviceLink; view: 'pending' | 'approved' | 'denied' }> {
+    const code = normalizeCode(rawCode)
+    const link = code ? await this.deviceLinkModel.findOne({ code }).lean() : null
+    if (link) {
+      if (link.status === 'pending' && link.expiresAt.getTime() > now.getTime()) {
+        return { link, view: 'pending' }
+      }
+      if (this.isMine(link, user) && APPROVED_STATES.includes(link.status)) {
+        return { link, view: 'approved' }
+      }
+      if (link.status === 'denied' && (this.isMine(link, user) || this.deniedBy(link, user))) {
+        return { link, view: 'denied' }
+      }
+    }
+    throw this.wrongCode(user)
+  }
+
+  private async choicesFor(
+    link: DeviceLink,
+    user: AccountUser,
+    req: RequestLike,
+    now: Date,
+    preferredDeviceId?: string,
+  ): Promise<{
+    choices: Choices
+    same: boolean
+    strong: boolean
+    browserCountry?: string
+    defaultChoice: { currentDefaultName: string | null } | null
+  }> {
+    const devices = await this.deviceModel
+      .find(
+        { user: user._id },
+        'name brand model enabled turnedOffBy turnedOffAt isDefault lastHeartbeat heartbeatIntervalMinutes +phoneId +phoneSigner +phoneIdSource',
+      )
+      .lean()
+    const deviceIds = devices.map((device) => device._id)
+    const keyed = deviceIds.length
+      ? await this.apiKeyModel.distinct('linkedDevice', {
+          user: user._id,
+          source: DEVICE_LINK_KEY_SOURCE,
+          linkedDevice: { $in: deviceIds },
+          $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+        })
+      : []
+    const withKeys = new Set(keyed.map((id) => String(id)))
+    const choiceDevices: ChoiceDevice[] = devices.map((device) => ({
+      ...device,
+      _id: device._id,
+      hasSignInKey: withKeys.has(String(device._id)),
+    }))
+
+    const requestDeviceId = link.requestDeviceId ? String(link.requestDeviceId) : undefined
+    let otherAccountDevice: ChoiceDevice | null = null
+    if (requestDeviceId && !devices.some((device) => String(device._id) === requestDeviceId)) {
+      otherAccountDevice = await this.deviceModel
+        .findOne(
+          { _id: link.requestDeviceId, user: { $ne: user._id } },
+          'brand model +phoneId +phoneSigner +phoneIdSource',
+        )
+        .lean()
+    }
+
+    const address = resolveClientAddress(req)
+    const browser = networkFacts(address.ip, address.asn, address.country)
+    const same = sameNetwork(link, browser)
+    const strong = strongSameNetwork(link, browser)
+    const choices = buildChoices({
+      request: {
+        brand: link.brand,
+        model: link.model,
+        phoneId: link.phoneId,
+        phoneSigner: link.phoneSigner,
+        requestDeviceId,
+      },
+      devices: choiceDevices,
+      otherAccountDevice,
+      limit: await this.deviceLimit(user._id),
+      activeCount: devices.filter((device) => device.enabled === true).length,
+      strongSameNetwork: strong,
+      now,
+      preferredDeviceId,
+    })
+    // The page offers to make a new device the default only when the account
+    // has a device already; a first device becomes the default by itself
+    let defaultChoice: { currentDefaultName: string | null } | null = null
+    if (
+      choices.mode === 'choose' &&
+      devices.length > 0 &&
+      choices.options.some((option) => option.type === 'new')
+    ) {
+      const current = devices.find((device) => device.isDefault === true && device.enabled === true)
+      const name = current
+        ? current.name || `${current.brand ?? ''} ${current.model ?? ''}`.trim()
+        : ''
+      defaultChoice = { currentDefaultName: name || null }
+    }
+    return { choices, same, strong, browserCountry: address.country, defaultChoice }
+  }
+
+  // preferredDevice: the device the dashboard's Reconnect named, if any
+  async lookup(user: AccountUser, rawCode: unknown, req: RequestLike, preferredDevice?: unknown) {
+    this.assertOn(user)
+    await this.countCodeAttempt(user)
+    const now = new Date()
+    const { link, view } = await this.findForUser(user, rawCode, now)
+    const { choices, same, strong, browserCountry, defaultChoice } = await this.choicesFor(
+      link,
+      user,
+      req,
+      now,
+      cleanObjectId(preferredDevice),
+    )
+    return {
+      mode: choices.mode,
+      status: view,
+      phone: { name: link.deviceName, brand: link.brand, model: link.model },
+      requestedFrom: placeLabel(link.country),
+      browserFrom: placeLabel(browserCountry),
+      sameNetwork: same,
+      strongSameNetwork: strong,
+      mustTypeCode: !same,
+      accountEmail: user.email,
+      emailVerified: !!user.emailVerifiedAt,
+      expiresAt: link.expiresAt.toISOString(),
+      // Counted on the server, because a browser clock can be wrong
+      secondsLeft: Math.max(0, Math.floor((link.expiresAt.getTime() - Date.now()) / 1000)),
+      defaultName: choices.defaultName,
+      deviceLimit: choices.deviceLimit,
+      suggested: choices.suggested,
+      message: choices.message,
+      options: choices.options,
+      defaultChoice,
+    }
+  }
+
+  async approve(user: AccountUser, rawCode: unknown, body: unknown, req: RequestLike) {
+    this.assertOn(user)
+    if (user.isBanned || user.accountDeletionRequestedAt) {
+      throw fail(HttpStatus.FORBIDDEN, { error: ERRORS.cannotConnect })
+    }
+    await this.countCodeAttempt(user)
+    const now = new Date()
+    const { link, view } = await this.findForUser(user, rawCode, now)
+    if (view !== 'pending') throw this.wrongCode(user)
+
+    const input = parseApproveBody(body)
+    if (!input) throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.choice })
+
+    // The device the page was asked to suggest, so changedSuggestion compares
+    // with the suggestion the page showed
+    const preferred =
+      body && typeof body === 'object' ? cleanObjectId((body as Record<string, unknown>).device) : undefined
+    const { choices, same } = await this.choicesFor(link, user, req, now, preferred)
+    // On another network the page must send the code the user typed
+    // TYPED_CODE tells the page to show the code field
+    if (!same && input.typedCode === undefined) {
+      throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.codeMismatch, code: 'TYPED_CODE' })
+    }
+    if (input.typedCode !== undefined && input.typedCode !== link.code) {
+      throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.codeMismatch, code: 'TYPED_CODE' })
+    }
+
+    const chosen = checkChoice(choices, input)
+    if (chosen.ok === false) {
+      if (chosen.reason === 'limit' && choices.deviceLimit.limit !== null) {
+        throw fail(HttpStatus.CONFLICT, {
+          error: m2Text(choices.deviceLimit.limit),
+          code: 'DEVICE_LIMIT',
+        })
+      }
+      throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.choice })
+    }
+
+    const picked = chosen.action === 'new' ? 'new' : chosen.option.deviceId
+    // Taken after the reads, so slow reads cannot approve a code that expired meanwhile
+    const decidedAt = new Date()
+    const update: Partial<DeviceLink> = {
+      status: 'approved',
+      user: user._id,
+      action: chosen.action,
+      mode: choices.mode,
+      changedSuggestion: choices.suggested !== null && choices.suggested !== picked,
+      approvedAt: decidedAt,
+      deleteAt: new Date((link.createdAt ?? now).getTime() + KEEP_MS),
+    }
+    if (chosen.action === 'new') {
+      update.chosenName = input.action === 'new' && input.name ? input.name : choices.defaultName
+      if (input.action === 'new' && input.makeDefault) update.makeDefault = true
+    } else {
+      update.chosenDeviceId = new Types.ObjectId(chosen.option.deviceId)
+      if (chosen.turnOn !== undefined) update.turnOn = chosen.turnOn
+    }
+    const approved = await this.deviceLinkModel.findOneAndUpdate(
+      { _id: link._id, status: 'pending', expiresAt: { $gt: decidedAt } },
+      { $set: update },
+    )
+    if (!approved) throw fail(HttpStatus.NOT_FOUND, { error: ERRORS.codeNotFound })
+    return { status: 'approved' }
+  }
+
+  async deny(user: AccountUser, rawCode: unknown) {
+    this.assertOn(user)
+    await this.countCodeAttempt(user)
+    const now = new Date()
+    const code = normalizeCode(rawCode)
+    const denied = code
+      ? await this.deviceLinkModel.findOneAndUpdate(
+          { code, status: 'pending', expiresAt: { $gt: now } },
+          // A pending request has no owner; the cancel does not make one
+          { $set: { status: 'denied', deniedBy: user._id } },
+        )
+      : null
+    if (denied) return { status: 'denied' }
+    throw this.wrongCode(user)
+  }
+
+  async settings(user: AccountUser) {
+    const tester = parseTesters(resolveSetting('deviceLinksTesters')).has(
+      String(user._id).toLowerCase(),
+    )
+    // Off without a secret for the server hashes, like lookup and approve
+    const enabled =
+      !!linkHashSecret() &&
+      (tester ||
+        (resolveSetting('deviceLinksEnabled') === true &&
+          resolveSetting('deviceLinksInDashboard') === true))
+    return { enabled, defaultTab: await this.defaultTab(user._id, new Date()) }
+  }
+
+  // Which tab of the add-device dialog opens first; the first match wins
+  async defaultTab(userId: Types.ObjectId, now: Date): Promise<'code' | 'key'> {
+    const devices = await this.deviceModel
+      .find({ user: userId }, 'lastHeartbeat appVersionCode appVersionInfo')
+      .lean()
+    if (devices.length === 0) return 'code'
+    if (await this.apiKeyModel.exists({ user: userId, source: DEVICE_LINK_KEY_SOURCE })) {
+      return 'code'
+    }
+    const since = now.getTime() - RECENT_DEVICE_MS
+    const recentNewApp = devices.some(
+      (device) =>
+        device.lastHeartbeat &&
+        new Date(device.lastHeartbeat).getTime() > since &&
+        deviceVersionCode(device) >= SIGN_IN_MIN_VERSION_CODE,
+    )
+    return recentNewApp ? 'code' : 'key'
+  }
+}

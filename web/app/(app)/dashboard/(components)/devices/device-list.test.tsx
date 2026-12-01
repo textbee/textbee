@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { forwardRef } from 'react'
+import { forwardRef, useImperativeHandle } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import DeviceList from './device-list'
 import type { Device } from '@/lib/api'
@@ -27,12 +27,23 @@ vi.mock('@/lib/api', () => ({
   useDeleteDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useSetDefaultDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateSimNumbers: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  // Sign-in off: the rows of today, without Reconnect
+  useDeviceLinkSettings: () => ({ data: { enabled: false } }),
 }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('./add-device-dialog', () => {
   const AddDeviceDialog = forwardRef(() => null)
   AddDeviceDialog.displayName = 'AddDeviceDialog'
   return { default: AddDeviceDialog }
+})
+const { openGenerateApiKey } = vi.hoisted(() => ({ openGenerateApiKey: vi.fn() }))
+vi.mock('../api-keys/generate-api-key', () => {
+  const GenerateApiKey = forwardRef((_props, ref) => {
+    useImperativeHandle(ref, () => ({ open: openGenerateApiKey }))
+    return null
+  })
+  GenerateApiKey.displayName = 'GenerateApiKey'
+  return { default: GenerateApiKey }
 })
 
 const device = (over: Partial<Device>): Device =>
@@ -197,7 +208,9 @@ describe('DeviceList row layout', () => {
     devices = [device({ _id: '6720f1c9a4be2d0013a1b2c3', lastHeartbeat: ago(5) })]
     render(<DeviceList />)
 
-    expect(within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3')).toBeInTheDocument()
+    expect(
+      within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3', { selector: 'code' })
+    ).toBeInTheDocument()
   })
 
   it('keeps the name on its own line, apart from the tags', () => {
@@ -212,9 +225,85 @@ describe('DeviceList row layout', () => {
     render(<DeviceList />)
 
     const heading = screen.getByRole('heading', { name: /Redmi Note 12 Pro\+ 5G/ })
-    expect(heading.className).not.toContain('truncate')
+    // Desktop wraps the name; only phones cut it to one line
+    expect(heading.className.split(' ')).not.toContain('truncate')
+    expect(heading).toHaveClass('max-md:truncate')
     expect(within(heading).queryByText('Default')).not.toBeInTheDocument()
     expect(within(row(/Redmi Note/)).getByText('Default')).toBeInTheDocument()
+  })
+})
+
+describe('DeviceList phone layout', () => {
+  it('puts the model and the full short app version under the name', () => {
+    devices = [
+      device({
+        name: 'A346E',
+        brand: 'samsung',
+        model: 'SM-A346E',
+        appVersionCode: 23,
+        appVersionName: '2.11.0',
+        lastHeartbeat: ago(5),
+      }),
+    ]
+    render(<DeviceList />)
+
+    // Desktop keeps "A346E (samsung SM-A346E)"; phones hide the part in brackets
+    const heading = screen.getByRole('heading', { name: 'A346E (samsung SM-A346E)' })
+    expect(within(heading).getByText(/samsung SM-A346E/)).toHaveClass('max-md:hidden')
+    // A name cut on a phone can still be read in full
+    expect(heading).toHaveAttribute('title', 'A346E (samsung SM-A346E)')
+    const sub = within(row(/A346E/)).getByText(/^samsung SM-A346E ·/)
+    expect(sub).toHaveTextContent('samsung SM-A346E · App 2.11.0')
+    expect(sub).toHaveClass('md:hidden')
+  })
+
+  it('shows only the app version under a device without its own name', () => {
+    devices = [device({ appVersionCode: 23, appVersionName: '2.11.0', lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(within(row(/Pixel 8/)).getByText(/^App/, { selector: 'p' })).toHaveTextContent(
+      /^App 2\.11\.0$/
+    )
+  })
+
+  it('says when the app version is unknown', () => {
+    devices = [device({ lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(within(row(/Pixel 8/)).getByText(/^App/, { selector: 'p' })).toHaveTextContent(
+      'App version unknown'
+    )
+  })
+
+  it('puts the status beside the tags as a chip', () => {
+    devices = [device({ isDefault: true, lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    const status = within(r).getByRole('button', { name: 'Online' })
+    expect(status).toHaveClass('max-md:rounded-full', 'max-md:bg-success/10')
+    const tagsRow = within(r).getByText('Default').closest('div.max-md\\:flex') as HTMLElement
+    expect(tagsRow).toContainElement(status)
+  })
+
+  it('shortens the ID in the middle and copies all of it', () => {
+    const writeText = vi.fn()
+    Object.assign(navigator, { clipboard: { writeText } })
+    devices = [device({ _id: '6a081173e3544f0d897a9046', lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    // Screen readers get the full ID, not the shortened one
+    expect(within(r).getByText('6a0811…9046')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(r).getByText('6a081173e3544f0d897a9046', { selector: 'span' })).toHaveClass(
+      'sr-only',
+      'md:hidden'
+    )
+    expect(
+      within(r).getByText('6a081173e3544f0d897a9046', { selector: 'code' })
+    ).toHaveClass('max-md:hidden')
+    fireEvent.click(within(r).getByRole('button', { name: 'Copy device ID' }))
+    expect(writeText).toHaveBeenCalledWith('6a081173e3544f0d897a9046')
   })
 })
 
@@ -247,5 +336,71 @@ describe('DeviceList SIM numbers', () => {
     render(<DeviceList />)
 
     expect(within(row(/Pixel 8/)).queryByText(/^SIM \d/)).not.toBeInTheDocument()
+  })
+})
+
+const REVOKED_HELP =
+  'Create a new API key. Then open the textbee app on this phone, enter or scan the new key and save it. If you no longer use this phone, delete it.'
+
+describe('DeviceList revoked API key', () => {
+  it('shows the revoked key in place of the status, with help and a way to create a key', () => {
+    devices = [device({ lastHeartbeat: ago(60 * 5), apiKeyRevoked: true })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    expect(within(r).getByText('API key revoked')).toBeInTheDocument()
+    expect(within(r).queryByRole('button', { name: 'Offline' })).not.toBeInTheDocument()
+    expect(within(r).getByText(REVOKED_HELP)).toBeInTheDocument()
+
+    openGenerateApiKey.mockClear()
+    fireEvent.click(within(r).getByRole('button', { name: 'Create API key' }))
+    expect(openGenerateApiKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the short last seen time for phones next to the revoked label', () => {
+    devices = [device({ lastHeartbeat: ago(60 * 5), apiKeyRevoked: true })]
+    render(<DeviceList />)
+
+    const label = within(row(/Pixel 8/)).getByText('API key revoked')
+    const compact = label.nextElementSibling as HTMLElement
+    expect(compact).toHaveClass('md:hidden')
+    expect(compact).toHaveTextContent('5h ago')
+  })
+
+  it('shows the usual status for a device whose key is fine', () => {
+    devices = [device({ lastHeartbeat: ago(5), apiKeyRevoked: false })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    expect(within(r).getByRole('button', { name: 'Online' })).toBeInTheDocument()
+    expect(within(r).queryByText('API key revoked')).not.toBeInTheDocument()
+    expect(within(r).queryByRole('button', { name: 'Create API key' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a disabled device labelled disabled and still shows the help line', () => {
+    devices = [device({ enabled: false, lastHeartbeat: ago(60 * 5), apiKeyRevoked: true })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    expect(within(r).getByRole('button', { name: 'Disabled' })).toBeInTheDocument()
+    expect(within(r).queryByText('API key revoked')).not.toBeInTheDocument()
+    expect(within(r).getByText(REVOKED_HELP)).toBeInTheDocument()
+    expect(within(r).getByRole('button', { name: 'Create API key' })).toBeInTheDocument()
+  })
+
+  it('shows both boxes for a device that is outdated and has a revoked key', () => {
+    devices = [
+      device({
+        lastHeartbeat: ago(60 * 5),
+        appVersionCode: 14,
+        appVersionName: '2.5.0',
+        apiKeyRevoked: true,
+      }),
+    ]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    expect(within(r).getByText(REVOKED_HELP)).toBeInTheDocument()
+    expect(within(r).getByText(/Update available/)).toBeInTheDocument()
   })
 })

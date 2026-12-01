@@ -40,6 +40,7 @@ import {
   UpdateOnboardingDTO,
   UpdateProfileInputDTO,
   UserResponseDTO,
+  WhoAmIResponseDTO,
   VerifyEmailInputDTO,
 } from './auth.dto'
 import { AuthGuard } from './guards/auth.guard'
@@ -48,6 +49,9 @@ import { resolveRequestContext } from '../common/request-context'
 import { UsersService } from '../users/users.service'
 import { CanModifyApiKey } from './guards/can-modify-api-key.guard'
 import { EmailCorrectionService } from './email-correction.service'
+import { DEVICE_LINK_KEY_SOURCE } from './schemas/api-key.schema'
+import { ModuleRef } from '@nestjs/core'
+import { GatewayService } from '../gateway/gateway.service'
 
 const API_KEY_ID_PARAM = {
   name: 'id',
@@ -66,6 +70,8 @@ export class AuthController {
     private authService: AuthService,
     private usersService: UsersService,
     private emailCorrectionService: EmailCorrectionService,
+    // The gateway module imports this one, so its service is looked up when used
+    private moduleRef: ModuleRef,
   ) {}
 
   @ApiOperation({
@@ -156,7 +162,7 @@ export class AuthController {
   @ApiResponse({
     status: 200,
     description: 'The current account.',
-    type: UserResponseDTO,
+    type: WhoAmIResponseDTO,
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiBearerAuth()
@@ -164,7 +170,16 @@ export class AuthController {
   @UseGuards(AuthGuard)
   @Get('/who-am-i')
   async whoAmI(@Request() req) {
-    return { data: req.user }
+    // A login session gets the account as before
+    if (!req.apiKey) return { data: req.user }
+    // The app shows this label for the account; left out without an email
+    const label = req.user?.email ? { accountLabel: req.user.email } : {}
+    // A phone sign-in key gets only what the app shows
+    if (req.apiKey.source === DEVICE_LINK_KEY_SOURCE) {
+      return { data: { name: req.user?.name, email: req.user?.email, ...label } }
+    }
+    const user = typeof req.user?.toJSON === 'function' ? req.user.toJSON() : req.user
+    return { data: { ...user, ...label } }
   }
 
   @ApiOperation({
@@ -258,7 +273,10 @@ export class AuthController {
     @Request() req,
     @Query('status') status?: string,
   ) {
-    const data = await this.authService.getUserApiKeys(req.user, status)
+    const data = await this.authService.getUserApiKeysWithDevices(
+      req.user,
+      status,
+    )
     return { data }
   }
 
@@ -289,7 +307,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Revoke an API key',
     description:
-      'Stops the key working immediately while keeping it in the list. Use this when a key may have leaked.',
+      'Stops the key working immediately while keeping it in the list. Use this when a key may have leaked. For a key made by signing in from the textbee app, the server also tries to disconnect its device: the device is turned off, loses its push address, and its waiting messages fail, unless another working key is in use by that device. The answer confirms the revoke of the key only. The device step is best effort; revoking the key again tries it again.',
   })
   @ApiParam(API_KEY_ID_PARAM)
   @ApiResponse({
@@ -304,7 +322,19 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Post('/api-keys/:id/revoke')
   async revokeApiKey(@Param() params) {
-    await this.authService.revokeApiKey(params.id)
+    const apiKey = await this.authService.revokeApiKey(params.id)
+    // A sign-in key: its device stops sending, as with the app's own
+    // disconnect. Safe to repeat, so a second revoke finishes one that
+    // failed; the key is revoked either way.
+    if (apiKey.source === DEVICE_LINK_KEY_SOURCE) {
+      try {
+        await this.moduleRef
+          .get(GatewayService, { strict: false })
+          .disconnectRevokedSignInKey(apiKey)
+      } catch (error) {
+        console.error('failed to disconnect the device of a revoked sign-in key', error)
+      }
+    }
     return { message: 'API Key Revoked' }
   }
 

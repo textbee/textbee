@@ -1,9 +1,6 @@
 package com.vernu.sms.ui.settings
 
 import android.Manifest
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,7 +25,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vernu.sms.helpers.SMSFilterHelper
+import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.models.SMSFilterRule
+import com.vernu.sms.ui.components.AppFilterChip
+import com.vernu.sms.ui.components.AppSuggestionChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,7 +51,9 @@ fun SMSFilterScreen(
     var showDialog by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
 
+    // The main frame already applies the navigation bar
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("SMS Filters", fontWeight = FontWeight.SemiBold) },
@@ -112,12 +114,12 @@ fun SMSFilterScreen(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
+                        AppFilterChip(
                             selected = config.mode == SMSFilterHelper.FilterMode.ALLOW_LIST,
                             onClick = { viewModel.setMode(SMSFilterHelper.FilterMode.ALLOW_LIST) },
                             label = { Text("Allow List") }
                         )
-                        FilterChip(
+                        AppFilterChip(
                             selected = config.mode == SMSFilterHelper.FilterMode.BLOCK_LIST,
                             onClick = { viewModel.setMode(SMSFilterHelper.FilterMode.BLOCK_LIST) },
                             label = { Text("Block List") }
@@ -260,12 +262,7 @@ private fun SimPermissionPrompt(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = {
             if (permissionDenied) {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null)
-                    )
-                )
+                SmsPermissionHelp.openAppSettings(context)
             } else {
                 permissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
             }
@@ -360,7 +357,7 @@ private fun FilterRuleRow(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SuggestionChip(
+                AppSuggestionChip(
                     onClick = {},
                     label = {
                         Text(
@@ -370,7 +367,7 @@ private fun FilterRuleRow(
                         )
                     }
                 )
-                SuggestionChip(
+                AppSuggestionChip(
                     onClick = {},
                     label = {
                         Text(
@@ -380,7 +377,7 @@ private fun FilterRuleRow(
                     }
                 )
                 if (rule.caseSensitive) {
-                    SuggestionChip(
+                    AppSuggestionChip(
                         onClick = {},
                         label = { Text("Case sensitive", style = MaterialTheme.typography.labelSmall) }
                     )

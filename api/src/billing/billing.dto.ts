@@ -1,5 +1,67 @@
 import { ApiProperty } from '@nestjs/swagger'
 
+export class PlanPromotionDTO {
+  @ApiProperty({
+    type: String,
+    description: 'Name of the promotion, as set on the Polar discount.',
+    example: 'Spring offer',
+  })
+  label: string
+
+  @ApiProperty({
+    type: Number,
+    description: 'Percentage taken off the list price, such as 20 for 20% off.',
+    example: 20,
+  })
+  percentOff: number
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When the promotion stops applying to new checkouts and plan changes, as an ISO 8601 time. Null when it has no end date.',
+  })
+  endsAt: string | null
+
+  @ApiProperty({
+    enum: ['once', 'repeating', 'forever'],
+    description:
+      'How long a subscription keeps the discount: the first payment only (once), a number of months (repeating), or every renewal while it stays active (forever).',
+  })
+  duration: 'once' | 'repeating' | 'forever'
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: 'Number of months the discount lasts when duration is repeating. Null otherwise.',
+  })
+  durationInMonths: number | null
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Monthly price in cents after the discount. Null when the promotion does not cover monthly billing for this plan.',
+  })
+  monthlyPrice: number | null
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Yearly price in cents after the discount. Null when the promotion does not cover yearly billing for this plan.',
+  })
+  yearlyPrice: number | null
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Always false: the discount applies to new checkouts and to plan changes on a subscription that has no discount yet.',
+  })
+  newCheckoutsOnly: false
+}
+
 export class PlanDTO {
   @ApiProperty({
     type: String,
@@ -47,6 +109,15 @@ export class PlanDTO {
     description: 'Whether the plan can be subscribed to right now.',
   })
   isActive: boolean
+
+  @ApiProperty({
+    type: PlanPromotionDTO,
+    required: false,
+    nullable: true,
+    description:
+      'Promotion this plan is currently eligible for. It is applied automatically at checkout, and on a plan change when the subscription has no discount yet, subject to the payment provider accepting it. Null when no promotion is live or it does not cover this plan.',
+  })
+  promotion?: PlanPromotionDTO | null
 }
 
 export class PlansResponseDTO extends Array<PlanDTO> {}
@@ -63,7 +134,9 @@ export class CheckoutInputDTO {
   @ApiProperty({
     type: String,
     required: false,
-    description: 'Polar discount to apply at checkout.',
+    deprecated: true,
+    description:
+      'Ignored. A live promotion is applied automatically, and other discounts are entered on the checkout page.',
   })
   discountId?: string
 
@@ -145,6 +218,13 @@ export class PlanChangePreviewDTO {
     description: 'Whether the current subscription ends at the period end.',
   })
   cancelAtPeriodEnd: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Whether the live promotion applies to this change. False when none is live, it does not cover the new plan, or the subscription already has a discount.',
+  })
+  promotionApplies: boolean
 }
 
 export class CheckoutResponseDTO {
@@ -181,6 +261,22 @@ export class ChangePlanInputDTO {
     description: 'Billing period to switch to.',
   })
   billingInterval?: 'monthly' | 'yearly'
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the subscriber confirmed the promotion price. The change is then refused with PROMOTION_UNAVAILABLE, and nothing is charged, if the promotion does not apply.',
+  })
+  promotionShown?: boolean
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'The promotion percentage the subscriber confirmed, such as 20. With promotionShown, a different live percentage refuses the change with PROMOTION_UNAVAILABLE.',
+  })
+  promotionPercentOff?: number
 
   @ApiProperty({
     type: String,
@@ -310,6 +406,13 @@ export class SubscriptionUsageDTO {
     description: 'Share of the billing period allowance used, 0 to 100.',
   })
   monthlyUsagePercentage: number
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'True while the message limits are reduced to those of the free plan because a renewal payment is unpaid. They return when the payment goes through.',
+  })
+  paymentHold: boolean
 }
 
 export class CurrentSubscriptionResponseDTO {

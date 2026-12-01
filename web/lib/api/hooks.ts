@@ -7,14 +7,17 @@ import {
   type UseQueryOptions,
 } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
-import type { AxiosError } from 'axios'
+import axios, { type AxiosError } from 'axios'
+import { useSession } from 'next-auth/react'
 import httpBrowserClient from '@/lib/httpBrowserClient'
+import { toast } from '@/hooks/use-toast'
 import { ApiEndpoints } from '@/config/api'
 import { queryKeys } from './query-keys'
 import type {
   ApiKey,
   ApiKeyStatusFilter,
   Device,
+  DeviceLinkSettings,
   GatewayStats,
   NotificationEvent,
   NotificationFeed,
@@ -74,8 +77,9 @@ export function useSubscription(options?: QueryOpts<Subscription>) {
   })
 }
 
-// /billing/plans returns a bare array, not a { data } envelope. Prices change
-// rarely, so a long stale time avoids refetching on every page.
+// /billing/plans returns a bare array, not a { data } envelope. It carries the
+// live checkout promotion, which the API refreshes every minute, so a sale UI
+// ends within about a minute of the promotion.
 export function useBillingPlans(options?: QueryOpts<Plan[]>) {
   return useQuery({
     queryKey: queryKeys.billingPlans,
@@ -83,7 +87,7 @@ export function useBillingPlans(options?: QueryOpts<Plan[]>) {
       httpBrowserClient
         .get(ApiEndpoints.billing.plans())
         .then(unwrapBody<Plan[]>),
-    staleTime: 10 * 60 * 1000,
+    staleTime: 60 * 1000,
     ...options,
   })
 }
@@ -212,6 +216,54 @@ export function useUpdateSimNumbers() {
   })
 }
 
+// ---------- phone sign-in ----------
+
+// The dashboard waits this long for the settings, then keeps the API key way
+export const DEVICE_LINK_SETTINGS_TIMEOUT_MS = 3000
+
+// Asked once per page session, when the dashboard loads. Nothing asks again:
+// what the dashboard shows is decided from the answer that is there.
+
+export function useDeviceLinkSettings(options?: QueryOpts<DeviceLinkSettings>) {
+  const { data: session } = useSession()
+  const userId = session?.user?.id ?? ''
+  return useQuery({
+    queryKey: queryKeys.deviceLinkSettings(userId),
+    queryFn: async () => {
+      // A timer of its own, so a slow answer ends the wait in every browser
+      const controller = new AbortController()
+      const timer = setTimeout(
+        () => controller.abort(),
+        DEVICE_LINK_SETTINGS_TIMEOUT_MS
+      )
+      try {
+        const res = await httpBrowserClient.get(
+          ApiEndpoints.auth.deviceLinkSettings(),
+          { signal: controller.signal }
+        )
+        return res.data.data as DeviceLinkSettings
+      } catch (error) {
+        // A server without the route: sign-in is off
+        if (axios.isAxiosError(error) && error.response?.status === 404) {
+          return { enabled: false }
+        }
+        throw error
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    retry: false,
+    retryOnMount: false,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    ...options,
+    enabled: !!userId && (options?.enabled ?? true),
+  })
+}
+
 // ---------- api keys ----------
 
 export function useApiKeys(
@@ -236,6 +288,8 @@ export function useRevokeApiKey() {
       httpBrowserClient.post(ApiEndpoints.auth.revokeApiKey(id)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeysAll })
+      // Devices that used the key now show it as revoked.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
     },
   })
 }
@@ -400,6 +454,13 @@ export function useUpdateOnboarding() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
       void queryClient.invalidateQueries({ queryKey: queryKeys.stats })
       void queryClient.invalidateQueries({ queryKey: queryKeys.subscription })
+    },
+    // A failed skip or step change must not look like nothing happened
+    onError: () => {
+      toast({
+        variant: 'destructive',
+        title: 'Could not update setup. Try again.',
+      })
     },
   })
 }

@@ -3,6 +3,7 @@ package com.vernu.sms.helpers
 import android.content.Context
 import android.os.PowerManager
 import android.util.Log
+import com.google.gson.JsonElement
 import com.vernu.sms.ApiManager
 import com.vernu.sms.AppConstants
 import com.vernu.sms.TextbeeUtils
@@ -20,7 +21,6 @@ object PullClient {
     const val MAX_LIMIT = 25
     // Never hold more than this much sending work on the phone
     const val WINDOW_MS = 5 * 60 * 1000L
-    const val MIN_GAP_MS = 30_000L
     // Each claimed send counts as at least this much work, so about 50
     // sends are queued at most, also with a short send gap
     const val MIN_SEND_GAP_MS = 6_000L
@@ -47,17 +47,21 @@ object PullClient {
     fun plan(
         reason: String, nowMs: Long, lastClaimMs: Long, nextClaimMs: Long,
         more: Boolean, aheadMs: Long, gapMs: Long,
+        minGapMs: Long = DeviceConfig.CLAIM_MIN_GAP_SECONDS.default * 1000L,
     ): Int {
         // A value far in the future can only come from a clock change
         if (nowMs < nextClaimMs && nextClaimMs - nowMs <= MAX_RETRY_AFTER_MS) return 0
         if (reason == DRAIN) {
             // Refill in batches, not once per finished send
             if (!more || aheadMs > WINDOW_MS / 2) return 0
-        } else if (nowMs - lastClaimMs in 0 until MIN_GAP_MS) {
+        } else if (nowMs - lastClaimMs in 0 until minGapMs) {
             return 0
         }
         return claimLimit(aheadMs, gapMs)
     }
+
+    // A claim reply without a config object leaves the stored config as it is
+    fun readsConfig(config: JsonElement?): Boolean = config?.isJsonObject == true
 
     // For callers on the main thread: the claim runs on its own thread
     @JvmStatic
@@ -121,11 +125,12 @@ object PullClient {
                 context, AppConstants.SHARED_PREFS_PULL_MORE_KEY, false
             ),
             aheadMs(context, now), sendGapMs(context),
+            DeviceConfig.claimMinGapSeconds(context) * 1000L,
         )
     }
 
     // The send queue timeline, or this client's own booking when that is
-    // later (no send gap, or the chained send path that books no slots)
+    // later (no send gap, or old chained jobs from before 2.10 that book no slots)
     private fun aheadMs(context: Context, now: Long): Long {
         val booked = getLong(context, AppConstants.SHARED_PREFS_PULL_BOOKED_UNTIL_MS_KEY) - now
         val bookedAhead = if (booked in 0..SendSlotScheduler.MAX_SLOT_AHEAD_MS) booked else 0L
@@ -142,9 +147,11 @@ object PullClient {
         val startedAt = System.currentTimeMillis()
         setLong(context, AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY, startedAt)
 
+        val usedApiKey = apiKey(context)
+        val usedDeviceId = deviceId(context)
         val response = try {
             val call = ApiManager.getApiService().claimMessages(
-                deviceId(context), apiKey(context),
+                usedDeviceId, usedApiKey,
                 ClaimMessagesInputDTO(limit, reason, InstallId.get(context))
             )
             call.timeout().timeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -157,6 +164,12 @@ object PullClient {
             DeviceLog.log(context, "claim_failed", "$reason: ${if (e is IOException) "network" else e.javaClass.simpleName}")
             return
         }
+        // A reply for a connection that ended while the claim waited is dropped whole
+        if (!RegistrationChecks.isCurrentDevice(usedDeviceId, deviceId(context))) {
+            DeviceLog.log(context, "claim_dropped", "$reason: other connection")
+            return
+        }
+        ApiKeyStatus.record(context, response.code(), usedApiKey)
 
         if (!response.isSuccessful) {
             setMore(context, false)
@@ -183,11 +196,12 @@ object PullClient {
             val message = payload.message ?: continue
             for (recipient in payload.recipients.orEmpty()) {
                 try {
-                    SmsSendWorker.enqueue(
-                        context, recipient, message, smsId, payload.smsBatchId,
-                        payload.simSubscriptionId, payload.simSlotIndex, receivedAt
-                    )
-                    enqueued++
+                    // Only a queued message takes send time
+                    if (SmsSendWorker.enqueue(
+                            context, recipient, message, smsId, payload.smsBatchId,
+                            payload.simSubscriptionId, payload.simSlotIndex, receivedAt, usedDeviceId
+                        )
+                    ) enqueued++
                 } catch (e: Exception) {
                     TextbeeUtils.logException(e, "Could not queue a claimed message")
                 }
@@ -203,7 +217,10 @@ object PullClient {
         setMore(context, body?.more == true)
         val retryAfterMs = ((body?.retryAfterSeconds ?: 0.0) * 1000).toLong().coerceIn(0L, MAX_RETRY_AFTER_MS)
         setLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY, receivedAt + retryAfterMs)
-        DeviceConfig.save(context, body?.config)
+        if (readsConfig(body?.config)) {
+            DeviceConfig.read(context, body?.config)
+            NoticeNotifier.maybeNotify(context)
+        }
 
         Log.d(TAG, "Claim ($reason): ${messages.size} messages, $enqueued sends enqueued")
         DeviceLog.log(context, "claim", "$reason: ${messages.size} message(s)")
