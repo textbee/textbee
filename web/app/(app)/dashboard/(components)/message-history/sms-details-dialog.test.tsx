@@ -180,6 +180,21 @@ describe('SmsDetailsDialog not sent box', () => {
     expect(screen.queryByText('Earlier failures')).toBeNull()
   })
 
+  it('says not delivered when the carrier gave up', () => {
+    open({
+      ...base,
+      status: 'failed',
+      errorCode: 'CARRIER_0x43',
+      errorName: 'CARRIER_NOT_OBTAINABLE',
+      errorMessage: 'The carrier could not reach the recipient.',
+      failedAt: '2026-11-07T09:00:00.000Z',
+      issueHistory: [{ code: 'CARRIER_0x43', at: '2026-11-07T09:00:00.000Z', source: 'device' }],
+    })
+
+    expect(screen.getByText('Not delivered')).toBeTruthy()
+    expect(screen.queryByText('Not sent')).toBeNull()
+  })
+
   it('renders an old API failure without catalog fields', () => {
     open({ ...base, status: 'failed', errorCode: '7', errorMessage: 'Short code not allowed.' })
 
@@ -259,6 +274,49 @@ describe('SmsDetailsDialog SIM', () => {
 
     expect(screen.getByText(/asked for SIM ID 18/)).toBeTruthy()
     expect(screen.getByText(/but the phone used SIM 1/)).toBeTruthy()
+  })
+
+  it('shows the requested slot', () => {
+    open({ ...sent, simSlotIndex: 1, simUsed: { subscriptionId: 19, slotIndex: 1 } })
+
+    expect(screen.getByText('Requested SIM 2')).toBeTruthy()
+    expect(screen.queryByText(/but the phone used/)).toBeNull()
+  })
+
+  it('shows the requested ID for an older request', () => {
+    open({ ...sent, simSubscriptionId: 19, simUsed: { subscriptionId: 19, slotIndex: 1 } })
+
+    expect(screen.getByText('Requested SIM ID 19')).toBeTruthy()
+  })
+
+  it('explains when the phone used another slot than requested', () => {
+    open({ ...sent, simSlotIndex: 1, simUsed: { subscriptionId: 17, slotIndex: 0 } })
+
+    expect(screen.getByText(/asked for SIM 2, but the\s+phone used SIM 1/)).toBeTruthy()
+    expect(screen.queryByText(/asked for SIM ID/)).toBeNull()
+  })
+
+  it('adds the saved number for the slot the phone used', () => {
+    render(
+      <SmsDetailsDialog
+        message={{
+          ...sent,
+          simUsed: { subscriptionId: 19, slotIndex: 1, carrierName: 'Smart' },
+        }}
+        device={{
+          _id: 'device_1',
+          simNumbers: [
+            { slotIndex: 0, phoneNumber: '+15555550177' },
+            { slotIndex: 1, phoneNumber: '+15555550123' },
+          ],
+        }}
+        open
+        onOpenChange={() => {}}
+      />,
+      { wrapper: TestProviders }
+    )
+
+    expect(screen.getByText('Sent from SIM 2 · +15555550123 · Smart (ID 19)')).toBeTruthy()
   })
 })
 

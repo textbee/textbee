@@ -76,6 +76,22 @@ describe('findSmsError', () => {
     expect(findSmsError('device', '8')?.name).toBe('SHORT_CODE_NEVER_ALLOWED')
     expect(findSmsError('device', ' 111 ')?.name).toBe('RIL_MODEM_ERR')
     expect(findSmsError('device', 'PERMISSION_DENIED')?.retryable).toBe(false)
+    expect(findSmsError('device', 'SIM_SLOT_EMPTY')).toEqual({
+      source: 'device',
+      code: 'SIM_SLOT_EMPTY',
+      name: 'SIM_SLOT_EMPTY',
+      message:
+        'The phone has no active SIM in the slot this message asked for. Put a SIM in that slot or choose another SIM, then send the message again.',
+      retryable: false,
+    })
+  })
+
+  it('reads MESSAGE_TOO_LARGE from the phone as not retryable', () => {
+    const entry = findSmsError('device', 'MESSAGE_TOO_LARGE')
+    expect(entry?.name).toBe('MESSAGE_TOO_LARGE')
+    expect(entry?.retryable).toBe(false)
+    expect(entry?.message).toContain('9,000 bytes')
+    expect(findSmsError('server', 'MESSAGE_TOO_LARGE')).toBeUndefined()
   })
 
   it('reads a numeric code only when the phone sent it', () => {
@@ -88,6 +104,51 @@ describe('findSmsError', () => {
     expect(findSmsError('device', '0', { deliveryReport: true })?.name).toBe(
       'DELIVERY_REPORT_CANCELLED',
     )
+  })
+
+  it('reads carrier delivery reports by TP-Status, then by prefix', () => {
+    expect(findSmsError('device', 'CARRIER_0x41')?.name).toBe(
+      'CARRIER_INCOMPATIBLE_DESTINATION',
+    )
+    expect(findSmsError('device', 'CARRIER_0x62')?.name).toBe(
+      'CARRIER_NO_RESPONSE',
+    )
+    expect(findSmsError('device', 'CARRIER_0x5A')?.name).toBe(
+      'CARRIER_DELIVERY_FAILED',
+    )
+    expect(findSmsError('device', 'CARRIER_3GPP2_0x03')?.name).toBe(
+      'CARRIER_DELIVERY_FAILED',
+    )
+    expect(findSmsError('device', 'CARRIER_3GPP2_0x05')?.name).toBe(
+      'CARRIER_DELIVERY_FAILED',
+    )
+    // only from the phone
+    expect(findSmsError('server', 'CARRIER_0x41')).toBeUndefined()
+  })
+
+  it('gives a carrier failure its catalog text', () => {
+    const fields = smsErrorFields({
+      status: 'failed',
+      errorCode: 'CARRIER_0x43',
+      errorMessage:
+        'The carrier could not deliver the message and stopped trying (TP-Status 0x43).',
+      failedAt: new Date('2026-11-07T10:00:00Z'),
+      issueHistory: [
+        {
+          code: 'CARRIER_0x43',
+          at: new Date('2026-11-07T10:00:00Z'),
+          source: 'device',
+          message:
+            'The carrier could not deliver the message and stopped trying (TP-Status 0x43).',
+        },
+      ],
+    })
+    expect(fields.errorName).toBe('CARRIER_NOT_OBTAINABLE')
+    expect(fields.issueHistory?.[0]).toMatchObject({
+      name: 'CARRIER_NOT_OBTAINABLE',
+      deviceMessage:
+        'The carrier could not deliver the message and stopped trying (TP-Status 0x43).',
+    })
   })
 
   it('matches push codes exactly first, then by prefix', () => {

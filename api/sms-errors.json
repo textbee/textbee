@@ -579,8 +579,24 @@
     "source": "device",
     "code": "PERMISSION_DENIED",
     "name": "PERMISSION_DENIED",
-    "message": "textbee does not have the SMS permission on the phone. Open the textbee app on the phone and allow the SMS permission, then send the message again.",
+    "message": "textbee does not have a permission it needs on the phone: the SMS permission, or the Phone permission when the message asks for a SIM slot. Open the textbee app on the phone and allow the missing permission, then send the message again.",
     "docsAnchor": "/docs/troubleshooting/messages-not-sending#3-does-the-app-have-the-sms-permission",
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "SEND_INTERRUPTED",
+    "name": "SEND_INTERRUPTED",
+    "message": "The textbee app stopped after it handed the message to the mobile radio and before the result arrived. The message may have been sent, and the phone does not send it again. Check with the recipient before you send it again.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "SIM_SLOT_EMPTY",
+    "name": "SIM_SLOT_EMPTY",
+    "message": "The phone has no active SIM in the slot this message asked for. Put a SIM in that slot or choose another SIM, then send the message again.",
+    "docsAnchor": null,
     "retryable": false
   },
   {
@@ -593,12 +609,157 @@
   },
   {
     "source": "device",
+    "code": "MESSAGE_TOO_LARGE",
+    "name": "MESSAGE_TOO_LARGE",
+    "message": "The message text was too long for the phone to queue. The API rejects messages longer than 9,000 bytes, so this comes only from an older request or from a self-hosted server without that check. Send a shorter message, or split the text into several messages.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
     "code": "0",
     "deliveryReport": true,
     "name": "DELIVERY_REPORT_CANCELLED",
     "message": "The phone sent the SMS, but the carrier sent no delivery report, often because it does not support them. The message can still have arrived.",
     "docsAnchor": null,
     "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x40",
+    "name": "CARRIER_NETWORK_ERROR",
+    "message": "The carrier could not deliver the SMS because of an error in its network, and it stopped trying. Send the message again later.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x41",
+    "name": "CARRIER_INCOMPATIBLE_DESTINATION",
+    "message": "The carrier could not deliver the SMS because the recipient number cannot receive it, for example a landline. Check the recipient number.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x42",
+    "name": "CARRIER_REJECTED_BY_RECIPIENT",
+    "message": "The phone or network of the recipient refused the SMS, and the carrier stopped trying. Check the recipient number.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x43",
+    "name": "CARRIER_NOT_OBTAINABLE",
+    "message": "The carrier could not reach the recipient, often because the number does not exist or is not in service. Check the recipient number.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x44",
+    "name": "CARRIER_SERVICE_UNAVAILABLE",
+    "message": "The carrier could not give the SMS the service it needs, and it stopped trying. Send the message again later.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x45",
+    "name": "CARRIER_NO_ROUTE",
+    "message": "The carrier has no route to the network of the recipient. Check the recipient number. You can also send from a SIM on another carrier.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x46",
+    "name": "CARRIER_EXPIRED",
+    "message": "The carrier tried to deliver the SMS until it expired, often because the phone of the recipient was off or out of coverage. Send the message again later.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x47",
+    "name": "CARRIER_DELETED_BY_SENDER",
+    "message": "The SMS was deleted at the carrier before delivery, on a request from the sending side. Send the message again.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x48",
+    "name": "CARRIER_DELETED_BY_CARRIER",
+    "message": "The carrier deleted the SMS before delivery, often because of a spam filter or a block on the sender. Contact the carrier of the sending SIM.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x49",
+    "name": "CARRIER_MESSAGE_UNKNOWN",
+    "message": "The carrier has no record of the SMS, so it could not deliver it. Send the message again.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x60",
+    "name": "CARRIER_CONGESTION",
+    "message": "The network of the carrier was too busy to deliver the SMS, and the carrier stopped trying. Send the message again later.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x61",
+    "name": "CARRIER_RECIPIENT_BUSY",
+    "message": "The phone of the recipient was busy, and the carrier stopped trying. Send the message again later.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x62",
+    "name": "CARRIER_NO_RESPONSE",
+    "message": "The phone of the recipient did not answer, often because it was off or out of coverage, and the carrier stopped trying. Send the message again later.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x63",
+    "name": "CARRIER_SERVICE_REJECTED",
+    "message": "The network of the recipient refused the SMS, for example because the number cannot receive SMS or blocks the sender. Check the recipient number.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x64",
+    "name": "CARRIER_SERVICE_UNAVAILABLE_TEMPORARY",
+    "message": "The carrier could not give the SMS the service it needs for a while, and it stopped trying. Send the message again later.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "device",
+    "code": "CARRIER_0x65",
+    "name": "CARRIER_RECIPIENT_PHONE_ERROR",
+    "message": "The phone of the recipient reported an error, for example a full SMS memory, and the carrier stopped trying. Ask the recipient to free space on the phone, then send the message again.",
+    "docsAnchor": null,
+    "retryable": false
+  },
+  {
+    "source": "device",
+    "code": "CARRIER",
+    "matchPrefix": true,
+    "name": "CARRIER_DELIVERY_FAILED",
+    "message": "The carrier sent a delivery report that says the SMS was not delivered, and it stopped trying. The code holds the status value from the carrier.",
+    "docsAnchor": null,
+    "retryable": true
   },
   {
     "source": "push",
@@ -678,6 +839,14 @@
     "code": "QUEUE_ADD_FAILED",
     "name": "QUEUE_ADD_FAILED",
     "message": "textbee could not add the message to the send queue. Send the message again.",
+    "docsAnchor": null,
+    "retryable": true
+  },
+  {
+    "source": "server",
+    "code": "SEND_TIMEOUT",
+    "name": "SEND_TIMEOUT",
+    "message": "The push to the phone was rejected and the phone did not collect the message in time. The message was not sent. Send it again.",
     "docsAnchor": null,
     "retryable": true
   }

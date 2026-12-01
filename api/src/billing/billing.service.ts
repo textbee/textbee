@@ -37,6 +37,12 @@ import {
 } from './schemas/checkout-attempt.schema'
 import { checkoutSource } from './checkout-source'
 import {
+  CheckoutPromotionService,
+  isDiscountRejection,
+  planPromotion,
+  promotionCovers,
+} from './checkout-promotion.service'
+import {
   BillingNotificationsService,
   BillingNotificationType,
 } from './billing-notifications.service'
@@ -95,9 +101,22 @@ export type PolarSubscriptionSync = {
   modifiedAt?: Date | null
   /** The event was subscription.revoked. */
   revoked?: boolean
+  /** Polar discount on the subscription, null when none. */
+  discountId?: string | null
 }
 
 const PAYMENT_ISSUE_STATUSES = ['past_due', 'incomplete', 'unpaid']
+
+/**
+ * How long an unpaid renewal keeps the plan's message limits, from
+ * PAYMENT_GRACE_DAYS. Null when unset or invalid: the limits never change.
+ */
+const paymentGraceMs = (): number | null => {
+  const raw = process.env.PAYMENT_GRACE_DAYS?.trim()
+  if (!raw) return null
+  const days = Number(raw)
+  return Number.isFinite(days) && days >= 0 ? days * 24 * 60 * 60 * 1000 : null
+}
 
 // Update fields left undefined are not written.
 const defined = <T extends Record<string, any>>(fields: T): Partial<T> =>
@@ -132,6 +151,7 @@ export class BillingService {
     private readonly analyticsService: AnalyticsService,
     @InjectModel(CheckoutAttempt.name)
     private checkoutAttemptModel: Model<CheckoutAttemptDocument>,
+    private readonly checkoutPromotion: CheckoutPromotionService,
   ) {
     this.polarApi = createPolar({
       accessToken: process.env.POLAR_ACCESS_TOKEN ?? '',
@@ -141,9 +161,42 @@ export class BillingService {
   }
 
   async getPlans(): Promise<PlanDTO[]> {
-    return this.planModel.find({
-      isActive: true,
-    })
+    const [plans, live] = await Promise.all([
+      this.planModel.find({ isActive: true }).lean<PlanDTO[]>(),
+      this.checkoutPromotion.getLivePromotion(),
+    ])
+    return plans.map((plan) => ({ ...plan, promotion: planPromotion(plan, live) }))
+  }
+
+  /**
+   * The discount a plan change to this product gets, or null. A subscription
+   * that already has a discount keeps it. Never throws.
+   */
+  private async planChangeDiscount(
+    polarSubscription: models.Subscription,
+    productId?: string,
+  ): Promise<{ id: string; percentOff: number } | null> {
+    if (polarSubscription.discount_id) return null
+    try {
+      const live = await this.checkoutPromotion.getLivePromotion()
+      return live && promotionCovers(live.discount, productId)
+        ? { id: live.discount.id, percentOff: live.discount.basis_points / 100 }
+        : null
+    } catch (error) {
+      console.error('failed to resolve the plan change discount', error?.message)
+      return null
+    }
+  }
+
+  /** The discount a new checkout for this product gets, or null. Never throws. */
+  private async checkoutDiscountId(productId?: string): Promise<string | null> {
+    try {
+      const live = await this.checkoutPromotion.getLivePromotion()
+      return live && promotionCovers(live.discount, productId) ? live.discount.id : null
+    } catch (error) {
+      console.error('failed to resolve the checkout discount', error?.message)
+      return null
+    }
   }
 
   async getCurrentSubscription(user: any) {
@@ -203,8 +256,14 @@ export class BillingService {
       createdAt: { $gte: period.start },
     })
 
-    const { dailyLimit, monthlyLimit, bulkSendLimit, deviceLimit, webhookLimit } =
-      this.getEffectiveLimits(subscription, plan)
+    const {
+      dailyLimit,
+      monthlyLimit,
+      bulkSendLimit,
+      deviceLimit,
+      webhookLimit,
+      paymentHold,
+    } = await this.messageLimits(subscription, plan, now)
     const remaining = (limit: number, used: number) =>
       limit === -1 ? -1 : limit - used
     const percent = (limit: number, used: number) =>
@@ -220,6 +279,7 @@ export class BillingService {
       bulkSendLimit,
       deviceLimit,
       webhookLimit,
+      paymentHold,
       dailyRemaining: remaining(dailyLimit, processedSmsToday),
       monthlyRemaining: remaining(monthlyLimit, processedSmsLastMonth),
       dailyUsagePercentage: percent(dailyLimit, processedSmsToday),
@@ -264,12 +324,22 @@ export class BillingService {
             (planChange.selectedPlan.monthlyPrice ?? 0) >
             (currentPlan.monthlyPrice ?? 0),
           cancelAtPeriodEnd: !!planChange.polarSubscription.cancel_at_period_end,
+          promotionApplies: !!(await this.planChangeDiscount(
+            planChange.polarSubscription,
+            planChange.targetProductId,
+          )),
         },
       }
     }
 
     const selectedPlan = planChange.selectedPlan
     const source = checkoutSource(payload)
+    // The client's discountId is ignored: only the live promotion applies.
+    const discountId = await this.checkoutDiscountId(
+      billingInterval === 'yearly'
+        ? selectedPlan.polarYearlyProductId
+        : selectedPlan.polarMonthlyProductId,
+    )
 
     const existingCheckoutSession = await this.checkoutSessionModel.findOne({
       user: user._id,
@@ -278,12 +348,14 @@ export class BillingService {
       isAbandoned: { $ne: true },
     })
 
-    // Only reuse a cached checkout created for the same plan and billing
-    // interval, otherwise Polar would preselect the wrong product
+    // Only reuse a cached checkout created for the same plan, billing
+    // interval and discount, otherwise Polar would preselect the wrong product
+    // or charge a stale price
     if (
       existingCheckoutSession &&
       existingCheckoutSession.planName === payload.planName &&
-      existingCheckoutSession.billingInterval === billingInterval
+      existingCheckoutSession.billingInterval === billingInterval &&
+      (existingCheckoutSession.discountId ?? null) === discountId
     ) {
       this.recordCheckoutAttempt({
         user: user._id,
@@ -293,14 +365,10 @@ export class BillingService {
         ...source,
         checkoutSessionId: existingCheckoutSession.checkoutSessionId,
         reusedCheckout: true,
+        discountId,
       })
       return { redirectUrl: existingCheckoutSession.checkoutUrl }
     }
-
-    // const product = await this.polarApi.products.get(selectedPlan.polarProductId)
-
-    const discountId =
-      payload.discountId ?? process.env.POLAR_DEFAULT_DISCOUNT_ID
 
     try {
       // Polar preselects the first product in the list, so order it by the
@@ -333,19 +401,22 @@ export class BillingService {
         external_customer_id: user._id?.toString(),
       }
 
+      // A discount Polar refuses must never block a checkout: retry once
+      // without it. Any other failure takes the normal error path.
+      let appliedDiscountId = discountId
+      let checkout: models.Checkout
       try {
-        let discount = null;
-        if (discountId) {
-          discount = await this.polarApi.discounts.get(discountId)
-          if (discount) {
-            checkoutOptions.discount_id = discount.id
-          }
-        }
+        checkout = await this.polarApi.checkouts.create(
+          discountId ? { ...checkoutOptions, discount_id: discountId } : checkoutOptions,
+        )
       } catch (error) {
-        console.error('failed to get discount', error)
+        if (!discountId || !isDiscountRejection(error)) throw error
+        console.warn(
+          `checkout with promotion discount ${discountId} was refused (${error?.statusCode}) for plan ${selectedPlan.name} (${billingInterval}), retrying without it`,
+        )
+        appliedDiscountId = null
+        checkout = await this.polarApi.checkouts.create(checkoutOptions)
       }
-
-      const checkout = await this.polarApi.checkouts.create(checkoutOptions)
 
       this.analyticsService.checkoutStarted(user as any, payload.planName, {
         ...clientAddress,
@@ -367,6 +438,7 @@ export class BillingService {
               expiresAt: new Date(checkout.expires_at),
               payload: checkout,
               sessionStartedAt: new Date(),
+              discountId: appliedDiscountId,
               isCompleted: false,
               isAbandoned: false,
             },
@@ -386,6 +458,7 @@ export class BillingService {
         ...source,
         checkoutSessionId: checkout.id,
         reusedCheckout: false,
+        discountId: appliedDiscountId,
       })
 
       return { redirectUrl: checkout.url }
@@ -602,6 +675,34 @@ export class BillingService {
       })
     }
 
+    const discount = await this.planChangeDiscount(
+      polarSubscription,
+      targetProductId,
+    )
+    const discountId = discount?.id ?? null
+    // The client confirmed a sale price, so never charge more without asking
+    const promotionShown = payload.promotionShown === true
+    const promotionUnavailable = () =>
+      new BadRequestException({
+        message:
+          'The sale price is no longer available for this change. Refresh the page to see the current price.',
+        code: 'PROMOTION_UNAVAILABLE',
+      })
+    // A present but malformed promotion field never reads as absent
+    const shownPercentOff = payload.promotionPercentOff
+    const hasShownPercent =
+      shownPercentOff !== undefined && shownPercentOff !== null
+    if (
+      (payload.promotionShown !== undefined &&
+        typeof payload.promotionShown !== 'boolean') ||
+      (promotionShown &&
+        (!discount ||
+          (hasShownPercent && shownPercentOff !== discount.percentOff)))
+    ) {
+      throw promotionUnavailable()
+    }
+
+    let cancellationLifted = false
     try {
       // A product update on a subscription scheduled for cancellation is
       // rejected by Polar; changing plans clearly signals intent to stay
@@ -609,13 +710,51 @@ export class BillingService {
         await this.polarApi.subscriptions.update(polarSubscription.id, {
           cancel_at_period_end: false,
         })
+        cancellationLifted = true
       }
 
-      // prorationBehavior omitted on purpose: use the Polar org default
-      const updated = await this.polarApi.subscriptions.update(
-        polarSubscription.id,
-        { product_id: targetProductId },
-      )
+      // prorationBehavior omitted on purpose: use the Polar org default.
+      // A discount Polar refuses retries once without it, unless the client
+      // confirmed the sale price.
+      let appliedDiscountId = discountId
+      let updated: models.Subscription
+      try {
+        updated = await this.polarApi.subscriptions.update(
+          polarSubscription.id,
+          discountId
+            ? { product_id: targetProductId, discount_id: discountId }
+            : { product_id: targetProductId },
+        )
+      } catch (error) {
+        if (!discountId || !isDiscountRejection(error)) throw error
+        if (promotionShown) {
+          if (cancellationLifted) {
+            await this.polarApi.subscriptions
+              .update(polarSubscription.id, { cancel_at_period_end: true })
+              .catch((restoreError) => {
+                console.error(
+                  `failed to restore the scheduled cancellation on ${polarSubscription.id}`,
+                  restoreError?.message,
+                )
+              })
+          }
+          throw promotionUnavailable()
+        }
+        console.warn(
+          `plan change with promotion discount ${discountId} was refused (${error?.statusCode}) for plan ${selectedPlan.name} (${billingInterval}), retrying without it`,
+        )
+        appliedDiscountId = null
+        updated = await this.polarApi.subscriptions.update(
+          polarSubscription.id,
+          { product_id: targetProductId },
+        )
+      }
+
+      if (promotionShown && updated.discount_id !== discountId) {
+        console.error(
+          `plan change on ${polarSubscription.id} went through without the confirmed promotion discount ${discountId}`,
+        )
+      }
 
       // Update local state right away so the dashboard reflects the change;
       // the subscription.updated webhook that follows is an idempotent no-op
@@ -635,6 +774,7 @@ export class BillingService {
         polarSubscriptionId: updated.id,
         polarCustomerId: updated.customer_id,
         cancelAtPeriodEnd: updated.cancel_at_period_end,
+        discountId: updated.discount_id,
       })
 
       // An open cached checkout for the old plan must not be reusable anymore
@@ -654,6 +794,10 @@ export class BillingService {
         billingInterval,
         ...checkoutSource(payload),
         completedAt: new Date(),
+        discountId:
+          appliedDiscountId && updated.discount_id === appliedDiscountId
+            ? appliedDiscountId
+            : null,
       })
 
       return { success: true, plan: selectedPlan.name }
@@ -784,6 +928,45 @@ export class BillingService {
         subscription.customWebhookLimit ??
         plan.webhookLimit ??
         defaultWebhookLimit(),
+    }
+  }
+
+  /**
+   * True once a renewal has stayed unpaid past the grace period. The
+   * subscription keeps its plan; only the message limits change. Needs both
+   * the status and the date, so one stale field cannot limit a paid account.
+   */
+  private isOnPaymentHold(subscription: any, plan: any, now: Date) {
+    const graceMs = paymentGraceMs()
+    if (graceMs === null || !subscription?.pastDueAt) return false
+    if (subscription.status !== 'past_due') return false
+    if (!plan?.name || plan.name === 'free' || plan.name.startsWith('custom')) {
+      return false
+    }
+    const since = new Date(subscription.pastDueAt).getTime()
+    return Number.isFinite(since) && now.getTime() - since >= graceMs
+  }
+
+  /** Effective limits, with the free plan's message limits while on payment hold. */
+  private async messageLimits(subscription: any, plan: any, now: Date) {
+    const limits = this.getEffectiveLimits(subscription, plan)
+    if (!this.isOnPaymentHold(subscription, plan, now)) {
+      return { ...limits, paymentHold: false }
+    }
+    const freePlan = await this.planModel.findOne({ name: 'free' })
+    if (!freePlan) return { ...limits, paymentHold: false }
+    // Never looser than a limit already set on the account. -1 is unlimited.
+    const tighter = (own: number, free: number) => {
+      if (typeof free !== 'number') return own
+      if (typeof own !== 'number' || own === -1) return free
+      return free === -1 ? own : Math.min(own, free)
+    }
+    return {
+      ...limits,
+      dailyLimit: tighter(limits.dailyLimit, freePlan.dailyLimit),
+      monthlyLimit: tighter(limits.monthlyLimit, freePlan.monthlyLimit),
+      bulkSendLimit: tighter(limits.bulkSendLimit, freePlan.bulkSendLimit),
+      paymentHold: true,
     }
   }
 
@@ -990,6 +1173,7 @@ export class BillingService {
         polarCustomerId: input.polarCustomerId,
         cancelAtPeriodEnd: input.cancelAtPeriodEnd,
         polarProductId: input.newPlanPolarProductId,
+        discountId: input.discountId,
       }),
       // Only moves forward, so a late write can never lower it.
       ...(input.modifiedAt && { $max: { polarEventAt: input.modifiedAt } }),
@@ -1535,7 +1719,9 @@ export class BillingService {
         plan = await this.planModel.findById(subscription.plan)
       }
 
-      const effectiveLimits = this.getEffectiveLimits(subscription, plan)
+      const now = new Date()
+      const effectiveLimits = await this.messageLimits(subscription, plan, now)
+      const { paymentHold } = effectiveLimits
 
       if (plan.name?.startsWith('custom')) {
         // For custom plans, check if custom limits are set to unlimited (-1)
@@ -1549,7 +1735,6 @@ export class BillingService {
         // Otherwise, continue with limit checks using effective limits
       }
 
-      const now = new Date()
       const period = this.usagePeriod(user, subscription, plan, now)
       const processedSmsToday = await this.smsModel.countDocuments({
         user: user._id,
@@ -1565,7 +1750,7 @@ export class BillingService {
       const monthlyFinite = monthlyLimit !== -1
       // Paid plans may run a little past their nominal monthly limit.
       const monthlyCeiling =
-        monthlyFinite && plan.name !== 'free'
+        monthlyFinite && plan.name !== 'free' && !paymentHold
           ? Math.floor(monthlyLimit * PAID_MONTHLY_LIMIT_MULTIPLIER)
           : monthlyLimit
 
@@ -1593,13 +1778,22 @@ export class BillingService {
         const roomText = `${pluralize(room, 'message', 'messages')} left ${
           tripped === 'daily' ? 'today' : 'in its monthly allowance'
         }`
-        const message = !reached
+        const fixPayment = `Update your payment method to restore your plan's limits: ${billingUrl()}`
+        const holdMessage = !reached
+          ? `This batch had ${value} recipients and your account has ${roomText}. Nothing was sent. Your limits are reduced because your last payment did not go through. ${fixPayment}`
+          : {
+              bulk: `This batch has ${value} recipients. Your last payment did not go through, so batches are limited to ${bulkSendLimit} recipients for now. Nothing was sent. ${fixPayment}`,
+              monthly: `Your last payment did not go through, so your account is limited to ${monthlyLimit} messages for this billing period, and they are used. Sent and received messages both count. ${fixPayment}`,
+              daily: `Your last payment did not go through, so your account is limited to ${dailyLimit} messages a day, and today's are used. Sent and received messages both count. ${fixPayment}`,
+            }[tripped]
+        const planMessage = !reached
           ? `This batch had ${value} recipients and your account has ${roomText}. Nothing was sent.`
           : {
               bulk: `This batch has ${value} recipients, and your plan allows ${bulkSendLimit} per batch. Nothing was sent. Split it into smaller batches or upgrade your plan.`,
               monthly: `Your account has used its ${monthlyLimit} messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ${formatDateTime(period.end, now)}, or upgrade your plan to keep sending now.`,
               daily: `Your account has used all ${dailyLimit} messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC, or upgrade your plan to keep sending now.`,
             }[tripped]
+        const message = paymentHold ? holdMessage : planMessage
 
         const storeReceive =
           action === 'receive_sms' && this.receivesOverLimitAllowed()
@@ -1616,6 +1810,7 @@ export class BillingService {
             monthlyLimit,
             monthlyRemaining: monthlyLimit - processedSmsLastMonth,
             bulkSendLimit,
+            ...(paymentHold && { paymentHold: true }),
           })
         }
 
@@ -1624,16 +1819,21 @@ export class BillingService {
           monthly: BillingNotificationType.MONTHLY_LIMIT_REACHED,
           daily: BillingNotificationType.DAILY_LIMIT_REACHED,
         }[tripped]
-        const title = !reached
+        const planTitle = !reached
           ? 'Your batch did not fit'
           : {
               bulk: 'Your batch was too big for your plan',
               monthly: "You've reached your monthly message limit",
               daily: "You've reached today's message limit",
             }[tripped]
-        const emailKey = reached
+        const title = paymentHold
+          ? 'Your limits are reduced until your payment goes through'
+          : planTitle
+        const planEmailKey = reached
           ? usageEmailKey(type, plan.name)
           : usageEmailKey(BillingNotificationType.BULK_SMS_LIMIT_REACHED, plan.name)
+        // The usage emails offer an upgrade, which is the wrong action here.
+        const emailKey = paymentHold ? null : planEmailKey
         // A failed notice must never let an over-limit action through.
         const notification = this.billingNotifications.notifyOnce({
           userId: user._id,
@@ -1649,12 +1849,13 @@ export class BillingService {
             bulkSendLimit,
             planName: plan.name,
             limitTripped: tripped,
+            ...(paymentHold && { paymentHold: true }),
             monthlyPeriodStart: period.start,
             monthlyResetAt: period.end,
             ...(!reached && { roomWindow: tripped, roomLeft: room }),
           },
           emailKey,
-          recordHit: tripped !== 'bulk',
+          recordHit: tripped !== 'bulk' && !paymentHold,
         })
         const logged = notification.catch((error) => {
           console.error('canPerformAction: failed to record a limit notice', {
@@ -1678,21 +1879,24 @@ export class BillingService {
             monthlyResetAt: period.end,
             bulkSendLimit,
             monthlyLimit,
+            ...(paymentHold && { paymentHold: true }),
           },
           HttpStatus.TOO_MANY_REQUESTS,
         )
       }
 
-      this.notifyApproachingLimits(
-        user._id,
-        plan.name,
-        {
-          today: processedSmsToday + value,
-          thisPeriod: processedSmsLastMonth + value,
-        },
-        effectiveLimits,
-        period,
-      )
+      if (!paymentHold) {
+        this.notifyApproachingLimits(
+          user._id,
+          plan.name,
+          {
+            today: processedSmsToday + value,
+            thisPeriod: processedSmsLastMonth + value,
+          },
+          effectiveLimits,
+          period,
+        )
+      }
 
       return { overLimit: false }
     } catch (error) {
@@ -1812,14 +2016,21 @@ export class BillingService {
     } catch (error) {
       console.error('failed to load a checkout from an email link', error?.message)
     }
-    if (
-      session &&
-      !session.isCompleted &&
-      !session.isAbandoned &&
-      session.expiresAt?.getTime() > Date.now() &&
-      session.checkoutUrl?.startsWith('https://')
-    ) {
-      return session.checkoutUrl
+    const isOpen = (row: CheckoutSessionDocument | null) =>
+      !!row &&
+      !row.isCompleted &&
+      !row.isAbandoned &&
+      row.expiresAt?.getTime() > Date.now() &&
+      !!row.checkoutUrl?.startsWith('https://')
+    if (isOpen(session) && (await this.resumeDiscountMatches(session))) {
+      // The checkout may have completed or expired during the discount check.
+      let current: CheckoutSessionDocument | null = null
+      try {
+        current = await this.checkoutSessionModel.findOne({ checkoutSessionId })
+      } catch (error) {
+        console.error('failed to reload a checkout from an email link', error?.message)
+      }
+      if (isOpen(current)) return current.checkoutUrl
     }
     const plan = encodeURIComponent(session?.planName || 'pro')
     const interval =
@@ -1827,6 +2038,24 @@ export class BillingService {
         ? session.billingInterval
         : defaultBillingInterval()
     return `${appPublicUrl()}/checkout/${plan}?billingInterval=${interval}&from=email&ref=checkout_resume`
+  }
+
+  /** Whether an open checkout carries the discount a new one would get now. */
+  private async resumeDiscountMatches(session: CheckoutSessionDocument): Promise<boolean> {
+    const stored = session.discountId ?? null
+    const live = await this.checkoutPromotion.getLivePromotion()
+    if (!live) return stored === null
+    try {
+      const plan = await this.planModel.findOne({ name: session.planName })
+      const productId =
+        session.billingInterval === 'yearly'
+          ? plan?.polarYearlyProductId
+          : plan?.polarMonthlyProductId
+      return stored === (promotionCovers(live.discount, productId) ? live.discount.id : null)
+    } catch (error) {
+      console.error('failed to load the plan of a resumed checkout', error?.message)
+      return false
+    }
   }
 
   /**

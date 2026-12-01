@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   useCurrentUser,
+  useDeviceLinkSettings,
   useGatewayStats,
   useSubscription,
   useUpdateOnboarding,
 } from '@/lib/api'
 import {
-  STEPS,
   computeStepStates,
+  stepsFor,
   type StatsShape,
   type SubShape,
   type UserShape,
@@ -65,6 +66,22 @@ export function useOnboarding() {
   const { mutate: updateOnboarding, isPending: savingOnboarding } =
     useUpdateOnboarding()
 
+  // The mode is set once the settings query has answered or failed, then
+  // never changes while the card is on screen. It decides whether a sign-in
+  // user can finish setup without a key. A failed query means sign-in is off.
+  const settingsQuery = useDeviceLinkSettings()
+  const [signInWording, setSignInWording] = useState<boolean | null>(null)
+  const dataReady =
+    userData !== undefined && stats !== undefined && currentSubscription !== undefined
+  // A query that cannot run (no session yet) does not hold the card back
+  const settingsSettled =
+    !settingsQuery.isPending || settingsQuery.fetchStatus === 'idle'
+  if (signInWording === null && dataReady && settingsSettled) {
+    setSignInWording(settingsQuery.data?.enabled === true)
+  }
+  const signIn = signInWording === true
+  const steps = stepsFor(signIn)
+
   // Detect the incomplete -> complete transition for the celebration state.
   useEffect(() => {
     const completedAt = userData?.onboarding?.completedAt ?? null
@@ -84,12 +101,18 @@ export function useOnboarding() {
 
   const stepStates = useMemo(
     () =>
-      computeStepStates(userData, stats, currentSubscription ?? null, skippedIds),
-    [userData, stats, currentSubscription, skippedIds]
+      computeStepStates(
+        userData,
+        stats,
+        currentSubscription ?? null,
+        skippedIds,
+        signIn
+      ),
+    [userData, stats, currentSubscription, skippedIds, signIn]
   )
 
   const doneCount = stepStates.filter((s) => s.isDone).length
-  const progressPercent = Math.round((doneCount / STEPS.length) * 100)
+  const progressPercent = Math.round((doneCount / steps.length) * 100)
 
   const isFreePlan =
     !currentSubscription?.plan?.name ||
@@ -123,13 +146,13 @@ export function useOnboarding() {
 
     if (candidate && stepStates.some((s) => s.id === candidate)) {
       if (!canNavigateToStep(candidate)) {
-        return firstIncomplete ?? STEPS[STEPS.length - 1].id
+        return firstIncomplete ?? steps[steps.length - 1].id
       }
       return candidate
     }
 
-    return firstIncomplete ?? STEPS[STEPS.length - 1].id
-  }, [stepStates, userData?.onboarding?.currentStepId, selectedStepId, canNavigateToStep])
+    return firstIncomplete ?? steps[steps.length - 1].id
+  }, [stepStates, userData?.onboarding?.currentStepId, selectedStepId, canNavigateToStep, steps])
 
   // When the step you are sitting on gets completed (e.g. the poll detected a
   // registered device), advance the selection to the next incomplete one.
@@ -164,7 +187,7 @@ export function useOnboarding() {
     }
     if (userData.onboarding?.completedAt) return
 
-    const allStepsDone = STEPS.every((step) =>
+    const allStepsDone = steps.every((step) =>
       step.checkDone(userData, stats, currentSubscription ?? null, skippedIds)
     )
 
@@ -172,7 +195,7 @@ export function useOnboarding() {
       autoCompletedRef.current = true
       updateOnboarding({ complete: true })
     }
-  }, [userData, stats, currentSubscription, skippedIds, subLoading, updateOnboarding])
+  }, [userData, stats, currentSubscription, skippedIds, subLoading, updateOnboarding, steps])
 
   // Legacy accounts (created before 2026) that clearly already use the product
   // get auto-completed without walking the checklist.
@@ -187,10 +210,10 @@ export function useOnboarding() {
     const cutoff = new Date('2026-01-01T00:00:00.000Z')
     if (createdAt >= cutoff) return
 
+    // No key check: a device that connected by sign-in has no key of the user's
     const hasDevice = (stats.totalDeviceCount ?? 0) >= 1
-    const hasApiKey = (stats.totalApiKeyCount ?? 0) >= 1
     const hasSent = (stats.totalSentSMSCount ?? 0) >= 1
-    if (!hasDevice || !hasApiKey || !hasSent) return
+    if (!hasDevice || !hasSent) return
 
     legacyAutoCompletedRef.current = true
     updateOnboarding({ complete: true })
@@ -219,7 +242,9 @@ export function useOnboarding() {
     if (
       userData === undefined ||
       stats === undefined ||
-      currentSubscription === undefined
+      currentSubscription === undefined ||
+      // Wait for the mode, so the steps do not change after they show
+      signInWording === null
     ) {
       return 'loading'
     }
@@ -230,6 +255,7 @@ export function useOnboarding() {
     userData,
     stats,
     currentSubscription,
+    signInWording,
     userQuery.isError,
     statsQuery.isError,
     subQuery.isError,
@@ -239,9 +265,10 @@ export function useOnboarding() {
     status,
     userData,
     subLoading,
+    signIn,
     stepStates,
     doneCount,
-    totalSteps: STEPS.length,
+    totalSteps: steps.length,
     progressPercent,
     activeStepId,
     canNavigateToStep,

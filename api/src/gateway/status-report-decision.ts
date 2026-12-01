@@ -27,6 +27,15 @@ export type StatusReport = {
   at?: Date
   code?: string
   message?: string
+  // parts the phone split the text into; only builds that report per part
+  partCount?: number
+  // a delivery report in which the carrier is still trying
+  stillTrying?: boolean
+}
+
+export type DecisionRules = {
+  // a failed part fails a long message for good
+  multipartFailureFinal?: boolean
 }
 
 export type StoredMessage = {
@@ -142,6 +151,7 @@ export function decideStatusReport(
   stored: StoredMessage,
   report: StatusReport,
   now: Date = new Date(),
+  { multipartFailureFinal = true }: DecisionRules = {},
 ): StatusDecision {
   const storedStatus = String(stored.status ?? '').toLowerCase()
   // Incoming messages have no send to report on
@@ -150,6 +160,8 @@ export function decideStatusReport(
   }
 
   const history = storedErrorHistory(stored)
+  // A failed part of a long message fails the whole message
+  const multipart = multipartFailureFinal && (report.partCount ?? 0) > 1
   const set: Record<string, unknown> = {}
   const unset: string[] = []
   const entries: ErrorHistoryEntry[] = []
@@ -190,6 +202,17 @@ export function decideStatusReport(
     }
   }
 
+  // The carrier still tries: proof of a send, never of a delivery
+  if (report.stillTrying) {
+    const waiting = ['pending', 'dispatched', 'unknown'].includes(storedStatus)
+    // A push or server failure clears, as on a sent report with no time
+    const notPhoneFailure =
+      storedStatus === 'failed' && currentFailureSource(stored, history) !== 'device'
+    if (!waiting && !notPhoneFailure) return { kind: 'noop' }
+    clearCurrentFailure()
+    return apply(stored.deliveredAt ? 'delivered' : 'sent')
+  }
+
   if (report.status === 'sent' || report.status === 'delivered') {
     const field = report.status === 'sent' ? 'sentAt' : 'deliveredAt'
     // A message the carrier already confirmed never goes back to sent
@@ -199,6 +222,11 @@ export function decideStatusReport(
     }
 
     if (storedStatus === 'failed') {
+      // Another part of a long message failed on the phone or at the carrier
+      if (multipart && currentFailureSource(stored, history) === 'device') {
+        fill()
+        return apply('failed')
+      }
       // A part that went out before another part failed, on the same clock
       if (failureHasPhoneTime(stored, history) && before(report.at, stored.failedAt)) {
         fill()
@@ -229,7 +257,8 @@ export function decideStatusReport(
   const entry = statusReportEntry(report, now)!
   if (isDuplicate(entry, history, !!report.at)) return { kind: 'noop' }
 
-  // A delivery report that did not confirm delivery never moves the status
+  // Any other delivery report that did not confirm delivery never moves the
+  // status
   if (report.status === 'delivery_failed') {
     return { kind: 'history', entries: [entry] }
   }
@@ -266,7 +295,8 @@ export function decideStatusReport(
     return apply('failed')
   }
 
-  if (storedStatus === 'sent' || storedStatus === 'delivered') {
+  // A part that failed fails a long message, whatever another part reported
+  if (!multipart && (storedStatus === 'sent' || storedStatus === 'delivered')) {
     const reached = storedStatus === 'sent' ? stored.sentAt : stored.deliveredAt
     // The failure happened before the phone reported this status
     if (before(report.at, reached)) {

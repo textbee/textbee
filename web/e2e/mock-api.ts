@@ -44,6 +44,8 @@ export async function mockApi(page: Page, overrides: MockApiOverrides = {}) {
     }
 
     if (path === '/auth/who-am-i') return json(route, { data: mockUser })
+    if (path === '/auth/correct-email')
+      return json(route, { eligible: false, reason: 'verified' })
     if (path === '/billing/current-subscription')
       return json(route, overrides.subscription ?? mockSubscription)
     if (path === '/billing/plans') return json(route, mockBillingPlans)
@@ -53,6 +55,9 @@ export async function mockApi(page: Page, overrides: MockApiOverrides = {}) {
     if (path === '/webhooks/notifications')
       return json(route, mockWebhookNotifications)
     if (path === '/auth/api-keys') return json(route, { data: mockApiKeys })
+    // Today's production API has no phone sign-in routes
+    if (path === '/auth/device-link-settings')
+      return json(route, { message: 'Not Found', statusCode: 404 }, 404)
     if (path === '/gateway/messages') return json(route, mockMessages)
 
     // Sends are device-agnostic now: the id travels in the body.

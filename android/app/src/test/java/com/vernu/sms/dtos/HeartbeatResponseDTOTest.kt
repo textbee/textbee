@@ -1,6 +1,7 @@
 package com.vernu.sms.dtos
 
 import com.google.gson.Gson
+import com.vernu.sms.helpers.DeviceConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -23,6 +24,7 @@ class HeartbeatResponseDTOTest {
           "config": {
             "sendSchedulerV2Enabled": true,
             "recoveryPollEnabled": false,
+            "directUploadEnabled": true,
             "updateNotificationsEnabled": false,
             "latestVersionCode": 20,
             "latestVersionName": "2.9.0"
@@ -39,12 +41,25 @@ class HeartbeatResponseDTOTest {
         assertEquals(3, body.pendingCount)
         assertEquals("2026-09-21T05:32:28.558Z", body.lastHeartbeat)
 
-        val config = body.config
-        assertNotNull(config)
-        assertEquals(true, config!!.sendSchedulerV2Enabled)
+        assertNotNull(body.config)
+        val config = DeviceConfig.parse(body.config)
         assertEquals(false, config.recoveryPollEnabled)
+        assertEquals(true, config.directUploadEnabled)
         assertEquals(20, config.latestVersionCode)
         assertEquals("2.9.0", config.latestVersionName)
+    }
+
+    /** Servers that predate the switch leave it out, so the saved value is kept. */
+    @Test
+    fun parsesAConfigWithoutDirectUploadEnabled() {
+        val body = Gson().fromJson(
+            """{"success":true,"fcmTokenUpdated":false,"config":{"sendSchedulerV2Enabled":true}}""",
+            HeartbeatResponseDTO::class.java,
+        )
+
+        val config = DeviceConfig.parse(body.config)
+        assertEquals(null, config.recoveryPollEnabled)
+        assertEquals(null, config.directUploadEnabled)
     }
 
     /** Older servers answered without the fields 2.9 added. */

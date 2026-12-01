@@ -3,16 +3,22 @@ import { Cron, CronExpression } from '@nestjs/schedule'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model, Types } from 'mongoose'
 import { Device, DeviceDocument } from '../schemas/device.schema'
+import { User, UserDocument } from '../../users/schemas/user.schema'
 import * as firebaseAdmin from 'firebase-admin'
 import { BatchResponse, Message } from 'firebase-admin/messaging'
-import { heartbeatAndroidConfig } from '../fcm-push-options'
+import { heartbeatAndroidConfig, pushData } from '../fcm-push-options'
 import { withSendTimeout } from '../queue/send-timeout'
 import { MonitoredJob, pingJob } from '../../common/job-monitor'
+import { resolveSetting } from '../app-settings'
+import { deviceVersionCode } from '../push-ownership'
 
 // FCM accepts at most 500 messages per sendEach call
 export const FCM_BATCH_SIZE = 500
 // A device is stale once it has not reported for this long
 export const STALE_AFTER_MS = 30 * 60 * 1000
+// From this build the device's own job period sets its limit
+export const PERIODIC_JOB_MIN_VERSION_CODE = 22
+export const PERIODIC_JOB_GRACE_MS = 15 * 60 * 1000
 // The batches of one run are spread over this window, so the phones' replies
 // arrive spread out too instead of all in the same minute
 export const PUSH_SPREAD_MS = 20 * 60 * 1000
@@ -21,17 +27,33 @@ export const BATCH_RETRY_DELAY_MS = 5_000
 // No new batch starts after this, so a run never overlaps the next hour
 export const RUN_BUDGET_MS = 50 * 60 * 1000
 
-type StaleDevice = { _id: Types.ObjectId; fcmToken?: string }
+type StaleDevice = { _id: Types.ObjectId; user?: Types.ObjectId; fcmToken?: string }
+
+type StaleCandidate = StaleDevice & {
+  lastHeartbeat?: Date | null
+  appVersionCode?: number
+  appVersionInfo?: { versionCode?: number }
+  configOverrides?: Record<string, unknown> | null
+}
+
+// How long the device may stay silent before it counts as offline
+export function staleAfterMs(device: StaleCandidate): number {
+  if (deviceVersionCode(device) < PERIODIC_JOB_MIN_VERSION_CODE) return STALE_AFTER_MS
+  const minutes = resolveSetting('periodicJobMinutes', device.configOverrides) as number
+  return minutes * 60 * 1000 + PERIODIC_JOB_GRACE_MS
+}
 
 export interface HeartbeatRunSummary {
   devices: number
   batches: number
   batchesSucceeded: number
+  batchesWithNothingToSend: number
   batchesFailed: number
   batchesSkipped: number
   sent: number
   failed: number
   invalidated: number
+  devicesSkipped: number
 }
 
 export function isPermanentFcmTokenError(
@@ -71,6 +93,7 @@ export class HeartbeatCheckTask {
 
   constructor(
     @InjectModel(Device.name) private deviceModel: Model<DeviceDocument>,
+    @InjectModel(User.name) private userModel: Model<UserDocument>,
   ) {}
 
   /**
@@ -85,10 +108,14 @@ export class HeartbeatCheckTask {
     try {
       const summary = await this.run()
       this.logger.log(
-        `Heartbeat check: ${summary.devices} stale device(s), ${summary.batchesSucceeded}/${summary.batches} batch(es) pushed, ${summary.batchesSkipped} skipped, ${summary.sent} sent, ${summary.failed} failed, ${summary.invalidated} token(s) invalidated`,
+        `Heartbeat check: ${summary.devices} stale device(s), ${summary.batchesSucceeded}/${summary.batches} batch(es) pushed, ${summary.batchesSkipped} skipped, ${summary.sent} sent, ${summary.failed} failed, ${summary.invalidated} token(s) invalidated, ${summary.devicesSkipped} device(s) skipped`,
       )
-      // A run counts when every batch was attempted and FCM accepted at least one
-      if (summary.batches === 0 || summary.batchesSucceeded > 0) {
+      // A run counts when FCM accepted a batch, or when no batch had anything to send
+      const nothingToSend =
+        summary.batchesFailed === 0 &&
+        summary.batchesSkipped === 0 &&
+        summary.batchesWithNothingToSend === summary.batches
+      if (summary.batchesSucceeded > 0 || nothingToSend) {
         pingJob(MonitoredJob.heartbeatCheck)
       }
     } catch (error) {
@@ -101,11 +128,13 @@ export class HeartbeatCheckTask {
       devices: 0,
       batches: 0,
       batchesSucceeded: 0,
+      batchesWithNothingToSend: 0,
       batchesFailed: 0,
       batchesSkipped: 0,
       sent: 0,
       failed: 0,
       invalidated: 0,
+      devicesSkipped: 0,
     }
 
     const devices = await this.findStaleDevices()
@@ -163,12 +192,15 @@ export class HeartbeatCheckTask {
   ): Promise<void> {
     // Devices that reported on their own while waiting no longer need a push
     const stillStale = await this.findStaleDevices(batch.map((d) => d._id))
-    if (stillStale.length === 0) {
-      summary.batchesSucceeded += 1
+    // Skip devices that can not act on a push
+    const toPush = await this.keepDevicesWithValidUser(stillStale)
+    summary.devicesSkipped += stillStale.length - toPush.length
+    if (toPush.length === 0) {
+      summary.batchesWithNothingToSend += 1
       return
     }
 
-    const response = await this.sendBatchWithRetry(stillStale, batchNumber)
+    const response = await this.sendBatchWithRetry(toPush, batchNumber)
     if (!response) {
       summary.batchesFailed += 1
       return
@@ -177,11 +209,13 @@ export class HeartbeatCheckTask {
     summary.batchesSucceeded += 1
     summary.sent += response.successCount
     summary.failed += response.failureCount
-    summary.invalidated += await this.invalidateDeadTokens(stillStale, response)
+    summary.invalidated += await this.invalidateDeadTokens(toPush, response)
   }
 
   private async findStaleDevices(ids?: Types.ObjectId[]): Promise<StaleDevice[]> {
-    const staleBefore = new Date(Date.now() - STALE_AFTER_MS)
+    const now = Date.now()
+    // The shortest limit of any build; longer per-device limits narrow below
+    const staleBefore = new Date(now - STALE_AFTER_MS)
     const filter: Record<string, unknown> = {
       heartbeatEnabled: true,
       enabled: true,
@@ -193,11 +227,35 @@ export class HeartbeatCheckTask {
       filter._id = { $in: ids }
     }
     // Stable order keeps a device in the same slot from one run to the next
-    return this.deviceModel
+    const candidates = await this.deviceModel
       .find(filter)
       .sort({ _id: 1 })
-      .select({ _id: 1, fcmToken: 1 })
-      .lean<StaleDevice[]>()
+      .select({
+        _id: 1,
+        user: 1,
+        fcmToken: 1,
+        lastHeartbeat: 1,
+        appVersionCode: 1,
+        'appVersionInfo.versionCode': 1,
+        configOverrides: 1,
+      })
+      .lean<StaleCandidate[]>()
+    return candidates
+      .filter(
+        (d) =>
+          !d.lastHeartbeat || now - new Date(d.lastHeartbeat).getTime() >= staleAfterMs(d),
+      )
+      .map(({ _id, user, fcmToken }) => ({ _id, user, fcmToken }))
+  }
+
+  private async keepDevicesWithValidUser(devices: StaleDevice[]): Promise<StaleDevice[]> {
+    if (devices.length === 0) {
+      return devices
+    }
+    const userIds = devices.flatMap((d) => (d.user ? [d.user] : []))
+    const existing = await this.userModel.distinct('_id', { _id: { $in: userIds } })
+    const existingIds = new Set(existing.map((id) => id.toString()))
+    return devices.filter((d) => d.user && existingIds.has(d.user.toString()))
   }
 
   /** One push call for the batch, retried once on a fresh connection. Null when both fail. */
@@ -206,7 +264,7 @@ export class HeartbeatCheckTask {
     batchNumber: number,
   ): Promise<BatchResponse | null> {
     const messages: Message[] = devices.map((device) => ({
-      data: { type: 'heartbeat_check' },
+      data: pushData(device, { type: 'heartbeat_check' }),
       token: device.fcmToken,
       android: heartbeatAndroidConfig(),
     }))

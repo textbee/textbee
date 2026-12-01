@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="com.vernu.sms">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature
         android:name="android.hardware.telephony"
@@ -11,19 +10,42 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Expedited send work runs as a foreground service on Android 11 and below -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission
+        android:name="com.google.android.gms.permission.AD_ID"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_ADSERVICES_AD_ID"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"
+        tools:node="remove" />
     <application
         android:name=".SMSGatewayApplication"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:targetApi="s"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.SMSGateway" >
+
+        <meta-data
+            android:name="google_analytics_automatic_screen_reporting_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="firebase_crashlytics_collection_enabled"
+            android:value="${crashReportsEnabled}" />
 
         <provider
             android:name="androidx.startup.InitializationProvider"
@@ -42,35 +64,25 @@
         
         <service
             android:name=".services.FCMService"
-            android:exported="false"
-            android:directBootAware="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
-        <service
-            android:name=".services.StickyNotificationService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="remoteMessaging">
-        </service>
         <receiver
             android:name=".receivers.SMSBroadcastReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
             <intent-filter
                 android:priority="1000">
                 <action android:name="android.provider.Telephony.SMS_RECEIVED"/>
             </intent-filter>
         </receiver>
 
+        <!-- Reached only through this app's explicit PendingIntents -->
         <receiver
             android:name=".receivers.SMSStatusReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="SMS_SENT" />
-                <action android:name="SMS_DELIVERED" />
-            </intent-filter>
-        </receiver>
+            android:exported="false" />
 
         <receiver android:enabled="true"
             android:name=".receivers.BootCompletedReceiver"
@@ -93,24 +105,30 @@
         <activity
             android:name=".ui.onboarding.OnboardingActivity"
             android:exported="false"
-            android:theme="@style/Theme.SMSGateway.NoActionBar" />
+            android:theme="@style/Theme.SMSGateway.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- The approval page opens intent://device-link/done with this app's package, so each build answers only its own link -->
+        <activity
+            android:name=".ui.onboarding.DeviceLinkReturnActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="textbee" android:host="device-link" android:path="/done" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".ui.main.NewMainActivity"
             android:exported="false"
-            android:theme="@style/Theme.SMSGateway.NoActionBar" />
-        <activity
-            android:name=".activities.MainActivity"
-            android:exported="true"
-            android:theme="@style/Theme.SMSGateway.NoActionBar" />
-        <activity
-            android:name=".activities.SMSFilterActivity"
-            android:exported="false"
             android:theme="@style/Theme.SMSGateway.NoActionBar"
-            android:parentActivityName=".activities.MainActivity" />
-        <activity
-            android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="portrait"
-            tools:replace="screenOrientation" />
+            android:windowSoftInputMode="adjustResize" />
+        <!-- The launcher activity up to 2.7.1. Old shortcuts still name it. -->
+        <activity-alias
+            android:name=".activities.MainActivity"
+            android:targetActivity=".ui.splash.SplashActivity"
+            android:exported="true" />
     </application>
 
 </manifest>

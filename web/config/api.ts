@@ -11,6 +11,7 @@ export const ApiEndpoints = {
 
     sendEmailVerificationEmail: () => '/auth/send-email-verification-email',
     verifyEmail: () => '/auth/verify-email',
+    correctEmail: () => '/auth/correct-email',
 
     requestPasswordReset: () => '/auth/request-password-reset',
     resetPassword: () => '/auth/reset-password',
@@ -23,10 +24,22 @@ export const ApiEndpoints = {
     revokeApiKey: (id: string) => `/auth/api-keys/${id}/revoke`,
     renameApiKey: (id: string) => `/auth/api-keys/${id}/rename`,
     deleteApiKey: (id: string) => `/auth/api-keys/${id}`,
+
+    deviceLinkSettings: () => '/auth/device-link-settings',
+    // device: a device of the account to suggest, from the dashboard's Reconnect
+    deviceLink: (code: string, device?: string) =>
+      `/auth/device-links/${encodeURIComponent(code)}${
+        device ? `?device=${encodeURIComponent(device)}` : ''
+      }`,
+    approveDeviceLink: (code: string) =>
+      `/auth/device-links/${encodeURIComponent(code)}/approve`,
+    denyDeviceLink: (code: string) =>
+      `/auth/device-links/${encodeURIComponent(code)}/deny`,
   },
   gateway: {
     listDevices: () => '/gateway/devices',
     deleteDevice: (id: string) => `/gateway/devices/${id}`,
+    updateDevice: (id: string) => `/gateway/devices/${id}`,
     setDefaultDevice: (id: string) => `/gateway/devices/${id}/set-default`,
     // Device-agnostic: the id now travels in the body, optionally, and the API
     // falls back to the account's default device when it is absent.

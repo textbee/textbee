@@ -40,6 +40,7 @@ export default function GetStartedCard() {
     status,
     userData,
     subLoading,
+    signIn,
     stepStates,
     doneCount,
     totalSteps,
@@ -290,18 +291,28 @@ export default function GetStartedCard() {
                   {isActive && (
                     <div className='animate-fade-in'>
                       <p className='mt-1 text-sm text-muted-foreground'>
-                        {step.isDone
-                          ? step.doneDescription ?? step.description
-                          : step.description}
+                        {!step.isDone
+                          ? step.description
+                          : (step.isSkipped && step.skippedDescription) ||
+                            (step.doneDescription ?? step.description)}
                       </p>
                       <div className='mt-3 flex flex-wrap items-center gap-2'>
                         <StepActions
                           stepId={step.id}
                           isDone={step.isDone}
+                          isSkipped={step.isSkipped}
                           isSaving={savingOnboarding}
                           subLoading={subLoading}
                           userEmail={userData?.email}
-                          onSkipStep={(id) => updateOnboarding({ skipStepId: id })}
+                          signIn={signIn}
+                          // The server moves to the next step of the old order,
+                          // so send the next step of the order shown here
+                          onSkipStep={(id) =>
+                            updateOnboarding({
+                              skipStepId: id,
+                              currentStepId: stepStates[index + 1]?.id,
+                            })
+                          }
                         />
                       </div>
                     </div>

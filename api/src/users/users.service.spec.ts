@@ -115,6 +115,108 @@ describe('UsersService - signup attribution', () => {
     expect(saved[0].signupDevice).toBe('other')
     expect(saved[0].client).toBeUndefined()
   })
+
+  it('stores the googleId and verification date when given', async () => {
+    const verifiedAt = new Date('2026-01-01T00:00:00Z')
+    await service.create({
+      name: 'Ada',
+      email: 'ada@example.com',
+      googleId: 'g1',
+      emailVerifiedAt: verifiedAt,
+    })
+
+    expect(saved[0].googleId).toBe('g1')
+    expect(saved[0].emailVerifiedAt).toBe(verifiedAt)
+  })
+
+  it('leaves the googleId and verification date unset by default', async () => {
+    await service.create({ name: 'Ada', email: 'ada@example.com' })
+
+    expect('googleId' in saved[0]).toBe(false)
+    expect('emailVerifiedAt' in saved[0]).toBe(false)
+  })
+})
+
+describe('UsersService - linkGoogleAccount', () => {
+  let service: UsersService
+  const userModel = { updateOne: jest.fn() }
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getModelToken(User.name), useValue: userModel },
+      ],
+    }).compile()
+
+    service = module.get<UsersService>(UsersService)
+    jest.clearAllMocks()
+    userModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+  })
+
+  it('links a verified account while it holds the address and has no link', async () => {
+    await expect(
+      service.linkGoogleAccount('user-1', 'ada@example.com', 'g1'),
+    ).resolves.toBe(true)
+
+    expect(userModel.updateOne).toHaveBeenCalledTimes(1)
+    expect(userModel.updateOne.mock.calls[0]).toStrictEqual([
+      { _id: 'user-1', email: 'ada@example.com', googleId: null },
+      { $set: { googleId: 'g1' } },
+    ])
+  })
+
+  it('links, verifies and removes the password of an unverified account in one write', async () => {
+    const verifiedAt = new Date('2026-01-01T00:00:00Z')
+
+    await expect(
+      service.linkGoogleAccount('user-1', 'ada@example.com', 'g1', {
+        verifiedAt,
+        removePassword: true,
+      }),
+    ).resolves.toBe(true)
+
+    expect(userModel.updateOne).toHaveBeenCalledTimes(1)
+    expect(userModel.updateOne.mock.calls[0]).toStrictEqual([
+      {
+        _id: 'user-1',
+        email: 'ada@example.com',
+        googleId: null,
+        emailVerifiedAt: null,
+      },
+      {
+        $set: { googleId: 'g1', emailVerifiedAt: verifiedAt },
+        $unset: { password: 1 },
+      },
+    ])
+  })
+
+  it('links and verifies an account with a verification waiver and keeps the password', async () => {
+    const verifiedAt = new Date('2026-01-01T00:00:00Z')
+
+    await service.linkGoogleAccount('user-1', 'ada@example.com', 'g1', {
+      verifiedAt,
+      removePassword: false,
+    })
+
+    expect(userModel.updateOne.mock.calls[0]).toStrictEqual([
+      {
+        _id: 'user-1',
+        email: 'ada@example.com',
+        googleId: null,
+        emailVerifiedAt: null,
+      },
+      { $set: { googleId: 'g1', emailVerifiedAt: verifiedAt } },
+    ])
+  })
+
+  it('reports false when the account no longer matches', async () => {
+    userModel.updateOne.mockResolvedValue({ matchedCount: 0 })
+
+    await expect(
+      service.linkGoogleAccount('user-1', 'ada@example.com', 'g1'),
+    ).resolves.toBe(false)
+  })
 })
 
 describe('UsersService - markMilestone', () => {
@@ -150,6 +252,43 @@ describe('UsersService - markMilestone', () => {
 
     userModel.updateOne.mockResolvedValueOnce({ modifiedCount: 0 })
     expect(await service.markMilestone('user-1', 'firstPaidAt')).toBe(false)
+  })
+})
+
+describe('UsersService - markEmailVerified', () => {
+  let service: UsersService
+  const userModel = { updateOne: jest.fn() }
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getModelToken(User.name), useValue: userModel },
+      ],
+    }).compile()
+
+    service = module.get<UsersService>(UsersService)
+    jest.clearAllMocks()
+  })
+
+  it('writes only while the account holds the address and is unverified', async () => {
+    userModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+
+    await expect(
+      service.markEmailVerified('user-1', 'ada@example.com'),
+    ).resolves.toBe(true)
+    expect(userModel.updateOne).toHaveBeenCalledWith(
+      { _id: 'user-1', email: 'ada@example.com', emailVerifiedAt: null },
+      { $set: { emailVerifiedAt: expect.any(Date) } },
+    )
+  })
+
+  it('reports false when the address changed or the account is verified', async () => {
+    userModel.updateOne.mockResolvedValue({ matchedCount: 0 })
+
+    await expect(
+      service.markEmailVerified('user-1', 'ada@example.com'),
+    ).resolves.toBe(false)
   })
 })
 
@@ -231,5 +370,104 @@ describe('UsersService - client on a real document', () => {
       userAgent: WINDOWS_CHROME,
     })
     expect(stored.signup).toBeUndefined()
+  })
+
+  it('does not write the password back when saving a document loaded without it', () => {
+    const doc = UserModel.hydrate({
+      _id: new mongoose.Types.ObjectId(),
+      email: 'ada@example.com',
+    })
+
+    doc.googleId = 'g1'
+    doc.emailVerifiedAt = new Date()
+    doc.name = 'Ada'
+
+    const changes = doc.getChanges()
+    expect(changes.$set).toMatchObject({ googleId: 'g1', name: 'Ada' })
+    expect(changes.$set).not.toHaveProperty('password')
+    expect(changes.$unset ?? {}).not.toHaveProperty('password')
+  })
+
+  it('keeps null googleId and emailVerifiedAt in the link filter after casting', () => {
+    const query = UserModel.updateOne(
+      {
+        _id: new mongoose.Types.ObjectId(),
+        email: 'ada@example.com',
+        googleId: null,
+        emailVerifiedAt: null,
+      },
+      { $set: { googleId: 'g1' } },
+    )
+    query.cast(UserModel)
+
+    expect(query.getFilter()).toMatchObject({
+      googleId: null,
+      emailVerifiedAt: null,
+    })
+  })
+})
+
+describe('UsersService - updateOnboarding', () => {
+  let service: UsersService
+  const userModel = { findOne: jest.fn() }
+
+  const account = () => {
+    const doc: any = {
+      onboarding: { currentStepId: 'api_key', skippedStepIds: [] },
+      markModified: jest.fn(),
+    }
+    doc.save = jest.fn().mockResolvedValue(doc)
+    return doc
+  }
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getModelToken(User.name), useValue: userModel },
+      ],
+    }).compile()
+
+    service = module.get<UsersService>(UsersService)
+    jest.clearAllMocks()
+  })
+
+  it('lets the API key step be skipped, as a device can connect without one', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await service.updateOnboarding({ skipStepId: 'api_key' }, { _id: 'user-1' } as any)
+
+    expect(doc.onboarding.skippedStepIds).toEqual(['api_key'])
+  })
+
+  it('keeps the step the dashboard sends over the fixed next step', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await service.updateOnboarding(
+      { skipStepId: 'api_key', currentStepId: 'choose_plan' },
+      { _id: 'user-1' } as any,
+    )
+
+    expect(doc.onboarding.currentStepId).toBe('choose_plan')
+  })
+
+  it('refuses a step id that does not exist', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await expect(
+      service.updateOnboarding({ currentStepId: 'nope' }, { _id: 'user-1' } as any),
+    ).rejects.toThrow()
+    expect(doc.save).not.toHaveBeenCalled()
+  })
+
+  it('refuses to skip a required step', async () => {
+    userModel.findOne.mockResolvedValue(account())
+
+    await expect(
+      service.updateOnboarding({ skipStepId: 'register_device' }, { _id: 'user-1' } as any),
+    ).rejects.toThrow()
   })
 })

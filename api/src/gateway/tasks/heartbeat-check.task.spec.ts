@@ -8,7 +8,10 @@ import {
   isPermanentFcmTokenError,
   PUSH_SPREAD_MS,
   RUN_BUDGET_MS,
+  STALE_AFTER_MS,
+  staleAfterMs,
 } from './heartbeat-check.task'
+import { setPlatformValues } from '../app-settings'
 
 jest.mock('firebase-admin', () => {
   const sendEach = jest.fn()
@@ -20,6 +23,7 @@ const sendEach: jest.Mock = (firebaseAdmin as any).__sendEach
 function devices(count: number) {
   return Array.from({ length: count }, (_, i) => ({
     _id: new Types.ObjectId(),
+    user: new Types.ObjectId(),
     fcmToken: `token-${i}`,
   }))
 }
@@ -40,21 +44,35 @@ describe('HeartbeatCheckTask', () => {
   // Fake clock: sleeping advances it, so slot math is exact in tests
   let clock: number
   const deviceModel = { find: jest.fn(), bulkWrite: jest.fn() }
-  let stale: Array<{ _id: Types.ObjectId; fcmToken: string }>
+  let stale: Array<{ _id: Types.ObjectId; user?: Types.ObjectId; fcmToken: string }>
+  const userModel = { distinct: jest.fn() }
+  let invalidUsers: Types.ObjectId[]
+  let projection: Record<string, unknown> | undefined
 
   beforeEach(() => {
     jest.clearAllMocks()
     stale = []
+    invalidUsers = []
+    userModel.distinct.mockImplementation(async (_field, filter) =>
+      filter._id.$in.filter((id) => !invalidUsers.some((m) => m.equals(id))),
+    )
     // The first find returns the whole stale set; later finds re-check a batch by id
     deviceModel.find.mockImplementation((filter) => {
       const lean = async () =>
         filter._id
           ? stale.filter((d) => filter._id.$in.some((id) => id.equals(d._id)))
           : stale
-      return { sort: () => ({ select: () => ({ lean }) }) }
+      return {
+        sort: () => ({
+          select: (fields: Record<string, unknown>) => {
+            projection = fields
+            return { lean }
+          },
+        }),
+      }
     })
     deviceModel.bulkWrite.mockResolvedValue({})
-    task = new HeartbeatCheckTask(deviceModel as any)
+    task = new HeartbeatCheckTask(deviceModel as any, userModel as any)
     clock = 1_700_000_000_000
     nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => clock)
     sleep = jest.fn().mockImplementation(async (ms: number) => {
@@ -102,7 +120,74 @@ describe('HeartbeatCheckTask', () => {
     const summary = await task.run()
 
     expect(sendEach).toHaveBeenCalledTimes(1)
-    expect(summary).toMatchObject({ batches: 2, batchesSucceeded: 2, sent: FCM_BATCH_SIZE })
+    expect(summary).toMatchObject({
+      batches: 2,
+      batchesSucceeded: 1,
+      batchesWithNothingToSend: 1,
+      sent: FCM_BATCH_SIZE,
+    })
+  })
+
+  it('skips devices without a valid user', async () => {
+    stale = devices(3)
+    invalidUsers = [stale[1].user]
+    delete stale[2].user
+    sendEach.mockImplementation(async (msgs) => okResponse(msgs.length))
+
+    const summary = await task.run()
+
+    expect(sendEach).toHaveBeenCalledTimes(1)
+    expect(sendEach.mock.calls[0][0].map((m) => m.token)).toEqual(['token-0'])
+    expect(sendEach.mock.calls[0][0][0].data).toEqual({
+      type: 'heartbeat_check',
+      deviceId: String(stale[0]._id),
+    })
+    expect(summary).toMatchObject({ devices: 3, sent: 1, devicesSkipped: 2 })
+  })
+
+  it('makes no push call when the whole batch is skipped', async () => {
+    stale = devices(2)
+    invalidUsers = stale.map((d) => d.user)
+
+    const summary = await task.run()
+
+    expect(sendEach).not.toHaveBeenCalled()
+    expect(summary).toMatchObject({
+      batchesSucceeded: 0,
+      batchesWithNothingToSend: 1,
+      batchesFailed: 0,
+      devicesSkipped: 2,
+    })
+  })
+
+  it('pings when no batch had anything to send', async () => {
+    stale = devices(2)
+    invalidUsers = stale.map((d) => d.user)
+
+    await task.checkAndTriggerStaleHeartbeats()
+
+    expect(sendEach).not.toHaveBeenCalled()
+    expect(pingSpy).toHaveBeenCalledWith(jobMonitor.MonitoredJob.heartbeatCheck)
+  })
+
+  it('does not ping when one batch had nothing to send and the other failed', async () => {
+    stale = devices(FCM_BATCH_SIZE + 1)
+    invalidUsers = stale.slice(0, FCM_BATCH_SIZE).map((d) => d.user)
+    sendEach.mockRejectedValue(new Error('connection lost'))
+
+    await task.checkAndTriggerStaleHeartbeats()
+
+    expect(pingSpy).not.toHaveBeenCalled()
+  })
+
+  it('counts the batch as failed and pushes nothing when the user check throws', async () => {
+    stale = devices(2)
+    userModel.distinct.mockRejectedValue(new Error('db down'))
+
+    const summary = await task.run()
+
+    expect(sendEach).not.toHaveBeenCalled()
+    expect(summary).toMatchObject({ batchesFailed: 1, batchesSucceeded: 0 })
   })
 
   it('retries a failed batch once and carries on with the next ones', async () => {
@@ -151,7 +236,14 @@ describe('HeartbeatCheckTask', () => {
         filter._id
           ? stale.filter((d) => filter._id.$in.some((id) => id.equals(d._id)))
           : stale
-      return { sort: () => ({ select: () => ({ lean }) }) }
+      return {
+        sort: () => ({
+          select: (fields: Record<string, unknown>) => {
+            projection = fields
+            return { lean }
+          },
+        }),
+      }
     })
     sendEach.mockImplementation(async (msgs) => okResponse(msgs.length))
 
@@ -205,6 +297,99 @@ describe('HeartbeatCheckTask', () => {
     const ops = deviceModel.bulkWrite.mock.calls[0][0]
     expect(ops).toHaveLength(1)
     expect(ops[0].updateOne.filter._id).toEqual(stale[1]._id)
+  })
+
+  describe('offline limit', () => {
+    const env = { ...process.env }
+    const MIN = 60 * 1000
+
+    beforeEach(() => {
+      delete process.env.PERIODIC_JOB_MINUTES
+      setPlatformValues({})
+    })
+
+    afterEach(() => {
+      process.env = { ...env }
+      setPlatformValues({})
+    })
+
+    function silentFor(minutes: number, extra: Record<string, unknown>) {
+      return {
+        _id: new Types.ObjectId(),
+        user: new Types.ObjectId(),
+        fcmToken: 'token',
+        lastHeartbeat: new Date(clock - minutes * MIN),
+        ...extra,
+      }
+    }
+
+    it('keeps the fixed limit for build 21, whatever its override says', () => {
+      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 21 })).toBe(STALE_AFTER_MS)
+      expect(
+        staleAfterMs({
+          _id: new Types.ObjectId(),
+          appVersionInfo: { versionCode: 21 },
+          configOverrides: { periodicJobMinutes: 120 },
+        }),
+      ).toBe(STALE_AFTER_MS)
+    })
+
+    it('uses the period plus 15 minutes for build 22', () => {
+      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 22 })).toBe(45 * MIN)
+      expect(
+        staleAfterMs({
+          _id: new Types.ObjectId(),
+          appVersionInfo: { versionCode: 22 },
+          configOverrides: { periodicJobMinutes: 120 },
+        }),
+      ).toBe(135 * MIN)
+      setPlatformValues({ periodicJobMinutes: 60 })
+      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 23 })).toBe(75 * MIN)
+    })
+
+    it('reads the version and the overrides with each stale device', async () => {
+      stale = []
+      await task.run()
+
+      expect(projection).toEqual(
+        expect.objectContaining({
+          lastHeartbeat: 1,
+          appVersionCode: 1,
+          'appVersionInfo.versionCode': 1,
+          configOverrides: 1,
+        }),
+      )
+    })
+
+    it('pushes only the devices past their own limit', async () => {
+      const build21 = silentFor(40, { appVersionCode: 21 })
+      const build22Due = silentFor(50, { appVersionCode: 22 })
+      const build22NotDue = silentFor(40, { appVersionInfo: { versionCode: 22 } })
+      const build22LongPeriod = silentFor(100, {
+        appVersionCode: 22,
+        configOverrides: { periodicJobMinutes: 120 },
+      })
+      const build22LongPeriodDue = silentFor(140, {
+        appVersionCode: 22,
+        configOverrides: { periodicJobMinutes: 120 },
+      })
+      const neverReported = silentFor(0, { appVersionCode: 22, lastHeartbeat: null })
+      stale = [build21, build22Due, build22NotDue, build22LongPeriod, build22LongPeriodDue, neverReported]
+      sendEach.mockImplementation(async (msgs) => okResponse(msgs.length))
+
+      const summary = await task.run()
+
+      expect(summary.devices).toBe(4)
+      const tokens = sendEach.mock.calls[0][0].length
+      expect(tokens).toBe(4)
+      const pushedIds = userModel.distinct.mock.calls[0][1]._id.$in
+      expect(pushedIds).toEqual([
+        build21.user,
+        build22Due.user,
+        build22LongPeriodDue.user,
+        neverReported.user,
+      ])
+    })
   })
 
   it('recognises permanent token errors by code and by message', () => {
