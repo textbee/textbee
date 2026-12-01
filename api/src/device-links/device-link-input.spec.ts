@@ -5,6 +5,7 @@ import {
   newPollToken,
   normalizeCode,
   parseApproveBody,
+  parseBrowserDevice,
   parseCreateBody,
   parseLinkHeaders,
   parsePollToken,
@@ -229,5 +230,22 @@ describe('parseTesters', () => {
     ]).toEqual(['665f1c2ab3d4e5f6a7b8c9d0', '665f1c2ab3d4e5f6a7b8c9d1'])
     expect(parseTesters('').size).toBe(0)
     expect(parseTesters(undefined).size).toBe(0)
+  })
+})
+
+describe('parseBrowserDevice', () => {
+  it('keeps a trimmed model and platform', () => {
+    expect(parseBrowserDevice({ browserModel: ' Pixel 8 ', browserPlatform: 'Android' })).toEqual({
+      model: 'Pixel 8',
+      platform: 'Android',
+    })
+  })
+
+  it('drops a missing, empty, too long or non-text value', () => {
+    expect(parseBrowserDevice(undefined)).toEqual({})
+    expect(parseBrowserDevice({ browserModel: '', browserPlatform: '  ' })).toEqual({})
+    expect(parseBrowserDevice({ browserModel: 'x'.repeat(65), browserPlatform: 'x'.repeat(33) })).toEqual({})
+    expect(parseBrowserDevice({ browserModel: ['Pixel 8'], browserPlatform: 1 })).toEqual({})
+    expect(parseBrowserDevice({ browserModel: 'x'.repeat(64) })).toEqual({ model: 'x'.repeat(64) })
   })
 })

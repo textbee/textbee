@@ -185,6 +185,46 @@ function inTime<T>(request: Promise<T>): Promise<T> {
   })
 }
 
+// The phone model an Android browser reports, sent with the lookup and the
+// approval; the server records whether it equals the phone's model
+type BrowserDevice = { browserModel?: string; browserPlatform?: string }
+
+type HighEntropyReader = {
+  getHighEntropyValues?: (
+    hints: string[]
+  ) => Promise<{ model?: unknown; platform?: unknown }>
+}
+
+// The page never waits longer than this for the model
+const BROWSER_DEVICE_WAIT_MS = 300
+
+async function readBrowserDevice(): Promise<BrowserDevice> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const reader = (navigator as Navigator & { userAgentData?: HighEntropyReader })
+      .userAgentData
+    if (typeof reader?.getHighEntropyValues !== 'function') return {}
+    const values = await Promise.race([
+      reader.getHighEntropyValues(['model', 'platform']),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), BROWSER_DEVICE_WAIT_MS)
+      }),
+    ])
+    const text = (value: unknown) =>
+      typeof value === 'string' && value.trim() ? value.trim() : undefined
+    const browserModel = text(values?.model)
+    const browserPlatform = text(values?.platform)
+    return {
+      ...(browserModel && { browserModel }),
+      ...(browserPlatform && { browserPlatform }),
+    }
+  } catch {
+    return {}
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 type Source = { code: string; typed: boolean; fromDashboard: boolean }
 
 // The code field as it opens: empty, or with a code and the error it got.
@@ -464,6 +504,9 @@ export default function LinkDevicePanel({
   // older one is dropped
   const latest = useRef(0)
   const framed = useIsFramed()
+  // Read once; the approval sends what the lookup sent
+  const browserRead = useRef<Promise<BrowserDevice> | null>(null)
+  const [browserDevice, setBrowserDevice] = useState<BrowserDevice>({})
 
   const enter = useCallback(
     (chars = '', error: string | null = null, note?: string) => {
@@ -484,10 +527,13 @@ export default function LinkDevicePanel({
       else setView({ kind: 'loading' })
       const again: Retry = { kind: 'lookup', next }
       try {
+        browserRead.current ??= readBrowserDevice()
+        const device = await browserRead.current
+        setBrowserDevice(device)
         const response = await inTime(
           httpBrowserClient.get(
             ApiEndpoints.auth.deviceLink(next.code, preferredDevice),
-            REQUEST_TIMEOUT
+            { ...REQUEST_TIMEOUT, params: device }
           )
         )
         const at = monotonicNow()
@@ -539,8 +585,12 @@ export default function LinkDevicePanel({
   const settle = useCallback(async (code: string) => {
     const mine = ++latest.current
     try {
+      const device = browserRead.current ? await browserRead.current : {}
       const response = await inTime(
-        httpBrowserClient.get(ApiEndpoints.auth.deviceLink(code), REQUEST_TIMEOUT)
+        httpBrowserClient.get(ApiEndpoints.auth.deviceLink(code), {
+          ...REQUEST_TIMEOUT,
+          params: device,
+        })
       )
       if (mine !== latest.current) return
       const status = (response.data?.data as DeviceLinkLookup | undefined)?.status
@@ -839,6 +889,7 @@ export default function LinkDevicePanel({
           clock={view.clock}
           source={source as Source}
           preferredDevice={preferredDevice}
+          browserDevice={browserDevice}
           heading={titleHeading}
           onDone={() => setView({ kind: 'done' })}
           onCancelled={() => setView({ kind: 'cancelled' })}
@@ -971,6 +1022,7 @@ function Approval({
   onExpired,
   onStop,
   preferredDevice,
+  browserDevice,
 }: {
   data: DeviceLinkLookup
   clock: AnswerClock
@@ -985,6 +1037,7 @@ function Approval({
   onExpired: () => void
   onStop: (text: string) => void
   preferredDevice?: string
+  browserDevice: BrowserDevice
 }) {
   // The choices of the lookup, read again when a device may have been turned
   // off in another tab. The user's own choices stay.
@@ -1155,7 +1208,7 @@ function Approval({
       const response = await inTime(
         httpBrowserClient.get(
           ApiEndpoints.auth.deviceLink(source.code, preferredDevice),
-          REQUEST_TIMEOUT
+          { ...REQUEST_TIMEOUT, params: browserDevice }
         )
       )
       const fresh = response.data?.data as DeviceLinkLookup | undefined
@@ -1182,7 +1235,7 @@ function Approval({
       recheckRunning.current = false
       setRechecking(false)
     }
-  }, [source.code, preferredDevice])
+  }, [source.code, preferredDevice, browserDevice])
 
   // Only while a box is locked by the device limit: coming back from Devices
   // in another tab reads the choices again
@@ -1232,6 +1285,7 @@ function Approval({
     if (choice === 'new' && defaultChoice && makeDefault) body.makeDefault = true
     // The server compares the choice with the suggestion it made for this device
     if (preferredDevice) body.device = preferredDevice
+    Object.assign(body, browserDevice)
     await send(body)
   }
 

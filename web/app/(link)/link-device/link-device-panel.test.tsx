@@ -99,7 +99,12 @@ function lookupData(over: Partial<DeviceLinkLookup> = {}): DeviceLinkLookup {
   }
 }
 
-type Calls = { lookups: string[]; approvals: unknown[]; denials: string[] }
+type Calls = {
+  lookups: string[]
+  lookupUrls: string[]
+  approvals: unknown[]
+  denials: string[]
+}
 
 function mockApi({
   lookup = () => HttpResponse.json({ data: lookupData() }),
@@ -110,10 +115,11 @@ function mockApi({
   approve?: () => Response | Promise<Response>
   deny?: () => Response | Promise<Response>
 } = {}): Calls {
-  const calls: Calls = { lookups: [], approvals: [], denials: [] }
+  const calls: Calls = { lookups: [], lookupUrls: [], approvals: [], denials: [] }
   server.use(
-    http.get(`${API_BASE_URL}/auth/device-links/:code`, ({ params }) => {
+    http.get(`${API_BASE_URL}/auth/device-links/:code`, ({ params, request }) => {
       calls.lookups.push(String(params.code))
+      calls.lookupUrls.push(request.url)
       return lookup()
     }),
     http.post(
@@ -1168,6 +1174,32 @@ describe('turn this device on', () => {
     expect(calls.approvals).toEqual([
       { action: 'reconnect', deviceId: DEVICE_ID, turnOn: true },
     ])
+  })
+
+  it('sends the browser model with the quiet second read', async () => {
+    Object.defineProperty(navigator, 'userAgentData', {
+      configurable: true,
+      value: {
+        getHighEntropyValues: vi.fn().mockResolvedValue({ model: 'Pixel 8', platform: 'Android' }),
+      },
+    })
+    try {
+      const calls = mockApi({
+        lookup: offLookup(
+          { default: false, allowed: false, disconnectedAt },
+          { deviceLimit: { limit: 2, active: 2, reached: true } }
+        ),
+      })
+      renderPanel('K7QX-2M9P')
+      await screen.findByRole('checkbox', { name: BOX })
+      window.dispatchEvent(new Event('focus'))
+      await waitFor(() => expect(calls.lookupUrls).toHaveLength(2))
+      const query = new URL(calls.lookupUrls[1]).searchParams
+      expect(query.get('browserModel')).toBe('Pixel 8')
+      expect(query.get('browserPlatform')).toBe('Android')
+    } finally {
+      delete (navigator as Navigator & { userAgentData?: unknown }).userAgentData
+    }
   })
 
   it('offers "Check again" beside the limit line', async () => {
@@ -2494,5 +2526,92 @@ describe('names sent by a device', () => {
     expect(screen.getByText('Pixel 8', { selector: 'bdi' })).toBeInTheDocument()
     expect(screen.getByText('Shop phone', { selector: 'bdi' })).toBeInTheDocument()
     expect(screen.getByText('samsung SM-A346E', { selector: 'bdi' })).toBeInTheDocument()
+  })
+})
+
+describe('browser model', () => {
+  const setReader = (getHighEntropyValues: () => Promise<unknown>) =>
+    Object.defineProperty(navigator, 'userAgentData', {
+      configurable: true,
+      value: { getHighEntropyValues },
+    })
+  const queryOf = (url: string) => new URL(url).searchParams
+
+  afterEach(() => {
+    delete (navigator as Navigator & { userAgentData?: unknown }).userAgentData
+  })
+
+  const approveDefault = async (calls: Calls) => {
+    renderPanel('K7QX-2M9P')
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+    await screen.findByRole('heading', { name: TEXT.doneTitle })
+    expect(calls.lookupUrls).toHaveLength(1)
+    expect(calls.approvals).toHaveLength(1)
+  }
+
+  it('sends the model and platform with the lookup and the approval when the browser reports them', async () => {
+    const read = vi.fn().mockResolvedValue({ model: ' Pixel 8 ', platform: 'Android' })
+    setReader(read)
+    const calls = mockApi()
+    await approveDefault(calls)
+    expect(read).toHaveBeenCalledWith(['model', 'platform'])
+    const query = queryOf(calls.lookupUrls[0])
+    expect(query.get('browserModel')).toBe('Pixel 8')
+    expect(query.get('browserPlatform')).toBe('Android')
+    expect(calls.approvals[0]).toMatchObject({
+      browserModel: 'Pixel 8',
+      browserPlatform: 'Android',
+    })
+  })
+
+  it('sends only the platform when the model is empty', async () => {
+    setReader(vi.fn().mockResolvedValue({ model: '', platform: 'Windows' }))
+    const calls = mockApi()
+    await approveDefault(calls)
+    const query = queryOf(calls.lookupUrls[0])
+    expect(query.has('browserModel')).toBe(false)
+    expect(query.get('browserPlatform')).toBe('Windows')
+    expect(calls.approvals[0]).not.toHaveProperty('browserModel')
+  })
+
+  it.each([
+    ['absent', () => {}],
+    ['failing', () => setReader(() => Promise.reject(new Error('blocked')))],
+    [
+      'throwing',
+      () =>
+        setReader(() => {
+          throw new Error('blocked')
+        }),
+    ],
+  ])('sends neither field when the browser reader is %s', async (_, setup) => {
+    setup()
+    const calls = mockApi()
+    await approveDefault(calls)
+    const query = queryOf(calls.lookupUrls[0])
+    expect(query.has('browserModel')).toBe(false)
+    expect(query.has('browserPlatform')).toBe(false)
+    expect(calls.approvals[0]).not.toHaveProperty('browserModel')
+    expect(calls.approvals[0]).not.toHaveProperty('browserPlatform')
+  })
+
+  it('sends the model with the check after an approval that found the request gone', async () => {
+    setReader(vi.fn().mockResolvedValue({ model: 'Pixel 8', platform: 'Android' }))
+    const calls = mockApi({ approve: () => HttpResponse.json({}, { status: 404 }) })
+    renderPanel('K7QX-2M9P')
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+    await screen.findByRole('heading', { name: TEXT.unreachableTitle })
+    expect(calls.lookupUrls).toHaveLength(2)
+    const query = queryOf(calls.lookupUrls[1])
+    expect(query.get('browserModel')).toBe('Pixel 8')
+    expect(query.get('browserPlatform')).toBe('Android')
+  })
+
+  it('does not hold the lookup for a reader that never answers', async () => {
+    setReader(() => new Promise(() => {}))
+    const calls = mockApi()
+    renderPanel('K7QX-2M9P')
+    await screen.findByRole('heading', { name: 'Connect this device?' })
+    expect(queryOf(calls.lookupUrls[0]).has('browserModel')).toBe(false)
   })
 })
