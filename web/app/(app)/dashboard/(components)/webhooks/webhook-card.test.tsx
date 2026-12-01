@@ -97,8 +97,8 @@ function DeviceFieldHarness({ deviceIds }: { deviceIds: string[] }) {
 }
 
 const formValue = () => JSON.parse(screen.getByTestId('value').textContent ?? '')
-const DEFAULT_HINT = 'Only receive events for messages handled by these devices.'
-const REMOVED_HINT = 'A selected device was removed. It gets no events.'
+const DEFAULT_HINT = 'Pick the devices whose messages this webhook gets, or keep All devices.'
+const REMOVED_HINT = 'A selected device was removed. Untick it or pick another device.'
 
 describe('WebhookDeviceField', () => {
   it('starts as all devices with the normal hint', () => {

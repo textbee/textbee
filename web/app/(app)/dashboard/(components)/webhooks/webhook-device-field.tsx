@@ -135,8 +135,8 @@ export function WebhookDeviceField<T extends FieldValues>({
             </Popover>
             <FormDescription>
               {removedIds.length > 0
-                ? 'A selected device was removed. It gets no events.'
-                : 'Only receive events for messages handled by these devices.'}
+                ? 'A selected device was removed. Untick it or pick another device.'
+                : 'Pick the devices whose messages this webhook gets, or keep All devices.'}
             </FormDescription>
             <FormMessage />
           </FormItem>
