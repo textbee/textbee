@@ -87,7 +87,8 @@ export const TEXT = {
     'Only continue if you started this on a phone you have with you. If someone sent you this link or code, cancel.',
   linkNoCode: 'The link did not hold a valid code. Enter the code shown in the app.',
   typeCode:
-    'This request came from a different network than this browser. Type the code shown in the textbee app to continue.',
+    'The phone and this browser seem to be on different networks, so the code is not filled in for you. Switch back to the textbee app to see it.',
+  codeWhere: 'The code is on the textbee app screen.',
   unverified:
     'Your email is not verified yet. You can connect the device now. Sending and receiving start after you verify.',
   turnOn: 'Turn this device on',
@@ -1048,11 +1049,14 @@ function Approval({
   const typedId = `${idBase}-typed`
   const typedErrorId = `${idBase}-typed-error`
   const typedServerErrorId = `${idBase}-typed-server-error`
+  const typedHelpId = `${idBase}-typed-help`
   const nameId = `${idBase}-name`
   const groupName = `${idBase}-choice`
 
   const askCode = (data.mustTypeCode === true && !source.typed) || forceAsk
   const showCode = !askCode
+  // Connect stays off until the typed code is complete
+  const codeMissing = askCode && typed.length < CODE_LENGTH
   const countries =
     data.requestedFrom && data.browserFrom && data.requestedFrom !== data.browserFrom
 
@@ -1520,6 +1524,20 @@ function Approval({
         event.preventDefault()
         void approve()
       }}
+      // Connect is off until the code is complete, so Enter in the code
+      // field would do nothing; it explains instead
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return
+        if (
+          event.key === 'Enter' &&
+          codeMissing &&
+          busy === null &&
+          (event.target as HTMLElement).id === typedId
+        ) {
+          event.preventDefault()
+          setTypedBad(true)
+        }
+      }}
       noValidate
       className='flex flex-col gap-5'
     >
@@ -1594,10 +1612,17 @@ function Approval({
 
       {askCode && !blocked && (
         <div className='flex flex-col gap-1.5'>
-          <p className='text-sm'>{TEXT.typeCode}</p>
-          <Label htmlFor={typedId} className='mt-1.5'>
-            Code from the app
-          </Label>
+          <div className='flex items-center gap-1.5'>
+            <Label htmlFor={typedId}>Code from the app</Label>
+            <HintPopover
+              hint={TEXT.typeCode}
+              contentLabel='Why type the code'
+              triggerLabel='Why type the code'
+              className='text-muted-foreground hover:text-foreground'
+            >
+              <Info aria-hidden className='h-3.5 w-3.5' />
+            </HintPopover>
+          </div>
           <CodeInput
             id={typedId}
             chars={typed}
@@ -1610,14 +1635,16 @@ function Approval({
             }}
             readOnly={busy !== null}
             invalid={typedBad || !!typedError}
-            describedBy={
-              typedBad
-                ? typedErrorId
-                : typedError
-                  ? typedServerErrorId
-                  : undefined
-            }
+            describedBy={[
+              typedHelpId,
+              typedBad ? typedErrorId : typedError ? typedServerErrorId : null,
+            ]
+              .filter(Boolean)
+              .join(' ')}
           />
+          <p id={typedHelpId} className='text-xs text-muted-foreground'>
+            {TEXT.codeWhere}
+          </p>
           {typedBad && (
             <p id={typedErrorId} role='alert' className='text-sm text-destructive'>
               {BAD_CODE_TEXT}
@@ -1694,8 +1721,11 @@ function Approval({
         {!blocked && (
           <Button
             type='submit'
-            className='h-12 text-base sm:h-10 sm:flex-1 sm:text-sm'
-            disabled={!choice || expired || busy !== null}
+            className={cn(
+              'h-12 text-base sm:h-10 sm:flex-1 sm:text-sm',
+              codeMissing && incompleteCodeButtonClass
+            )}
+            disabled={!choice || expired || busy !== null || codeMissing}
           >
             {busy === 'approve' && <Spinner size='sm' color='white' />}
             Connect device

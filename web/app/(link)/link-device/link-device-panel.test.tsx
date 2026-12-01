@@ -361,17 +361,31 @@ describe('link page with a code in the address', () => {
     })
     renderPanel('K7QX-2M9P')
 
-    expect(await screen.findByText(TEXT.typeCode)).toBeInTheDocument()
+    const field = await screen.findByLabelText('Code from the app')
     expect(screen.queryByText('K7QX-2M9P')).not.toBeInTheDocument()
+    // No paragraph: the reason opens from the icon, one line says where the code is
+    expect(screen.queryByText(TEXT.typeCode)).not.toBeInTheDocument()
+    expect(field).toHaveAccessibleDescription(TEXT.codeWhere)
+    await userEvent.click(screen.getByRole('button', { name: 'Why type the code' }))
+    expect(await screen.findByText(TEXT.typeCode)).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
-    expect(
-      screen.getByText('Check the code. It has 8 letters and numbers.')
-    ).toBeInTheDocument()
+    // Connect waits for a complete code instead of showing an error
+    const connect = screen.getByRole('button', { name: 'Connect device' })
+    expect(connect).toBeDisabled()
+    await userEvent.type(field, 'k7qx')
+    expect(connect).toBeDisabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // Enter on a code that is not complete explains, and sends nothing
+    await userEvent.type(field, '{Enter}', { skipClick: true })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Check the code. It has 8 letters and numbers.'
+    )
     expect(calls.approvals).toEqual([])
 
-    await userEvent.type(screen.getByLabelText('Code from the app'), 'k7qx-2m9p')
-    await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+    await userEvent.type(field, '-2m9p', { skipClick: true })
+    expect(connect).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.click(connect)
     await screen.findByText(TEXT.done)
     expect(calls.approvals).toEqual([
       { action: 'reconnect', deviceId: DEVICE_ID, typedCode: 'K7QX2M9P' },
@@ -541,7 +555,7 @@ describe('code handed over by the dashboard', () => {
     expect(window.sessionStorage.getItem(STORE_KEY)).toBeNull()
     expect(calls.lookups).toEqual(['K7QX2M9P'])
     // Typed already: the page does not ask again and shows the code
-    expect(screen.queryByText(TEXT.typeCode)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Code from the app')).not.toBeInTheDocument()
     expect(screen.getByText('K7QX-2M9P')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
@@ -562,7 +576,7 @@ describe('code handed over by the dashboard', () => {
     })
     renderPanel('K7QX-2M9P')
 
-    expect(await screen.findByText(TEXT.typeCode)).toBeInTheDocument()
+    expect(await screen.findByLabelText('Code from the app')).toBeInTheDocument()
     expect(window.sessionStorage.getItem(STORE_KEY)).toBeNull()
     expect(calls.lookups).toEqual(['K7QX2M9P'])
   })
@@ -680,12 +694,17 @@ describe('link page review fixes', () => {
     expect(window.location.search).toBe('')
     window.history.replaceState(null, '', '/')
     expect(screen.getByText(mismatch)).toBeInTheDocument()
-    expect(field).toHaveAccessibleDescription(mismatch)
+    expect(field).toHaveAccessibleDescription(`${TEXT.codeWhere} ${mismatch}`)
     expect(screen.queryByText('K7QX-2M9P')).not.toBeInTheDocument()
+    expect(screen.queryByText(TEXT.typeCode)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Why type the code' })).toBeInTheDocument()
+    const connect = screen.getByRole('button', { name: 'Connect device' })
+    expect(connect).toBeDisabled()
 
     answer = () => HttpResponse.json({ data: { status: 'approved' } })
     await userEvent.type(field, 'K7QX2M9P')
-    await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+    expect(connect).toBeEnabled()
+    await userEvent.click(connect)
     await screen.findByText(TEXT.done)
     expect(calls.approvals).toEqual([
       { action: 'reconnect', deviceId: DEVICE_ID },
@@ -2388,7 +2407,7 @@ describe('codes from links', () => {
     await userEvent.paste(LINK)
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-    expect(await screen.findByText(TEXT.typeCode)).toBeInTheDocument()
+    expect(await screen.findByLabelText('Code from the app')).toBeInTheDocument()
     expect(calls.lookups).toEqual(['K7QX2M9P'])
   })
 
@@ -2403,7 +2422,7 @@ describe('codes from links', () => {
       screen.getByText('Type the code that the app shows. A link does not work here.')
     ).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+    expect(screen.getByRole('button', { name: 'Connect device' })).toBeDisabled()
     expect(calls.approvals).toEqual([])
 
     await userEvent.type(field, 'k7qx2m9p')
@@ -2418,7 +2437,7 @@ describe('codes from links', () => {
     window.history.replaceState(null, '', '/link-device?code=K7QX-2M9P&x=1')
     mockApi({ lookup: mustType })
     renderPanel('K7QX-2M9P')
-    await screen.findByText(TEXT.typeCode)
+    await screen.findByLabelText('Code from the app')
     expect(window.location.search).toBe('?x=1')
   })
 
