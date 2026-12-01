@@ -1,12 +1,13 @@
 import { ApiProperty, getSchemaPath } from '@nestjs/swagger'
 import { SMSType } from './sms-type.enum'
+import { SIM_SELECTIONS } from './sim-report'
 
 export class SimInfoDTO {
   @ApiProperty({
     type: Number,
     required: true,
     description:
-      'Android subscription id of the SIM. Pass it as simSubscriptionId when sending to choose this SIM.',
+      'Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped, so send with simSlotIndex to choose a SIM.',
     example: 1,
   })
   subscriptionId: number
@@ -79,6 +80,44 @@ export class SimInfoDTO {
     enum: ['PHYSICAL_SIM', 'ESIM'],
   })
   subscriptionType?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Whether the SIM had network service when the device last reported.',
+    enum: [
+      'IN_SERVICE',
+      'OUT_OF_SERVICE',
+      'EMERGENCY_ONLY',
+      'POWER_OFF',
+      'UNKNOWN',
+    ],
+  })
+  serviceState?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'State of the SIM card itself, as reported by Android.',
+    example: 'READY',
+  })
+  simState?: string
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description: 'Whether the SIM was roaming when the device last reported.',
+  })
+  isRoaming?: boolean
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description: 'Signal strength on a 0 to 4 scale, where 0 is no signal.',
+    example: 3,
+  })
+  signalLevel?: number
 }
 
 export class SimInfoCollectionDTO {
@@ -95,6 +134,28 @@ export class SimInfoCollectionDTO {
     description: 'SIMs currently installed in the device.',
   })
   sims: SimInfoDTO[]
+}
+
+export class SimNumberDTO {
+  @ApiProperty({
+    type: 'integer',
+    required: true,
+    minimum: 0,
+    maximum: 7,
+    description:
+      'Zero-based SIM slot, the same as simInfo.sims[].simSlotIndex. 0 is SIM 1, 1 is SIM 2.',
+    example: 0,
+  })
+  slotIndex: number
+
+  @ApiProperty({
+    type: String,
+    required: true,
+    description:
+      'Phone number of the SIM in this slot, typed by you. Only a label: textbee does not check it and never sends by it. On update, spaces, dashes, dots and brackets are removed, then the value must be an optional + followed by 3 to 15 digits. An empty string removes the number for this slot.',
+    example: '+15555550123',
+  })
+  phoneNumber: string
 }
 
 export class RegisterDeviceInputDTO {
@@ -214,6 +275,41 @@ export class RegisterDeviceInputDTO {
     description: 'SIMs installed in the device.',
   })
   simInfo?: SimInfoCollectionDTO
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Random id of this app install, sent by the textbee app with fcmToken. Not stored on the device as sent.',
+  })
+  installId?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Package name of the app that installed the textbee app, as Android reports it. An empty string means Android has no installer name. Omit it when the app cannot read it. A value that is not a package name is ignored.',
+    example: 'com.android.vending',
+  })
+  installerPackage?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Package name of the app that started the install, as Android 11 and up reports it. A value that is not a package name is ignored.',
+    example: 'com.android.chrome',
+  })
+  initiatingPackage?: string
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'When the installed textbee app build was installed or last updated, in epoch milliseconds. A value that is not a whole number or not a plausible time is ignored.',
+    example: 1762905600000,
+  })
+  appLastUpdateTime?: number
 }
 
 /**
@@ -241,6 +337,12 @@ const DEVICE_WRITABLE_FIELDS = [
   'appVersionName',
   'appVersionCode',
   'simInfo',
+  // Read by the service to record which install holds fcmToken, never $set as is
+  'installId',
+  // Read by the service to record the app version history, never written as given
+  'installerPackage',
+  'initiatingPackage',
+  'appLastUpdateTime',
 ] as const
 
 export function pickDeviceWritableFields(
@@ -253,11 +355,32 @@ export function pickDeviceWritableFields(
   return picked
 }
 
+export class UpdateDeviceInputDTO extends RegisterDeviceInputDTO {
+  @ApiProperty({
+    type: [SimNumberDTO],
+    required: false,
+    description:
+      'Phone number labels per SIM slot, typed by you. Each entry sets or removes the number for one slot, and slots you leave out keep their number. Omit the field, or send null, to keep every number. The textbee app never sends it.',
+    example: [{ slotIndex: 0, phoneNumber: '+15555550123' }],
+  })
+  simNumbers?: SimNumberDTO[]
+}
+
+// Registration takes the phone's fields only; simNumbers is set by the owner
+export function pickDeviceUpdateFields(
+  input: UpdateDeviceInputDTO,
+): UpdateDeviceInputDTO {
+  const picked: UpdateDeviceInputDTO = pickDeviceWritableFields(input)
+  if (input?.simNumbers != null) picked.simNumbers = input.simNumbers
+  return picked
+}
+
 export class SMSData {
   @ApiProperty({
     type: String,
     required: true,
-    description: 'Text of the message. Long messages are split by the carrier.',
+    description:
+      'Text of the message. Long messages are split by the carrier. At most 9000 bytes, counted in modified UTF-8, which differs from UTF-8 only in that a character outside the Basic Multilingual Plane, such as an emoji, counts as 6 bytes and U+0000 counts as 2. That is about 9000 Latin letters, 4500 Cyrillic, Greek or Arabic letters, or 3000 Chinese, Japanese or Korean characters. A longer message gets a 400 and is not sent.',
     example: 'Your appointment is confirmed for Tuesday at 10am.',
   })
   message: string
@@ -266,16 +389,28 @@ export class SMSData {
     type: [String],
     required: true,
     description:
-      'Phone numbers to send to, in international format. Each recipient is billed as one message.',
+      'Phone numbers or short codes to send to. Use international format (+ and country code) to reach another country. Local format works for numbers in the same country as the sending SIM. Values with letters are rejected. Each recipient is billed as one message.',
     example: ['+12025550123', '+12025550124'],
   })
   recipients: string[]
 
   @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 0,
+    maximum: 7,
+    description:
+      'SIM slot to send from, starting at 0: 0 is SIM 1, 1 is SIM 2. Same numbering as simInfo.sims[].simSlotIndex. Works with or without deviceId, because SIM 2 is the same slot on every phone. The slot is a place in the phone, not a specific SIM card: a different card in that slot sends the message. When the slot has no active SIM, the message fails with SIM_SLOT_EMPTY and is not sent from another SIM. Omit it to use the preferred SIM set in the textbee app, or the device default SIM. When both simSlotIndex and simSubscriptionId are sent, simSlotIndex is used and simSubscriptionId is ignored. Older textbee app versions get a 400 when the phone cannot choose a SIM or its last report shows no SIM in that slot.',
+    example: 1,
+  })
+  simSlotIndex?: number
+
+  @ApiProperty({
     type: Number,
     required: false,
+    deprecated: true,
     description:
-      'SIM to send from, as subscriptionId from the device simInfo. Defaults to the device default SIM.',
+      'Older way to choose the SIM: use simSlotIndex instead. The subscriptionId from the device simInfo: a whole number from 0 to 2147483646, as a number or a string such as "4". A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. Fractions, text, true, false and larger numbers get a 400. Android can assign a new id when a SIM is removed and reinserted or swapped, and an id that matches no active SIM is sent from the preferred SIM set in the textbee app, or the device default SIM. Ignored when simSlotIndex is sent.',
     example: 1,
   })
   simSubscriptionId?: number
@@ -355,34 +490,158 @@ export class SendBulkSMSRequestDTO extends SendBulkSMSInputDTO {
   deviceId?: string
 }
 
+export class DeliveryReportDTO {
+  @ApiProperty({
+    type: String,
+    required: false,
+    enum: ['3gpp', '3gpp2'],
+    description: 'Format of the delivery report',
+    example: '3gpp',
+  })
+  format?: string
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'The status value Android read from the report. For 3gpp it is TP-Status: 0 to 31 delivered, 32 to 63 the carrier is still trying, 64 to 255 the carrier gave up. For 3gpp2 the error class is bits 25 and 24 and the status code is bits 23 to 16: class 0 with code 0 (accepted) still trying, codes 1 and 2 (deposited, delivered) delivered, code 3 (cancelled) the carrier gave up, any other code no verdict; class 2 still trying; class 1 or 3 the carrier gave up. When the carrier verdict is on for the device and the report has perPartUpload true, a report the carrier gave up on fails the message with errorCode CARRIER_ and the status in hex (CARRIER_0x41, or CARRIER_3GPP2_ and bits 23 to 16 for 3gpp2), and a report the carrier still tries on moves a waiting message, or one failed by the push service or the server, to sent. It never marks a message delivered.',
+    example: 0,
+  })
+  status?: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    maxLength: 600,
+    description:
+      'The raw report as a hex string, at most 600 characters. Ignored when it is longer or not hex. The server keeps the report only up to the status, never any user data.',
+  })
+  pdu?: string
+}
+
+// The SIM a device reports for one message. Every field is optional: the
+// device omits what Android does not expose, and older apps send nothing.
+export class SimUsedDTO {
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped.',
+    example: 19,
+  })
+  subscriptionId?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description: 'Zero-based slot of the SIM: 0 is SIM 1, 1 is SIM 2.',
+    example: 1,
+  })
+  slotIndex?: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Mobile network operator, as reported by Android.',
+    example: 'Example Mobile',
+  })
+  carrierName?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Label the user gave this SIM on the device.',
+    example: 'Work',
+  })
+  displayName?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Two letter country code of the SIM, lowercase.',
+    example: 'us',
+  })
+  countryIso?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Mobile country code.',
+    example: '310',
+  })
+  mcc?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Mobile network code.',
+    example: '260',
+  })
+  mnc?: string
+}
+
 export class ReceivedSMSDTO {
   @ApiProperty({
     type: String,
     required: true,
-    description: 'The message received',
+    description:
+      'Text of the message. An empty string is acknowledged but not stored.',
+    example: 'Your code is 482913',
   })
   message: string
 
   @ApiProperty({
     type: String,
-    required: true,
-    description: 'The phone number of the sender',
+    required: false,
+    description:
+      'Phone number or name of the sender. A message without a sender is acknowledged but not stored.',
+    example: '+15555550123',
   })
-  sender: string
+  sender?: string
 
   @ApiProperty({
     type: Date,
-    required: true,
-    description: 'The time the message was received',
+    required: false,
+    description:
+      'When the phone received the message, as an ISO 8601 date. Used when receivedAtInMillis is missing or 0.',
+    example: '2026-09-13T10:30:00.000Z',
   })
   receivedAt?: Date
 
   @ApiProperty({
     type: Number,
-    required: true,
-    description: 'The time the message was created',
+    required: false,
+    description:
+      'When the phone received the message, in milliseconds since the Unix epoch. Takes precedence over receivedAt. When neither is a valid time, the server time is used.',
+    example: 1789295400000,
   })
   receivedAtInMillis?: number
+
+  @ApiProperty({
+    type: SimUsedDTO,
+    required: false,
+    description:
+      'The SIM that received the message. Omit it, or any field in it, when the device cannot tell.',
+  })
+  simUsed?: SimUsedDTO
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Subscription id of the SIM that received the message. Older form of simUsed.subscriptionId, which takes precedence when both are present.',
+    example: 19,
+  })
+  simSubscriptionId?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Zero-based slot of the SIM that received the message: 0 is SIM 1, 1 is SIM 2. Older form of simUsed.slotIndex, which takes precedence when both are present.',
+    example: 1,
+  })
+  simSlotIndex?: number
 }
 
 // The device summary embedded in message responses. Message queries populate
@@ -396,6 +655,14 @@ export class MessageDeviceDTO {
     description: 'Whether the device may send and receive SMS.',
   })
   enabled: boolean
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Your own label for the device.',
+    example: 'Office phone',
+  })
+  name?: string
 
   @ApiProperty({ type: String, description: 'Device brand.', example: 'google' })
   brand: string
@@ -483,6 +750,37 @@ export class DeviceUptimeInfoDTO {
     description: 'Milliseconds since the device booted.',
   })
   uptimeMillis?: number
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description: 'When this reading was taken.',
+  })
+  lastUpdated?: Date
+}
+
+export class PowerInfoDTO {
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'Whether the app is exempt from battery optimization. When false, Android may delay the app in the background.',
+  })
+  isIgnoringBatteryOptimizations?: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description: 'Whether the device was in Doze at the last heartbeat.',
+  })
+  isDeviceIdleMode?: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description: 'Whether battery saver was on at the last heartbeat.',
+  })
+  isPowerSaveMode?: boolean
 
   @ApiProperty({
     type: Date,
@@ -723,6 +1021,22 @@ export class DeviceDTO {
   lastHeartbeat?: Date
 
   @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the API key the textbee app on this device last used is revoked. The device cannot report or receive messages until a new key is added in the app. False until the device next reports after this field was introduced. Returned by the device list only.',
+  })
+  apiKeyRevoked?: boolean
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'When the account disconnected this device in the dashboard, which turned it off. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
+  })
+  disconnectedAt?: Date
+
+  @ApiProperty({
     type: BatteryInfoDTO,
     required: false,
     description: 'Battery level at the last heartbeat.',
@@ -772,17 +1086,109 @@ export class DeviceDTO {
   systemInfo?: DeviceSystemInfoDTO
 
   @ApiProperty({
+    type: PowerInfoDTO,
+    required: false,
+    description:
+      'Android power state reported at the last heartbeat. Explains a device that is online but slow to send.',
+  })
+  powerInfo?: PowerInfoDTO
+
+  @ApiProperty({
     type: SimInfoCollectionDTO,
     required: false,
     description: 'SIMs installed in the device.',
   })
   simInfo?: SimInfoCollectionDTO
 
+  @ApiProperty({
+    type: [SimNumberDTO],
+    required: false,
+    description:
+      'Phone number labels you set per SIM slot. Absent until you set one.',
+  })
+  simNumbers?: SimNumberDTO[]
+
   @ApiProperty({ type: Date, description: 'When the device was registered.' })
   createdAt: Date
 
   @ApiProperty({ type: Date, description: 'When the device was last updated.' })
   updatedAt: Date
+}
+
+export class IssueHistoryEntryDTO {
+  @ApiProperty({
+    type: String,
+    description:
+      'Failure code. UNKNOWN when none was reported. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED, or CARRIER_ and the carrier status in hex (for example CARRIER_0x41) when the carrier reported that it could not deliver the SMS. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED or SEND_TIMEOUT.',
+    example: 'PERMISSION_DENIED',
+  })
+  code: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Stable name of the failure, for code that matches on it. Present when textbee knows the code. A phone code only gets a name when source is device.',
+    example: 'PERMISSION_DENIED',
+  })
+  name?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'What happened and how to fix it. For a known code this is the current textbee text, so it can change and improve over time; for other codes it is the stored reason, up to 300 characters.',
+  })
+  message?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The text the phone reported for this failure, when it differs from message. Phone failures only. Use message for display.',
+    example: 'Invalid destinationAddress',
+  })
+  deviceMessage?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Link to the docs section that explains this failure. Present only for codes with a docs section.',
+    example: 'https://textbee.dev/docs/sending-sms/sending-sms#short-codes',
+  })
+  docsUrl?: string
+
+  @ApiProperty({
+    type: Date,
+    description:
+      'When the failure happened. Phone time for phone failures, server time otherwise.',
+  })
+  at: Date
+
+  @ApiProperty({
+    type: String,
+    enum: ['device', 'push', 'server'],
+    description:
+      'Where the failure came from. device: the phone could not send. push: the push service could not reach the phone. server: the server could not hand the message off.',
+  })
+  source: 'device' | 'push' | 'server'
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the entry was rebuilt from the failure fields of a message recorded before this history existed.',
+  })
+  backfilled?: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the entry is a delivery report that did not confirm delivery. The message was sent; only the carrier receipt is missing, so this is not a send failure.',
+  })
+  deliveryReport?: boolean
 }
 
 export class RetrieveSMSDTO {
@@ -860,9 +1266,26 @@ export class RetrieveSMSDTO {
   @ApiProperty({
     type: Number,
     required: false,
-    description: 'SIM the message was sent from.',
+    description:
+      'SIM requested for this send, as passed in the send request. Not necessarily the SIM used: read simUsed for that.',
   })
   simSubscriptionId?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'SIM slot requested for this send, starting at 0 (0 is SIM 1), as passed in the send request. Not necessarily the SIM used: read simUsed for that.',
+  })
+  simSlotIndex?: number
+
+  @ApiProperty({
+    type: SimUsedDTO,
+    required: false,
+    description:
+      'SIM the device reports it used: the SIM that sent an outgoing message, or the SIM that received an incoming one. Absent when the device app does not report it.',
+  })
+  simUsed?: SimUsedDTO
 
   @ApiProperty({
     type: Date,
@@ -882,7 +1305,7 @@ export class RetrieveSMSDTO {
     type: Date,
     required: false,
     description:
-      'When the queue is due to hand the message to the push service. Set for queued messages that wait server-side before dispatch: scheduled sends, and large sends, which are released in waves paced to the device send delay so the phone is never asked to hold more than it can send. Absent for immediate sends.',
+      'When the queue is due to hand the message to the push service. Set for queued messages that wait server-side before dispatch: scheduled sends, large sends, which are released in waves paced to the device send delay, and sends that wait for the messages already queued for the same device, so the phone is never asked to hold more than it can send. Absent for messages handed to the push service right away.',
   })
   dispatchDueAt?: Date
 
@@ -893,6 +1316,30 @@ export class RetrieveSMSDTO {
       'When the push service accepted the message for delivery to the device. Does not mean the device has received it; sentAt is the first device-confirmed timestamp.',
   })
   dispatchedAt?: Date
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'How many times the message has been handed to the push service. Normally 1; higher when a message was dispatched again.',
+  })
+  dispatchAttempts?: number
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'When the device received the push for this message. Absent for messages handled by app versions that do not report it.',
+  })
+  pushReceivedAt?: Date
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'When the device handed the message to the radio. The gap to sentAt is time spent in the radio; the gap from pushReceivedAt is time the message waited on the device.',
+  })
+  sendAttemptedAt?: Date
 
   @ApiProperty({
     type: Date,
@@ -911,25 +1358,84 @@ export class RetrieveSMSDTO {
   @ApiProperty({
     type: Date,
     required: false,
-    description: 'When the message failed.',
+    description:
+      'When the current failure happened. Present only while status is failed. Removed when a later report shows the message was sent; the failure stays in issueHistory.',
   })
   failedAt?: Date
 
   @ApiProperty({
     type: String,
     required: false,
-    description: 'Failure code reported by the device.',
+    description:
+      'Code of the current failure, from the phone, the push service or the server. Present only while status is failed. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED or SEND_TIMEOUT.',
+    example: 'PERMISSION_DENIED',
   })
   errorCode?: string
 
   @ApiProperty({
     type: String,
     required: false,
-    description: 'Failure reason reported by the device.',
+    description:
+      'Stable name of errorCode, for code that matches on it. Present when textbee knows the code.',
+    example: 'PERMISSION_DENIED',
+  })
+  errorName?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'What happened and how to fix it. Present while status is failed. For a known errorCode this is the current textbee text, so it can change and improve over time; for other codes it is the stored reason. While status is unknown it holds a note that the phone did not report in time, which is not a failure.',
   })
   errorMessage?: string
 
-  @ApiProperty({ type: Date, description: 'When the record was created.' })
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The text the phone reported for the current failure, when it differs from errorMessage. Phone failures only. Use errorMessage for display.',
+    example: 'Invalid destinationAddress',
+  })
+  deviceMessage?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Link to the docs section that explains errorCode. Present only for codes with a docs section.',
+    example: 'https://textbee.dev/docs/sending-sms/sending-sms#short-codes',
+  })
+  docsUrl?: string
+
+  @ApiProperty({
+    type: [IssueHistoryEntryDTO],
+    required: false,
+    description:
+      'Every failure the message had, plus delivery reports that did not confirm delivery (deliveryReport: true, not failures), oldest first. Kept after the message later succeeds, so a delivered message can show the attempts that failed first. When there are more than 15, only the first 5 and the newest 10 are kept. Absent when nothing was recorded.',
+  })
+  issueHistory?: IssueHistoryEntryDTO[]
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the message was received while the account was over its plan limit. Received messages only. Absent otherwise.',
+  })
+  overLimit?: boolean
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'When the platform stored the message. Set only on a received message uploaded more than 24 hours after receivedAt, whose createdAt is set to receivedAt.',
+  })
+  originalCreatedAt?: Date
+
+  @ApiProperty({
+    type: Date,
+    description:
+      'When the record was created. For a received message uploaded more than 24 hours after receivedAt, this equals receivedAt and originalCreatedAt holds the upload time.',
+  })
   createdAt: Date
 
   @ApiProperty({ type: Date, description: 'When the record was last updated.' })
@@ -1069,8 +1575,9 @@ export class UpdateSMSStatusDTO {
   @ApiProperty({
     type: String,
     required: true,
-    description: 'The status of the SMS (sent, delivered, failed)',
-    enum: ['sent', 'delivered', 'failed'],
+    description:
+      'The status of the SMS. delivery_failed is a delivery report that did not confirm delivery. It is recorded in issueHistory and does not change the status. delivered with a deliveryReport can end as failed when the server reads the carrier status as a failure (see deliveryReport). unknown with errorCode SEND_INTERRUPTED means the app handed the message to the radio and has no result for it; a message that is still waiting becomes unknown and is not offered to the phone again. Any other value is rejected with 400.',
+    enum: ['sent', 'delivered', 'failed', 'delivery_failed'],
   })
   status: string
 
@@ -1108,6 +1615,121 @@ export class UpdateSMSStatusDTO {
     description: 'Error message if the message failed',
   })
   errorMessage?: string
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'When the device received the push for this message (in milliseconds)',
+  })
+  pushReceivedAtInMillis?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'When the device handed this message to the radio (in milliseconds)',
+  })
+  sendAttemptedAtInMillis?: number
+
+  @ApiProperty({
+    type: SimUsedDTO,
+    required: false,
+    description:
+      'The SIM the device used for this message. Can differ from the requested simSubscriptionId. Replaces the SIM stored for the message; an empty object clears it. Omit it to keep the stored SIM, and omit any field in it the device cannot tell.',
+  })
+  simUsed?: SimUsedDTO
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Subscription id of the SIM the device used for this message. Older form of simUsed.subscriptionId, which takes precedence when both are present.',
+    example: 19,
+  })
+  simSubscriptionId?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Zero-based slot of the SIM the device used for this message: 0 is SIM 1, 1 is SIM 2. Older form of simUsed.slotIndex, which takes precedence when both are present.',
+    example: 1,
+  })
+  simSlotIndex?: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    enum: SIM_SELECTIONS,
+    description:
+      'Why the device used that SIM. requested means the requested simSubscriptionId matched an active SIM. requested_invalid_fallback means the requested simSubscriptionId matched no active SIM, so the device fell back to the preferred SIM set in the textbee app, or the device default SIM. requested_slot means the device sent from the SIM in the requested simSlotIndex. requested_slot_empty means the requested slot had no active SIM, so the device did not send the message and reported it failed with SIM_SLOT_EMPTY. app_preferred and system_default mean the request named no SIM.',
+    example: 'requested',
+  })
+  simSelection?: string
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description: 'Which attempt of the device retry loop filed this report',
+  })
+  reportAttempt?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 0,
+    description:
+      'Zero-based index of the part this report is about. Sent with partCount. Ignored when it is not a whole number below partCount.',
+    example: 0,
+  })
+  partIndex?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 1,
+    maximum: 255,
+    description:
+      'Number of parts the device split the text into; 1 for a single-part message. A report with partCount is stored as a part report, and a failed part fails a message of more than one part. Omit it when the part is not known; the report then counts as one for the whole message. Ignored when it is not a whole number from 1 to 255.',
+    example: 3,
+  })
+  partCount?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'The Android result code of the sent or delivered callback, unchanged. Ignored when it is not a whole number.',
+    example: -1,
+  })
+  resultCode?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'The errorCode extra of a sent callback, when Android gives one. Ignored when it is not a whole number.',
+    example: 0,
+  })
+  radioErrorCode?: number
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'true when the device uploaded this report on its own, one per part and callback. Omit it otherwise. Only true counts. The carrier verdict in deliveryReport is read only from such reports.',
+    example: true,
+  })
+  perPartUpload?: boolean
+
+  @ApiProperty({
+    type: DeliveryReportDTO,
+    required: false,
+    description:
+      'The carrier delivery report of a delivery callback. Sent with status delivered. Fields that do not match their type are ignored.',
+  })
+  deliveryReport?: DeliveryReportDTO
 }
 
 export class HeartbeatInputDTO {
@@ -1239,11 +1861,250 @@ export class HeartbeatInputDTO {
   smsSendDelaySeconds?: number
 
   @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'Whether the app is exempt from battery optimization on the device.',
+  })
+  isIgnoringBatteryOptimizations?: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description: 'Whether the device was in Doze when it reported.',
+  })
+  isDeviceIdleMode?: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description: 'Whether battery saver was on when the device reported.',
+  })
+  isPowerSaveMode?: boolean
+
+  @ApiProperty({ type: Boolean, required: false, description: 'SEND_SMS granted' })
+  hasSendSmsPermission?: boolean
+
+  @ApiProperty({ type: Boolean, required: false, description: 'RECEIVE_SMS granted' })
+  hasReceiveSmsPermission?: boolean
+
+  @ApiProperty({ type: Boolean, required: false, description: 'READ_PHONE_STATE granted' })
+  hasReadPhoneStatePermission?: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description: 'POST_NOTIFICATIONS granted. Always true below Android 13.',
+  })
+  hasPostNotificationsPermission?: boolean
+
+  @ApiProperty({ type: Boolean, required: false, description: 'Sticky notification switched on' })
+  stickyNotificationEnabled?: boolean
+
+  @ApiProperty({ type: Boolean, required: false, description: 'Running the legacy UI' })
+  usingLegacyUi?: boolean
+
+  @ApiProperty({
     type: SimInfoCollectionDTO,
     required: false,
     description: 'SIMs installed in the device at the time of the heartbeat.',
   })
   simInfo?: SimInfoCollectionDTO
+
+  @ApiProperty({ type: String, required: false, description: 'Random id of this app install' })
+  installId?: string
+
+  @ApiProperty({ type: Boolean, required: false, description: 'The app can claim messages from the server' })
+  pullCapable?: boolean
+
+  @ApiProperty({ type: Number, required: false, description: 'Time of the last message push the app received, in epoch milliseconds' })
+  lastPushReceivedAt?: number
+
+  @ApiProperty({ type: Number, required: false, description: 'Repeated messages the app has skipped since install' })
+  dedupeSkipCount?: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Package name of the app that installed the textbee app, as Android reports it. An empty string means Android has no installer name. Omit it when the app cannot read it. A value that is not a package name is ignored.',
+  })
+  installerPackage?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Package name of the app that started the install, as Android 11 and up reports it. A value that is not a package name is ignored.',
+  })
+  initiatingPackage?: string
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'When the installed textbee app build was installed or last updated, in epoch milliseconds. A value that is not a whole number or not a plausible time is ignored.',
+  })
+  appLastUpdateTime?: number
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    maxItems: 200,
+    items: { type: 'string', pattern: '^[A-Za-z0-9._-]{1,40}$' },
+    description:
+      'Ids of the notices the user closed on this phone, newest last. The server keeps the ids that have 1 to 40 letters, digits, dots, dashes and underscores, in order, and stores the last 50 of them. Other entries are dropped. A list with no valid id, or an empty list, stores an empty list. A list of more than 200 entries, or a value that is not a list, is ignored and the stored list stays. Omit it to keep the stored list. The heartbeat never fails because of this field.',
+    example: ['update-22-2026-46'],
+  })
+  closedNoticeIds?: string[]
+}
+
+export class ClaimMessagesInputDTO {
+  @ApiProperty({ type: Number, required: false, description: 'Most messages to return, 1 to 25' })
+  limit?: number
+
+  @ApiProperty({ type: String, required: false, description: 'What made the app ask, for example heartbeat or timer' })
+  source?: string
+
+  @ApiProperty({ type: String, required: true, description: 'Random id of this app install' })
+  installId: string
+}
+
+export class DeviceConfigTuningDTO {
+  @ApiProperty({ type: Number, description: 'Shortest time in seconds between two claims, 10 to 300' })
+  claimMinGapSeconds: number
+
+  @ApiProperty({
+    type: Number,
+    description: 'Seconds before the retry job behind a direct upload starts, 30 to 3600',
+  })
+  directUploadRetryDelaySeconds: number
+
+  @ApiProperty({
+    type: Number,
+    description: 'Minutes a sending marker counts as in flight, 3 to 60',
+  })
+  sendingMarkerYoungMinutes: number
+}
+
+export class DeviceConfigNoticeDTO {
+  @ApiProperty({
+    type: String,
+    description: 'Id of the notice, up to 40 letters, digits, dots, dashes and underscores. A closed notice stays closed for this id.',
+  })
+  id: string
+
+  @ApiProperty({
+    type: String,
+    enum: ['info', 'warning', 'error'],
+    description: 'How the banner looks: grey for info, amber for warning, red for error',
+  })
+  level: 'info' | 'warning' | 'error'
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Bold first line of the banner, 1 to 60 characters, one line. Missing when the notice has no title.',
+  })
+  title?: string
+
+  @ApiProperty({ type: String, description: 'Text of the banner, 1 to 200 characters, one line' })
+  text: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Label of the button, up to 30 characters. Sent only together with actionUrl.',
+  })
+  actionLabel?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'What the button opens: an https link, or one of the app screens textbee://device-health, textbee://add-api-key and textbee://battery-settings. Sent only together with actionLabel.',
+  })
+  actionUrl?: string
+
+  @ApiProperty({ type: Boolean, description: 'Whether the user can close the banner' })
+  dismissible: boolean
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Hours, 1 to 8760, after which the app hides the notice when it has had no reply from the server. Missing means no limit.',
+  })
+  maxAgeHours?: number
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'When true, the app also shows the notice once as a silent system notification. Sent only when true.',
+  })
+  notify?: boolean
+}
+
+export class DeviceConfigDTO {
+  @ApiProperty({ type: Boolean, description: 'Use the per-message send scheduler' })
+  sendSchedulerV2Enabled: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Do not send messages while the server rejects the API key of the app. Builds that do not read it, and a missing value, mean true.',
+  })
+  refuseSendWithRejectedKey: boolean
+
+  @ApiProperty({ type: Boolean, description: 'Ask the server for missed messages' })
+  recoveryPollEnabled: boolean
+
+  @ApiProperty({ type: Boolean, description: 'Show a notification when a newer app exists' })
+  updateNotificationsEnabled: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    description: 'Upload status reports and received messages directly, with the background queue as the retry',
+  })
+  directUploadEnabled: boolean
+
+  @ApiProperty({ type: Boolean, description: 'Claim waiting messages from the server' })
+  pullEnabled: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    description: 'Upload one status report per part and callback, with partIndex and partCount',
+  })
+  partReportsEnabled: boolean
+
+  @ApiProperty({ type: Number, description: 'versionCode of the latest release' })
+  latestVersionCode: number
+
+  @ApiProperty({ type: String, description: 'versionName of the latest release' })
+  latestVersionName: string
+
+  @ApiProperty({
+    type: Number,
+    description: 'Minutes between runs of the background job that sends the heartbeat, 15 to 240',
+  })
+  periodicJobMinutes: number
+
+  @ApiProperty({ type: Number, description: 'Most entries kept in the activity log, 500 to 20000' })
+  deviceLogMaxEntries: number
+
+  @ApiProperty({ type: Boolean, description: 'Collect app usage analytics' })
+  analyticsEnabled: boolean
+
+  @ApiProperty({ type: DeviceConfigTuningDTO, description: 'Timings of the send and upload paths' })
+  tuning: DeviceConfigTuningDTO
+
+  @ApiProperty({
+    type: [DeviceConfigNoticeDTO],
+    description:
+      'Banners for the home screen, in display order. The unsupported build banner comes first when it applies. Then come the notices for this device, or else the notices for all devices (up to 5, in priority order). When an update is available, its banner comes after the first two of those notices, so it is always among the first three. The update banner is left out when the unsupported banner is sent. No two banners share an id. Empty when none applies.',
+  })
+  notices: DeviceConfigNoticeDTO[]
 }
 
 export class HeartbeatResponseDTO {
@@ -1274,6 +2135,20 @@ export class HeartbeatResponseDTO {
     description: 'Device name (if updated)',
   })
   name?: string
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description: 'Messages waiting for this device that a push may have missed',
+  })
+  pendingCount?: number
+
+  @ApiProperty({
+    type: DeviceConfigDTO,
+    required: false,
+    description: 'Settings the app applies until the next heartbeat',
+  })
+  config?: DeviceConfigDTO
 }
 
 export class GatewayStatsDTO {
@@ -1301,6 +2176,65 @@ export class GatewayStatsResponseDTO {
   data: GatewayStatsDTO
 }
 
+export class SmsPermissionStatusDTO {
+  @ApiProperty({
+    type: Boolean,
+    nullable: true,
+    description:
+      'True when your latest outgoing message failed because the textbee app on the phone lacks the SMS permission (error code PERMISSION_DENIED) and the phone has not reported the permission granted since, or when an enabled phone reported the SMS permission off in a heartbeat within the last 7 days. False when neither applies. Null when the account has never sent a message and no phone reports the permission off.',
+  })
+  needsSmsPermission: boolean | null
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Whole hours since that failure. Null unless source is failure.',
+  })
+  hoursSinceFailure: number | null
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Id of the device that reported the failure, or the missing permission in a heartbeat. Null unless needsSmsPermission is true.',
+  })
+  deviceId: string | null
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Name of that device, or its brand and model when it has no name. Null unless needsSmsPermission is true.',
+  })
+  deviceName: string | null
+
+  @ApiProperty({
+    type: Date,
+    nullable: true,
+    description:
+      'When the server received the failure report from the phone. Null unless source is failure.',
+  })
+  failedAt: Date | null
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    enum: ['failure', 'heartbeat'],
+    description:
+      'Why needsSmsPermission is true. failure: your latest outgoing message failed because the permission is missing. heartbeat: the phone reports the permission as off, and no message has failed for it yet. Null unless needsSmsPermission is true.',
+  })
+  source: 'failure' | 'heartbeat' | null
+}
+
+export class SmsPermissionStatusResponseDTO {
+  @ApiProperty({
+    type: SmsPermissionStatusDTO,
+    description: 'Whether a missing SMS permission is blocking your sends.',
+  })
+  data: SmsPermissionStatusDTO
+}
+
 export class DeviceListResponseDTO {
   @ApiProperty({ type: [DeviceDTO], description: 'Your devices.' })
   data: DeviceDTO[]
@@ -1319,6 +2253,24 @@ export class SuccessResultDTO {
 export class SuccessResponseDTO {
   @ApiProperty({ type: SuccessResultDTO, description: 'Outcome of the action.' })
   data: SuccessResultDTO
+}
+
+export class SendSMSWarningDTO {
+  @ApiProperty({
+    type: String,
+    description:
+      'Machine readable warning code. SMS_PERMISSION_MISSING: the textbee app on the sending phone last reported the SMS permission as off. The message is queued, and it fails if the permission is still off.',
+    example: 'SMS_PERMISSION_MISSING',
+  })
+  code: string
+
+  @ApiProperty({
+    type: String,
+    description: 'Human readable explanation of the warning.',
+    example:
+      'The textbee app on this phone last reported the SMS permission as off. The message fails if it is still off.',
+  })
+  message: string
 }
 
 export class SendSMSResultDTO {
@@ -1357,7 +2309,7 @@ export class SendSMSResultDTO {
     required: false,
     format: 'date-time',
     description:
-      'Projected time the device finishes sending, based on the recipient count and the device send delay setting. Present only when the batch is large enough to be released in waves. The device must stay online for the estimate to hold.',
+      'Projected time the device finishes sending, based on the recipient count, the messages already queued for the same device, and the device send delay setting. Present when the batch is released in waves or waits for messages already queued for the device. The device must stay online for the estimate to hold.',
     example: '2026-08-22T14:05:00.000Z',
   })
   estimatedCompletionAt?: string
@@ -1376,6 +2328,14 @@ export class SendSMSResultDTO {
     description: 'Messages that could not be pushed to the device.',
   })
   failureCount?: number
+
+  @ApiProperty({
+    type: SendSMSWarningDTO,
+    required: false,
+    description:
+      'Present when the message was accepted but is likely to fail, for example because the phone reported the SMS permission off in the last 7 days. Set for single sends only, not for bulk sends.',
+  })
+  warning?: SendSMSWarningDTO
 }
 
 export class SendSMSResponseDTO {
@@ -1420,11 +2380,63 @@ export class SMSBatchDTO {
   })
   recipientPreview?: string
 
-  @ApiProperty({ type: Number, description: 'Messages sent so far.' })
+  @ApiProperty({
+    type: Number,
+    description:
+      'Messages the phone reported as sent or delivered. Equals sentCount plus deliveredCount.',
+    example: 3,
+  })
   successCount: number
 
-  @ApiProperty({ type: Number, description: 'Messages that failed.' })
+  @ApiProperty({
+    type: Number,
+    description:
+      'Messages that failed, either on the phone or before they reached it.',
+    example: 1,
+  })
   failureCount: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description: 'Messages not yet handed to the phone. Paced and scheduled messages wait here.',
+    example: 0,
+  })
+  pendingCount?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description: 'Messages handed to the phone that have not reported a result yet.',
+    example: 0,
+  })
+  dispatchedCount?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Messages the phone sent that have no delivery report yet. A message moves to deliveredCount when its delivery report arrives.',
+    example: 1,
+  })
+  sentCount?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description: 'Messages with a delivery report from the carrier.',
+    example: 2,
+  })
+  deliveredCount?: number
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Messages with no result: the phone did not report back in time, or the state is one textbee does not recognize. A late report still updates the message and the batch.',
+    example: 0,
+  })
+  unknownCount?: number
 
   @ApiProperty({
     type: String,
@@ -1441,23 +2453,33 @@ export class SMSBatchDTO {
       'delivered',
     ],
     description:
-      'Progress of the batch as a whole, lowercase. Absent on batches stored before status tracking. sent and delivered appear on older batches that mirrored the per-message state.',
+      'Outcome of the batch, calculated from its messages. processing: at least one message is pending or dispatched. completed: every message was sent or delivered. failed: every message failed. partial_success: some were sent or delivered, the rest failed or are unknown. unknown: none was sent and at least one is unknown, or the batch has no messages. pending: the batch was created and no message was queued yet. sent and delivered appear only on old batches that have no messages.',
+    example: 'partial_success',
   })
   status?: string
 
   @ApiProperty({
     type: String,
     required: false,
-    description: 'Failure reason when the batch failed.',
+    description:
+      'Error from the last failed attempt to hand the batch to the phone. It can be present on a batch that later sent some messages.',
   })
   error?: string
 
   @ApiProperty({
     type: Date,
     required: false,
-    description: 'When the batch finished.',
+    description:
+      'When the batch reached its current final status. Absent while the batch is processing.',
   })
   completedAt?: Date
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description: 'When the status and counts were last calculated from the messages.',
+  })
+  statusCheckedAt?: Date
 
   @ApiProperty({ type: Date, description: 'When the batch was created.' })
   createdAt: Date

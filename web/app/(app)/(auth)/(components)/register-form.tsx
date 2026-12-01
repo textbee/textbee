@@ -1,16 +1,21 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
+import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import PasswordInput from './password-input'
+import EmailTypoHint from './email-typo-hint'
+import { authButtonClass, authFieldClass } from './auth-styles'
 
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -22,6 +27,10 @@ import { Routes } from '@/config/routes'
 import { useTurnstile } from '@/lib/turnstile'
 import { readAttribution } from '@/lib/analytics/attribution'
 import { track } from '@/lib/analytics/track'
+import { redirectFromLocation } from '@/lib/auth-redirect'
+import { isLinkDevicePath, loadPage } from '@/lib/device-link'
+import { saveLastLoginMethod } from '@/lib/last-login-method'
+import { suggestEmail } from '@/lib/email-typo'
 
 const registerSchema = z.object({
   name: z
@@ -48,6 +57,7 @@ type RegisterFormValues = z.output<typeof registerSchema>
 
 export default function RegisterForm() {
   const router = useRouter()
+  const [emailSuggestion, setEmailSuggestion] = useState<string | null>(null)
 
   const form = useForm<RegisterFormInput, unknown, RegisterFormValues>({
     resolver: zodResolver(registerSchema),
@@ -122,8 +132,13 @@ export default function RegisterForm() {
           message: 'Failed to create account',
         })
       } else {
+        saveLastLoginMethod('password')
         track('sign_up', { method: 'email' })
-        router.push(`${Routes.verifyEmail}?verificationEmailSent=1`)
+        const destination =
+          redirectFromLocation() ?? `${Routes.verifyEmail}?verificationEmailSent=1`
+        // The link page arrives as its own document, with its own headers
+        if (isLinkDevicePath(destination)) loadPage(destination)
+        else router.push(destination)
       }
     } catch (error) {
       console.error('register error:', error)
@@ -136,15 +151,28 @@ export default function RegisterForm() {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className='space-y-4'>
+      <form
+        noValidate
+        onSubmit={(event) => {
+          // A hint only: the signup goes through with the typed address.
+          setEmailSuggestion(suggestEmail(form.getValues('email')))
+          return form.handleSubmit(onSubmit)(event)
+        }}
+        className='space-y-4'
+      >
         <FormField
           control={form.control}
           name='name'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Full Name</FormLabel>
+              <FormLabel>Full name</FormLabel>
               <FormControl>
-                <Input placeholder='John Doe' {...field} className='dark:text-white dark:bg-gray-800' />
+                <Input
+                  autoComplete='name'
+                  placeholder='Jane Cooper'
+                  className={authFieldClass}
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -157,8 +185,32 @@ export default function RegisterForm() {
             <FormItem>
               <FormLabel>Email</FormLabel>
               <FormControl>
-                <Input placeholder='m@example.com' {...field} className='dark:text-white dark:bg-gray-800' />
+                <Input
+                  type='email'
+                  autoComplete='email'
+                  placeholder='you@company.com'
+                  className={authFieldClass}
+                  {...field}
+                  onChange={(event) => {
+                    field.onChange(event)
+                    setEmailSuggestion(null)
+                  }}
+                  onBlur={() => {
+                    field.onBlur()
+                    setEmailSuggestion(suggestEmail(field.value))
+                  }}
+                />
               </FormControl>
+              <EmailTypoHint
+                suggestion={emailSuggestion}
+                onUse={(suggestion) => {
+                  form.setValue('email', suggestion, {
+                    shouldDirty: true,
+                    shouldValidate: form.formState.isSubmitted,
+                  })
+                  setEmailSuggestion(null)
+                }}
+              />
               <FormMessage />
             </FormItem>
           )}
@@ -170,8 +222,14 @@ export default function RegisterForm() {
             <FormItem>
               <FormLabel>Password</FormLabel>
               <FormControl>
-                <Input type='password' {...field} className='dark:text-white dark:bg-gray-800' />
+                <PasswordInput
+                  autoComplete='new-password'
+                  placeholder='Create a password'
+                  className={authFieldClass}
+                  {...field}
+                />
               </FormControl>
+              <FormDescription>At least 8 characters.</FormDescription>
               <FormMessage />
             </FormItem>
           )}
@@ -181,10 +239,42 @@ export default function RegisterForm() {
           name='phone'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Phone (optional)</FormLabel>
+              <FormLabel>
+                Phone{' '}
+                <span className='font-normal text-muted-foreground'>
+                  (optional)
+                </span>
+              </FormLabel>
               <FormControl>
-                <Input placeholder='+1 (555) 000-0000' {...field} className='dark:text-white dark:bg-gray-800' />
+                <Input
+                  type='tel'
+                  autoComplete='tel'
+                  placeholder='+1 202 555 0123'
+                  className={authFieldClass}
+                  {...field}
+                />
               </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name='marketingOptIn'
+          render={({ field }) => (
+            <FormItem>
+              <div className='flex items-start gap-3 space-y-0'>
+                <FormControl>
+                  <Checkbox
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                    className='mt-0.5'
+                  />
+                </FormControl>
+                <FormLabel className='text-sm font-normal leading-5 text-muted-foreground'>
+                  Email me about new features and offers
+                </FormLabel>
+              </div>
               <FormMessage />
             </FormItem>
           )}
@@ -205,43 +295,22 @@ export default function RegisterForm() {
           )}
         />
         {form.formState.errors.root && (
-          <p className='text-sm font-medium text-red-500'>
+          <p className='text-sm font-medium text-destructive'>
             {form.formState.errors.root.message}
           </p>
         )}
-
-        <FormField
-          control={form.control}
-          name='marketingOptIn'
-          render={({ field }) => (
-            <FormItem>
-              <div className='flex items-center space-x-3 space-y-0'>
-                <FormControl>
-                  <Checkbox
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-                <FormLabel className='text-sm'>
-                  I want to receive updates about new features and promotions
-                </FormLabel>
-              </div>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
         <Button
-          className='w-full'
+          className={authButtonClass}
           type='submit'
           disabled={form.formState.isSubmitting}
         >
           {form.formState.isSubmitting ? (
             <>
-              {/* <Icons.spinner className="mr-2 h-4 w-4 animate-spin" /> */}
+              <Loader2 className='animate-spin' aria-hidden />
               Creating account...
             </>
           ) : (
-            'Sign Up'
+            'Create account'
           )}
         </Button>
       </form>

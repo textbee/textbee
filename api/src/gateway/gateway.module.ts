@@ -8,14 +8,23 @@ import { AuthModule } from '../auth/auth.module'
 import { UsersModule } from '../users/users.module'
 import { SMS, SMSSchema } from './schemas/sms.schema'
 import { SMSBatch, SMSBatchSchema } from './schemas/sms-batch.schema'
-import { WebhookModule } from 'src/webhook/webhook.module'
-import { BillingModule } from 'src/billing/billing.module'
+import { SMSPartReport, SMSPartReportSchema } from './schemas/sms-part-report.schema'
+import { WebhookModule } from '../webhook/webhook.module'
+import { BillingModule } from '../billing/billing.module'
 import { BullModule } from '@nestjs/bull'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { SmsQueueService } from './queue/sms-queue.service'
 import { SmsQueueProcessor } from './queue/sms-queue.processor'
 import { SmsStatusUpdateTask } from './tasks/sms-status-update.task'
 import { HeartbeatCheckTask } from './tasks/heartbeat-check.task'
+import { SmsBatchStatusService } from './sms-batch-status.service'
+import { SEND_JOB_TIMEOUT_MS } from './queue/send-timeout'
+import { AppConfig, AppConfigSchema } from './schemas/app-config.schema'
+import { appConfigProviderFactory } from './app-config.provider'
+import {
+  DeviceLink,
+  DeviceLinkSchema,
+} from '../device-links/schemas/device-link.schema'
 
 @Module({
   imports: [
@@ -36,6 +45,16 @@ import { HeartbeatCheckTask } from './tasks/heartbeat-check.task'
         name: SMSBatch.name,
         schema: SMSBatchSchema,
       },
+      {
+        name: SMSPartReport.name,
+        schema: SMSPartReportSchema,
+      },
+      {
+        name: AppConfig.name,
+        schema: AppConfigSchema,
+      },
+      // Read and updated when a phone sign-in completes
+      { name: DeviceLink.name, schema: DeviceLinkSchema },
     ]),
     BullModule.registerQueueAsync({
       name: 'sms',
@@ -47,6 +66,7 @@ import { HeartbeatCheckTask } from './tasks/heartbeat-check.task'
           duration: configService.get<number>('SMS_QUEUE_LIMITER_DURATION_MS', 1000),
         },
         defaultJobOptions: {
+          timeout: SEND_JOB_TIMEOUT_MS,
           attempts: 2,
           backoff: {
             type: 'exponential',
@@ -59,12 +79,20 @@ import { HeartbeatCheckTask } from './tasks/heartbeat-check.task'
     }),
     AuthModule,
     UsersModule,
-    WebhookModule,
+    forwardRef(() => WebhookModule),
     forwardRef(() => BillingModule),
     ConfigModule,
   ],
   controllers: [GatewayController],
-  providers: [GatewayService, SmsQueueService, SmsQueueProcessor, SmsStatusUpdateTask, HeartbeatCheckTask],
+  providers: [
+    GatewayService,
+    SmsQueueService,
+    SmsQueueProcessor,
+    SmsStatusUpdateTask,
+    HeartbeatCheckTask,
+    SmsBatchStatusService,
+    appConfigProviderFactory,
+  ],
   exports: [MongooseModule, GatewayService, SmsQueueService],
 })
 export class GatewayModule {}

@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { AlertTriangle, Check, Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -29,6 +29,7 @@ import { ApiEndpoints } from '@/config/api'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { useTurnstile } from '@/lib/turnstile'
+import { useCurrentUser } from '@/lib/api'
 
 const SupportFormSchema = z.object({
   name: z.string().min(1, { message: 'Name is required' }),
@@ -50,12 +51,17 @@ export default function SupportForm() {
   const router = useRouter()
 
   const { data: session } = useSession()
+  const { data: currentUser } = useCurrentUser({
+    enabled: Boolean(session?.user),
+  })
+  const sessionEmail = session?.user?.email || ''
+  const emailEdited = useRef(false)
 
   const form = useForm({
     resolver: zodResolver(SupportFormSchema),
     defaultValues: {
       name: session?.user?.name || '',
-      email: session?.user?.email || '',
+      email: currentUser?.email || sessionEmail,
       phone: session?.user?.phone || '',
       category: 'general',
       message: '',
@@ -88,6 +94,13 @@ export default function SupportForm() {
       form.setError('turnstileToken', { type: 'manual', message: turnstileError })
     }
   }, [turnstileError, form])
+
+  // Follow the account email until the user edits the field.
+  useEffect(() => {
+    if (currentUser?.email && !emailEdited.current) {
+      form.setValue('email', currentUser.email)
+    }
+  }, [currentUser?.email, form])
 
   const onSubmit = async (data: any) => {
     setIsSubmitting(true)
@@ -187,7 +200,15 @@ export default function SupportForm() {
             <FormItem>
               <FormLabel>Email</FormLabel>
               <FormControl>
-                <Input placeholder='your@email.com' type='email' {...field} />
+                <Input
+                  placeholder='your@email.com'
+                  type='email'
+                  {...field}
+                  onChange={(event) => {
+                    emailEdited.current = true
+                    field.onChange(event)
+                  }}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -201,7 +222,7 @@ export default function SupportForm() {
             <FormItem>
               <FormLabel>Phone (Optional)</FormLabel>
               <FormControl>
-                <Input placeholder='+1234567890' type='tel' {...field} />
+                <Input placeholder='+12025550123' type='tel' {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -242,14 +263,14 @@ export default function SupportForm() {
           )}
         />
         {isSubmitSuccessful && (
-          <div className='flex items-center gap-2 text-green-500'>
+          <div className='flex items-center gap-2 text-success'>
             <Check className='h-4 w-4' /> We have received your message, we will
             get back to you soon.
           </div>
         )}
 
         {errorMessage && (
-          <div className='flex items-center gap-2 text-red-500'>
+          <div className='flex items-center gap-2 text-destructive'>
             <AlertTriangle className='h-4 w-4' /> {errorMessage}
           </div>
         )}

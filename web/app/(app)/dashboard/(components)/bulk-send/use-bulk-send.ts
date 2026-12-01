@@ -23,6 +23,7 @@ import {
   FALLBACK_MAX_ROWS,
   MAX_FILE_SIZE,
 } from './constants'
+import { SIM_ID_ERROR } from '@/lib/sim-id'
 
 // All bulk-send state in one place, mirroring get-started/use-onboarding.
 // The steps are presentation only and read this through a single prop.
@@ -33,6 +34,8 @@ export function useBulkSend() {
   const [recipientColumn, setRecipientColumn] = useState('')
   const [template, setTemplate] = useState('')
   const [deviceId, setDeviceId] = useState<string | null>(null)
+  // Zero-based slot, or the older subscription ID. Only one is ever set.
+  const [simSlotIndex, setSimSlotIndex] = useState<number>()
   const [simSubscriptionId, setSimSubscriptionId] = useState<number>()
   const [previewIndex, setPreviewIndex] = useState(0)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -74,6 +77,13 @@ export function useBulkSend() {
   }
 
   const onDrop = useCallback((accepted: File[], rejections: FileRejection[]) => {
+    // react-dropzone 20 keeps the first valid file of a multi-file drop, so
+    // count every dropped file before taking accepted[0].
+    if (accepted.length + rejections.length > 1) {
+      setFileError('Please drop a single CSV file.')
+      return
+    }
+
     const file = accepted[0]
 
     // react-dropzone still calls onDrop when every file was filtered out by
@@ -177,9 +187,9 @@ export function useBulkSend() {
   const rowCapExceeded = maxRows !== undefined && recipientCount > maxRows
 
   const selectedDevice = devices?.find((d) => d._id === deviceId)
-  const availableSims = Array.isArray((selectedDevice as any)?.simInfo?.sims)
-    ? (selectedDevice as any).simInfo.sims
-    : []
+  // NaN while the typed SIM ID is not a whole number; the send waits for a fix
+  const simIdInvalid =
+    simSubscriptionId !== undefined && Number.isNaN(simSubscriptionId)
 
   // A phone sends one message at a time with a configurable pause between
   // each, so a batch takes as long as the pacing says it will. The device
@@ -229,11 +239,13 @@ export function useBulkSend() {
     reset: resetSend,
   } = useMutation({
     mutationFn: async () => {
+      if (simIdInvalid) throw new Error(SIM_ID_ERROR)
       // Only rows that survived validation are sent. The previous version
       // mapped every parsed row, including blanks and duplicates.
       const messages = plan.valid.map((row) => ({
         message: renderTemplate(template, row.data),
         recipients: [row.raw],
+        ...(simSlotIndex !== undefined && { simSlotIndex }),
         ...(simSubscriptionId !== undefined && { simSubscriptionId }),
       }))
 
@@ -274,6 +286,8 @@ export function useBulkSend() {
     setTemplate,
     deviceId,
     setDeviceId,
+    simSlotIndex,
+    setSimSlotIndex,
     simSubscriptionId,
     setSimSubscriptionId,
     previewIndex,
@@ -283,6 +297,7 @@ export function useBulkSend() {
     templateRef,
     devices,
     maxRows,
+    paymentHold: subscription?.usage?.paymentHold === true,
     resetFile,
     rowCapExceeded,
     rowCapUnknown,
@@ -297,7 +312,7 @@ export function useBulkSend() {
     plan,
     unknownVariables,
     selectedDevice,
-    availableSims,
+    simIdInvalid,
     safePreviewIndex,
     previewRow,
     previewMessage,

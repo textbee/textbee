@@ -1,10 +1,24 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
-import { Document, SchemaTypes, Types } from 'mongoose'
+import { Document, Schema as MongooseSchema, SchemaTypes, Types } from 'mongoose'
 import { Device } from './device.schema'
 import { SMSBatch } from './sms-batch.schema'
 import { User } from '../../users/schemas/user.schema'
+import { SimUsed } from '../sim-report'
+import { ErrorHistoryEntry } from '../error-history'
 
 export type SMSDocument = SMS & Document
+
+const ErrorHistoryEntrySchema = new MongooseSchema(
+  {
+    code: String,
+    message: String,
+    at: Date,
+    source: String,
+    backfilled: Boolean,
+    deliveryReport: Boolean,
+  },
+  { _id: false },
+)
 
 @Schema({ timestamps: true })
 export class SMS {
@@ -54,6 +68,17 @@ export class SMS {
   @Prop({ type: Date })
   dispatchedAt: Date
 
+  // How many times the message has been handed to the push service
+  @Prop({ type: Number })
+  dispatchAttempts?: number
+
+  // Reported by the phone: when it got the push, and when it called the radio
+  @Prop({ type: Date })
+  pushReceivedAt?: Date
+
+  @Prop({ type: Date })
+  sendAttemptedAt?: Date
+
   @Prop({ type: Date })
   sentAt: Date
 
@@ -69,6 +94,10 @@ export class SMS {
   @Prop({ type: String, required: false })
   errorMessage: string
 
+  // Every failure the message had, oldest first, kept after it recovers
+  @Prop({ type: [ErrorHistoryEntrySchema], default: undefined })
+  issueHistory?: ErrorHistoryEntry[]
+
   // @Prop({ type: String })
   // failureReason: string
 
@@ -82,12 +111,41 @@ export class SMS {
     | 'unknown'
     | 'received'
 
+  // The SIM requested by the caller, not necessarily the one used
   @Prop({ type: Number, required: false })
   simSubscriptionId?: number
 
-  // misc metadata for debugging
-  @Prop({ type: Object })
+  // The SIM slot requested by the caller. The subscription id it was mapped to
+  // for older apps is metadata.simMappedSubscriptionId.
+  @Prop({ type: Number, required: false })
+  simSlotIndex?: number
+
+  // The SIM the phone reports it used; absent from builds that do not report it
+  @Prop({
+    type: {
+      subscriptionId: Number,
+      slotIndex: Number,
+      carrierName: String,
+      displayName: String,
+      countryIso: String,
+      mcc: String,
+      mnc: String,
+    },
+    _id: false,
+  })
+  simUsed?: SimUsed
+
+  // misc metadata for debugging, not part of the public message shape
+  @Prop({ type: Object, select: false })
   metadata: Record<string, any>
+
+  // received while the account was over its plan limit
+  @Prop({ type: Boolean })
+  overLimit?: boolean
+
+  // upload time, kept when createdAt is moved back to receivedAt
+  @Prop({ type: Date })
+  originalCreatedAt?: Date
 
   // set by { timestamps: true }; declared here for typing only, no @Prop
   createdAt?: Date
@@ -103,3 +161,12 @@ SMSSchema.index({ user: 1, createdAt: -1, type: 1 })
 // other index can supply it. Build on Atlas before deploying; autoIndex would
 // otherwise build it at boot.
 SMSSchema.index({ user: 1, createdAt: -1, _id: -1 })
+// Serves the per-device recovery poll and its count on every heartbeat.
+// Build on Atlas before deploying.
+SMSSchema.index({ device: 1, status: 1, requestedAt: -1 })
+// Serves the sweep for messages no phone collected. Only rows that carry a
+// claim time are in it. Build on Atlas before deploying.
+SMSSchema.index(
+  { status: 1, 'metadata.claimableAt': 1 },
+  { partialFilterExpression: { 'metadata.claimableAt': { $exists: true } } },
+)

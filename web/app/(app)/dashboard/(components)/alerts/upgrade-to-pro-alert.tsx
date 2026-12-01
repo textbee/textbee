@@ -1,24 +1,51 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { useSubscription } from '@/lib/api'
-import { checkoutPath } from '@/lib/plans'
+import { useBillingPlans, useSubscription } from '@/lib/api'
+import { freePromotionEligible } from '@/lib/billing'
+import {
+  checkoutPath,
+  formatPlanPrice,
+  formatPromotionEnd,
+  priceTiers,
+  promotionDurationLabel,
+  promotionInterval,
+  promotionLine,
+  type PricedPlanTier,
+} from '@/lib/plans'
 import { Routes } from '@/config/routes'
 import Link from 'next/link'
 import { useMemo } from 'react'
 
-const DISCOUNT_CODE_FALLBACK = null
-const DISCOUNT_PERCENTAGE_FALLBACK = null
+const CTA_MESSAGES = [
+  'Upgrade to Pro for exclusive features and benefits!',
+  'Unlock premium features with our Pro plan today!',
+  'Take your experience to the next level with Pro!',
+  'Pro users get priority support and advanced features!',
+]
+const CTA_BUTTONS = ['Get Pro Now!', 'Upgrade Today!', 'Go Pro!', 'Unlock Pro!']
 
-const envDiscountCode = process.env.NEXT_PUBLIC_DISCOUNT_CODE?.trim()
-const envDiscountPercentage = process.env.NEXT_PUBLIC_DISCOUNT_PERCENTAGE?.trim()
-
-const discountCode = (envDiscountCode !== undefined && envDiscountCode !== '') 
-  ? envDiscountCode 
-  : DISCOUNT_CODE_FALLBACK
-const discountPercentage = (envDiscountPercentage !== undefined && envDiscountPercentage !== '')
-  ? envDiscountPercentage
-  : DISCOUNT_PERCENTAGE_FALLBACK
-const isDiscountEnabled = discountCode !== null && discountCode !== '' && discountPercentage !== null && discountPercentage !== ''
+/** Banner copy for a live promotion on Pro, built only from its data. */
+function promotionBanner(tier: PricedPlanTier) {
+  const promotion = tier.promotion!
+  const yearly = promotion.yearlyPrice !== undefined && tier.yearlyPrice !== undefined
+  const sale = yearly ? promotion.yearlyPrice : promotion.monthlyPrice
+  const list = yearly ? tier.yearlyPrice : tier.monthlyPrice
+  const term = promotionDurationLabel(promotion)
+  const lasts = term || 'for as long as you stay subscribed'
+  const end = formatPromotionEnd(promotion.endsAt)
+  const price =
+    sale !== undefined && list !== undefined
+      ? `Pro is ${formatPlanPrice(sale)} a ${yearly ? 'year' : 'month'} instead of ${formatPlanPrice(list)}, ${lasts}. `
+      : ''
+  return {
+    // A forever discount puts the end in the headline instead of a term.
+    message: `${promotion.label}: ${promotion.percentOff}% off Pro${
+      term ? `, ${term}` : end ? ` until ${end}` : ''
+    }`,
+    subMessage: `${price}Applied at checkout.${term && end ? ` Ends ${end}.` : ''}`,
+    buttonText: `Get ${promotion.percentOff}% off`,
+  }
+}
 
 export default function UpgradeToProAlert() {
   const {
@@ -26,6 +53,13 @@ export default function UpgradeToProAlert() {
     isLoading: isLoadingSubscription,
     error: subscriptionError,
   } = useSubscription()
+  const { data: plans } = useBillingPlans()
+
+  // Only accounts without a paid plan reach a new checkout, so only they see it.
+  const proTier = freePromotionEligible(currentSubscription)
+    ? priceTiers(plans).find((tier) => tier.id === 'pro')
+    : undefined
+  const promoTier = proTier?.promotion ? proTier : undefined
 
   const monthlyUsagePercentage = currentSubscription?.usage?.monthlyUsagePercentage || 0
   const monthlyLimit = currentSubscription?.usage?.monthlyLimit || 0
@@ -34,76 +68,51 @@ export default function UpgradeToProAlert() {
   const alertConfig = useMemo(() => {
     if (monthlyUsagePercentage >= 100 ) {
       return {
-        bgColor: 'bg-linear-to-r from-red-600 to-red-800',
+        bgColor: 'border-destructive/30 bg-destructive/[0.07]',
         message: "⚠️ Monthly limit exceeded! Your requests will be rejected until you upgrade.",
         subMessage: `You've used ${processedSmsLastMonth} of ${monthlyLimit} SMS this month.`,
         buttonText: "Upgrade Now!",
-        buttonColor: 'bg-white text-red-600 hover:bg-red-50 hover:text-red-700 border-red-600',
+        buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
         urgency: 'critical'
       }
     } else if (monthlyUsagePercentage >= 80) {
       return {
-        bgColor: 'bg-linear-to-r from-orange-500 to-red-500',
+        bgColor: 'border-warning/30 bg-warning/[0.08]',
         message: "⚠️ Approaching limit! Upgrade to Pro to avoid service interruption.",
         subMessage: `You've used ${monthlyUsagePercentage}% of your monthly SMS limit (${processedSmsLastMonth}/${monthlyLimit}).`,
         buttonText: "Upgrade Before Limit!",
-        buttonColor: 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700 border-orange-600',
+        buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
         urgency: 'warning'
       }
-    } else {
-      const allCtaMessages = [
-        "Upgrade to Pro for exclusive features and benefits!",
-        "Offer: You are eligible for a 30% discount when upgrading to Pro!",
-        "Unlock premium features with our Pro plan today!",
-        "Take your experience to the next level with Pro!",
-        "Pro users get priority support and advanced features!",
-        "Limited time offer: Upgrade to Pro and save 30%!",
-      ]
-      const allButtonTexts = [
-        "Get Pro Now!",
-        "Upgrade Today!",
-        "Go Pro!",
-        "Unlock Pro!",
-        "Claim Your Discount!",
-        "Upgrade & Save!",
-      ]
-      
-      // Filter out discount-related messages if discount is not enabled
-      const ctaMessages = isDiscountEnabled
-        ? allCtaMessages
-        : allCtaMessages.filter(
-            (msg) =>
-              !msg.toLowerCase().includes('discount') &&
-              !msg.toLowerCase().includes('offer') &&
-              !msg.toLowerCase().includes('save') &&
-              !msg.includes('30%')
-          )
-      
-      const buttonTexts = isDiscountEnabled
-        ? allButtonTexts
-        : allButtonTexts.filter(
-            (text) =>
-              !text.toLowerCase().includes('discount') &&
-              !text.toLowerCase().includes('save')
-          )
-      
-      const randomIndex = Math.floor(Math.random() * ctaMessages.length)
-      
-      const subMessage = isDiscountEnabled
-        ? `Use discount code ${discountCode} at checkout for a ${discountPercentage}% discount!`
-        : "Unlock premium features, priority support, and advanced capabilities with Pro!"
-      
+    } else if (promoTier) {
       return {
-        bgColor: 'bg-linear-to-r from-brand-500 to-brand-600',
-        message: ctaMessages[randomIndex],
-        subMessage,
-        buttonText: buttonTexts[randomIndex],
-        buttonColor:
-          'bg-white text-brand-700 hover:bg-brand-50 border-transparent',
+        bgColor: 'border-primary/25 bg-primary/[0.06]',
+        ...promotionBanner(promoTier),
+        buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
+        urgency: 'normal'
+      }
+    } else {
+      const randomIndex = Math.floor(Math.random() * CTA_MESSAGES.length)
+
+      return {
+        bgColor: 'border-primary/25 bg-primary/[0.06]',
+        message: CTA_MESSAGES[randomIndex],
+        subMessage: "Unlock premium features, priority support, and advanced capabilities with Pro!",
+        buttonText: CTA_BUTTONS[randomIndex],
+        buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
         urgency: 'normal'
       }
     }
-  }, [monthlyUsagePercentage, monthlyLimit, processedSmsLastMonth])
+  }, [monthlyUsagePercentage, monthlyLimit, processedSmsLastMonth, promoTier])
+
+  // At a limit the headline stays; the promotion is one added line.
+  const saleLine =
+    promoTier && alertConfig.urgency !== 'normal'
+      ? promotionLine(promoTier.promotion!, 'Pro')
+      : undefined
+  const proHref = promoTier
+    ? checkoutPath('pro', promotionInterval(promoTier), 'app_usage_alert')
+    : checkoutPath('pro', undefined, 'app_usage_alert')
 
   const planName = currentSubscription?.plan?.name
 
@@ -115,28 +124,33 @@ export default function UpgradeToProAlert() {
     return null
   }
 
+  // The past-due alert covers this; a bigger plan is not the fix.
+  if (currentSubscription.usage?.paymentHold) {
+    return null
+  }
+
   if (planName === 'pro') {
     if (monthlyUsagePercentage < 80) return null
 
     const scaleAlertConfig =
       monthlyUsagePercentage >= 100
         ? {
-            bgColor: 'bg-linear-to-r from-red-600 to-red-800',
+            bgColor: 'border-destructive/30 bg-destructive/[0.07]',
             message: '⚠️ Monthly limit exceeded! Upgrade to Scale for 25,000 SMS/mo.',
             subMessage: `You've used ${processedSmsLastMonth} of ${monthlyLimit} SMS this month.`,
             buttonText: 'Upgrade to Scale!',
-            buttonColor: 'bg-white text-red-600 hover:bg-red-50 hover:text-red-700 border-red-600',
+            buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
           }
         : {
-            bgColor: 'bg-linear-to-r from-orange-500 to-red-500',
+            bgColor: 'border-warning/30 bg-warning/[0.08]',
             message: '⚠️ Approaching Pro limit! Scale up to 25,000 SMS/mo.',
             subMessage: `You've used ${monthlyUsagePercentage}% of your monthly SMS limit (${processedSmsLastMonth}/${monthlyLimit}).`,
             buttonText: 'Upgrade to Scale',
-            buttonColor: 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700 border-orange-600',
+            buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
           }
 
     return (
-      <Alert className={`${scaleAlertConfig.bgColor} text-white`}>
+      <Alert className={`${scaleAlertConfig.bgColor} text-foreground`}>
         <AlertDescription className='flex flex-col sm:flex-row flex-wrap items-center gap-2 md:gap-4'>
           <span className='w-full sm:flex-1 text-center sm:text-left text-sm md:text-base font-medium'>
             {scaleAlertConfig.message}
@@ -151,7 +165,7 @@ export default function UpgradeToProAlert() {
               asChild
               className={`${scaleAlertConfig.buttonColor} text-xs md:text-sm`}
             >
-              <Link href={checkoutPath('scale')}>
+              <Link href={checkoutPath('scale', undefined, 'app_usage_alert')}>
                 {scaleAlertConfig.buttonText}
               </Link>
             </Button>
@@ -160,7 +174,7 @@ export default function UpgradeToProAlert() {
               variant='outline'
               size='sm'
               asChild
-              className='bg-brand-600 text-white hover:bg-brand-700 text-xs md:text-sm'
+              className='text-xs md:text-sm'
             >
               <Link
                 href={`${Routes.landingPage}/pricing`}
@@ -177,17 +191,14 @@ export default function UpgradeToProAlert() {
   }
 
   return (
-    <Alert className={`${alertConfig.bgColor} text-white`}>
+    <Alert className={`${alertConfig.bgColor} text-foreground`}>
       <AlertDescription className='flex flex-col sm:flex-row flex-wrap items-center gap-2 md:gap-4'>
         <span className='w-full sm:flex-1 text-center sm:text-left text-sm md:text-base font-medium'>
           {alertConfig.message}
         </span>
         <span className='w-full sm:flex-1 text-center sm:text-left text-xs md:text-sm'>
-          {alertConfig.urgency === 'normal' && isDiscountEnabled ? (
-            <>Use discount code <strong className="text-yellow-200">{discountCode}</strong> at checkout for a {discountPercentage}% discount!</>
-          ) : (
-            alertConfig.subMessage
-          )}
+          {alertConfig.subMessage}
+          {saleLine && <span className='mt-1 block font-medium'>{saleLine}</span>}
         </span>
         <div className='w-full sm:w-auto mt-2 sm:mt-0 flex justify-center sm:justify-end flex-wrap gap-1 md:gap-2'>
           <Button
@@ -196,7 +207,7 @@ export default function UpgradeToProAlert() {
             asChild
             className={`${alertConfig.buttonColor} text-xs md:text-sm`}
           >
-            <Link href={checkoutPath('pro')}>{alertConfig.buttonText}</Link>
+            <Link href={proHref}>{alertConfig.buttonText}</Link>
           </Button>
           {/* The dashboard has no pricing route; /#pricing was its own root. */}
           {alertConfig.urgency === 'normal' && (
@@ -204,7 +215,7 @@ export default function UpgradeToProAlert() {
               variant='outline'
               size='sm'
               asChild
-              className='bg-brand-600 text-white hover:bg-brand-700 text-xs md:text-sm'
+              className='text-xs md:text-sm'
             >
               <Link
                 href={`${Routes.landingPage}/pricing`}

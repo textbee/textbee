@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Headers,
   Param,
   Patch,
   Post,
@@ -21,6 +22,7 @@ import {
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger'
+import { Throttle } from '@nestjs/throttler'
 import { AuthGuard } from '../auth/guards/auth.guard'
 import {
   CursorPaginationMetaDTO,
@@ -31,6 +33,8 @@ import {
   MessagePageMetaDTO,
   ReceivedSMSDTO,
   RegisterDeviceInputDTO,
+  UpdateDeviceInputDTO,
+  pickDeviceUpdateFields,
   pickDeviceWritableFields,
   RetrieveSMSResponseDTO,
   SendBulkSMSInputDTO,
@@ -40,14 +44,27 @@ import {
   SendSMSResponseDTO,
   SMSBatchResponseDTO,
   SMSResponseDTO,
+  SmsPermissionStatusResponseDTO,
   SuccessResponseDTO,
   UpdateSMSStatusDTO,
+  ClaimMessagesInputDTO,
   HeartbeatInputDTO,
   HeartbeatResponseDTO,
 } from './gateway.dto'
 import { GatewayService } from './gateway.service'
+import { batchRequestDetails } from './batch-request'
 import { CanModifyDevice } from './guards/can-modify-device.guard'
+import {
+  DeviceRouteThrottleGuard,
+  deviceRouteIpLimit,
+} from './guards/device-route-throttle.guard'
 import { parseMessageQuery } from './message-query'
+import { parseLinkHeaders } from '../device-links/device-link-input'
+import { DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
+
+// The key of a request when it is a phone sign-in key
+const signInKeyOf = (req: any) =>
+  req?.apiKey?.source === DEVICE_LINK_KEY_SOURCE ? req.apiKey : undefined
 
 const DEVICE_ID_PARAM = {
   name: 'id',
@@ -62,6 +79,11 @@ const UNAUTHORIZED_RESPONSE = {
 const DEVICE_NOT_FOUND_RESPONSE = {
   status: 404,
   description: 'No device with that id on your account.',
+} as const
+
+const ACCOUNT_BLOCKED_RESPONSE = {
+  status: 403,
+  description: 'This account cannot send or receive messages.',
 } as const
 
 const INVALID_DEVICE_ID_RESPONSE = {
@@ -110,6 +132,24 @@ export class GatewayController {
 
   @UseGuards(AuthGuard)
   @ApiOperation({
+    summary: 'Check whether a missing SMS permission blocks sending',
+    description:
+      'Reads your latest outgoing message. If it failed with error code PERMISSION_DENIED, the textbee app on that phone lacks the SMS permission (or the Phone permission, for a send from a chosen SIM) and every send from it fails until the permission is granted (source failure). Otherwise, if an enabled phone reported the SMS permission off in a heartbeat within the last 7 days, the result also says the permission is needed, before any send is attempted (source heartbeat). The result clears as soon as a later message is sent or the phone reports the permission granted.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Permission status.',
+    type: SmsPermissionStatusResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @Get('/sms-permission-status')
+  async getSmsPermissionStatus(@Request() req) {
+    const data = await this.gatewayService.getSmsPermissionStatus(req.user)
+    return { data }
+  }
+
+  @UseGuards(AuthGuard)
+  @ApiOperation({
     summary: 'Register a device',
     description:
       'Pairs an Android phone with your account. The textbee app calls this on setup and again whenever the push token changes.',
@@ -125,6 +165,8 @@ export class GatewayController {
     const data = await this.gatewayService.registerDevice(
       pickDeviceWritableFields(input),
       req.user,
+      req.apiKey?._id,
+      parseLinkHeaders(req.headers),
     )
     return { data }
   }
@@ -175,13 +217,18 @@ export class GatewayController {
   @ApiOperation({
     summary: 'Update a device',
     description:
-      'Changes device settings such as the name or whether it is enabled. Only writable device fields are applied.',
+      'Changes device settings such as the name, whether it is enabled, or the phone number labels per SIM slot. Only writable device fields are applied.',
   })
   @ApiParam(DEVICE_ID_PARAM)
   @ApiResponse({
     status: 200,
     description: 'The updated device.',
     type: DeviceResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'simNumbers is invalid: a slotIndex outside 0 to 7, the same slot twice, or a phone number that is not an optional + followed by 3 to 15 digits.',
   })
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
@@ -190,12 +237,19 @@ export class GatewayController {
   @Patch('/devices/:id')
   async updateDevice(
     @Param('id') deviceId: string,
-    @Body() input: RegisterDeviceInputDTO,
+    @Body() input: UpdateDeviceInputDTO,
+    @Request() req,
   ) {
+    const signInKey = signInKeyOf(req)
+    const phone = parseLinkHeaders(req.headers)
     const data = await this.gatewayService.updateDevice(
       deviceId,
-      pickDeviceWritableFields(input),
+      pickDeviceUpdateFields(input),
+      { apiKeyId: signInKey?._id, requestKeyId: req.apiKey?._id, phone },
     )
+    if (signInKey) {
+      await this.gatewayService.completeSignInConnect(deviceId, signInKey, phone)
+    }
     return { data }
   }
 
@@ -219,9 +273,38 @@ export class GatewayController {
   async heartbeat(
     @Param('id') deviceId: string,
     @Body() input: HeartbeatInputDTO,
+    @Request() req,
   ): Promise<HeartbeatResponseDTO> {
-    const data = await this.gatewayService.heartbeat(deviceId, input)
+    const data = await this.gatewayService.heartbeat(
+      deviceId,
+      input,
+      req.apiKey?._id,
+      parseLinkHeaders(req.headers),
+      !!signInKeyOf(req),
+    )
     return data
+  }
+
+  @ApiOperation({
+    summary: 'Disconnect a device',
+    description:
+      'Called by the textbee app when the user disconnects the device. The device is turned off, loses its push address, and its waiting messages fail. A call from an app install that no longer owns the device changes nothing on the device. A sign-in key is revoked.',
+  })
+  @ApiParam(DEVICE_ID_PARAM)
+  @ApiResponse({ status: 200, description: 'The device is disconnected.' })
+  @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
+  @UseGuards(AuthGuard, CanModifyDevice)
+  @Post('/devices/:id/disconnect')
+  @HttpCode(HttpStatus.OK)
+  async disconnectDevice(@Param('id') deviceId: string, @Request() req) {
+    const data = await this.gatewayService.disconnectDevice(
+      deviceId,
+      req.apiKey,
+      parseLinkHeaders(req.headers),
+    )
+    return { data }
   }
 
   @ApiOperation({
@@ -281,9 +364,10 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, or the message could not be pushed to the phone.',
+      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the message could not be pushed to the phone.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
   @ApiResponse({
     status: 429,
     description:
@@ -297,7 +381,11 @@ export class GatewayController {
       req.user,
       body.deviceId,
     )
-    const data = await this.gatewayService.sendSMS(device._id.toString(), body)
+    const data = await this.gatewayService.sendSMS(
+      device._id.toString(),
+      body,
+      batchRequestDetails(req),
+    )
     return { data }
   }
 
@@ -314,9 +402,10 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, or the batch could not be pushed to the phone.',
+      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the batch could not be pushed to the phone. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
   @ApiResponse({
     status: 429,
     description:
@@ -336,6 +425,7 @@ export class GatewayController {
     const data = await this.gatewayService.sendBulkSMS(
       device._id.toString(),
       body,
+      batchRequestDetails(req),
     )
     return { data }
   }
@@ -358,8 +448,13 @@ export class GatewayController {
   async sendSMS(
     @Param('id') deviceId: string,
     @Body() smsData: SendSMSInputDTO,
+    @Request() req,
   ) {
-    const data = await this.gatewayService.sendSMS(deviceId, smsData)
+    const data = await this.gatewayService.sendSMS(
+      deviceId,
+      smsData,
+      batchRequestDetails(req),
+    )
     return { data }
   }
 
@@ -380,8 +475,13 @@ export class GatewayController {
   async sendBulkSMS(
     @Param('id') deviceId: string,
     @Body() body: SendBulkSMSInputDTO,
+    @Request() req,
   ) {
-    const data = await this.gatewayService.sendBulkSMS(deviceId, body)
+    const data = await this.gatewayService.sendBulkSMS(
+      deviceId,
+      body,
+      batchRequestDetails(req),
+    )
     return { data }
   }
 
@@ -389,18 +489,32 @@ export class GatewayController {
   @ApiOperation({
     summary: 'Report an incoming SMS',
     description:
-      'Called by the textbee app when the phone receives a message. This is how received message history and MESSAGE_RECEIVED webhooks get their data.',
+      'Called by the textbee app when the phone receives a message. This is how received message history and MESSAGE_RECEIVED webhooks get their data. ' +
+      'A message with no text or no sender returns 200 with data.ignored set to true and is not stored. A missing or non-string message returns 400. ' +
+      'A message is stored even when the account is over its plan limit, with overLimit set to true. ' +
+      'A message uploaded more than 24 hours after receivedAt is stored with createdAt set to receivedAt and the upload time in originalCreatedAt. ' +
+      'MESSAGE_RECEIVED webhooks are not sent for a message uploaded more than 48 hours after receivedAt.',
   })
   @ApiParam(DEVICE_ID_PARAM)
-  @ApiResponse({ status: 200, description: 'The message was stored.' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'The message was stored, or acknowledged and ignored when it has no text or no sender.',
+  })
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
   @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
   @HttpCode(HttpStatus.OK)
   @Post('/devices/:id/receive-sms')
-  @UseGuards(AuthGuard, CanModifyDevice)
-  async receiveSMS(@Param('id') deviceId: string, @Body() dto: ReceivedSMSDTO) {
-    const data = await this.gatewayService.receiveSMS(deviceId, dto)
+  @UseGuards(AuthGuard, CanModifyDevice, DeviceRouteThrottleGuard)
+  @Throttle({ default: { limit: deviceRouteIpLimit } })
+  async receiveSMS(
+    @Param('id') deviceId: string,
+    @Body() dto: ReceivedSMSDTO,
+    @Headers('x-sdk-client') sdkClient?: string,
+  ) {
+    const data = await this.gatewayService.receiveSMS(deviceId, dto, sdkClient)
     return { data }
   }
 
@@ -411,16 +525,21 @@ export class GatewayController {
     deprecated: true,
   })
   @ApiParam(DEVICE_ID_PARAM)
-  @ApiResponse({ status: 200, description: 'The message was stored.' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'The message was stored, or acknowledged and ignored when it has no text or no sender.',
+  })
   @HttpCode(HttpStatus.OK)
-  // legacy alias kept for older app versions and integrations
+  // Legacy alias for very old builds: plain per-IP limit and no device guard, on purpose
   @Post('/devices/:id/receiveSMS')
   @UseGuards(AuthGuard, CanModifyDevice)
   async receiveSMSLegacy(
     @Param('id') deviceId: string,
     @Body() dto: ReceivedSMSDTO,
+    @Headers('x-sdk-client') sdkClient?: string,
   ) {
-    return await this.receiveSMS(deviceId, dto)
+    return await this.receiveSMS(deviceId, dto, sdkClient)
   }
 
   @ApiOperation({
@@ -430,7 +549,8 @@ export class GatewayController {
       'Filter by device, direction, status, text, and time range. ' +
       'Two pagination modes: page numbers for browsing, or cursor for polling. ' +
       'To poll for new messages: request order=asc with a from timestamp, follow nextCursor until hasMore is false, then resume from the last nextCursor on the next poll. ' +
-      'Time filters apply to createdAt (when the platform stored the message); for received messages this is upload time, which can lag the receivedAt shown on the message if the device was offline.',
+      'Time filters apply to createdAt (when the platform stored the message). For received messages this is upload time, which can lag receivedAt if the device was offline. ' +
+      'A received message uploaded more than 24 hours after receivedAt is stored with createdAt set to receivedAt and the upload time in originalCreatedAt, so a poll that has already moved past receivedAt does not return it.',
   })
   @ApiExtraModels(MessagePageMetaDTO, CursorPaginationMetaDTO)
   @ApiResponse({
@@ -498,7 +618,7 @@ export class GatewayController {
     required: false,
     type: String,
     description:
-      'Inclusive lower bound on createdAt. ISO-8601 with an explicit timezone (2026-08-01T00:00:00Z or +03:00 form), or a date (2026-08-01, read as UTC midnight). A datetime without a timezone is rejected.',
+      'Inclusive lower bound on createdAt, which for a received message uploaded more than 24 hours late equals receivedAt. ISO-8601 with an explicit timezone (2026-08-01T00:00:00Z or +03:00 form), or a date (2026-08-01, read as UTC midnight). A datetime without a timezone is rejected.',
   })
   @ApiQuery({
     name: 'to',
@@ -673,6 +793,47 @@ export class GatewayController {
   }
 
   @ApiOperation({
+    summary: 'Claim messages a push may have missed',
+    description:
+      'Called by the textbee app when a heartbeat reports pending messages. Returns outbound messages still waiting after 30 minutes, at most 25, and marks each as dispatched again. Not more than once per 5 minutes per device.',
+  })
+  @ApiParam(DEVICE_ID_PARAM)
+  @ApiResponse({ status: 200, description: 'Messages for the app to send.' })
+  @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
+  @ApiResponse({ status: 403, description: 'The app version is too old to recover messages, or message recovery is switched off.' })
+  @ApiResponse({ status: 429, description: 'Polled again within the cooldown.' })
+  @UseGuards(AuthGuard, CanModifyDevice)
+  @Get('/devices/:id/messages/pending')
+  async claimPendingMessages(@Param('id') deviceId: string) {
+    const data = await this.gatewayService.claimPendingMessages(deviceId)
+    return { data }
+  }
+
+  @ApiOperation({
+    summary: 'Claim waiting messages',
+    description:
+      'Called by the textbee app. Returns outbound messages that wait for this phone, at most 25, and marks each as dispatched. The reply says whether more are waiting and how long to wait before the next call.',
+  })
+  @ApiParam(DEVICE_ID_PARAM)
+  @ApiResponse({ status: 200, description: 'Messages for the app to send.' })
+  @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
+  @ApiResponse({ status: 403, description: 'The app version cannot claim messages, or claiming is switched off.' })
+  @ApiResponse({ status: 429, description: 'Called again within the cooldown.' })
+  @UseGuards(AuthGuard, CanModifyDevice)
+  @HttpCode(HttpStatus.OK)
+  @Post('/devices/:id/messages/claim')
+  async claimMessages(
+    @Param('id') deviceId: string,
+    @Body() input: ClaimMessagesInputDTO,
+  ) {
+    return this.gatewayService.claimMessages(deviceId, input)
+  }
+
+  @ApiOperation({
     summary: 'Update the delivery status of an SMS',
     description:
       'Called by the textbee app once the carrier reports the outcome. This is what moves a message from sent to delivered or failed.',
@@ -682,14 +843,20 @@ export class GatewayController {
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
-  @UseGuards(AuthGuard, CanModifyDevice)
+  @UseGuards(AuthGuard, CanModifyDevice, DeviceRouteThrottleGuard)
+  @Throttle({ default: { limit: deviceRouteIpLimit } })
   @HttpCode(HttpStatus.OK)
   @Patch('/devices/:id/sms-status')
   async updateSMSStatus(
     @Param('id') deviceId: string,
     @Body() dto: UpdateSMSStatusDTO,
+    @Headers('x-sdk-client') sdkClient?: string,
   ) {
-    const data = await this.gatewayService.updateSMSStatus(deviceId, dto);
+    const data = await this.gatewayService.updateSMSStatus(
+      deviceId,
+      dto,
+      sdkClient,
+    );
     return { data };
   }
 
@@ -727,7 +894,7 @@ export class GatewayController {
   @ApiOperation({
     summary: 'Get a send batch',
     description:
-      'The batch returned by a send, plus one message per recipient. Poll this to see how a send is progressing.',
+      'The batch returned by a send, plus one message per recipient. The batch status and counts are calculated from the messages, so they follow each status report from the phone. Poll this to see how a send is progressing.',
   })
   @ApiParam(DEVICE_ID_PARAM)
   @ApiParam({

@@ -19,5 +19,21 @@ class HeartbeatInputDTO {
     var locale: String? = null
     var receiveSMSEnabled: Boolean? = null
     var smsSendDelaySeconds: Int? = null
+    var isIgnoringBatteryOptimizations: Boolean? = null
+    var isDeviceIdleMode: Boolean? = null
+    var isPowerSaveMode: Boolean? = null
+    var hasSendSmsPermission: Boolean? = null
+    var hasReceiveSmsPermission: Boolean? = null
+    var hasReadPhoneStatePermission: Boolean? = null
+    var hasPostNotificationsPermission: Boolean? = null
+    var stickyNotificationEnabled: Boolean? = null
     var simInfo: SimInfoCollectionDTO? = null
+    var installId: String? = null
+    var pullCapable: Boolean? = null
+    var lastPushReceivedAt: Long? = null
+    var dedupeSkipCount: Long? = null
+    var installerPackage: String? = null
+    var initiatingPackage: String? = null
+    var appLastUpdateTime: Long? = null
+    var closedNoticeIds: List<String>? = null
 }

@@ -100,10 +100,37 @@ export class UserMilestones {
 
 const UserMilestonesSchema = SchemaFactory.createForClass(UserMilestones)
 
+@Schema({ _id: false })
+export class UserLocation {
+  @Prop({ type: String })
+  country?: string
+
+  @Prop({ type: String })
+  region?: string
+
+  @Prop({ type: String })
+  regionCode?: string
+
+  @Prop({ type: String })
+  city?: string
+
+  @Prop({ type: String })
+  continent?: string
+
+  @Prop({ type: String })
+  timezone?: string
+
+  @Prop({ type: Number })
+  asn?: number
+
+  @Prop({ type: Date })
+  at?: Date
+}
+
+const UserLocationSchema = SchemaFactory.createForClass(UserLocation)
+
 // Lifetime summary of where an account has been used from. The rows behind it
-// live in their own collection, one per distinct origin, and expire; these
-// sets do not, so a report can still say which regions an account has ever
-// been used from after the detail has aged out.
+// live in their own collection, one per distinct origin.
 @Schema({ _id: false })
 export class UserAccess {
   @Prop({ type: [String], default: [] })
@@ -117,11 +144,95 @@ export class UserAccess {
   @Prop({ type: Number, default: 0 })
   addressesSeen: number
 
+  // Where the dashboard was last used from.
+  @Prop({ type: UserLocationSchema })
+  lastLocation?: UserLocation
+
   @Prop({ type: Date })
   updatedAt?: Date
 }
 
 const UserAccessSchema = SchemaFactory.createForClass(UserAccess)
+
+@Schema({ _id: false })
+export class ClientInfo {
+  @Prop({ type: String })
+  device?: string
+
+  @Prop({ type: String })
+  os?: string
+
+  @Prop({ type: String })
+  browser?: string
+
+  @Prop({ type: String })
+  userAgent?: string
+
+  @Prop({ type: Date })
+  at?: Date
+}
+
+const ClientInfoSchema = SchemaFactory.createForClass(ClientInfo)
+
+@Schema({ _id: false })
+export class UserClient {
+  @Prop({ type: ClientInfoSchema })
+  signup?: ClientInfo
+
+  @Prop({ type: ClientInfoSchema })
+  last?: ClientInfo
+}
+
+const UserClientSchema = SchemaFactory.createForClass(UserClient)
+
+// Slow-to-derive counts about the account, kept here rather than computed on
+// read.
+//
+// Two apps have to resolve the same targeting attributes and they never call
+// each other, so anything either would compute by aggregation is a candidate to
+// be stored once here instead. Reading these also removes a per-request scan of
+// every device document from the dashboard's critical path.
+//
+// Deliberately NOT here: the monthly and daily message counts. A stored number
+// that disagreed with the real wall (billing.service canPerformAction) would
+// make the quota warnings wrong. Those are counted on demand instead, against
+// the shared window boundaries in notifications/rules/usage-window.ts.
+@Schema({ _id: false })
+export class UserRollup {
+  // No defaults on the counts. A zero here would be indistinguishable from
+  // "never computed", and zero devices is a targetable fact. Readers gate on
+  // computedAt, and this keeps the stored document from asserting a zero nobody
+  // measured.
+  @Prop({ type: Number })
+  deviceCount?: number
+
+  @Prop({ type: Number })
+  apiKeyCount?: number
+
+  /** Summed from the device counters, matching the dashboard's own totals. */
+  @Prop({ type: Number })
+  totalSentSms?: number
+
+  /** Oldest app build across the account's devices, for the update prompt. */
+  @Prop({ type: Number })
+  minAppVersionCode?: number
+
+  @Prop({ type: Date })
+  computedAt?: Date
+}
+
+const UserRollupSchema = SchemaFactory.createForClass(UserRollup)
+
+@Schema({ _id: false })
+export class EmailPreferences {
+  @Prop({ type: Boolean })
+  productEmails?: boolean
+
+  @Prop({ type: Date })
+  changedAt?: Date
+}
+
+const EmailPreferencesSchema = SchemaFactory.createForClass(EmailPreferences)
 
 @Schema({ timestamps: true })
 export class User {
@@ -155,6 +266,13 @@ export class User {
   @Prop({ type: Date })
   emailVerifiedAt: Date
 
+  // Lets an unverified account send and receive. Set by an operator only.
+  @Prop({ type: Date, select: false })
+  emailVerificationWaivedAt?: Date
+
+  @Prop({ type: String, select: false })
+  emailVerificationWaivedReason?: string
+
   @Prop({ type: Boolean, default: false })
   isBanned: boolean
 
@@ -177,10 +295,16 @@ export class User {
   @Prop({ type: String })
   signupDevice?: string
 
+  @Prop({ type: UserClientSchema })
+  client?: UserClient
+
   // Two-letter region code of the request that created the account, when the
   // edge network reported one.
   @Prop({ type: String })
   signupCountry?: string
+
+  @Prop({ type: UserLocationSchema })
+  signupLocation?: UserLocation
 
   @Prop({ type: UserAccessSchema, default: () => ({}) })
   access?: UserAccess
@@ -191,8 +315,20 @@ export class User {
   @Prop({ type: Boolean, default: false })
   marketingOptIn?: boolean
 
+  // Absent means product emails are on. Account notices ignore it.
+  @Prop({ type: EmailPreferencesSchema })
+  emailPreferences?: EmailPreferences
+
   @Prop({ type: UserMilestonesSchema, default: () => ({}) })
   milestones?: UserMilestones
+
+  // Read on every authenticated request, because the auth guard loads the whole
+  // user document. That is accepted: it is a handful of numbers on a document
+  // that already carries attribution, access, client, milestones and
+  // onboarding, and marking it select:false would break every req.user.rollup
+  // read for no meaningful saving.
+  @Prop({ type: UserRollupSchema, default: () => ({}) })
+  rollup?: UserRollup
 
   @Prop({
     type: {
@@ -218,3 +354,14 @@ UserSchema.index({ signupSource: 1, createdAt: -1 })
 // account has been used from.
 UserSchema.index({ signupCountry: 1, createdAt: -1 })
 UserSchema.index({ 'access.countries': 1 })
+
+UserSchema.index({ signupDevice: 1, createdAt: -1 })
+
+// Scheduled emails find accounts verified in a recent window.
+UserSchema.index({ emailVerifiedAt: 1 })
+
+// Scheduled emails find accounts that connected their first phone recently.
+UserSchema.index({ 'milestones.firstDeviceAt': 1 })
+
+// Scheduled emails find accounts that sent their first message recently.
+UserSchema.index({ 'milestones.firstSmsAt': 1 })

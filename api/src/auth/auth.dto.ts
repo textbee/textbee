@@ -156,6 +156,60 @@ export class ClientContextDTO {
       "The two-letter region code the edge network reported for the visitor, forwarded for the same reason. Used only to label analytics, never for access control.",
   })
   country?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The region name the edge network reported for the visitor, forwarded for the same reason.',
+    example: 'California',
+  })
+  region?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The subdivision code of that region, forwarded for the same reason.',
+    example: 'CA',
+  })
+  regionCode?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The city the edge network reported for the visitor, forwarded for the same reason.',
+    example: 'San Jose',
+  })
+  city?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The two-letter continent code the edge network reported for the visitor, forwarded for the same reason.',
+    example: 'NA',
+  })
+  continent?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      "The visitor's IANA time zone as the edge network reported it, forwarded for the same reason.",
+    example: 'America/Los_Angeles',
+  })
+  timezone?: string
+
+  @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      "The autonomous system number of the visitor's network, forwarded for the same reason.",
+    example: 7922,
+  })
+  asn?: number
 }
 
 export class RegisterInputDTO {
@@ -238,6 +292,13 @@ export class LoginInputDTO {
     description: 'Cloudflare Turnstile token from the login form.',
   })
   turnstileToken: string
+
+  @ApiProperty({
+    type: ClientContextDTO,
+    required: false,
+    description: "The visitor's browser details, when the caller is a proxy.",
+  })
+  client?: ClientContextDTO
 }
 
 export class GoogleLoginInputDTO {
@@ -441,6 +502,22 @@ export class UserResponseDTO {
   data: UserDTO
 }
 
+export class WhoAmIDTO extends UserDTO {
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'A short label of the account, for display. Sent only for a request with an API key, and left out for an account without an email. Today the email address.',
+    example: 'sam@example.com',
+  })
+  accountLabel?: string
+}
+
+export class WhoAmIResponseDTO {
+  @ApiProperty({ type: WhoAmIDTO, description: 'The account.' })
+  data: WhoAmIDTO
+}
+
 export class MessageResponseDTO {
   @ApiProperty({
     type: String,
@@ -448,6 +525,38 @@ export class MessageResponseDTO {
     example: 'Password reset successfully',
   })
   message: string
+}
+
+export class ApiKeyDeviceDTO {
+  @ApiProperty({ type: String, description: 'Device id.' })
+  _id: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Your own label for the device.',
+    example: 'Office phone',
+  })
+  name?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Device brand.',
+    example: 'google',
+  })
+  brand?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Device model.',
+    example: 'Pixel 7',
+  })
+  model?: string
+
+  @ApiProperty({ type: Date, description: 'Last heartbeat of the device.' })
+  lastHeartbeat: Date
 }
 
 export class ApiKeyDTO {
@@ -460,6 +569,15 @@ export class ApiKeyDTO {
     example: '2a1b3c4d5e6f7g8h9******************',
   })
   apiKey: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Last 4 characters of the key. Absent on an older key that was not used since this field was added.',
+    example: 'Zr4m',
+  })
+  keyTail?: string
 
   @ApiProperty({ type: String, description: 'Label for the key.' })
   name: string
@@ -480,6 +598,14 @@ export class ApiKeyDTO {
     description: 'When the key was revoked. Absent while the key is active.',
   })
   revokedAt?: Date
+
+  @ApiProperty({
+    type: [ApiKeyDeviceDTO],
+    required: false,
+    description:
+      'Devices whose textbee app last used this key and sent a heartbeat in the last 7 days, most recent first. These devices stop working when the key is revoked. Present on active keys only.',
+  })
+  devices?: ApiKeyDeviceDTO[]
 
   @ApiProperty({ type: Date, description: 'When the key was created.' })
   createdAt: Date
@@ -503,4 +629,65 @@ export class ApiKeyCreatedResponseDTO {
     description: 'Reminder that the key will not be shown again.',
   })
   message: string
+}
+
+export class CorrectEmailInputDTO {
+  @ApiProperty({
+    type: String,
+    required: true,
+    description:
+      'The corrected email address. Spaces around it are removed and it is lowercased.',
+    example: 'bob@gmail.com',
+  })
+  newEmail: string
+
+  @ApiProperty({
+    type: String,
+    required: true,
+    description: 'Current password of the account.',
+  })
+  currentPassword: string
+}
+
+export class CorrectEmailEligibilityDTO {
+  @ApiProperty({
+    type: Boolean,
+    description: 'True when the account can change its email on this page.',
+    example: false,
+  })
+  eligible: boolean
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    enum: ['verified', 'has_activity', 'not_available'],
+    description:
+      'Why the account cannot change its email. Only set when eligible is false. verified: the email is already verified or the check is waived. has_activity: the account has devices, API keys, messages, webhooks or billing records, so support must make the change. not_available: any other reason.',
+    example: 'has_activity',
+  })
+  reason?: 'verified' | 'has_activity' | 'not_available'
+}
+
+export class CorrectEmailResponseDTO {
+  @ApiProperty({
+    type: String,
+    description: 'What happened, in plain words.',
+    example: 'We sent a verification link to bob@gmail.com.',
+  })
+  message: string
+
+  @ApiProperty({
+    type: String,
+    description: 'The email address now on the account.',
+    example: 'bob@gmail.com',
+  })
+  email: string
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'True when the verification link was sent to the new address. When false, the message says what to do next.',
+    example: true,
+  })
+  sent: boolean
 }

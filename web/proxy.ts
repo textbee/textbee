@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { Routes } from './config/routes'
+import { safeRedirect } from './lib/auth-redirect'
+import { isLinkDevicePath } from './lib/device-link-params'
 
 // Next 16 renamed the "middleware" convention to "proxy". This guards the
 // dashboard: authenticated routing based on the NextAuth session token.
@@ -32,10 +34,15 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // If user is authenticated and visiting /app/login or /app/register, redirect to /app/dashboard
+  // A signed-in visit to login or register goes to the dashboard, or back
+  // to the link page when the redirect names it
   if (token && (pathname === Routes.login || pathname === Routes.register)) {
-    const dashboardUrl = new URL(Routes.dashboard, request.url)
-    return NextResponse.redirect(dashboardUrl)
+    const back = safeRedirect(
+      request.nextUrl.searchParams.get('redirect'),
+      request.nextUrl.origin
+    )
+    const target = back && isLinkDevicePath(back) ? back : Routes.dashboard
+    return NextResponse.redirect(new URL(target, request.url))
   }
 
   // Set the pathname in the response headers
@@ -59,8 +66,9 @@ export const config = {
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
      * - images - .svg, .png, .jpg, .jpeg, .gif, .webp
+     * - version (build id for open tabs, public and checked often)
      * Feel free to modify this pattern to include more paths.
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|version$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 }

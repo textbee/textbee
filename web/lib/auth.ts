@@ -66,7 +66,7 @@ export const authOptions: NextAuthOptions = {
         password: { label: 'Password', type: 'password' },
         turnstileToken: { label: 'Turnstile Token', type: 'text' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         // NextAuth can invoke authorize with no credentials at all. There is
         // nothing to authenticate in that case, so refuse rather than posting
         // undefined fields to the login endpoint.
@@ -77,6 +77,7 @@ export const authOptions: NextAuthOptions = {
             email,
             password,
             turnstileToken,
+            client: clientContextFromHeaders(req?.headers),
           })
 
           const user = res.data.data.user
@@ -86,9 +87,7 @@ export const authOptions: NextAuthOptions = {
             ...user,
             accessToken,
           }
-        } catch (e) {
-          console.log(e)
-
+        } catch {
           return null
         }
       },
@@ -133,8 +132,7 @@ export const authOptions: NextAuthOptions = {
             ...user,
             accessToken,
           }
-        } catch (e) {
-          console.log(e)
+        } catch {
           return null
         }
       },
@@ -168,8 +166,12 @@ export const authOptions: NextAuthOptions = {
             isNewUser: res.data.data.isNewUser === true,
           }
         } catch (e) {
-          console.log(e)
-
+          const response = (e as any)?.response
+          const message = response?.data?.error
+          if (response?.status === 409 && typeof message === 'string') {
+            // next-auth hands a thrown message to the client as result.error.
+            throw new Error(message)
+          }
           return null
         }
       },
