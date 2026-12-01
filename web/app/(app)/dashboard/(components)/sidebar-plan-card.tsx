@@ -49,7 +49,7 @@ export default function SidebarPlanCard() {
   const devices = useDevices()
   const user = useCurrentUser()
   const { data: plans } = useBillingPlans()
-  // Read once per page load; the next load shows the next fact
+  // Safe to read in render: the card shows nothing until the client query has data
   const [rotation] = useState(readRotation)
 
   useEffect(() => {
@@ -57,7 +57,8 @@ export default function SidebarPlanCard() {
   }, [rotation])
 
   const usage = subscription.data?.usage
-  if (subscription.isLoading || subscription.error || !usage) return null
+  // A failed refetch keeps the last data, so only missing usage hides the card
+  if (!usage) return null
   if (devices.isLoading || user.isLoading) return null
 
   const fact = pickPlanFact({
@@ -73,7 +74,7 @@ export default function SidebarPlanCard() {
   if (!fact) return null
 
   return (
-    <div className='space-y-2 border-t border-border px-4 py-3 text-[12.5px]'>
+    <div className='space-y-2 border-t border-border px-4 py-3 text-xs'>
       <div className='flex items-baseline justify-between gap-2'>
         <span className='text-muted-foreground'>{fact.label}</span>
         <span className='font-medium tabular-nums text-foreground'>{fact.value}</span>
@@ -93,13 +94,18 @@ function PlanFactMeter({ fact }: { fact: PlanFact }) {
   if (fact.slots) {
     // The value above carries the meaning; slots only show it
     return (
-      <div className='flex gap-1' aria-hidden='true'>
+      <div className='flex gap-1' aria-hidden='true' data-testid='plan-slots'>
         {Array.from({ length: fact.slots.total }, (_, i) => (
           <span
             key={i}
+            data-slot={i < fact.slots!.filled ? 'used' : i < fact.slots!.included ? 'free' : 'next'}
             className={cn(
               'h-1 flex-1 rounded-full',
-              i < fact.slots!.filled ? FILL[fact.tone] : 'bg-muted'
+              i < fact.slots!.filled
+                ? FILL[fact.tone]
+                : i < fact.slots!.included
+                  ? 'bg-foreground/10'
+                  : 'border border-dashed border-foreground/30'
             )}
           />
         ))}
@@ -107,7 +113,7 @@ function PlanFactMeter({ fact }: { fact: PlanFact }) {
     )
   }
   if (fact.limit === undefined) return null
-  const percent = Math.min(100, (fact.used / fact.limit) * 100)
+  const percent = fact.limit === 0 ? 100 : Math.min(100, (fact.used / fact.limit) * 100)
   return (
     <div
       role='progressbar'
@@ -116,7 +122,7 @@ function PlanFactMeter({ fact }: { fact: PlanFact }) {
       aria-valuemax={fact.limit}
       aria-valuenow={Math.min(fact.used, fact.limit)}
       aria-valuetext={fact.value}
-      className='h-1 overflow-hidden rounded-full bg-muted'
+      className='h-1 overflow-hidden rounded-full bg-foreground/10'
     >
       <div className={cn('h-full rounded-full', FILL[fact.tone])} style={{ width: `${percent}%` }} />
     </div>

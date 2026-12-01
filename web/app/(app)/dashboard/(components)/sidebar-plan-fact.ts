@@ -28,8 +28,8 @@ export type PlanFact = {
   used: number
   // Undefined for an unlimited value: no bar
   limit?: number
-  // Free devices: slot count and how many are in use
-  slots?: { total: number; filled: number }
+  // Free devices: slot count, slots in use, and slots the plan includes
+  slots?: { total: number; filled: number; included: number }
   tone: PlanFactTone
   line?: string
   link?: { label: string; href: string }
@@ -45,27 +45,36 @@ const LABELS: Record<PlanFactKind, string> = {
 
 const format = (n: number) => n.toLocaleString('en-US')
 
+// Only -1 is unlimited; a limit of 0 allows nothing
 const finite = (limit: number | undefined): limit is number =>
+  typeof limit === 'number' && limit >= 0
+
+const positive = (limit: number | undefined): limit is number =>
   typeof limit === 'number' && limit > 0
 
-const percentOf = ({ used, limit }: Measure) =>
-  finite(limit) ? (used / limit) * 100 : 0
+const percentOf = ({ used, limit }: Measure) => {
+  if (!finite(limit)) return 0
+  return limit === 0 ? 100 : (used / limit) * 100
+}
 
 const toneOf = (percent: number): PlanFactTone =>
   percent >= 100 ? 'destructive' : percent >= ALERT_PERCENT ? 'warning' : 'normal'
 
 const planKey = (name: string | null | undefined) => name?.trim().toLowerCase() || 'free'
 
-function statusSentence(measure: Measure): string {
+function statusSentence(measure: Measure, isFree: boolean): string {
   const left = Math.max(0, (measure.limit ?? 0) - measure.used)
   const full = percentOf(measure) >= 100
   if (measure.kind === 'monthly') {
-    return full ? 'Monthly limit reached.' : `${format(left)} left this month.`
+    // Paid plans may send a little past the monthly limit
+    if (full) return isFree ? 'Monthly limit reached.' : 'Monthly limit used.'
+    return `${format(left)} left this month.`
   }
   if (measure.kind === 'daily') {
     return full ? 'Daily limit reached.' : `${format(left)} left today.`
   }
-  return full ? 'Device limit reached.' : `${format(left)} device ${left === 1 ? "slot" : "slots"} left.`
+  if (full) return 'Device limit reached.'
+  return `${format(left)} device ${left === 1 ? 'slot' : 'slots'} left.`
 }
 
 // What the next plan gives for this fact, or undefined without its numbers
@@ -78,16 +87,18 @@ function nextPlanSentence(
   if (!next) return undefined
   if (kind === 'devices') {
     if (next.deviceLimit === -1) return `${name} has no device limit.`
-    return finite(next.deviceLimit) ? `${name} connects ${format(next.deviceLimit)}.` : undefined
+    if (!positive(next.deviceLimit)) return undefined
+    const noun = next.deviceLimit === 1 ? 'device' : 'devices'
+    return `${name} connects ${format(next.deviceLimit)} ${noun}.`
   }
   if (kind === 'daily') {
     if (next.dailyLimit === -1) return `${name} has no daily cap.`
-    return finite(next.dailyLimit) ? `${name} sends ${format(next.dailyLimit)} a day.` : undefined
+    return positive(next.dailyLimit) ? `${name} sends ${format(next.dailyLimit)} a day.` : undefined
   }
   if (next.monthlyLimit === -1) return `${name} has no monthly cap.`
-  if (!finite(next.monthlyLimit)) return undefined
+  if (!positive(next.monthlyLimit)) return undefined
   const noDailyCap = !alert && dailyCapped && next.dailyLimit === -1 ? ', no daily cap' : ''
-  return `${name} sends ${format(next.monthlyLimit)}${noDailyCap}.`
+  return `${name} sends ${format(next.monthlyLimit)} a month${noDailyCap}.`
 }
 
 function valueOf({ used, limit }: Measure): string {
@@ -115,9 +126,7 @@ export function pickPlanFact(input: PlanFactInput): PlanFact | null {
   // Free devices is full by design, so it never counts as an alert
   const watched: Measure[] = isFree
     ? [monthly, daily]
-    : isPro
-      ? [monthly, daily, ...(devices ? [devices] : [])]
-      : [monthly]
+    : [monthly, daily, ...(devices ? [devices] : [])]
   const alert = watched
     .filter((m) => finite(m.limit) && percentOf(m) >= ALERT_PERCENT)
     .sort((a, b) => percentOf(b) - percentOf(a))[0]
@@ -145,7 +154,8 @@ export function pickPlanFact(input: PlanFactInput): PlanFact | null {
   }
 
   const percent = percentOf(measure)
-  const tone = alert ? toneOf(percent) : 'normal'
+  // Paid device limits block new devices only, so they stop at warning
+  const tone = !alert ? 'normal' : measure.kind === 'devices' ? 'warning' : toneOf(percent)
   const next =
     linkAllowed && nextTier
       ? nextPlanSentence(measure.kind, nextTier.name, nextPlan, {
@@ -153,7 +163,9 @@ export function pickPlanFact(input: PlanFactInput): PlanFact | null {
           dailyCapped: finite(daily.limit),
         })
       : undefined
-  const line = [alert ? statusSentence(measure) : undefined, next].filter(Boolean).join(' ')
+  const line = [alert ? statusSentence(measure, isFree) : undefined, next]
+    .filter(Boolean)
+    .join(' ')
 
   const fact: PlanFact = {
     kind: measure.kind,
@@ -165,10 +177,12 @@ export function pickPlanFact(input: PlanFactInput): PlanFact | null {
     ...(line && { line }),
   }
 
-  if (isFree && measure.kind === 'devices' && finite(measure.limit)) {
+  if (isFree && measure.kind === 'devices' && positive(measure.limit)) {
+    // Pro's extra slots show only beside the line that names them
     const nextDevices = nextPlan?.deviceLimit
-    const total = Math.max(measure.limit, finite(nextDevices) ? nextDevices : 0)
-    fact.slots = { total, filled: Math.min(measure.used, total) }
+    const total =
+      next && positive(nextDevices) ? Math.max(measure.limit, nextDevices) : measure.limit
+    fact.slots = { total, filled: Math.min(measure.used, total), included: measure.limit }
   }
 
   if (linkAllowed && nextTier) {

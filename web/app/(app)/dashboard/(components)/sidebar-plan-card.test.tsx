@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { checkoutPath } from '@/lib/plans'
 import SidebarPlanCard, { PLAN_FACT_ROTATION_KEY } from './sidebar-plan-card'
 
 const useSubscription = vi.fn()
@@ -44,6 +45,10 @@ const devices = (enabled: number, disabled = 0) =>
 const oldUser = ready({ createdAt: '2026-01-01T00:00:00.000Z' })
 
 const proLink = () => screen.getByRole('link', { name: 'Upgrade to Pro' })
+const slotStates = () =>
+  Array.from(screen.getByTestId('plan-slots').children).map((slot) =>
+    slot.getAttribute('data-slot')
+  )
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -53,21 +58,22 @@ beforeEach(() => {
   useBillingPlans.mockReturnValue(ready(plans))
 })
 
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 describe('SidebarPlanCard', () => {
   it('shows Free devices by default with slots and the Pro link', () => {
-    const { container } = render(<SidebarPlanCard />)
+    render(<SidebarPlanCard />)
 
     expect(screen.getByText('Devices')).toBeInTheDocument()
     expect(screen.getByText('1 of 1')).toBeInTheDocument()
-    expect(screen.getByText('Pro connects 5.')).toBeInTheDocument()
-    expect(proLink()).toHaveAttribute(
-      'href',
-      '/checkout/pro?billingInterval=yearly&from=app_sidebar'
-    )
+    expect(screen.getByText('Pro connects 5 devices.')).toBeInTheDocument()
+    expect(proLink()).toHaveAttribute('href', checkoutPath('pro', undefined, 'app_sidebar'))
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    const slots = container.querySelector('[aria-hidden="true"]')
-    expect(slots?.children).toHaveLength(5)
-    expect(slots?.querySelectorAll('.bg-foreground')).toHaveLength(1)
+    expect(screen.getByTestId('plan-slots')).toHaveAttribute('aria-hidden', 'true')
+    expect(slotStates()).toEqual(['used', 'next', 'next', 'next', 'next'])
+    expect(screen.getByTestId('plan-slots').lastElementChild).toHaveClass('border-dashed')
   })
 
   it('moves to the next fact on each page load', () => {
@@ -78,7 +84,7 @@ describe('SidebarPlanCard', () => {
     const second = render(<SidebarPlanCard />)
     expect(screen.getByText('SMS this month')).toBeInTheDocument()
     expect(screen.getByText('9 of 300')).toBeInTheDocument()
-    expect(screen.getByText('Pro sends 5,000, no daily cap.')).toBeInTheDocument()
+    expect(screen.getByText('Pro sends 5,000 a month, no daily cap.')).toBeInTheDocument()
     second.unmount()
 
     render(<SidebarPlanCard />)
@@ -88,16 +94,14 @@ describe('SidebarPlanCard', () => {
   })
 
   it('shows devices when storage is blocked', () => {
-    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked')
     })
-    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked')
     })
     render(<SidebarPlanCard />)
     expect(screen.getByText('Devices')).toBeInTheDocument()
-    getItem.mockRestore()
-    setItem.mockRestore()
   })
 
   it('shows a limit at 80% in the warning color', () => {
@@ -108,7 +112,7 @@ describe('SidebarPlanCard', () => {
     expect(bar).toHaveAttribute('aria-valuenow', '250')
     expect(bar).toHaveAttribute('aria-valuemax', '300')
     expect(bar.firstElementChild).toHaveClass('bg-warning')
-    expect(screen.getByText('50 left this month. Pro sends 5,000.')).toHaveClass('text-warning')
+    expect(screen.getByText('50 left this month. Pro sends 5,000 a month.')).toHaveClass('text-warning')
     expect(proLink()).toBeInTheDocument()
   })
 
@@ -142,16 +146,16 @@ describe('SidebarPlanCard', () => {
     render(<SidebarPlanCard />)
 
     expect(screen.getByText('4 of 5')).toBeInTheDocument()
-    expect(screen.getByText('1 device slot left. Scale connects 15.')).toBeInTheDocument()
+    expect(screen.getByText('1 device slot left. Scale connects 15 devices.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Upgrade to Scale' })).toHaveAttribute(
       'href',
-      '/checkout/scale?billingInterval=yearly&from=app_sidebar'
+      checkoutPath('scale', undefined, 'app_sidebar')
     )
   })
 
   it('shows Scale usage and never a link', () => {
     useSubscription.mockReturnValue(subscription('scale', { processedSmsLastMonth: 24000 }))
-    useDevices.mockReturnValue(devices(15))
+    useDevices.mockReturnValue(devices(3))
     render(<SidebarPlanCard />)
 
     expect(screen.getByText('24,000 of 25,000')).toBeInTheDocument()
@@ -164,18 +168,26 @@ describe('SidebarPlanCard', () => {
     render(<SidebarPlanCard />)
 
     expect(screen.getByText('1 of 1')).toBeInTheDocument()
-    expect(screen.queryByText('Pro connects 5.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pro connects 5 devices.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(slotStates()).toEqual(['used'])
+  })
+
+  it('has no link for Pro on a payment hold', () => {
+    useSubscription.mockReturnValue(
+      subscription('pro', { monthlyLimit: 300, processedSmsLastMonth: 1200, paymentHold: true })
+    )
+    useDevices.mockReturnValue(devices(1))
+    render(<SidebarPlanCard />)
+
+    expect(screen.getByText('Monthly limit used.')).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
-  it('has no link during a payment hold', () => {
-    useSubscription.mockReturnValue(
-      subscription('free', { processedSmsLastMonth: 300, paymentHold: true })
-    )
+  it('keeps showing usage when a refetch fails', () => {
+    useSubscription.mockReturnValue({ ...subscription('free'), error: new Error('x') })
     render(<SidebarPlanCard />)
-
-    expect(screen.getByText('Monthly limit reached.')).toBeInTheDocument()
-    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByText('1 of 1')).toBeInTheDocument()
   })
 
   it('renders nothing while loading, on error, or without usage', () => {
