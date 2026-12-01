@@ -27,8 +27,6 @@ export type StepDef = {
   // Shown instead of `description` when the step is already done and the user
   // has reopened it, so the copy does not tell them to do what they have done.
   doneDescription?: string
-  // Shown instead of `doneDescription` when only a skip marks the step done
-  skippedDescription?: string
   optional: boolean
   // Shown as a small chip; sets expectations and reduces abandonment.
   timeEstimate: string
@@ -102,21 +100,11 @@ export const STEPS: StepDef[] = [
 ]
 
 // While phone sign-in is on for the account, a phone connects without an API
-// key: connecting comes first, and the key is for the user's own code, so the
-// key step is optional.
+// key. A key is only for the user's own code, so the checklist leaves it out:
+// the dashboard's API key page and the header button still create one.
 const SIGN_IN_CHANGES: Record<
   string,
-  Partial<
-    Pick<
-      StepDef,
-      | 'label'
-      | 'description'
-      | 'doneDescription'
-      | 'skippedDescription'
-      | 'optional'
-      | 'checkDone'
-    >
-  >
+  Partial<Pick<StepDef, 'label' | 'description' | 'doneDescription'>>
 > = {
   register_device: {
     label: 'Connect your phone',
@@ -124,35 +112,18 @@ const SIGN_IN_CHANGES: Record<
       'Connect the Android phone that will send your SMS. In the textbee app, tap Sign in with textbee.',
     doneDescription: 'Phone connected. Connect another the same way.',
   },
-  api_key: {
-    label: 'Create an API key for your code',
-    description: 'Your own code and integrations use the key to send SMS.',
-    doneDescription:
-      'You already have a key. Create another if you need to replace it.',
-    skippedDescription:
-      'Skipped. Your device has its own key. Create a key when your code needs one.',
-    optional: true,
-    checkDone: (_u, stats, _s, skipped) =>
-      (stats?.totalApiKeyCount ?? 0) > 0 || skipped.includes('api_key'),
-  },
 }
 
-const SIGN_IN_STEPS: StepDef[] = (() => {
-  const steps = STEPS.map((step) =>
+const SIGN_IN_STEPS: StepDef[] = STEPS.filter((step) => step.id !== 'api_key').map(
+  (step) =>
     SIGN_IN_CHANGES[step.id] ? { ...step, ...SIGN_IN_CHANGES[step.id] } : step
-  )
-  const key = steps.findIndex((step) => step.id === 'api_key')
-  const device = steps.findIndex((step) => step.id === 'register_device')
-  ;[steps[key], steps[device]] = [steps[device], steps[key]]
-  return steps
-})()
+)
 
 export function stepsFor(signIn: boolean): StepDef[] {
   return signIn ? SIGN_IN_STEPS : STEPS
 }
 
-// isSkipped: done only because the user skipped it
-export type StepState = StepDef & { isDone: boolean; isSkipped: boolean }
+export type StepState = StepDef & { isDone: boolean }
 
 export function computeStepStates(
   user: UserShape | undefined,
@@ -161,12 +132,8 @@ export function computeStepStates(
   skipped: string[],
   signIn = false
 ): StepState[] {
-  return stepsFor(signIn).map((s) => {
-    const isDone = s.checkDone(user, stats, sub, skipped)
-    return {
-      ...s,
-      isDone,
-      isSkipped: isDone && !s.checkDone(user, stats, sub, []),
-    }
-  })
+  return stepsFor(signIn).map((s) => ({
+    ...s,
+    isDone: s.checkDone(user, stats, sub, skipped),
+  }))
 }
