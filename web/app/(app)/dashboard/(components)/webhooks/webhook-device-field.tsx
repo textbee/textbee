@@ -36,39 +36,54 @@ export function WebhookDeviceField<T extends FieldValues>({
   control,
   name,
 }: WebhookDeviceFieldProps<T>) {
-  const { data: devices = [] } = useDevices()
+  const { data: devices = [], isSuccess } = useDevices()
 
   return (
     <FormField
       control={control}
       name={name}
-      render={({ field }) => (
-        <FormItem>
-          <FormLabel>Device</FormLabel>
-          <Select
-            value={field.value || ALL_DEVICES}
-            onValueChange={field.onChange}
-          >
-            <FormControl>
-              <SelectTrigger>
-                <SelectValue placeholder='All devices' />
-              </SelectTrigger>
-            </FormControl>
-            <SelectContent>
-              <SelectItem value={ALL_DEVICES}>All devices</SelectItem>
-              {devices.map((device) => (
-                <SelectItem key={device._id} value={device._id}>
-                  {formatDeviceName(device)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <FormDescription>
-            Only receive events for messages handled by this device
-          </FormDescription>
-          <FormMessage />
-        </FormItem>
-      )}
+      render={({ field }) => {
+        // A webhook can point at a device that was removed since. Show it as
+        // such, so the select is not blank and the user can pick another one.
+        const removed =
+          isSuccess &&
+          !!field.value &&
+          field.value !== ALL_DEVICES &&
+          !devices.some((device) => device._id === field.value)
+
+        return (
+          <FormItem>
+            <FormLabel>Device</FormLabel>
+            <Select
+              value={field.value || ALL_DEVICES}
+              onValueChange={field.onChange}
+            >
+              <FormControl>
+                <SelectTrigger>
+                  <SelectValue placeholder='All devices' />
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent>
+                <SelectItem value={ALL_DEVICES}>All devices</SelectItem>
+                {removed && (
+                  <SelectItem value={field.value}>Removed device</SelectItem>
+                )}
+                {devices.map((device) => (
+                  <SelectItem key={device._id} value={device._id}>
+                    {formatDeviceName(device)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FormDescription>
+              {removed
+                ? 'This device was removed, so this webhook gets no events. Pick another device or all devices.'
+                : 'Only receive events for messages handled by this device.'}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )
+      }}
     />
   )
 }

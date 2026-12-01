@@ -344,6 +344,23 @@ describe('WebhookService', () => {
       expect(subscription.save).toHaveBeenCalledTimes(2)
     })
 
+    it('keeps a removed device when an update resends it unchanged', async () => {
+      const { service, webhookSubscriptionModel, deviceModel } = build()
+      const subscription: any = { deviceId, save: jest.fn() }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+      deviceModel.exists.mockResolvedValue(null)
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { isActive: true, deviceId },
+      })
+
+      expect(subscription.deviceId).toBe(deviceId)
+      expect(deviceModel.exists).not.toHaveBeenCalled()
+      expect(subscription.save).toHaveBeenCalledTimes(1)
+    })
+
     it('keeps the device when an update does not mention it', async () => {
       const { service, webhookSubscriptionModel, deviceModel } = build()
       const subscription: any = { deviceId, save: jest.fn() }

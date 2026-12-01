@@ -504,11 +504,18 @@ export class WebhookService {
 
     if (updateWebhookDto.hasOwnProperty('deviceId')) {
       const { deviceId } = updateWebhookDto
-      // null or an empty string clears the limit: every device again.
-      webhookSubscription.deviceId =
-        deviceId === null || deviceId === ''
-          ? undefined
-          : await this.resolveDeviceId(user, deviceId)
+      const unchanged =
+        typeof deviceId === 'string' &&
+        webhookSubscription.deviceId != null &&
+        String(webhookSubscription.deviceId) === deviceId
+      // Resending the current device keeps it, even if the device was removed,
+      // so other edits still save. null or an empty string clears the limit.
+      if (!unchanged) {
+        webhookSubscription.deviceId =
+          deviceId === null || deviceId === ''
+            ? undefined
+            : await this.resolveDeviceId(user, deviceId)
+      }
     }
     await webhookSubscription.save()
 

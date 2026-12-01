@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithProviders, screen } from '@/test/render'
 import { WebhookCard } from './webhook-card'
-import { ALL_DEVICES, deviceIdFromForm } from './webhook-device-field'
+import { useForm } from 'react-hook-form'
+import { Form } from '@/components/ui/form'
+import {
+  ALL_DEVICES,
+  deviceIdFromForm,
+  WebhookDeviceField,
+} from './webhook-device-field'
 
 const useDevices = vi.fn()
 
@@ -66,5 +72,42 @@ describe('deviceIdFromForm', () => {
 
   it('passes a device id through', () => {
     expect(deviceIdFromForm('d1')).toBe('d1')
+  })
+})
+
+function DeviceFieldHarness({ deviceId }: { deviceId: string }) {
+  const form = useForm<{ deviceId: string }>({ defaultValues: { deviceId } })
+  return (
+    <Form {...form}>
+      <WebhookDeviceField control={form.control} name='deviceId' />
+    </Form>
+  )
+}
+
+describe('WebhookDeviceField', () => {
+  it('says the device was removed when the webhook points at a missing device', () => {
+    useDevices.mockReturnValue({
+      data: [{ _id: 'd1', brand: 'Google', model: 'Pixel 8' }],
+      isSuccess: true,
+    })
+    renderWithProviders(<DeviceFieldHarness deviceId='gone' />)
+    expect(screen.getByText(/This device was removed/)).toBeInTheDocument()
+  })
+
+  it('shows the normal hint for a device that exists', () => {
+    useDevices.mockReturnValue({
+      data: [{ _id: 'd1', brand: 'Google', model: 'Pixel 8' }],
+      isSuccess: true,
+    })
+    renderWithProviders(<DeviceFieldHarness deviceId='d1' />)
+    expect(
+      screen.getByText('Only receive events for messages handled by this device.'),
+    ).toBeInTheDocument()
+  })
+
+  it('does not call a device removed while the list is still loading', () => {
+    useDevices.mockReturnValue({ data: undefined, isSuccess: false })
+    renderWithProviders(<DeviceFieldHarness deviceId='gone' />)
+    expect(screen.queryByText(/This device was removed/)).not.toBeInTheDocument()
   })
 })
