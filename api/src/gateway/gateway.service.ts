@@ -1059,6 +1059,51 @@ export class GatewayService {
     }
   }
 
+  // A direct send moves each accepted push to dispatched, as the queue
+  // processor does. smsIds[i] is the message pushed by response.responses[i].
+  private async markPushedMessagesDispatched(
+    smsIds: Types.ObjectId[],
+    response: BatchResponse,
+  ): Promise<void> {
+    const now = new Date()
+    const writes = response.responses.flatMap((result, i) => {
+      if (!result.success || !smsIds[i]) return []
+      // The skip path fakes a response, so its sentinel is not an id
+      const fcmMessageId =
+        result.messageId && result.messageId !== FCM_SEND_SKIPPED_ERROR_CODE
+          ? result.messageId
+          : undefined
+      return [
+        {
+          updateOne: {
+            // The phone may report before this write lands, and an
+            // interrupted send stays unknown: the phone won't resend it
+            filter: {
+              _id: smsIds[i],
+              status: { $in: ['pending', 'dispatched', 'unknown'] },
+              errorCode: { $ne: SEND_INTERRUPTED_ERROR_CODE },
+            },
+            update: {
+              $set: {
+                status: 'dispatched',
+                dispatchedAt: now,
+                ...(fcmMessageId && { 'metadata.fcmMessageId': fcmMessageId }),
+              },
+              $inc: { dispatchAttempts: 1 },
+            },
+          },
+        },
+      ]
+    })
+    if (writes.length === 0) return
+    // The pushes went out, so a failed write must not fail the send
+    try {
+      await this.smsModel.bulkWrite(writes as any, { ordered: false })
+    } catch (error) {
+      console.error('failed to mark pushed messages as dispatched', error)
+    }
+  }
+
   // entry names the bulk entry, as in messages[2]
   private resolveSimRequestOrThrow(device: any, smsData: SMSData, entry?: string) {
     const sim = resolveSimRequest(device, smsData)
@@ -1308,6 +1353,8 @@ export class GatewayService {
         )
       }
 
+      await this.markPushedMessagesDispatched(smsIds, response)
+
       this.deviceModel
         .findByIdAndUpdate(deviceId, {
           $inc: { sentSMSCount: response.successCount },
@@ -1328,7 +1375,15 @@ export class GatewayService {
 
       await this.batchStatus.refresh([smsBatch._id])
 
-      return warning ? { ...response, warning } : response
+      // Same fields as the queued response, plus the push results
+      return {
+        ...response,
+        success: true,
+        message: 'SMS pushed to the device',
+        smsBatchId: smsBatch._id,
+        recipientCount: recipients.length,
+        ...(warning && { warning }),
+      }
     } catch (e) {
       // Nothing reached the phone, so the messages still pending have failed
       await this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message)

@@ -1544,20 +1544,20 @@
         "properties": {
           "success": {
             "type": "boolean",
-            "description": "Whether the batch was accepted. Queued sends only."
+            "description": "Whether the batch was accepted."
           },
           "message": {
             "type": "string",
-            "description": "Human readable outcome. Queued sends only.",
+            "description": "Human readable outcome. Returned by single sends and by queued bulk sends.",
             "example": "SMS added to queue for processing"
           },
           "smsBatchId": {
             "type": "string",
-            "description": "Batch id. Pass it to GET /gateway/devices/{id}/sms-batch/{smsBatchId} to follow delivery. Queued sends only."
+            "description": "Batch id. Pass it to GET /gateway/devices/{id}/sms-batch/{smsBatchId} to follow delivery. Returned by single sends and by queued bulk sends."
           },
           "recipientCount": {
             "type": "number",
-            "description": "Number of recipients in the batch. Queued sends only."
+            "description": "Number of recipients in the batch. Returned by single sends and by queued bulk sends."
           },
           "estimatedCompletionAt": {
             "type": "string",
@@ -1567,7 +1567,7 @@
           },
           "successCount": {
             "type": "number",
-            "description": "Messages pushed to the device. Returned instead of the queue fields when the instance dispatches immediately."
+            "description": "Messages pushed to the device. Returned when the instance dispatches immediately, without the queue."
           },
           "failureCount": {
             "type": "number",
