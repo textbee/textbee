@@ -2277,14 +2277,15 @@ export class SendSMSResultDTO {
   @ApiProperty({
     type: Boolean,
     required: false,
-    description: 'Whether the batch was accepted. Queued sends only.',
+    description: 'Whether the batch was accepted.',
   })
   success?: boolean
 
   @ApiProperty({
     type: String,
     required: false,
-    description: 'Human readable outcome. Queued sends only.',
+    description:
+      'Human readable outcome. Returned by single sends and by queued bulk sends.',
     example: 'SMS added to queue for processing',
   })
   message?: string
@@ -2293,14 +2294,15 @@ export class SendSMSResultDTO {
     type: String,
     required: false,
     description:
-      'Batch id. Pass it to GET /gateway/devices/{id}/sms-batch/{smsBatchId} to follow delivery. Queued sends only.',
+      'Batch id. Pass it to GET /gateway/devices/{id}/sms-batch/{smsBatchId} to follow delivery. Returned by single sends and by queued bulk sends.',
   })
   smsBatchId?: string
 
   @ApiProperty({
     type: Number,
     required: false,
-    description: 'Number of recipients in the batch. Queued sends only.',
+    description:
+      'Number of recipients in the batch. Returned by single sends and by queued bulk sends.',
   })
   recipientCount?: number
 
@@ -2318,7 +2320,7 @@ export class SendSMSResultDTO {
     type: Number,
     required: false,
     description:
-      'Messages pushed to the device. Returned instead of the queue fields when the instance dispatches immediately.',
+      'Messages pushed to the device. Returned when the instance dispatches immediately, without the queue.',
   })
   successCount?: number
 
