@@ -12,6 +12,7 @@ import UpdateNotice from '@/components/update-notice'
 import BreadcrumbNav from './(components)/breadcrumb-nav'
 import CommandMenu from './(components)/search/command-menu'
 import SearchTrigger from './(components)/search/search-trigger'
+import SidebarPlanCard from './(components)/sidebar-plan-card'
 import {
   isNavItemActive,
   mobileNavItems,
@@ -71,6 +72,7 @@ export default function DashboardLayout({
             ))}
           </nav>
         </div>
+        <SidebarPlanCard />
         <div className='space-y-3 border-t border-border px-4 py-3'>
           <p className='text-xs text-muted-foreground'>
             Need help?{' '}
