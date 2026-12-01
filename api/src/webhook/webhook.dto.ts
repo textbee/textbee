@@ -38,13 +38,14 @@ export class CreateWebhookDto {
   events: WebhookEvent[]
 
   @ApiProperty({
-    type: String,
+    type: [String],
     required: false,
+    maxItems: 50,
     description:
-      'Deliver only events for messages handled by this device (an id from GET /gateway/devices). Leave it out to receive events from every device on your account.',
-    example: '664a9b8cd0e1f2a3b4c5d6e8',
+      'Ids of the devices whose messages this webhook receives. Empty or omitted means every device.',
+    example: ['664a9b8cd0e1f2a3b4c5d6e8', '664a9b8cd0e1f2a3b4c5d6e9'],
   })
-  deviceId?: string
+  deviceIds?: string[]
 }
 
 export class UpdateWebhookDto {
@@ -90,14 +91,14 @@ export class UpdateWebhookDto {
   events: WebhookEvent[]
 
   @ApiProperty({
-    type: String,
+    type: [String],
     required: false,
-    nullable: true,
+    maxItems: 50,
     description:
-      'Deliver only events for messages handled by this device. Send null to receive events from every device again.',
-    example: '664a9b8cd0e1f2a3b4c5d6e8',
+      'Ids of the devices whose messages this webhook receives. Replaces the current list. Empty means every device. Omit it to keep the current list.',
+    example: ['664a9b8cd0e1f2a3b4c5d6e8', '664a9b8cd0e1f2a3b4c5d6e9'],
   })
-  deviceId?: string | null
+  deviceIds?: string[] | null
 }
 
 export class WebhookNoteDTO {
@@ -141,12 +142,12 @@ export class WebhookSubscriptionDTO {
   events: string[]
 
   @ApiProperty({
-    type: String,
+    type: [String],
     required: false,
     description:
-      'Device this subscription is limited to. Absent when events from every device are delivered.',
+      'Ids of the devices this subscription is limited to. Empty or absent when events from every device are delivered.',
   })
-  deviceId?: string
+  deviceIds?: string[]
 
   @ApiProperty({ type: String, description: 'URL events are POSTed to.' })
   deliveryUrl: string

@@ -15,7 +15,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
-import { cn, formatDeviceName } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { deviceSelectionLabel } from './webhook-device-field'
 
 interface WebhookCardProps {
   webhook: WebhookData
@@ -34,10 +35,7 @@ export function WebhookCard({
   const [showSecret, setShowSecret] = useState(false)
   const [open, setOpen] = useState(defaultOpen)
 
-  const { data: devices = [] } = useDevices()
-  const device = webhook.deviceId
-    ? devices.find((d) => d._id === webhook.deviceId)
-    : undefined
+  const { data: devices, isSuccess: devicesLoaded } = useDevices()
 
   const { mutate: updateWebhook, isPending: isLoading } = useUpdateWebhook(
     webhook._id
@@ -203,14 +201,13 @@ export function WebhookCard({
             </dd>
 
             <dt className='pt-1 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
-              Device
+              Devices
             </dt>
             <dd className='text-sm'>
-              {webhook.deviceId
-                ? device
-                  ? formatDeviceName(device)
-                  : 'Unknown device'
-                : 'All devices'}
+              {deviceSelectionLabel(
+                webhook.deviceIds ?? [],
+                devicesLoaded ? devices : undefined
+              )}
             </dd>
           </dl>
         </div>

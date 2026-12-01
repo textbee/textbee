@@ -22,10 +22,13 @@ export class WebhookSubscription {
   @Prop({ type: [String], default: [WebhookEvent.MESSAGE_RECEIVED] })
   events: string[]
 
-  // When set, only messages handled by this device are delivered. Unset means
-  // every device on the account.
-  @Prop({ type: SchemaTypes.ObjectId, ref: Device.name })
-  deviceId?: Types.ObjectId
+  // Only messages handled by these devices are delivered. Empty or missing
+  // means every device on the account.
+  @Prop({
+    type: [{ type: SchemaTypes.ObjectId, ref: Device.name }],
+    default: [],
+  })
+  deviceIds: Types.ObjectId[]
 
   @Prop({ type: String, required: true })
   deliveryUrl: string

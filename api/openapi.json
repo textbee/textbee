@@ -2534,9 +2534,12 @@
               ]
             }
           },
-          "deviceId": {
-            "type": "string",
-            "description": "Device this subscription is limited to. Absent when events from every device are delivered."
+          "deviceIds": {
+            "description": "Ids of the devices this subscription is limited to. Empty or absent when events from every device are delivered.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "deliveryUrl": {
             "type": "string",
@@ -2818,10 +2821,17 @@
               ]
             }
           },
-          "deviceId": {
-            "type": "string",
-            "description": "Deliver only events for messages handled by this device (an id from GET /gateway/devices). Leave it out to receive events from every device on your account.",
-            "example": "664a9b8cd0e1f2a3b4c5d6e8"
+          "deviceIds": {
+            "maxItems": 50,
+            "description": "Ids of the devices whose messages this webhook receives. Empty or omitted means every device.",
+            "example": [
+              "664a9b8cd0e1f2a3b4c5d6e8",
+              "664a9b8cd0e1f2a3b4c5d6e9"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -2870,11 +2880,17 @@
               ]
             }
           },
-          "deviceId": {
-            "type": "string",
-            "nullable": true,
-            "description": "Deliver only events for messages handled by this device. Send null to receive events from every device again.",
-            "example": "664a9b8cd0e1f2a3b4c5d6e8"
+          "deviceIds": {
+            "maxItems": 50,
+            "description": "Ids of the devices whose messages this webhook receives. Replaces the current list. Empty means every device. Omit it to keep the current list.",
+            "example": [
+              "664a9b8cd0e1f2a3b4c5d6e8",
+              "664a9b8cd0e1f2a3b4c5d6e9"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

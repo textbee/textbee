@@ -36,6 +36,9 @@ import { MonitoredJob, pingJob } from '../common/job-monitor'
 // Longer than the 60 second delivery timeout cap, so an attempt in flight keeps its claim.
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
 
+const MAX_WEBHOOK_DEVICES = 50
+const OBJECT_ID = /^[0-9a-f]{24}$/i
+
 // Joined documents in delivery history carry fields this endpoint must not
 // expose. Drop them from the response.
 export const NOTIFICATION_SECRET_FIELDS = {
@@ -160,26 +163,36 @@ export class WebhookService {
     private deviceModel: Model<DeviceDocument>,
   ) {}
 
-  // A webhook can be limited to one device. Reject ids that are not a device of
-  // this account, so a subscription never points at someone else's device.
-  private async resolveDeviceId(
+  // A webhook can be limited to some devices; none means every device. Every
+  // new id must be a device of this account, so a subscription never points at
+  // someone else's device. Ids in `kept` (already on the subscription) skip the
+  // lookup, so a removed device does not block other edits.
+  private async resolveDeviceIds(
     user: { _id: any },
-    deviceId: unknown,
-  ): Promise<Types.ObjectId> {
+    deviceIds: unknown,
+    kept: string[] = [],
+  ): Promise<Types.ObjectId[]> {
+    if (deviceIds === undefined || deviceIds === null) return []
+    // No global ValidationPipe, so non-strings (operator objects) stop here.
     if (
-      typeof deviceId !== 'string' ||
-      !mongoose.Types.ObjectId.isValid(deviceId)
+      !Array.isArray(deviceIds) ||
+      deviceIds.length > MAX_WEBHOOK_DEVICES ||
+      !deviceIds.every((id) => typeof id === 'string' && OBJECT_ID.test(id))
     ) {
-      throw new HttpException('Invalid deviceId', HttpStatus.BAD_REQUEST)
+      throw new HttpException('Invalid deviceIds', HttpStatus.BAD_REQUEST)
     }
-    const device = await this.deviceModel.exists({
-      _id: deviceId,
-      user: user._id,
-    })
-    if (!device) {
-      throw new HttpException('Device not found', HttpStatus.NOT_FOUND)
+    const ids = [...new Set(deviceIds.map((id: string) => id.toLowerCase()))]
+    const newIds = ids.filter((id) => !kept.includes(id))
+    if (newIds.length > 0) {
+      const owned = await this.deviceModel.countDocuments({
+        _id: { $in: newIds },
+        user: user._id,
+      })
+      if (owned !== newIds.length) {
+        throw new HttpException('Device not found', HttpStatus.NOT_FOUND)
+      }
     }
-    return new mongoose.Types.ObjectId(deviceId)
+    return ids.map((id) => new mongoose.Types.ObjectId(id))
   }
 
   async findOne({ user, webhookId }) {
@@ -379,7 +392,7 @@ export class WebhookService {
     }
   }
   async create({ user, createWebhookDto }) {
-    const { name, events, deliveryUrl, signingSecret, deviceId } =
+    const { name, events, deliveryUrl, signingSecret, deviceIds } =
       createWebhookDto
 
     this.validateDeliveryUrl(deliveryUrl)
@@ -400,10 +413,7 @@ export class WebhookService {
       throw new HttpException('Invalid event type', HttpStatus.BAD_REQUEST)
     }
 
-    const subscriptionDeviceId =
-      deviceId === undefined || deviceId === null || deviceId === ''
-        ? undefined
-        : await this.resolveDeviceId(user, deviceId)
+    const subscriptionDeviceIds = await this.resolveDeviceIds(user, deviceIds)
 
     const webhookLimit = await this.getWebhookLimit(user._id)
     if (webhookLimit !== -1) {
@@ -434,7 +444,7 @@ export class WebhookService {
       events,
       deliveryUrl,
       signingSecret,
-      ...(subscriptionDeviceId && { deviceId: subscriptionDeviceId }),
+      deviceIds: subscriptionDeviceIds,
     })
 
     return webhookSubscription
@@ -502,20 +512,14 @@ export class WebhookService {
       webhookSubscription.events = updateWebhookDto.events
     }
 
-    if (updateWebhookDto.hasOwnProperty('deviceId')) {
-      const { deviceId } = updateWebhookDto
-      const unchanged =
-        typeof deviceId === 'string' &&
-        webhookSubscription.deviceId != null &&
-        String(webhookSubscription.deviceId) === deviceId
-      // Resending the current device keeps it, even if the device was removed,
-      // so other edits still save. null or an empty string clears the limit.
-      if (!unchanged) {
-        webhookSubscription.deviceId =
-          deviceId === null || deviceId === ''
-            ? undefined
-            : await this.resolveDeviceId(user, deviceId)
-      }
+    // null or [] clears the limit. Ids already on the subscription are kept
+    // even if the device was removed, so other edits still save.
+    if (updateWebhookDto.hasOwnProperty('deviceIds')) {
+      webhookSubscription.deviceIds = await this.resolveDeviceIds(
+        user,
+        updateWebhookDto.deviceIds,
+        (webhookSubscription.deviceIds ?? []).map((id) => String(id)),
+      )
     }
     await webhookSubscription.save()
 
@@ -655,15 +659,16 @@ export class WebhookService {
     const smsDevice: any = sms.device
     const smsDeviceId = smsDevice?._id ?? smsDevice
 
-    // A subscription limited to a device only matches messages from that device.
+    // A subscription limited to devices only matches messages from one of them.
     const webhookSubscriptions = await this.webhookSubscriptionModel.find({
       user: user._id,
       events: { $in: [event] },
       isActive: true,
       deletedAt: null,
       $or: [
-        { deviceId: null },
-        ...(smsDeviceId ? [{ deviceId: smsDeviceId }] : []),
+        { deviceIds: { $exists: false } },
+        { deviceIds: { $size: 0 } },
+        ...(smsDeviceId ? [{ deviceIds: smsDeviceId }] : []),
       ],
     })
 

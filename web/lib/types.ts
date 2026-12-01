@@ -5,8 +5,8 @@ export interface WebhookData {
   name?: string
   deliveryUrl: string
   events: string[]
-  // Set when the webhook only receives events for one device.
-  deviceId?: string
+  // Devices the webhook is limited to. Empty or missing means every device.
+  deviceIds?: string[]
   isActive: boolean
   signingSecret: string
 }

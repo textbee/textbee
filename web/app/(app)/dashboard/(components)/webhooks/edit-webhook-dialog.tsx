@@ -28,11 +28,7 @@ import { WEBHOOK_EVENTS } from '@/lib/constants'
 import { useToast } from '@/hooks/use-toast'
 import { useUpdateWebhook } from '@/lib/api'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
-import {
-  ALL_DEVICES,
-  WebhookDeviceField,
-  deviceIdFromForm,
-} from './webhook-device-field'
+import { WebhookDeviceField } from './webhook-device-field'
 import {
   Popover,
   PopoverContent,
@@ -53,7 +49,8 @@ const formSchema = z.object({
     .optional(),
   deliveryUrl: z.string().url({ message: 'Please enter a valid URL' }),
   events: z.array(z.string()).min(1, { message: 'Select at least one event' }),
-  deviceId: z.string().optional(),
+  // Empty means every device.
+  deviceIds: z.array(z.string()),
   isActive: z.boolean().default(true),
   signingSecret: z.string().min(1, { message: 'Signing secret is required' }),
 })
@@ -83,7 +80,7 @@ export function EditWebhookDialog({
       name: webhook.name ?? '',
       deliveryUrl: webhook.deliveryUrl,
       events: webhook.events,
-      deviceId: webhook.deviceId ?? ALL_DEVICES,
+      deviceIds: webhook.deviceIds ?? [],
       isActive: webhook.isActive,
       signingSecret: webhook.signingSecret,
     },
@@ -95,8 +92,6 @@ export function EditWebhookDialog({
     const payload = {
       ...values,
       name: values.name?.trim() ? values.name.trim() : '',
-      // null tells the API to stop limiting the webhook to a device.
-      deviceId: deviceIdFromForm(values.deviceId) ?? null,
     }
     updateWebhook(payload, {
       onSuccess: () => {
@@ -249,7 +244,7 @@ export function EditWebhookDialog({
                 </FormItem>
               )}
             />
-            <WebhookDeviceField control={form.control} name='deviceId' />
+            <WebhookDeviceField control={form.control} name='deviceIds' />
             <div className='flex justify-end space-x-2'>
               <Button
                 type='button'
