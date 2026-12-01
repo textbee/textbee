@@ -37,6 +37,7 @@ import { toast } from '@/hooks/use-toast'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { signOutTo } from '@/lib/sign-out'
 import CodeInput, { incompleteCodeButtonClass } from '@/components/shared/code-input'
+import { HintPopover } from '@/components/shared/hint-popover'
 import {
   BAD_CODE_TEXT,
   CODE_LENGTH,
@@ -86,7 +87,8 @@ export const TEXT = {
     'Only continue if you started this on a phone you have with you. If someone sent you this link or code, cancel.',
   linkNoCode: 'The link did not hold a valid code. Enter the code shown in the app.',
   typeCode:
-    'This request came from a different network than this browser. Type the code shown in the textbee app to continue.',
+    'The phone and this browser seem to be on different networks, so the code is not filled in for you. Open the textbee app on the phone to see it.',
+  codeWhere: 'The code is on the textbee app screen.',
   unverified:
     'Your email is not verified yet. You can connect the device now. Sending and receiving start after you verify.',
   turnOn: 'Turn this device on',
@@ -297,7 +299,15 @@ function Ltr({ children }: { children: ReactNode }) {
   return <bdi dir='ltr'>{children}</bdi>
 }
 
-function Warning({ id, text }: { id: string; text: string }) {
+// W1 is a reminder, not a risk, so it shows as plain grey text
+function Warning({ id, text, code }: { id: string; text: string; code?: string }) {
+  if (code === 'W1') {
+    return (
+      <p id={id} className='mt-1 text-xs leading-5 text-muted-foreground'>
+        {text}
+      </p>
+    )
+  }
   return (
     <p id={id} className='mt-1 flex items-start gap-1.5 text-xs leading-5 text-warning'>
       <AlertTriangle aria-hidden className='mt-[3px] h-3 w-3 shrink-0' />
@@ -989,6 +999,8 @@ function Approval({
   const mainDevices = devices.filter((option) => option.group !== 'replace')
   const replaceDevices = devices.filter((option) => option.group === 'replace')
   const blocked = data.mode === 'blocked'
+  // Only a blocked page needs a warning; any other note is a hint
+  const networkNote = !blocked && data.message ? data.message : null
   const onlyNew = !!newOption && devices.length === 0
 
   const initialChoice = (() => {
@@ -1045,11 +1057,14 @@ function Approval({
   const typedId = `${idBase}-typed`
   const typedErrorId = `${idBase}-typed-error`
   const typedServerErrorId = `${idBase}-typed-server-error`
+  const typedHelpId = `${idBase}-typed-help`
   const nameId = `${idBase}-name`
   const groupName = `${idBase}-choice`
 
   const askCode = (data.mustTypeCode === true && !source.typed) || forceAsk
   const showCode = !askCode
+  // Connect stays off until the typed code is complete
+  const codeMissing = askCode && typed.length < CODE_LENGTH
   const countries =
     data.requestedFrom && data.browserFrom && data.requestedFrom !== data.browserFrom
 
@@ -1245,7 +1260,8 @@ function Approval({
         // code from the address leaves it
         clearAddressCode()
         setForceAsk(true)
-        setTypedError(errorText(error))
+        // Nothing typed yet: the field and its help line explain, no error
+        if (body.typedCode !== undefined) setTypedError(errorText(error))
         setTimeout(() => document.getElementById(typedId)?.focus(), 0)
       } else if (status === 400 || status === 409) {
         // A choice that is no longer there, or the plan limit: choose again
@@ -1400,7 +1416,7 @@ function Approval({
         </label>
         {option.warning?.text && (
           <div className='pl-7'>
-            <Warning id={warningId} text={option.warning.text} />
+            <Warning id={warningId} text={option.warning.text} code={option.warning.code} />
           </div>
         )}
         {choice === option.deviceId && turnOnBoxOf(option) && (
@@ -1503,7 +1519,7 @@ function Approval({
         </label>
         {option.warning?.text && (
           <div className='pl-7'>
-            <Warning id={warningId} text={option.warning.text} />
+            <Warning id={warningId} text={option.warning.text} code={option.warning.code} />
           </div>
         )}
         {choice === 'new' && <div className='mt-3 pl-7'>{nameField}</div>}
@@ -1517,6 +1533,21 @@ function Approval({
         event.preventDefault()
         void approve()
       }}
+      // Connect is off until the code is complete, so Enter in a field
+      // would do nothing; it explains and goes to the code instead
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return
+        if (
+          event.key === 'Enter' &&
+          codeMissing &&
+          busy === null &&
+          (event.target as HTMLElement).tagName === 'INPUT'
+        ) {
+          event.preventDefault()
+          setTypedBad(true)
+          document.getElementById(typedId)?.focus()
+        }
+      }}
       noValidate
       className='flex flex-col gap-5'
     >
@@ -1529,7 +1560,7 @@ function Approval({
               (name sent by the device)
             </span>
           </p>
-          {facts.length > 0 && (
+          {(facts.length > 0 || networkNote) && (
             <p className='break-words [overflow-wrap:anywhere]'>
               {facts.map((fact, index) => (
                 <Fragment key={fact.key}>
@@ -1546,6 +1577,19 @@ function Approval({
                   </span>
                 </Fragment>
               ))}
+              {networkNote && (
+                <>
+                  {facts.length > 0 && '\u00a0'}
+                  <HintPopover
+                    hint={networkNote}
+                    contentLabel='About this request'
+                    triggerLabel='About this request'
+                    className='translate-y-[2px] text-muted-foreground hover:text-foreground'
+                  >
+                    <Info aria-hidden className='h-3.5 w-3.5' />
+                  </HintPopover>
+                </>
+              )}
             </p>
           )}
           {countries && (
@@ -1569,7 +1613,7 @@ function Approval({
         </p>
       )}
 
-      {data.message && (
+      {blocked && data.message && (
         <Alert variant='warning'>
           <AlertTriangle className='h-4 w-4 text-warning' />
           <AlertDescription>{data.message}</AlertDescription>
@@ -1578,10 +1622,17 @@ function Approval({
 
       {askCode && !blocked && (
         <div className='flex flex-col gap-1.5'>
-          <p className='text-sm'>{TEXT.typeCode}</p>
-          <Label htmlFor={typedId} className='mt-1.5'>
-            Code from the app
-          </Label>
+          <div className='flex items-center gap-1.5'>
+            <Label htmlFor={typedId}>Code from the app</Label>
+            <HintPopover
+              hint={TEXT.typeCode}
+              contentLabel='Why type the code'
+              triggerLabel='Why type the code'
+              className='text-muted-foreground hover:text-foreground'
+            >
+              <Info aria-hidden className='h-3.5 w-3.5' />
+            </HintPopover>
+          </div>
           <CodeInput
             id={typedId}
             chars={typed}
@@ -1594,14 +1645,16 @@ function Approval({
             }}
             readOnly={busy !== null}
             invalid={typedBad || !!typedError}
-            describedBy={
-              typedBad
-                ? typedErrorId
-                : typedError
-                  ? typedServerErrorId
-                  : undefined
-            }
+            describedBy={[
+              typedHelpId,
+              typedBad ? typedErrorId : typedError ? typedServerErrorId : null,
+            ]
+              .filter(Boolean)
+              .join(' ')}
           />
+          <p id={typedHelpId} className='text-xs text-muted-foreground'>
+            {TEXT.codeWhere}
+          </p>
           {typedBad && (
             <p id={typedErrorId} role='alert' className='text-sm text-destructive'>
               {BAD_CODE_TEXT}
@@ -1678,8 +1731,11 @@ function Approval({
         {!blocked && (
           <Button
             type='submit'
-            className='h-12 text-base sm:h-10 sm:flex-1 sm:text-sm'
-            disabled={!choice || expired || busy !== null}
+            className={cn(
+              'h-12 text-base sm:h-10 sm:flex-1 sm:text-sm',
+              codeMissing && incompleteCodeButtonClass
+            )}
+            disabled={!choice || expired || busy !== null || codeMissing}
           >
             {busy === 'approve' && <Spinner size='sm' color='white' />}
             Connect device

@@ -552,6 +552,44 @@ describe('GatewayService', () => {
       expect(mockDeviceModel.create).not.toHaveBeenCalled()
     })
 
+    describe('device limit message', () => {
+      const limitMessage = async (installerPackage?: string) => {
+        mockDeviceModel.findOne.mockResolvedValue(null)
+        mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+        mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+        mockDeviceModel.countDocuments.mockResolvedValue(1)
+        const error: any = await service
+          .registerDevice({ ...mockDeviceInput, installerPackage }, mockUser)
+          .catch((e) => e)
+        return error.getResponse().message as string
+      }
+
+      it('keeps the pricing address for an APK install', async () => {
+        expect(await limitMessage('com.example.files')).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address when the installer name has spaces around it', async () => {
+        const message = await limitMessage(' com.android.vending ')
+        expect(message).not.toContain('pricing')
+      })
+
+      it('keeps the pricing address when the installer is not reported', async () => {
+        expect(await limitMessage(undefined)).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address for a play_store install', async () => {
+        const message = await limitMessage('com.android.vending')
+        expect(message).not.toContain('pricing')
+        expect(message).toBe(
+          'Active device limit reached: your plan allows up to 1 active device(s) and you have 1. Disable or delete another device',
+        )
+      })
+    })
+
     it('should mark the first device of a user as the default', async () => {
       mockDeviceModel.findOne.mockResolvedValue(null)
       mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: -1 })
@@ -1151,6 +1189,62 @@ describe('GatewayService', () => {
       ...mockDeviceInput,
     }
 
+    it('leaves out the pricing address when a play_store install is blocked by the device limit', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, {
+          ...mockDeviceInput,
+          enabled: true,
+          installerPackage: 'com.android.vending',
+        })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('uses the stored install source when the request only turns the device on', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+        appVersionHistory: [{ versionCode: 22, installSource: 'play_store' }],
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('keeps the pricing address for a device with no stored install source', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).toContain('https://textbee.dev/pricing')
+    })
+
     it('should update device if it exists', async () => {
       mockDeviceModel.findById.mockResolvedValue(mockDevice)
       mockDeviceModel.findByIdAndUpdate.mockResolvedValue({
@@ -1655,7 +1749,89 @@ describe('GatewayService', () => {
       expect(mockSmsBatchModel.create).toHaveBeenCalled()
       expect(mockSmsModel.create).toHaveBeenCalled()
       expect(firebaseAdmin.messaging().sendEach).toHaveBeenCalled()
-      expect(result).toEqual(mockFcmResponse)
+      expect(result).toEqual({
+        ...mockFcmResponse,
+        success: true,
+        message: 'SMS pushed to the device',
+        smsBatchId: mockSmsBatch._id,
+        recipientCount: 1,
+      })
+    })
+
+    it('returns the queued response fields when sending without the queue', async () => {
+      const result = await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+
+      expect(result).toMatchObject({
+        success: true,
+        smsBatchId: mockSmsBatch._id,
+        recipientCount: 2,
+        successCount: 1,
+        failureCount: 0,
+      })
+      expect(typeof result.message).toBe('string')
+    })
+
+    it('marks each accepted push as dispatched when sending without the queue', async () => {
+      const firstSmsId = new Types.ObjectId()
+      const secondSmsId = new Types.ObjectId()
+      mockSmsModel.create
+        .mockResolvedValueOnce({ ...mockSms, _id: firstSmsId })
+        .mockResolvedValueOnce({ ...mockSms, _id: secondSmsId })
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 1,
+        responses: [
+          { success: true, messageId: 'projects/p/messages/1' },
+          {
+            success: false,
+            error: { code: 'messaging/internal-error' } as any,
+          },
+        ],
+      })
+
+      await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+
+      expect(mockSmsModel.bulkWrite).toHaveBeenCalledTimes(1)
+      const ops = mockSmsModel.bulkWrite.mock.calls[0][0]
+      expect(ops).toHaveLength(1)
+      expect(ops[0].updateOne.filter).toEqual({
+        _id: firstSmsId,
+        status: { $in: ['pending', 'dispatched', 'unknown'] },
+        // An interrupted send the phone reported first stays unknown
+        errorCode: { $ne: 'SEND_INTERRUPTED' },
+      })
+      expect(ops[0].updateOne.update).toEqual({
+        $set: {
+          status: 'dispatched',
+          dispatchedAt: expect.any(Date),
+          'metadata.fcmMessageId': 'projects/p/messages/1',
+        },
+        $inc: { dispatchAttempts: 1 },
+      })
+    })
+
+    it('still answers with success when the dispatched write fails', async () => {
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        responses: [{ success: true, messageId: 'projects/p/messages/1' }],
+      })
+      mockSmsModel.bulkWrite.mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+
+      const result = await service.sendSMS(mockDeviceId, mockSmsInput)
+
+      expect(result).toHaveProperty('success', true)
+      expect(result).toHaveProperty('smsBatchId', mockSmsBatch._id)
+      consoleError.mockRestore()
     })
 
     it('saves the request details on the batch', async () => {

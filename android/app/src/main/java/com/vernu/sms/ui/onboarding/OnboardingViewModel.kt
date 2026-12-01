@@ -21,6 +21,7 @@ import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.serverErrorMessage
+import com.vernu.sms.helpers.ChannelLinks
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -253,7 +254,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                                        else "Invalid API key. Go back and check that you copied the whole key and nothing more."
                                 404 -> if (current.isAddingApiKey) "This API key belongs to a different account than this device."
                                        else "Device ID not found. Verify it in your dashboard."
-                                429 -> response.serverErrorMessage()
+                                429 -> ChannelLinks.deviceLimitText
+                                    ?: response.serverErrorMessage()
                                     ?: "You've reached your plan's device limit. Disable or remove another device, or upgrade your plan."
                                 in 500..599 -> "Server error. Please try again in a moment."
                                 else -> "Request failed (${response.code()}). Please try again."

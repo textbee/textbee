@@ -9,13 +9,14 @@ import { useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
 import { CopyButton } from '@/components/shared/copy-button'
 import { WebhookData } from '@/lib/types'
-import { useUpdateWebhook } from '@/lib/api'
+import { useDevices, useUpdateWebhook } from '@/lib/api'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
+import { deviceSelectionLabel } from './webhook-device-field'
 
 interface WebhookCardProps {
   webhook: WebhookData
@@ -33,6 +34,8 @@ export function WebhookCard({
   const { toast } = useToast()
   const [showSecret, setShowSecret] = useState(false)
   const [open, setOpen] = useState(defaultOpen)
+
+  const { data: devices, isSuccess: devicesLoaded } = useDevices()
 
   const { mutate: updateWebhook, isPending: isLoading } = useUpdateWebhook(
     webhook._id
@@ -195,6 +198,16 @@ export function WebhookCard({
                   {event}
                 </Badge>
               ))}
+            </dd>
+
+            <dt className='pt-1 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              Devices
+            </dt>
+            <dd className='text-sm'>
+              {deviceSelectionLabel(
+                webhook.deviceIds ?? [],
+                devicesLoaded ? devices : undefined
+              )}
             </dd>
           </dl>
         </div>

@@ -161,7 +161,8 @@ describe('GetStartedCard states', () => {
     )
     renderWithProviders(<GetStartedCard />)
     expect(await screen.findByText('Connect your phone')).toBeInTheDocument()
-    expect(screen.getByText('Create an API key for your code')).toBeInTheDocument()
+    expect(screen.getByText(/ of 5$/)).toBeInTheDocument()
+    expect(screen.queryByText('Create an API key for your code')).not.toBeInTheDocument()
     expect(screen.queryByText('Generate an API key')).not.toBeInTheDocument()
   })
 
@@ -178,7 +179,7 @@ describe('GetStartedCard states', () => {
     expect(await screen.findByText('Connect your phone')).toBeInTheDocument()
     // The steps showed only after the answer, so they never changed on screen
     expect(answered).toBe(true)
-    expect(screen.getByText('Create an API key for your code')).toBeInTheDocument()
+    expect(screen.queryByText('Create an API key for your code')).not.toBeInTheDocument()
     expect(screen.queryByText('Generate an API key')).not.toBeInTheDocument()
   })
 
@@ -192,6 +193,18 @@ describe('GetStartedCard states', () => {
     await waitFor(() => expect(screen.getByText('6 of 6')).toBeInTheDocument())
     expect(screen.getByText('Generate an API key')).toBeInTheDocument()
   })
+
+  // No phone yet, so the download step is still open
+  const noDeviceStats = http.get(`${API_BASE_URL}/gateway/stats`, () =>
+    HttpResponse.json({
+      data: {
+        totalSentSMSCount: 0,
+        totalReceivedSMSCount: 0,
+        totalDeviceCount: 0,
+        totalApiKeyCount: 0,
+      },
+    })
+  )
 
   // A user who connected by sign-in and has no key of their own
   const signedInNoKey = (user: Record<string, unknown>) => {
@@ -222,26 +235,42 @@ describe('GetStartedCard states', () => {
     return patches
   }
 
-  it('skips the key step to the next step shown while sign-in is on', async () => {
+  // The server's own order puts the key step after the download step
+  it('skips to the next step shown while sign-in is on', async () => {
     const user = userEvent.setup()
-    const patches = signedInNoKey({ onboarding: { currentStepId: 'api_key' } })
+    const patches = signedInNoKey({ onboarding: { currentStepId: 'download_app' } })
+    server.use(noDeviceStats)
     renderWithProviders(<GetStartedCard />)
 
-    await waitFor(() => expect(screen.getByText('5 of 6')).toBeInTheDocument())
+    // The sign-in order is on screen before the click
+    expect(await screen.findByText('Connect your phone')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /Skip/ }))
 
     await waitFor(() =>
       expect(patches).toContainEqual({
-        skipStepId: 'api_key',
-        currentStepId: 'choose_plan',
+        skipStepId: 'download_app',
+        currentStepId: 'register_device',
       })
     )
   })
 
-  it('completes setup with a skipped key step while sign-in is on', async () => {
-    const patches = signedInNoKey({
-      onboarding: { currentStepId: 'choose_plan', skippedStepIds: ['api_key'] },
+  // Earlier dashboards left sign-in users on the key step
+  it('opens the first open step for a user saved on the old key step', async () => {
+    signedInNoKey({
+      onboarding: { currentStepId: 'api_key', skippedStepIds: ['api_key'] },
     })
+    server.use(noDeviceStats)
+    renderWithProviders(<GetStartedCard />)
+
+    expect(await screen.findByText(/ of 5$/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Download APK/ })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /generate api key/i })
+    ).not.toBeInTheDocument()
+  })
+
+  it('completes setup without a key while sign-in is on', async () => {
+    const patches = signedInNoKey({ onboarding: { currentStepId: 'choose_plan' } })
     renderWithProviders(<GetStartedCard />)
 
     await waitFor(() => expect(patches).toContainEqual({ complete: true }))
@@ -315,8 +344,9 @@ describe('GetStartedCard states', () => {
 
   it('tells the user when a skip fails', async () => {
     const user = userEvent.setup()
-    signedInNoKey({ onboarding: { currentStepId: 'api_key' } })
+    signedInNoKey({ onboarding: { currentStepId: 'download_app' } })
     server.use(
+      noDeviceStats,
       http.patch(`${API_BASE_URL}/auth/onboarding`, () =>
         HttpResponse.json({ message: 'down' }, { status: 500 })
       )
@@ -328,36 +358,10 @@ describe('GetStartedCard states', () => {
       </>
     )
 
-    await waitFor(() => expect(screen.getByText('5 of 6')).toBeInTheDocument())
     await user.click(await screen.findByRole('button', { name: /Skip/ }))
 
     expect(
       await screen.findByText('Could not update setup. Try again.')
     ).toBeInTheDocument()
-  })
-
-  it('shows the skipped copy, not "already have a key", on a skipped key step', async () => {
-    const user = userEvent.setup()
-    signedInNoKey({
-      onboarding: { currentStepId: 'choose_plan', skippedStepIds: ['api_key'] },
-    })
-    renderWithProviders(<GetStartedCard />)
-
-    await user.click(
-      await screen.findByRole('button', { name: 'Create an API key for your code' })
-    )
-
-    expect(
-      await screen.findByText(
-        'Skipped. Your device has its own key. Create a key when your code needs one.'
-      )
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/You already have a key/)).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: /^generate api key$/i })
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: /generate another api key/i })
-    ).not.toBeInTheDocument()
   })
 })

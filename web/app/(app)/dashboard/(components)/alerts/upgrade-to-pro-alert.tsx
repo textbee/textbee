@@ -47,7 +47,12 @@ function promotionBanner(tier: PricedPlanTier) {
   }
 }
 
-export default function UpgradeToProAlert() {
+export default function UpgradeToProAlert({
+  // Off: only the usage limit alerts show, never a plain upgrade or sale
+  showPromotions = true,
+}: {
+  showPromotions?: boolean
+} = {}) {
   const {
     data: currentSubscription,
     isLoading: isLoadingSubscription,
@@ -59,7 +64,8 @@ export default function UpgradeToProAlert() {
   const proTier = freePromotionEligible(currentSubscription)
     ? priceTiers(plans).find((tier) => tier.id === 'pro')
     : undefined
-  const promoTier = proTier?.promotion ? proTier : undefined
+  // No sale at all while promotions are off, not even inside a limit alert
+  const promoTier = showPromotions && proTier?.promotion ? proTier : undefined
 
   const monthlyUsagePercentage = currentSubscription?.usage?.monthlyUsagePercentage || 0
   const monthlyLimit = currentSubscription?.usage?.monthlyLimit || 0
@@ -117,6 +123,10 @@ export default function UpgradeToProAlert() {
   const planName = currentSubscription?.plan?.name
 
   if (isLoadingSubscription || !currentSubscription || subscriptionError) {
+    return null
+  }
+
+  if (!showPromotions && alertConfig.urgency === 'normal') {
     return null
   }
 

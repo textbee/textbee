@@ -28,6 +28,7 @@ import { WEBHOOK_EVENTS } from '@/lib/constants'
 import { useToast } from '@/hooks/use-toast'
 import { useUpdateWebhook } from '@/lib/api'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
+import { WebhookDeviceField } from './webhook-device-field'
 import {
   Popover,
   PopoverContent,
@@ -48,6 +49,8 @@ const formSchema = z.object({
     .optional(),
   deliveryUrl: z.string().url({ message: 'Please enter a valid URL' }),
   events: z.array(z.string()).min(1, { message: 'Select at least one event' }),
+  // Empty means every device.
+  deviceIds: z.array(z.string()),
   isActive: z.boolean().default(true),
   signingSecret: z.string().min(1, { message: 'Signing secret is required' }),
 })
@@ -77,6 +80,7 @@ export function EditWebhookDialog({
       name: webhook.name ?? '',
       deliveryUrl: webhook.deliveryUrl,
       events: webhook.events,
+      deviceIds: webhook.deviceIds ?? [],
       isActive: webhook.isActive,
       signingSecret: webhook.signingSecret,
     },
@@ -240,6 +244,7 @@ export function EditWebhookDialog({
                 </FormItem>
               )}
             />
+            <WebhookDeviceField control={form.control} name='deviceIds' />
             <div className='flex justify-end space-x-2'>
               <Button
                 type='button'

@@ -69,7 +69,7 @@ import {
   STATUS_UPDATE_MIN_VERSION_LABEL,
   type DevicePresence,
 } from './device-presence'
-import { HintPopover, SmartphoneCheck } from './hint-popover'
+import { HintPopover, SmartphoneCheck } from '@/components/shared/hint-popover'
 import { shortDate } from '@/lib/device-link'
 import {
   DeviceVersionCandidate,

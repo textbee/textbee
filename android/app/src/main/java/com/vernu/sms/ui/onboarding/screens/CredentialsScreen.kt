@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.vernu.sms.helpers.ApiKeyInput
 import com.vernu.sms.helpers.ApiKeyMask
+import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.ui.onboarding.OnboardingViewModel
 import com.vernu.sms.ui.components.AppOutlinedButton
@@ -31,7 +32,8 @@ import com.vernu.sms.ui.components.AppOutlinedButton
 @Composable
 fun CredentialsScreen(
     viewModel: OnboardingViewModel,
-    onScanQr: () -> Unit,
+    // Null in builds without the QR scanner
+    onScanQr: (() -> Unit)?,
     onNext: () -> Unit,
     onBack: () -> Unit,
     onSaved: () -> Unit = {},
@@ -57,7 +59,7 @@ fun CredentialsScreen(
         fallbackMessage = null
     }
     BackHandler(enabled = showKeyTabs, onBack = closeKeyTabs)
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by remember { mutableStateOf(if (onScanQr != null) 0 else 1) }
     var showApiKey by remember { mutableStateOf(false) }
     val tabs = listOf("Scan QR Code", "Enter Manually")
     val adding = state.isAddingApiKey
@@ -118,15 +120,16 @@ fun CredentialsScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (adding)
-                            "Create a new API key in the dashboard, then scan it or paste it here. This phone keeps its device ID and settings."
+                            "Create a new API key in the dashboard, then ${if (onScanQr != null) "scan it or paste it" else "paste it"} here. This phone keeps its device ID and settings."
                         else
                             "Enter your API key from your textbee.dev dashboard",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (!adding) TextButton(
+                    val registerUrl = ChannelLinks.register
+                    if (!adding && registerUrl != null) TextButton(
                         onClick = {
-                            Links.open(context, "https://app.textbee.dev/register")
+                            Links.open(context, registerUrl)
                         },
                         contentPadding = PaddingValues(0.dp)
                     ) {
@@ -138,26 +141,28 @@ fun CredentialsScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    TabRow(selectedTabIndex = selectedTab) {
-                        tabs.forEachIndexed { index, title ->
-                            Tab(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
-                                text = { Text(title) }
-                            )
+                    if (onScanQr != null) {
+                        TabRow(selectedTabIndex = selectedTab) {
+                            tabs.forEachIndexed { index, title ->
+                                Tab(
+                                    selected = selectedTab == index,
+                                    onClick = { selectedTab = index },
+                                    text = { Text(title) }
+                                )
+                            }
                         }
+
+                        Spacer(modifier = Modifier.height(24.dp))
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    when (selectedTab) {
-                        0 -> QrTab(
+                    when {
+                        selectedTab == 0 && onScanQr != null -> QrTab(
                             apiKey = state.apiKey,
                             isQrScanned = state.isQrScanned,
                             onScanQr = onScanQr,
                             onSwitchToManual = { selectedTab = 1 }
                         )
-                        1 -> ManualTab(
+                        else -> ManualTab(
                             apiKey = state.apiKey,
                             showApiKey = showApiKey,
                             message = keyMessage,
@@ -275,13 +280,15 @@ private fun QrTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(
-                    onClick = {
-                        Links.open(context, "https://app.textbee.dev/dashboard")
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text("Open", style = MaterialTheme.typography.bodySmall)
+                ChannelLinks.dashboard?.let { url ->
+                    TextButton(
+                        onClick = {
+                            Links.open(context, url)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Open", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             Text(
@@ -389,15 +396,25 @@ private fun ManualTab(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true
     )
-    TextButton(
-        onClick = {
-            Links.open(context, "https://app.textbee.dev/dashboard")
-        },
-        contentPadding = PaddingValues(0.dp)
-    ) {
+    val dashboardUrl = ChannelLinks.dashboard
+    if (dashboardUrl != null) {
+        TextButton(
+            onClick = {
+                Links.open(context, dashboardUrl)
+            },
+            contentPadding = PaddingValues(0.dp)
+        ) {
+            Text(
+                text = "Get your API key at app.textbee.dev/dashboard",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    } else {
         Text(
             text = "Get your API key at app.textbee.dev/dashboard",
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp)
         )
     }
 }
