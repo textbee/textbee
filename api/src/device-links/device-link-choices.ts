@@ -420,20 +420,20 @@ export function strongSameNetwork(phone: NetworkFacts, browser: NetworkFacts): b
   )
 }
 
-/** The strong match, or different address kinds with the same network number and country. */
+/**
+ * The strong match, or any two known addresses with the same network number
+ * and country. Mobile carriers share public IPv4 addresses, so one phone can
+ * reach us from two addresses. Only spares the typed code.
+ */
 export function sameNetwork(phone: NetworkFacts, browser: NetworkFacts): boolean {
-  if (phone.netKind && browser.netKind && phone.netKind === browser.netKind) {
-    return strongSameNetwork(phone, browser)
-  }
-  if (phone.netKind && browser.netKind) {
-    return (
-      phone.asn !== undefined &&
-      phone.asn === browser.asn &&
-      !!phone.country &&
-      phone.country === browser.country
-    )
-  }
-  return false
+  if (!phone.netKind || !browser.netKind) return false
+  if (strongSameNetwork(phone, browser)) return true
+  return (
+    phone.asn !== undefined &&
+    phone.asn === browser.asn &&
+    !!phone.country &&
+    phone.country === browser.country
+  )
 }
 
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })
