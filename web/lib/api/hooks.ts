@@ -483,6 +483,8 @@ export type WebhookInput = {
   name?: string
   deliveryUrl: string
   events: string[]
+  // Empty or omitted means every device. On update, [] clears the list.
+  deviceIds?: string[]
   isActive: boolean
   signingSecret: string
 }

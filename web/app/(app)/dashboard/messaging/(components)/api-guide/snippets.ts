@@ -4,7 +4,15 @@
 // is runnable after pasting one API key. The previous guide always printed
 // YOUR_DEVICE_ID, which meant nothing on the page could be run as-is.
 
-export const API_BASE_URL = 'https://api.textbee.dev/api/v1'
+const HOSTED_API_BASE_URL = 'https://api.textbee.dev/api/v1'
+
+// Match the deployment used by the dashboard, including self-hosted instances.
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || HOSTED_API_BASE_URL
+).replace(/\/+$/, '')
+
+// The SDKs default to the hosted API, so only self-hosted setups need the URL.
+const IS_SELF_HOSTED = API_BASE_URL !== HOSTED_API_BASE_URL
 
 export type LanguageId =
   | 'curl'
@@ -69,7 +77,14 @@ export const SDK_PACKAGE = '@textbee/sdk'
 // copy button hands back runnable code and nothing else.
 const SDK_SETUP = `import { Textbee } from '@textbee/sdk'
 
-const textbee = new Textbee({ apiKey: process.env.TEXTBEE_API_KEY })`
+${
+  IS_SELF_HOSTED
+    ? `const textbee = new Textbee({
+  apiKey: process.env.TEXTBEE_API_KEY,
+  baseUrl: '${API_BASE_URL}',
+})`
+    : `const textbee = new Textbee({ apiKey: process.env.TEXTBEE_API_KEY })`
+}`
 
 /** Package the Python SDK samples install. */
 export const PYTHON_SDK_PACKAGE = 'textbee'
@@ -78,7 +93,14 @@ const PYTHON_SDK_SETUP = `import os
 
 from textbee import Textbee
 
-textbee = Textbee(api_key=os.environ['TEXTBEE_API_KEY'])`
+${
+  IS_SELF_HOSTED
+    ? `textbee = Textbee(
+    api_key=os.environ['TEXTBEE_API_KEY'],
+    base_url='${API_BASE_URL}',
+)`
+    : `textbee = Textbee(api_key=os.environ['TEXTBEE_API_KEY'])`
+}`
 
 export function buildEndpoints(deviceId?: string): Endpoint[] {
   const id = deviceId || PLACEHOLDER_DEVICE

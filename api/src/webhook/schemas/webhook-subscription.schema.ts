@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document, SchemaTypes, Types } from 'mongoose'
 import { User } from '../../users/schemas/user.schema'
+import { Device } from '../../gateway/schemas/device.schema'
 import { WebhookEvent } from '../webhook-event.enum'
 
 export type WebhookSubscriptionDocument = WebhookSubscription & Document
@@ -20,6 +21,14 @@ export class WebhookSubscription {
 
   @Prop({ type: [String], default: [WebhookEvent.MESSAGE_RECEIVED] })
   events: string[]
+
+  // Only messages handled by these devices are delivered. Empty or missing
+  // means every device on the account.
+  @Prop({
+    type: [{ type: SchemaTypes.ObjectId, ref: Device.name }],
+    default: [],
+  })
+  deviceIds: Types.ObjectId[]
 
   @Prop({ type: String, required: true })
   deliveryUrl: string
