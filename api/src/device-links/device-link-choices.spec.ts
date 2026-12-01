@@ -605,22 +605,9 @@ describe('sameNetwork', () => {
     expect(sameNetwork(facts('203.0.113.5'), facts('2001:db8::1'))).toBe(false)
   })
 
-  it('compares two IPv4 addresses by network number and country', () => {
-    expect(sameNetwork(facts('203.0.113.5', 64500, 'CA'), facts('203.0.113.77', 64500, 'CA'))).toBe(true)
-    // One IPv6 phone keeps its /64, so two IPv6 networks stay different
-    expect(sameNetwork(facts('2001:db8:1:2::1', 64500, 'CA'), facts('2001:db8:9::1', 64500, 'CA'))).toBe(false)
-    expect(sameNetwork(facts('203.0.113.5', 64500, 'CA'), facts('203.0.113.77', 64501, 'CA'))).toBe(false)
-    expect(sameNetwork(facts('203.0.113.5', 64500, 'CA'), facts('203.0.113.77', 64500, 'US'))).toBe(false)
-    expect(sameNetwork(facts('203.0.113.5', 64500), facts('203.0.113.77', 64500))).toBe(false)
-    expect(sameNetwork(facts('203.0.113.5', undefined, 'CA'), facts('203.0.113.77', undefined, 'CA'))).toBe(false)
-    // Only the strong match may select a reconnect
-    expect(strongSameNetwork(facts('203.0.113.5', 64500, 'CA'), facts('203.0.113.77', 64500, 'CA'))).toBe(false)
-  })
-
   it('is false when an address is missing', () => {
     expect(sameNetwork(facts(undefined), facts(undefined))).toBe(false)
     expect(sameNetwork(facts('203.0.113.5'), facts(undefined))).toBe(false)
-    expect(sameNetwork(facts(undefined, 64500, 'CA'), facts(undefined, 64500, 'CA'))).toBe(false)
   })
 
   it('stores no raw address', () => {

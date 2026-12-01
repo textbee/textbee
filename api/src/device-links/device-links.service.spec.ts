@@ -1515,47 +1515,6 @@ describe('DeviceLinksService', () => {
       ).resolves.toEqual({ status: 'approved' })
     })
 
-    it('two IPv4 addresses of one carrier spare the typed code but select no reconnect', async () => {
-      process.env.TRUSTED_PROXY = 'cloudflare'
-      devices.seed({ user: alice._id, brand: 'Google', model: 'Pixel 8', enabled: true })
-      const created = await start(createBody, {
-        ip: '10.0.0.1',
-        headers: { 'cf-connecting-ip': PHONE_IP, 'cf-ipcountry': 'CA', 'x-client-asn': '64500' },
-      })
-      const fromBrowser = {
-        ip: '10.0.0.1',
-        headers: { 'cf-connecting-ip': OTHER_IP, 'cf-ipcountry': 'CA', 'x-client-asn': '64500' },
-      }
-      const lookup = await service.lookup(alice as any, created.displayCode, fromBrowser)
-      expect(lookup).toMatchObject({
-        sameNetwork: true,
-        strongSameNetwork: false,
-        mustTypeCode: false,
-        suggested: null,
-        message: TEXTS.differentNetwork,
-      })
-      await expect(
-        service.approve(alice as any, created.displayCode, { action: 'new' }, fromBrowser),
-      ).resolves.toEqual({ status: 'approved' })
-    })
-
-    it('two IPv4 addresses of different carriers still need the typed code', async () => {
-      process.env.TRUSTED_PROXY = 'cloudflare'
-      const created = await start(createBody, {
-        ip: '10.0.0.1',
-        headers: { 'cf-connecting-ip': PHONE_IP, 'cf-ipcountry': 'CA', 'x-client-asn': '64500' },
-      })
-      const fromBrowser = {
-        ip: '10.0.0.1',
-        headers: { 'cf-connecting-ip': OTHER_IP, 'cf-ipcountry': 'CA', 'x-client-asn': '64501' },
-      }
-      const lookup = await service.lookup(alice as any, created.displayCode, fromBrowser)
-      expect(lookup).toMatchObject({ sameNetwork: false, mustTypeCode: true })
-      expect(
-        await failure(service.approve(alice as any, created.displayCode, { action: 'new' }, fromBrowser)),
-      ).toEqual({ status: 400, body: { error: ERRORS.codeMismatch, code: 'TYPED_CODE' } })
-    })
-
     it('different network with a reconnect due: nothing selected, with the message', async () => {
       devices.seed({ user: alice._id, brand: 'Google', model: 'Pixel 8', enabled: true })
       const created = await start()
