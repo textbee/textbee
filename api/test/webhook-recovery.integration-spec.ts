@@ -53,10 +53,11 @@ describe('Webhook retry recovery with MongoDB', () => {
     service = new WebhookService(
       subscriptions,
       notifications,
-      queue as any,
-      {} as any,
-      {} as any,
-      {} as any,
+      queue as any, // webhookQueueService
+      {} as any, // mailService
+      {} as any, // usersService
+      {} as any, // billingService
+      {} as any, // deviceModel
     )
   })
 
