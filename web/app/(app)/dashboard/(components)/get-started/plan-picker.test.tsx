@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { mockBillingPlans, mockBillingPlansWithPromotion } from '@/test/fixtures'
 import PlanPicker from './plan-picker'
 
@@ -75,6 +76,54 @@ describe('PlanPicker', () => {
     expect(
       screen.getByRole('link', { name: /Upgrade to Scale/ })
     ).toHaveAttribute('href', '/checkout/scale?billingInterval=yearly&from=app_get_started')
+  })
+
+  it('starts on yearly with the best yearly saving on the switch', () => {
+    renderPicker()
+
+    expect(screen.getByRole('radio', { name: /Yearly/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Monthly' })).not.toBeChecked()
+    expect(screen.getByText('Save up to 47%')).toBeInTheDocument()
+  })
+
+  it('switches every card and checkout link to monthly and back', async () => {
+    const user = userEvent.setup()
+    renderPicker()
+
+    await user.click(screen.getByRole('radio', { name: 'Monthly' }))
+
+    expect(screen.getByText('$19.00')).toBeInTheDocument()
+    expect(screen.getByText('$49.00')).toBeInTheDocument()
+    expect(screen.queryByText('$120.00')).not.toBeInTheDocument()
+    expect(screen.getAllByText('/month')).toHaveLength(3)
+    expect(
+      screen.getByText('or $10.00/month billed yearly at $120.00')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Upgrade to Pro/ })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=monthly&from=app_get_started'
+    )
+    expect(
+      screen.getByRole('link', { name: /Upgrade to Scale/ })
+    ).toHaveAttribute('href', '/checkout/scale?billingInterval=monthly&from=app_get_started')
+
+    await user.click(screen.getByRole('radio', { name: /Yearly/ }))
+
+    expect(screen.getByText('$120.00')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Upgrade to Pro/ })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=yearly&from=app_get_started'
+    )
+  })
+
+  it('hides the switch when no paid tier has both prices', () => {
+    useBillingPlans.mockReturnValue({
+      data: mockBillingPlans.map((p) => ({ ...p, yearlyPrice: 0 })),
+      isPending: false,
+    })
+    renderPicker()
+
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   })
 
   it('waits for prices instead of flashing cards without them', () => {

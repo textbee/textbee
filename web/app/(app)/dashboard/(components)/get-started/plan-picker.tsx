@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import {
   Card,
@@ -16,9 +17,9 @@ import { Check, ExternalLink } from 'lucide-react'
 import { Routes } from '@/config/routes'
 import { useBillingPlans, useSubscription } from '@/lib/api'
 import {
+  DEFAULT_CHECKOUT_INTERVAL,
   MONEY_BACK_DAYS,
   checkoutPath,
-  defaultIntervalFor,
   formatPlanPrice,
   formatPriceCaption,
   isFreeTier,
@@ -43,27 +44,98 @@ type PlanPickerProps = {
   onSkip: () => void
 }
 
+/**
+ * The interval a card sells: the chosen one, unless the tier has no price
+ * for it but has one for the other. The headline then never names a price
+ * the CTA does not charge.
+ */
+function cardInterval(
+  tier: PricedPlanTier,
+  chosen: BillingInterval
+): BillingInterval {
+  if (chosen === 'yearly') {
+    return tier.yearlyPrice === undefined && tier.monthlyPrice !== undefined
+      ? 'monthly'
+      : 'yearly'
+  }
+  return tier.monthlyPrice === undefined && tier.yearlyPrice !== undefined
+    ? 'yearly'
+    : 'monthly'
+}
+
+const INTERVALS: Array<{ value: BillingInterval; label: string }> = [
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'yearly', label: 'Yearly' },
+]
+
+/** Monthly or yearly prices on every card at once. */
+function IntervalSwitch({
+  value,
+  saving,
+  onChange,
+}: {
+  value: BillingInterval
+  // The best yearly saving of the paid tiers, if any
+  saving?: { percent: number; upTo: boolean }
+  onChange: (value: BillingInterval) => void
+}) {
+  return (
+    <fieldset>
+      <legend className='sr-only'>Billing period</legend>
+      <div className='inline-flex rounded-full border bg-muted/50 p-0.5 text-sm'>
+        {INTERVALS.map((option) => {
+          const checked = value === option.value
+          return (
+            <label
+              key={option.value}
+              className={cn(
+                'flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 font-medium transition-colors',
+                'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                checked
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <input
+                type='radio'
+                name='plan-picker-interval'
+                value={option.value}
+                checked={checked}
+                onChange={() => onChange(option.value)}
+                className='sr-only'
+              />
+              {option.label}
+              {option.value === 'yearly' && saving && (
+                <span className='text-xs font-medium text-primary'>
+                  Save {saving.upTo ? 'up to ' : ''}
+                  {saving.percent}%
+                </span>
+              )}
+            </label>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
 function PlanCard({
   tier,
+  chosenInterval,
   isCurrent,
   isSaving,
   showPromotion,
   onSkip,
 }: {
   tier: PricedPlanTier
+  chosenInterval: BillingInterval
   isCurrent: boolean
   isSaving: boolean
   showPromotion: boolean
   onSkip: () => void
 }) {
   const free = isFreeTier(tier)
-  // Monthly when there is no yearly price to quote but a monthly one exists,
-  // so the headline never names a price the CTA does not charge.
-  const interval: BillingInterval =
-    defaultIntervalFor(tier.id) === 'yearly' &&
-    !(tier.yearlyPrice === undefined && tier.monthlyPrice !== undefined)
-      ? 'yearly'
-      : 'monthly'
+  const interval = cardInterval(tier, chosenInterval)
   const perMonth = monthlyEquivalent(tier)
   const yearly = interval === 'yearly' && tier.yearlyPrice !== undefined
   const headline = yearly ? tier.yearlyPrice : tier.monthlyPrice
@@ -233,6 +305,9 @@ export default function PlanPicker({
 }: PlanPickerProps) {
   const { data: subscription } = useSubscription()
   const { data: plans, isPending: plansPending } = useBillingPlans()
+  const [chosenInterval, setChosenInterval] = useState<BillingInterval>(
+    DEFAULT_CHECKOUT_INTERVAL
+  )
 
   // Wait for prices so a card never flashes "See pricing" first. A failed
   // request falls through to the cards without prices.
@@ -249,15 +324,41 @@ export default function PlanPicker({
   const currentPlan = subscription?.plan?.name?.trim().toLowerCase()
   const tiers = priceTiers(plans)
   const showPromotion = promotionEligible(subscription)
+  // The switch shows only when some paid tier has both prices to compare
+  const savings = tiers
+    .filter((tier) => !isFreeTier(tier))
+    .map(yearlySavingPercent)
+    .filter((percent): percent is number => percent !== undefined && percent > 0)
+  const canSwitch = tiers.some(
+    (tier) =>
+      !isFreeTier(tier) &&
+      tier.monthlyPrice !== undefined &&
+      tier.yearlyPrice !== undefined
+  )
+  const bestSaving =
+    savings.length > 0
+      ? {
+          percent: Math.max(...savings),
+          upTo: new Set(savings).size > 1,
+        }
+      : undefined
 
   return (
     <div className='w-full space-y-3'>
+      {canSwitch && (
+        <IntervalSwitch
+          value={chosenInterval}
+          saving={bestSaving}
+          onChange={setChosenInterval}
+        />
+      )}
       {/* Stacked on a phone, two up on a tablet, all three from lg. */}
       <div className='grid w-full gap-3 sm:grid-cols-2 lg:grid-cols-3'>
         {tiers.map((tier) => (
           <PlanCard
             key={tier.id}
             tier={tier}
+            chosenInterval={chosenInterval}
             isCurrent={currentPlan === tier.id}
             isSaving={isSaving}
             showPromotion={showPromotion}
