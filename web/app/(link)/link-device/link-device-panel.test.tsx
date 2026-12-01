@@ -320,7 +320,7 @@ describe('link page with a code in the address', () => {
     expect(connect).toBeEnabled()
   })
 
-  it('shows the server message and selects nothing on another network', async () => {
+  it('puts the server message behind an info icon and selects nothing on another network', async () => {
     const message =
       'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.'
     mockApi({
@@ -336,6 +336,11 @@ describe('link page with a code in the address', () => {
     })
     renderPanel('K7QX-2M9P')
 
+    // No warning box: the text opens from the icon
+    const hint = await screen.findByRole('button', { name: 'Why nothing is selected' })
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.click(hint)
     expect(await screen.findByText(message)).toBeInTheDocument()
     const only = screen.getByRole('radio', { name: /Reconnect Pixel 8/ })
     expect(only).not.toBeChecked()

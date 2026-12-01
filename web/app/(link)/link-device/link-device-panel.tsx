@@ -37,6 +37,7 @@ import { toast } from '@/hooks/use-toast'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { signOutTo } from '@/lib/sign-out'
 import CodeInput, { incompleteCodeButtonClass } from '@/components/shared/code-input'
+import { HintPopover } from '@/components/shared/hint-popover'
 import {
   BAD_CODE_TEXT,
   CODE_LENGTH,
@@ -989,6 +990,8 @@ function Approval({
   const mainDevices = devices.filter((option) => option.group !== 'replace')
   const replaceDevices = devices.filter((option) => option.group === 'replace')
   const blocked = data.mode === 'blocked'
+  // Only a blocked page needs a warning; any other note is a hint
+  const networkNote = !blocked && data.message ? data.message : null
   const onlyNew = !!newOption && devices.length === 0
 
   const initialChoice = (() => {
@@ -1529,7 +1532,7 @@ function Approval({
               (name sent by the device)
             </span>
           </p>
-          {facts.length > 0 && (
+          {(facts.length > 0 || networkNote) && (
             <p className='break-words [overflow-wrap:anywhere]'>
               {facts.map((fact, index) => (
                 <Fragment key={fact.key}>
@@ -1546,6 +1549,19 @@ function Approval({
                   </span>
                 </Fragment>
               ))}
+              {networkNote && (
+                <>
+                  {facts.length > 0 && ' '}
+                  <HintPopover
+                    hint={networkNote}
+                    contentLabel='Why nothing is selected'
+                    triggerLabel='Why nothing is selected'
+                    className='translate-y-[2px] text-muted-foreground hover:text-foreground'
+                  >
+                    <Info aria-hidden className='h-3.5 w-3.5' />
+                  </HintPopover>
+                </>
+              )}
             </p>
           )}
           {countries && (
@@ -1569,7 +1585,7 @@ function Approval({
         </p>
       )}
 
-      {data.message && (
+      {blocked && data.message && (
         <Alert variant='warning'>
           <AlertTriangle className='h-4 w-4 text-warning' />
           <AlertDescription>{data.message}</AlertDescription>
