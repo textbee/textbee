@@ -116,5 +116,11 @@ describe('UpgradeToProAlert', () => {
     expect(
       screen.getByText(/Monthly limit exceeded/)
     ).toBeInTheDocument()
+    // No sale line, and the button sells the usual checkout
+    expect(screen.queryByText(/Spring offer/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Upgrade Now!' })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=yearly&from=app_usage_alert'
+    )
   })
 })

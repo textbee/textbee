@@ -64,7 +64,8 @@ export default function UpgradeToProAlert({
   const proTier = freePromotionEligible(currentSubscription)
     ? priceTiers(plans).find((tier) => tier.id === 'pro')
     : undefined
-  const promoTier = proTier?.promotion ? proTier : undefined
+  // No sale at all while promotions are off, not even inside a limit alert
+  const promoTier = showPromotions && proTier?.promotion ? proTier : undefined
 
   const monthlyUsagePercentage = currentSubscription?.usage?.monthlyUsagePercentage || 0
   const monthlyLimit = currentSubscription?.usage?.monthlyLimit || 0
