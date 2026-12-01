@@ -421,13 +421,15 @@ export function strongSameNetwork(phone: NetworkFacts, browser: NetworkFacts): b
 }
 
 /**
- * The strong match, or any two known addresses with the same network number
- * and country. Mobile carriers share public IPv4 addresses, so one phone can
- * reach us from two addresses. Only spares the typed code.
+ * The strong match, or the same network number and country when at least one
+ * side is IPv4. Mobile carriers share public IPv4 addresses, so one phone can
+ * reach us from two of them; one IPv6 phone keeps its /64. Only spares the
+ * typed code.
  */
 export function sameNetwork(phone: NetworkFacts, browser: NetworkFacts): boolean {
   if (!phone.netKind || !browser.netKind) return false
   if (strongSameNetwork(phone, browser)) return true
+  if (phone.netKind === 'v6' && browser.netKind === 'v6') return false
   return (
     phone.asn !== undefined &&
     phone.asn === browser.asn &&

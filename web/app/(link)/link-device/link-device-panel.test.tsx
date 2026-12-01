@@ -693,21 +693,29 @@ describe('link page review fixes', () => {
     // The code from the address leaves it once it must be typed
     expect(window.location.search).toBe('')
     window.history.replaceState(null, '', '/')
-    expect(screen.getByText(mismatch)).toBeInTheDocument()
-    expect(field).toHaveAccessibleDescription(`${TEXT.codeWhere} ${mismatch}`)
+    // Nothing was typed, so no error: the help line and the icon explain
+    expect(screen.queryByText(mismatch)).not.toBeInTheDocument()
+    expect(field).toHaveAccessibleDescription(TEXT.codeWhere)
     expect(screen.queryByText('K7QX-2M9P')).not.toBeInTheDocument()
     expect(screen.queryByText(TEXT.typeCode)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Why type the code' })).toBeInTheDocument()
     const connect = screen.getByRole('button', { name: 'Connect device' })
     expect(connect).toBeDisabled()
 
-    answer = () => HttpResponse.json({ data: { status: 'approved' } })
-    await userEvent.type(field, 'K7QX2M9P')
-    expect(connect).toBeEnabled()
+    // A wrong typed code shows the server's message
+    await userEvent.type(field, 'AAAAAAAA')
     await userEvent.click(connect)
+    expect(await screen.findByText(mismatch)).toBeInTheDocument()
+    expect(field).toHaveAccessibleDescription(`${TEXT.codeWhere} ${mismatch}`)
+
+    // Enter with a complete code sends it
+    answer = () => HttpResponse.json({ data: { status: 'approved' } })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'K7QX2M9P{Enter}')
     await screen.findByText(TEXT.done)
     expect(calls.approvals).toEqual([
       { action: 'reconnect', deviceId: DEVICE_ID },
+      { action: 'reconnect', deviceId: DEVICE_ID, typedCode: 'AAAAAAAA' },
       { action: 'reconnect', deviceId: DEVICE_ID, typedCode: 'K7QX2M9P' },
     ])
   })

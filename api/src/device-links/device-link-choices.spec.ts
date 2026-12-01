@@ -605,9 +605,10 @@ describe('sameNetwork', () => {
     expect(sameNetwork(facts('203.0.113.5'), facts('2001:db8::1'))).toBe(false)
   })
 
-  it('compares the same kind by network number and country when the addresses differ', () => {
+  it('compares two IPv4 addresses by network number and country', () => {
     expect(sameNetwork(facts('203.0.113.5', 64500, 'CA'), facts('203.0.113.77', 64500, 'CA'))).toBe(true)
-    expect(sameNetwork(facts('2001:db8:1:2::1', 64500, 'CA'), facts('2001:db8:9::1', 64500, 'CA'))).toBe(true)
+    // One IPv6 phone keeps its /64, so two IPv6 networks stay different
+    expect(sameNetwork(facts('2001:db8:1:2::1', 64500, 'CA'), facts('2001:db8:9::1', 64500, 'CA'))).toBe(false)
     expect(sameNetwork(facts('203.0.113.5', 64500, 'CA'), facts('203.0.113.77', 64501, 'CA'))).toBe(false)
     expect(sameNetwork(facts('203.0.113.5', 64500, 'CA'), facts('203.0.113.77', 64500, 'US'))).toBe(false)
     expect(sameNetwork(facts('203.0.113.5', 64500), facts('203.0.113.77', 64500))).toBe(false)

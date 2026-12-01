@@ -87,7 +87,7 @@ export const TEXT = {
     'Only continue if you started this on a phone you have with you. If someone sent you this link or code, cancel.',
   linkNoCode: 'The link did not hold a valid code. Enter the code shown in the app.',
   typeCode:
-    'The phone and this browser seem to be on different networks, so the code is not filled in for you. Switch back to the textbee app to see it.',
+    'The phone and this browser seem to be on different networks, so the code is not filled in for you. Open the textbee app on the phone to see it.',
   codeWhere: 'The code is on the textbee app screen.',
   unverified:
     'Your email is not verified yet. You can connect the device now. Sending and receiving start after you verify.',
@@ -1252,7 +1252,8 @@ function Approval({
         // code from the address leaves it
         clearAddressCode()
         setForceAsk(true)
-        setTypedError(errorText(error))
+        // Nothing typed yet: the field and its help line explain, no error
+        if (body.typedCode !== undefined) setTypedError(errorText(error))
         setTimeout(() => document.getElementById(typedId)?.focus(), 0)
       } else if (status === 400 || status === 409) {
         // A choice that is no longer there, or the plan limit: choose again
@@ -1524,18 +1525,19 @@ function Approval({
         event.preventDefault()
         void approve()
       }}
-      // Connect is off until the code is complete, so Enter in the code
-      // field would do nothing; it explains instead
+      // Connect is off until the code is complete, so Enter in a field
+      // would do nothing; it explains and goes to the code instead
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return
         if (
           event.key === 'Enter' &&
           codeMissing &&
           busy === null &&
-          (event.target as HTMLElement).id === typedId
+          (event.target as HTMLElement).tagName === 'INPUT'
         ) {
           event.preventDefault()
           setTypedBad(true)
+          document.getElementById(typedId)?.focus()
         }
       }}
       noValidate
