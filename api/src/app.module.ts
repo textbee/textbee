@@ -1,9 +1,4 @@
-import {
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-} from '@nestjs/common'
+import { Module } from '@nestjs/common'
 import { MongooseModule } from '@nestjs/mongoose'
 import { GatewayModule } from './gateway/gateway.module'
 import { AuthModule } from './auth/auth.module'
@@ -16,8 +11,6 @@ import {
   IP_THROTTLE_TTL_MS,
   ThrottlerByIpGuard,
 } from './auth/guards/throttle-by-ip.guard'
-import { Injectable, NestMiddleware } from '@nestjs/common'
-import { Request, Response, NextFunction } from 'express'
 import { ScheduleModule } from '@nestjs/schedule'
 import { BillingModule } from './billing/billing.module'
 import { ConfigModule, ConfigService } from '@nestjs/config'
@@ -28,15 +21,6 @@ import { NotificationsModule } from './notifications/notifications.module'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { HealthModule } from './health/health.module'
 import { DeviceLinksModule } from './device-links/device-links.module'
-
-@Injectable()
-export class LoggerMiddleware implements NestMiddleware {
-  use(req: Request, res: Response, next: NextFunction) {
-    if (next) {
-      next()
-    }
-  }
-}
 
 @Module({
   imports: [
@@ -80,10 +64,4 @@ export class LoggerMiddleware implements NestMiddleware {
     },
   ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer
-      .apply(LoggerMiddleware)
-      .forRoutes({ path: '*', method: RequestMethod.ALL })
-  }
-}
+export class AppModule {}
