@@ -91,4 +91,4 @@ jobs:
       - name: Webhook recovery integration test
         env:
           WEBHOOK_TEST_MONGO_URI: mongodb://127.0.0.1:27017
-        run: pnpm exec jest --config test/jest-webhook-recovery.json --runInBand
+        run: node --experimental-vm-modules node_modules/jest/bin/jest.js --config test/jest-webhook-recovery.json --runInBand
