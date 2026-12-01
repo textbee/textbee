@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import Link from 'next/link'
 import {
   Card,
@@ -53,6 +53,7 @@ function cardInterval(
   tier: PricedPlanTier,
   chosen: BillingInterval
 ): BillingInterval {
+  if (!tier.hasYearly) return 'monthly'
   if (chosen === 'yearly') {
     return tier.yearlyPrice === undefined && tier.monthlyPrice !== undefined
       ? 'monthly'
@@ -79,6 +80,8 @@ function IntervalSwitch({
   saving?: { percent: number; upTo: boolean }
   onChange: (value: BillingInterval) => void
 }) {
+  // One radio group per switch, even if two pickers ever show at once
+  const name = useId()
   return (
     <fieldset>
       <legend className='sr-only'>Billing period</legend>
@@ -98,7 +101,7 @@ function IntervalSwitch({
             >
               <input
                 type='radio'
-                name='plan-picker-interval'
+                name={name}
                 value={option.value}
                 checked={checked}
                 onChange={() => onChange(option.value)}
@@ -146,7 +149,18 @@ function PlanCard({
       : undefined
   const onSale =
     promotion && sale !== undefined ? { promotion, price: sale } : undefined
-  const caption = onSale
+  // Monthly shown while only yearly is on sale: point at the yearly sale
+  const yearlySale =
+    !yearly && !onSale && promotion && tier.monthlyPrice !== undefined
+      ? salePriceFor(tier, 'yearly')
+      : undefined
+  const yearlyOnSale =
+    promotion && yearlySale !== undefined
+      ? { promotion, price: yearlySale }
+      : undefined
+  const caption = yearlyOnSale
+    ? `or ${formatPlanPrice(yearlyOnSale.price / 12)}/month billed yearly at ${formatPlanPrice(yearlyOnSale.price)}`
+    : onSale
     ? yearly
       ? `${formatPlanPrice(onSale.price / 12)}/month, billed yearly. ${promotionDurationNote(onSale.promotion)}`
       : `Billed monthly. ${promotionDurationNote(onSale.promotion)}`
@@ -216,6 +230,10 @@ function PlanCard({
           {onSale ? (
             <Badge variant='secondary' className='mt-2 text-[11px]'>
               {promotionChip(onSale.promotion)}
+            </Badge>
+          ) : yearlyOnSale ? (
+            <Badge variant='secondary' className='mt-2 text-[11px]'>
+              Yearly: {promotionChip(yearlyOnSale.promotion)}
             </Badge>
           ) : (
             saving !== undefined && (
@@ -325,10 +343,16 @@ export default function PlanPicker({
   const tiers = priceTiers(plans)
   const showPromotion = promotionEligible(subscription)
   // The switch shows only when some paid tier has both prices to compare
+  // Only tiers the user can buy here count toward the label
   const savings = tiers
-    .filter((tier) => !isFreeTier(tier))
-    .map(yearlySavingPercent)
-    .filter((percent): percent is number => percent !== undefined && percent > 0)
+    .filter(
+      (tier) =>
+        !isFreeTier(tier) &&
+        currentPlan !== tier.id &&
+        tier.monthlyPrice !== undefined &&
+        tier.yearlyPrice !== undefined
+    )
+    .map((tier) => Math.max(0, yearlySavingPercent(tier) ?? 0))
   const canSwitch = tiers.some(
     (tier) =>
       !isFreeTier(tier) &&
@@ -336,7 +360,7 @@ export default function PlanPicker({
       tier.yearlyPrice !== undefined
   )
   const bestSaving =
-    savings.length > 0
+    savings.some((percent) => percent > 0)
       ? {
           percent: Math.max(...savings),
           upTo: new Set(savings).size > 1,
