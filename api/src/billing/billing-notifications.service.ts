@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { InjectQueue } from '@nestjs/bull'
 import { Queue } from 'bull'
-import { Model, Types, UpdateQuery } from 'mongoose'
+import { Model, Types } from 'mongoose'
 import {
   BillingNotification,
   BillingNotificationDocument,
@@ -91,14 +91,15 @@ export class BillingNotificationsService {
 
     let doc = existing
     if (refresh || hit) {
-      const update: UpdateQuery<BillingNotificationDocument> = refresh
+      const update: Record<string, any> = refresh
         ? { $set: { title, message, meta }, $setOnInsert: { user, type } }
         : { $setOnInsert: { user, type, title, message, meta } }
       if (hit) {
         update.$addToSet = { hitDays: day }
         update.$set = { ...update.$set, lastHitAt: now }
       }
-      doc = await this.notificationModel.findOneAndUpdate({ user, type }, update, {
+      // Model<any> here: mongoose 9.13 overloads hit TS2589 on this call.
+      doc = await (this.notificationModel as Model<any>).findOneAndUpdate({ user, type }, update, {
         upsert: true,
         returnDocument: 'after',
         setDefaultsOnInsert: true,
