@@ -671,11 +671,7 @@ private fun SubscriptionCard(
 ) {
     val context = LocalContext.current
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
+    FlatCard {
         when {
             isLoading -> {
                 Box(
@@ -691,41 +687,42 @@ private fun SubscriptionCard(
                 // silently hide rather than show an error card
             }
             else -> {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                     val planName = subscription.plan?.name?.uppercase() ?: "FREE"
                     val isFree = subscription.plan?.name?.lowercase() == "free" ||
                                  subscription.plan?.name == null
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Text(
+                            text = "Subscription",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = if (isFree) Color.Transparent
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(50),
+                            border = if (isFree) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
+                        ) {
                             Text(
-                                text = "Subscription",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                text = planName,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp,
+                                color = if (isFree) MaterialTheme.colorScheme.onSurfaceVariant
+                                        else MaterialTheme.colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                color = if (isFree) MaterialTheme.colorScheme.surfaceVariant
-                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                shape = MaterialTheme.shapes.small
-                            ) {
-                                Text(
-                                    text = planName,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isFree) MaterialTheme.colorScheme.onSurfaceVariant
-                                            else MaterialTheme.colorScheme.primary
-                                )
-                            }
                         }
                         val pricingUrl = ChannelLinks.pricing
                         val accountUrl = ChannelLinks.account
                         if (isFree && pricingUrl != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             AppOutlinedButton(
                                 onClick = {
                                     Links.open(context, pricingUrl)
@@ -734,6 +731,7 @@ private fun SubscriptionCard(
                                 Text("Upgrade")
                             }
                         } else if (!isFree && accountUrl != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             TextButton(
                                 onClick = {
                                     Links.open(context, accountUrl)
