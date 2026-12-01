@@ -29,6 +29,13 @@ const build = () => {
     getUserLimits: jest.fn().mockResolvedValue({ webhookLimit: 5 }),
   }
 
+  // Owns every id it is asked about unless a test says otherwise.
+  const deviceModel: any = {
+    countDocuments: jest
+      .fn()
+      .mockImplementation(async (filter) => filter._id.$in.length),
+  }
+
   const service = new WebhookService(
     webhookSubscriptionModel,
     webhookNotificationModel,
@@ -36,6 +43,7 @@ const build = () => {
     {} as any, // mailService
     {} as any, // usersService
     billingService,
+    deviceModel,
   )
 
   return {
@@ -43,6 +51,7 @@ const build = () => {
     webhookSubscriptionModel,
     webhookNotificationModel,
     billingService,
+    deviceModel,
   }
 }
 
@@ -249,6 +258,260 @@ describe('WebhookService', () => {
           updateWebhookDto: { signingSecret: 'short' },
         }),
       ).rejects.toThrow(HttpException)
+    })
+  })
+
+  describe('device filter', () => {
+    const user = { _id: '507f1f77bcf86cd799439011' }
+    const d1 = '664a9b8cd0e1f2a3b4c5d6e8'
+    const d2 = '664a9b8cd0e1f2a3b4c5d6e9'
+    const d3 = '664a9b8cd0e1f2a3b4c5d6ea'
+    const createDto = {
+      events: [WebhookEvent.MESSAGE_RECEIVED],
+      deliveryUrl: 'https://example.com/hook',
+      signingSecret: 'a'.repeat(20),
+    }
+    // `owned` overrides how many of the asked ids the account owns. It is set
+    // before create runs, since the lookup starts synchronously.
+    const createWith = (deviceIds: unknown, owned?: number) => {
+      const built = build()
+      built.webhookSubscriptionModel.countDocuments.mockResolvedValue(0)
+      if (owned !== undefined) {
+        built.deviceModel.countDocuments.mockResolvedValue(owned)
+      }
+      built.webhookSubscriptionModel.create.mockResolvedValue({ _id: 'wh_1' })
+      const result = built.service.create({
+        user,
+        createWebhookDto: { ...createDto, deviceIds },
+      })
+      return { ...built, result }
+    }
+
+    it('stores the devices on create after checking the account owns them', async () => {
+      const { result, webhookSubscriptionModel, deviceModel } = createWith([
+        d1,
+        d2,
+      ])
+      await result
+
+      expect(deviceModel.countDocuments).toHaveBeenCalledWith({
+        _id: { $in: [d1, d2] },
+        user: user._id,
+      })
+      const created = webhookSubscriptionModel.create.mock.calls[0][0]
+      expect(created.deviceIds.map(String)).toEqual([d1, d2])
+    })
+
+    it('stores no devices when none are given', async () => {
+      const { result, webhookSubscriptionModel, deviceModel } =
+        createWith(undefined)
+      await result
+
+      expect(deviceModel.countDocuments).not.toHaveBeenCalled()
+      expect(webhookSubscriptionModel.create.mock.calls[0][0].deviceIds).toEqual(
+        [],
+      )
+    })
+
+    it('drops duplicate ids', async () => {
+      const { result, webhookSubscriptionModel, deviceModel } = createWith([
+        d1,
+        d1,
+        d1.toUpperCase(),
+      ])
+      await result
+
+      expect(deviceModel.countDocuments).toHaveBeenCalledWith({
+        _id: { $in: [d1] },
+        user: user._id,
+      })
+      const created = webhookSubscriptionModel.create.mock.calls[0][0]
+      expect(created.deviceIds.map(String)).toEqual([d1])
+    })
+
+    it('rejects a device that is not on the account', async () => {
+      const { result, webhookSubscriptionModel } = createWith([d1, d2], 1)
+
+      await expect(result).rejects.toMatchObject({ status: 404 })
+      expect(webhookSubscriptionModel.create).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a malformed id', ['not-an-id']],
+      ['an operator object', [{ $ne: null }]],
+      ['a number', [42]],
+      ['an empty string', ['']],
+      ['a string instead of a list', d1],
+      ['more than 50 ids', Array.from({ length: 51 }, () => d1)],
+    ])('rejects %s', async (_label, deviceIds) => {
+      const { result, webhookSubscriptionModel, deviceModel } =
+        createWith(deviceIds)
+
+      await expect(result).rejects.toMatchObject({ status: 400 })
+      expect(deviceModel.countDocuments).not.toHaveBeenCalled()
+      expect(webhookSubscriptionModel.create).not.toHaveBeenCalled()
+    })
+
+    it('sets the devices on update', async () => {
+      const { service, webhookSubscriptionModel, deviceModel } = build()
+      const subscription: any = { deviceIds: [], save: jest.fn() }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { deviceIds: [d1, d2] },
+      })
+
+      expect(deviceModel.countDocuments).toHaveBeenCalledWith({
+        _id: { $in: [d1, d2] },
+        user: user._id,
+      })
+      expect(subscription.deviceIds.map(String)).toEqual([d1, d2])
+      expect(subscription.save).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps a removed device without a lookup and checks only new ids', async () => {
+      const { service, webhookSubscriptionModel, deviceModel } = build()
+      // d1 was removed from the account since it was saved.
+      const subscription: any = {
+        deviceIds: [new Types.ObjectId(d1)],
+        save: jest.fn(),
+      }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { isActive: true, deviceIds: [d1, d3] },
+      })
+
+      expect(deviceModel.countDocuments).toHaveBeenCalledTimes(1)
+      expect(deviceModel.countDocuments).toHaveBeenCalledWith({
+        _id: { $in: [d3] },
+        user: user._id,
+      })
+      expect(subscription.deviceIds.map(String)).toEqual([d1, d3])
+      expect(subscription.save).toHaveBeenCalledTimes(1)
+    })
+
+    it('does no lookup when an update resends only kept devices', async () => {
+      const { service, webhookSubscriptionModel, deviceModel } = build()
+      const subscription: any = {
+        deviceIds: [new Types.ObjectId(d1), new Types.ObjectId(d2)],
+        save: jest.fn(),
+      }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { deviceIds: [d2] },
+      })
+
+      expect(deviceModel.countDocuments).not.toHaveBeenCalled()
+      expect(subscription.deviceIds.map(String)).toEqual([d2])
+    })
+
+    it('rejects a new device that is not on the account on update', async () => {
+      const { service, webhookSubscriptionModel, deviceModel } = build()
+      const subscription: any = { deviceIds: [], save: jest.fn() }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+      deviceModel.countDocuments.mockResolvedValue(0)
+
+      await expect(
+        service.update({
+          user,
+          webhookId: 'wh_1',
+          updateWebhookDto: { deviceIds: [d1] },
+        }),
+      ).rejects.toMatchObject({ status: 404 })
+      expect(subscription.save).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an empty list', []],
+      ['null', null],
+    ])('clears the devices with %s', async (_label, deviceIds) => {
+      const { service, webhookSubscriptionModel, deviceModel } = build()
+      const subscription: any = {
+        deviceIds: [new Types.ObjectId(d1)],
+        save: jest.fn(),
+      }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { deviceIds },
+      })
+
+      expect(subscription.deviceIds).toEqual([])
+      expect(deviceModel.countDocuments).not.toHaveBeenCalled()
+      expect(subscription.save).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the devices when an update does not mention them', async () => {
+      const { service, webhookSubscriptionModel, deviceModel } = build()
+      const kept = [new Types.ObjectId(d1)]
+      const subscription: any = { deviceIds: kept, save: jest.fn() }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { isActive: true },
+      })
+
+      expect(subscription.deviceIds).toBe(kept)
+      expect(deviceModel.countDocuments).not.toHaveBeenCalled()
+    })
+
+    describe('delivery', () => {
+      const deliver = async (sms: Record<string, unknown>) => {
+        const webhookSubscriptionModel: any = {
+          find: jest.fn().mockResolvedValue([]),
+        }
+        const service = new WebhookService(
+          webhookSubscriptionModel,
+          {} as any,
+          {} as any,
+          {} as any,
+          {} as any,
+          {} as any,
+          {} as any,
+        )
+        await service.deliverNotification({
+          sms,
+          user,
+          event: WebhookEvent.MESSAGE_RECEIVED,
+        })
+        return webhookSubscriptionModel.find.mock.calls[0][0]
+      }
+      const unrestricted = [
+        { deviceIds: { $exists: false } },
+        { deviceIds: { $size: 0 } },
+      ]
+
+      it('matches unrestricted subscriptions and those listing the message device', async () => {
+        const filter = await deliver({ _id: 's1', device: d1 })
+        expect(filter.$or).toEqual([...unrestricted, { deviceIds: d1 }])
+        expect(filter).toMatchObject({
+          user: user._id,
+          events: { $in: [WebhookEvent.MESSAGE_RECEIVED] },
+          isActive: true,
+        })
+      })
+
+      it('reads the id from a populated device', async () => {
+        const filter = await deliver({ _id: 's1', device: { _id: d1 } })
+        expect(filter.$or).toEqual([...unrestricted, { deviceIds: d1 }])
+      })
+
+      it('matches only unrestricted subscriptions when the message has no device', async () => {
+        const filter = await deliver({ _id: 's1' })
+        expect(filter.$or).toEqual(unrestricted)
+      })
     })
   })
 
@@ -809,6 +1072,7 @@ describe('WebhookService repeated reports', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     )
     return { service, webhookNotificationModel }
   }
@@ -861,6 +1125,7 @@ describe('WebhookService repeated reports', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     )
     jest.spyOn(console, 'log').mockImplementation(() => undefined)
 
@@ -907,6 +1172,7 @@ describe('WebhookService payload simUsed', () => {
       webhookSubscriptionModel,
       webhookNotificationModel,
       webhookQueueService,
+      {} as any,
       {} as any,
       {} as any,
       {} as any,
@@ -980,6 +1246,7 @@ describe('WebhookService payload error text', () => {
       } as any,
       webhookNotificationModel,
       { addWebhookDeliveryJob: jest.fn().mockResolvedValue(undefined) } as any,
+      {} as any,
       {} as any,
       {} as any,
       {} as any,
