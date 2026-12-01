@@ -299,7 +299,15 @@ function Ltr({ children }: { children: ReactNode }) {
   return <bdi dir='ltr'>{children}</bdi>
 }
 
-function Warning({ id, text }: { id: string; text: string }) {
+// W1 is a reminder, not a risk, so it shows as plain grey text
+function Warning({ id, text, code }: { id: string; text: string; code?: string }) {
+  if (code === 'W1') {
+    return (
+      <p id={id} className='mt-1 text-xs leading-5 text-muted-foreground'>
+        {text}
+      </p>
+    )
+  }
   return (
     <p id={id} className='mt-1 flex items-start gap-1.5 text-xs leading-5 text-warning'>
       <AlertTriangle aria-hidden className='mt-[3px] h-3 w-3 shrink-0' />
@@ -1408,7 +1416,7 @@ function Approval({
         </label>
         {option.warning?.text && (
           <div className='pl-7'>
-            <Warning id={warningId} text={option.warning.text} />
+            <Warning id={warningId} text={option.warning.text} code={option.warning.code} />
           </div>
         )}
         {choice === option.deviceId && turnOnBoxOf(option) && (
@@ -1511,7 +1519,7 @@ function Approval({
         </label>
         {option.warning?.text && (
           <div className='pl-7'>
-            <Warning id={warningId} text={option.warning.text} />
+            <Warning id={warningId} text={option.warning.text} code={option.warning.code} />
           </div>
         )}
         {choice === 'new' && <div className='mt-3 pl-7'>{nameField}</div>}

@@ -320,6 +320,31 @@ describe('link page with a code in the address', () => {
     expect(connect).toBeEnabled()
   })
 
+  it('shows the same-phone reminder as plain text and keeps real warnings amber', async () => {
+    const w1 = 'Choose this only if it is the same phone.'
+    const base = lookupData()
+    mockApi({
+      lookup: () =>
+        HttpResponse.json({
+          data: lookupData({
+            suggested: null,
+            options: base.options.map((option) =>
+              option.type === 'reconnect' && option.group === 'main'
+                ? { ...option, warning: { code: 'W1', text: w1 } }
+                : option
+            ),
+          }),
+        }),
+    })
+    renderPanel('K7QX-2M9P')
+
+    const reminder = await screen.findByText(w1)
+    expect(reminder).toHaveClass('text-muted-foreground')
+    expect(reminder.querySelector('svg')).toBeNull()
+    const risk = screen.getByText(/This device is in use on another phone/)
+    expect(risk.closest('p')).toHaveClass('text-warning')
+  })
+
   it('puts the server message behind an info icon and selects nothing on another network', async () => {
     const message =
       'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.'
