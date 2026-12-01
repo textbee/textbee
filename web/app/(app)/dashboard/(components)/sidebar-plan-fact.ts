@@ -65,7 +65,7 @@ function statusSentence(measure: Measure): string {
   if (measure.kind === 'daily') {
     return full ? 'Daily limit reached.' : `${format(left)} left today.`
   }
-  return full ? 'Device limit reached.' : `${format(left)} more can connect.`
+  return full ? 'Device limit reached.' : `${format(left)} device ${left === 1 ? "slot" : "slots"} left.`
 }
 
 // What the next plan gives for this fact, or undefined without its numbers

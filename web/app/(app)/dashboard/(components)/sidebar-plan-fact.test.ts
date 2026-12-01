@@ -207,7 +207,7 @@ describe('pickPlanFact on paid plans', () => {
       kind: 'devices',
       value: '4 of 5',
       tone: 'warning',
-      line: '1 more can connect. Scale connects 15.',
+      line: '1 device slot left. Scale connects 15.',
       link: SCALE_LINK,
     })
     expect(fact?.slots).toBeUndefined()

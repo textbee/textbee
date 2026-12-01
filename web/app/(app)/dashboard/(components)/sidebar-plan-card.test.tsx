@@ -142,7 +142,7 @@ describe('SidebarPlanCard', () => {
     render(<SidebarPlanCard />)
 
     expect(screen.getByText('4 of 5')).toBeInTheDocument()
-    expect(screen.getByText('1 more can connect. Scale connects 15.')).toBeInTheDocument()
+    expect(screen.getByText('1 device slot left. Scale connects 15.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Upgrade to Scale' })).toHaveAttribute(
       'href',
       '/checkout/scale?billingInterval=yearly&from=app_sidebar'
