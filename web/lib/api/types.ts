@@ -236,6 +236,7 @@ export interface WebhookSubscription {
   name?: string
   deliveryUrl?: string
   events?: string[]
+  deviceIds?: string[]
   isActive?: boolean
   createdAt?: string
 }

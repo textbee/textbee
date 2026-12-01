@@ -7,6 +7,11 @@ import { defineConfig, devices } from '@playwright/test'
 export const TEST_AUTH_SECRET = 'e2e-test-secret-do-not-use-in-prod'
 const PORT = 3100
 export const BASE_URL = `http://localhost:${PORT}`
+// A backend host that only exists to be intercepted. Tests import app modules
+// that read it too (the API guide samples), so the test process gets the same
+// value as the server.
+const E2E_API_BASE_URL = 'http://localhost:3999/api/v1'
+process.env.NEXT_PUBLIC_API_BASE_URL = E2E_API_BASE_URL
 
 export default defineConfig({
   testDir: './e2e',
@@ -39,8 +44,7 @@ export default defineConfig({
       PORT: String(PORT),
       NEXTAUTH_URL: BASE_URL,
       NEXTAUTH_SECRET: TEST_AUTH_SECRET,
-      // Point the app at a backend host that only exists to be intercepted.
-      NEXT_PUBLIC_API_BASE_URL: 'http://localhost:3999/api/v1',
+      NEXT_PUBLIC_API_BASE_URL: E2E_API_BASE_URL,
       NEXT_PUBLIC_GOOGLE_CLIENT_ID: 'e2e-google-client-id',
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
     },

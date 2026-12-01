@@ -19,6 +19,7 @@ import { Cron } from '@nestjs/schedule'
 import * as crypto from 'crypto'
 import mongoose from 'mongoose'
 import { SMS } from '../gateway/schemas/sms.schema'
+import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { resolveSimUsedReport } from '../gateway/sim-report'
 import { smsErrorFields } from '../gateway/sms-errors'
 import { WebhookQueueService } from './queue/webhook-queue.service'
@@ -34,6 +35,9 @@ import { MonitoredJob, pingJob } from '../common/job-monitor'
 
 // Longer than the 60 second delivery timeout cap, so an attempt in flight keeps its claim.
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
+
+const MAX_WEBHOOK_DEVICES = 50
+const OBJECT_ID = /^[0-9a-f]{24}$/i
 
 // Joined documents in delivery history carry fields this endpoint must not
 // expose. Drop them from the response.
@@ -155,7 +159,41 @@ export class WebhookService {
     private mailService: MailService,
     private usersService: UsersService,
     private billingService: BillingService,
+    @InjectModel(Device.name)
+    private deviceModel: Model<DeviceDocument>,
   ) {}
+
+  // A webhook can be limited to some devices; none means every device. Every
+  // new id must be a device of this account, so a subscription never points at
+  // someone else's device. Ids in `kept` (already on the subscription) skip the
+  // lookup, so a removed device does not block other edits.
+  private async resolveDeviceIds(
+    user: { _id: any },
+    deviceIds: unknown,
+    kept: string[] = [],
+  ): Promise<Types.ObjectId[]> {
+    if (deviceIds === undefined || deviceIds === null) return []
+    // No global ValidationPipe, so non-strings (operator objects) stop here.
+    if (
+      !Array.isArray(deviceIds) ||
+      deviceIds.length > MAX_WEBHOOK_DEVICES ||
+      !deviceIds.every((id) => typeof id === 'string' && OBJECT_ID.test(id))
+    ) {
+      throw new HttpException('Invalid deviceIds', HttpStatus.BAD_REQUEST)
+    }
+    const ids = [...new Set(deviceIds.map((id: string) => id.toLowerCase()))]
+    const newIds = ids.filter((id) => !kept.includes(id))
+    if (newIds.length > 0) {
+      const owned = await this.deviceModel.countDocuments({
+        _id: { $in: newIds },
+        user: user._id,
+      })
+      if (owned !== newIds.length) {
+        throw new HttpException('Device not found', HttpStatus.NOT_FOUND)
+      }
+    }
+    return ids.map((id) => new mongoose.Types.ObjectId(id))
+  }
 
   async findOne({ user, webhookId }) {
     const webhook = await this.webhookSubscriptionModel.findOne({
@@ -354,7 +392,8 @@ export class WebhookService {
     }
   }
   async create({ user, createWebhookDto }) {
-    const { name, events, deliveryUrl, signingSecret } = createWebhookDto
+    const { name, events, deliveryUrl, signingSecret, deviceIds } =
+      createWebhookDto
 
     this.validateDeliveryUrl(deliveryUrl)
 
@@ -373,6 +412,8 @@ export class WebhookService {
     if (!events.every((event) => Object.values(WebhookEvent).includes(event))) {
       throw new HttpException('Invalid event type', HttpStatus.BAD_REQUEST)
     }
+
+    const subscriptionDeviceIds = await this.resolveDeviceIds(user, deviceIds)
 
     const webhookLimit = await this.getWebhookLimit(user._id)
     if (webhookLimit !== -1) {
@@ -403,6 +444,7 @@ export class WebhookService {
       events,
       deliveryUrl,
       signingSecret,
+      deviceIds: subscriptionDeviceIds,
     })
 
     return webhookSubscription
@@ -468,6 +510,16 @@ export class WebhookService {
         throw new HttpException('Invalid event type', HttpStatus.BAD_REQUEST)
       }
       webhookSubscription.events = updateWebhookDto.events
+    }
+
+    // null or [] clears the limit. Ids already on the subscription are kept
+    // even if the device was removed, so other edits still save.
+    if (updateWebhookDto.hasOwnProperty('deviceIds')) {
+      webhookSubscription.deviceIds = await this.resolveDeviceIds(
+        user,
+        updateWebhookDto.deviceIds,
+        (webhookSubscription.deviceIds ?? []).map((id) => String(id)),
+      )
     }
     await webhookSubscription.save()
 
@@ -603,11 +655,21 @@ export class WebhookService {
       throw new HttpException('Invalid event type', HttpStatus.BAD_REQUEST)
     }
 
+    // sms.device is an id, or the device document when the caller populated it.
+    const smsDevice: any = sms.device
+    const smsDeviceId = smsDevice?._id ?? smsDevice
+
+    // A subscription limited to devices only matches messages from one of them.
     const webhookSubscriptions = await this.webhookSubscriptionModel.find({
       user: user._id,
       events: { $in: [event] },
       isActive: true,
       deletedAt: null,
+      $or: [
+        { deviceIds: { $exists: false } },
+        { deviceIds: { $size: 0 } },
+        ...(smsDeviceId ? [{ deviceIds: smsDeviceId }] : []),
+      ],
     })
 
     if (webhookSubscriptions.length === 0) {
@@ -986,14 +1048,26 @@ export class WebhookService {
     const now = new Date()
     const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000)
     const oneMonthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+    const pendingFilter = {
+      deliveredAt: null,
+      deliveryAttemptCount: { $lt: 10 },
+      deliveryAttemptAbortedAt: null,
+      $or: [
+        { nextDeliveryAttemptAt: { $lte: fiveMinutesAgo } },
+        // A lost first job never sets a retry date. Allow the initial job five
+        // minutes to reach a worker before recovering it from the database.
+        {
+          nextDeliveryAttemptAt: null,
+          deliveryAttemptCount: 0,
+          createdAt: { $lte: fiveMinutesAgo },
+        },
+      ],
+    }
 
     // Mark notifications older than one month as aborted so they are no longer retried
     await this.webhookNotificationModel.updateMany(
       {
-        nextDeliveryAttemptAt: { $lte: fiveMinutesAgo },
-        deliveredAt: null,
-        deliveryAttemptCount: { $lt: 10 },
-        deliveryAttemptAbortedAt: null,
+        ...pendingFilter,
         createdAt: { $lt: oneMonthAgo },
       },
       { $set: { deliveryAttemptAbortedAt: now } },
@@ -1001,10 +1075,7 @@ export class WebhookService {
 
     const notifications = await this.webhookNotificationModel
       .find({
-        nextDeliveryAttemptAt: { $lte: fiveMinutesAgo },
-        deliveredAt: null,
-        deliveryAttemptCount: { $lt: 10 },
-        deliveryAttemptAbortedAt: null,
+        ...pendingFilter,
         createdAt: { $gte: oneMonthAgo },
       })
       .sort({ nextDeliveryAttemptAt: 1 })
