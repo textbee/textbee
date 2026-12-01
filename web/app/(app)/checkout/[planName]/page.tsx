@@ -18,10 +18,14 @@ import {
   monthlyEquivalent,
   monthsFreeSuffix,
   priceTiers,
+  promotionOffer,
+  formatPromotionEnd,
+  salePriceFor,
   yearlySavingPercent,
   type BillingInterval,
 } from '@/lib/plans'
-import { useBillingPlans } from '@/lib/api'
+import { useBillingPlans, useSubscription } from '@/lib/api'
+import { promotionEligible } from '@/lib/billing'
 import { Routes } from '@/config/routes'
 import { track } from '@/lib/analytics/track'
 import {
@@ -37,6 +41,7 @@ interface PlanChangePreview {
   newInterval: string
   isUpgrade: boolean
   cancelAtPeriodEnd: boolean
+  promotionApplies?: boolean
 }
 
 const formatPlan = (plan: string, interval: string) =>
@@ -92,6 +97,16 @@ export default function CheckoutPage({
 
   const { status } = useSession()
   const router = useRouter()
+
+  // Paid accounts get a plan change here, which carries the promotion only
+  // when the subscription has no discount yet. Signed out, the request would
+  // fail and the 401 handler would drop the redirect.
+  const { data: subscription } = useSubscription({
+    enabled: status === 'authenticated',
+  })
+  const promotion = promotionEligible(subscription) ? tier?.promotion : undefined
+  const saleFor = (interval: BillingInterval) =>
+    promotion ? salePriceFor(tier, interval) : undefined
 
   const [selected, setSelected] = useState<BillingInterval>(() =>
     defaultIntervalFor(planName),
@@ -158,10 +173,20 @@ export default function CheckoutPage({
 
   const confirmPlanChange = async () => {
     setIsConfirming(true)
+    const promotionShown =
+      !!planChange?.promotionApplies &&
+      salePriceFor(
+        tier,
+        planChange.newInterval === 'yearly' ? 'yearly' : 'monthly',
+      ) !== undefined
     try {
       await httpBrowserClient.post(ApiEndpoints.billing.changePlan(), {
         planName,
         billingInterval: urlInterval ?? selected,
+        ...(promotionShown && {
+          promotionShown: true,
+          promotionPercentOff: tier?.promotion?.percentOff,
+        }),
         ...checkoutSourceBody(sourceFromSearch(searchRef.current)),
       })
       // Straight to the billing tab: the /dashboard/account redirect stub
@@ -183,12 +208,12 @@ export default function CheckoutPage({
   // an interval in the URL means the choice was already made on the pricing
   // page, so do not ask again
   useEffect(() => {
-    if (startedRef.current) return
+    if (startedRef.current || status !== 'authenticated') return
     if (urlInterval === 'monthly' || urlInterval === 'yearly') {
       startedRef.current = true
       initiateCheckout(urlInterval)
     }
-  }, [urlInterval, initiateCheckout])
+  }, [urlInterval, initiateCheckout, status])
 
   useEffect(() => {
     if (!isSubmitting) return
@@ -235,6 +260,17 @@ export default function CheckoutPage({
   }
 
   if (planChange) {
+    const changeInterval: BillingInterval =
+      planChange.newInterval === 'yearly' ? 'yearly' : 'monthly'
+    // The server knows whether the subscription already has a discount
+    const changePromotion = planChange.promotionApplies
+      ? tier?.promotion
+      : undefined
+    const changeSale = changePromotion
+      ? salePriceFor(tier, changeInterval)
+      : undefined
+    const changeList =
+      changeInterval === 'yearly' ? tier?.yearlyPrice : tier?.monthlyPrice
     return (
       <CheckoutShell>
         <h1 className='text-lg font-semibold'>Confirm your plan change</h1>
@@ -246,6 +282,21 @@ export default function CheckoutPage({
           <ArrowRight className='h-4 w-4 text-primary' aria-hidden />
           <span>{formatPlan(planChange.newPlan, planChange.newInterval)}</span>
         </div>
+
+        {changePromotion && changeSale !== undefined && (
+          <p className='mb-3 text-sm font-medium tabular-nums'>
+            {changeList !== undefined && (
+              <>
+                <s className='text-muted-foreground'>
+                  {formatPlanPrice(changeList)}
+                </s>{' '}
+              </>
+            )}
+            {formatPlanPrice(changeSale)} a{' '}
+            {changeInterval === 'yearly' ? 'year' : 'month'},{' '}
+            {changePromotion.label}: {promotionOffer(changePromotion)}.
+          </p>
+        )}
 
         <p className='text-sm text-muted-foreground'>
           The change takes effect immediately. The price difference for the
@@ -296,9 +347,11 @@ export default function CheckoutPage({
   if (isSubmitting || urlInterval !== null) {
     const activeInterval: BillingInterval =
       (urlInterval ?? selected) === 'yearly' ? 'yearly' : 'monthly'
-    const price =
+    const listPrice =
       tier &&
       (activeInterval === 'yearly' ? tier.yearlyPrice : tier.monthlyPrice)
+    const sale = listPrice !== undefined ? saleFor(activeInterval) : undefined
+    const price = sale ?? listPrice
 
     return (
       <CheckoutShell>
@@ -320,6 +373,8 @@ export default function CheckoutPage({
           {tier && price !== undefined && (
             <p className='text-sm font-medium tabular-nums'>
               {tier.name}, {activeInterval}, {formatPlanPrice(price)}
+              {promotion && sale !== undefined &&
+                ` (${promotionOffer(promotion, false)})`}
             </p>
           )}
 
@@ -336,6 +391,10 @@ export default function CheckoutPage({
   // no interval in the URL: ask rather than guess, with the default preselected
   const perMonth = tier ? monthlyEquivalent(tier) : undefined
   const saving = tier ? yearlySavingPercent(tier) : undefined
+  const yearlySale = tier?.yearlyPrice !== undefined ? saleFor('yearly') : undefined
+  const monthlySale = tier?.monthlyPrice !== undefined ? saleFor('monthly') : undefined
+  const selectedSale = selected === 'yearly' ? yearlySale : monthlySale
+  const promotionEnd = formatPromotionEnd(promotion?.endsAt)
 
   return (
     <CheckoutShell>
@@ -369,16 +428,32 @@ export default function CheckoutPage({
               <span className='flex-1'>
                 <span className='flex items-center justify-between gap-2'>
                   <span className='font-medium'>Yearly</span>
-                  {saving !== undefined && (
+                  {promotion && yearlySale !== undefined ? (
                     <Badge variant='secondary'>
-                      Save {saving}%{monthsFreeSuffix(tier)}
+                      {promotionOffer(promotion, false)}
                     </Badge>
+                  ) : (
+                    saving !== undefined && (
+                      <Badge variant='secondary'>
+                        Save {saving}%{monthsFreeSuffix(tier)}
+                      </Badge>
+                    )
                   )}
                 </span>
                 <span className='mt-1 block text-sm text-muted-foreground tabular-nums'>
-                  {perMonth !== undefined && tier.yearlyPrice !== undefined
-                    ? `${formatPlanPrice(perMonth)}/month, billed yearly at ${formatPlanPrice(tier.yearlyPrice)}`
-                    : 'Billed once a year'}
+                  {perMonth !== undefined && yearlySale !== undefined ? (
+                    <>
+                      <s>{formatPlanPrice(perMonth)}</s>{' '}
+                      <span className='font-medium text-foreground'>
+                        {formatPlanPrice(yearlySale / 12)}
+                      </span>
+                      /month, billed yearly at {formatPlanPrice(yearlySale)}
+                    </>
+                  ) : perMonth !== undefined && tier.yearlyPrice !== undefined ? (
+                    `${formatPlanPrice(perMonth)}/month, billed yearly at ${formatPlanPrice(tier.yearlyPrice)}`
+                  ) : (
+                    'Billed once a year'
+                  )}
                 </span>
               </span>
             </label>
@@ -403,9 +478,19 @@ export default function CheckoutPage({
             <span className='flex-1'>
               <span className='font-medium'>Monthly</span>
               <span className='mt-1 block text-sm text-muted-foreground tabular-nums'>
-                {tier?.monthlyPrice !== undefined
-                  ? `${formatPlanPrice(tier.monthlyPrice)}/month`
-                  : 'Billed every month'}
+                {tier?.monthlyPrice !== undefined && monthlySale !== undefined ? (
+                  <>
+                    <s>{formatPlanPrice(tier.monthlyPrice)}</s>{' '}
+                    <span className='font-medium text-foreground'>
+                      {formatPlanPrice(monthlySale)}
+                    </span>
+                    /month
+                  </>
+                ) : tier?.monthlyPrice !== undefined ? (
+                  `${formatPlanPrice(tier.monthlyPrice)}/month`
+                ) : (
+                  'Billed every month'
+                )}
               </span>
             </span>
           </label>
@@ -418,6 +503,13 @@ export default function CheckoutPage({
       >
         Continue to checkout
       </Button>
+
+      {promotion && selectedSale !== undefined && (
+        <p className='mt-3 text-center text-xs text-muted-foreground'>
+          {promotion.label} price applied on the next page.
+          {promotionEnd && ` Ends ${promotionEnd}.`}
+        </p>
+      )}
 
       <p className='mt-3 text-center text-xs text-muted-foreground'>
         Cancel anytime, keep access until the end of your billing period.

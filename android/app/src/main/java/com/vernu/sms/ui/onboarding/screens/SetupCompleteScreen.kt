@@ -1,14 +1,13 @@
 package com.vernu.sms.ui.onboarding.screens
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.compose.animation.core.*
 import com.vernu.sms.AppConstants
-import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
+import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.ReceiveSmsPermissionState
 import com.vernu.sms.ui.components.RestrictedSettingsCard
@@ -46,6 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vernu.sms.ui.onboarding.OnboardingViewModel
+import com.vernu.sms.ui.components.AppOutlinedButton
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -90,7 +90,6 @@ fun SetupCompleteScreen(
     // The switch always saves. A missing permission only shows a warning.
     fun setReceiveSms(enabled: Boolean) {
         saveReceiveSms(enabled)
-        Diagnostics.receiveToggled(context, enabled)
         if (enabled && canSendSms) receivePermission.requestIfAskable()
     }
 
@@ -117,6 +116,7 @@ fun SetupCompleteScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -239,7 +239,7 @@ fun SetupCompleteScreen(
                 }
                 if (!receiveSmsEnabled) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
+                    AppOutlinedButton(
                         onClick = { setReceiveSms(true) },
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         modifier = Modifier.fillMaxWidth()
@@ -280,10 +280,14 @@ fun SetupCompleteScreen(
 
         // Wraps on narrow screens and large font sizes
         FlowRow(horizontalArrangement = Arrangement.Center) {
-            FooterLink("Web dashboard", "https://app.textbee.dev/dashboard")
-            FooterDot()
-            FooterLink("Docs", "https://textbee.dev/docs")
-            FooterDot()
+            ChannelLinks.dashboard?.let { url ->
+                FooterLink("Web dashboard", url)
+                FooterDot()
+            }
+            ChannelLinks.docs?.let { url ->
+                FooterLink("Docs", url)
+                FooterDot()
+            }
             FooterLink("Star on GitHub", "https://github.com/textbee/textbee?ref=android-star")
         }
     }
@@ -294,7 +298,7 @@ fun SetupCompleteScreen(
 private fun FooterLink(label: String, url: String) {
     val context = LocalContext.current
     TextButton(
-        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
+        onClick = { Links.open(context, url) },
         contentPadding = PaddingValues(horizontal = 4.dp)
     ) {
         Text(text = label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -346,7 +350,7 @@ private fun ReceiveSmsPermissionWarning(
     // Without the send permission, the card at the top of the screen has the steps
     if (!canSendSms) return
     Spacer(modifier = Modifier.height(12.dp))
-    OutlinedButton(
+    AppOutlinedButton(
         onClick = {
             if (permission.blocked) SmsPermissionHelp.openAppSettings(context) else permission.request()
         },
@@ -358,7 +362,7 @@ private fun ReceiveSmsPermissionWarning(
             style = MaterialTheme.typography.labelLarge
         )
     }
-    if (permission.blocked) {
+    if (permission.blocked && ChannelLinks.smsPermissionGuide != null) {
         TextButton(
             onClick = { SmsPermissionHelp.openGuide(context) },
             modifier = Modifier.fillMaxWidth()

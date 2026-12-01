@@ -1,7 +1,5 @@
 package com.vernu.sms.ui.onboarding.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,6 +14,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vernu.sms.R
+import com.vernu.sms.helpers.ChannelLinks
+import com.vernu.sms.helpers.Links
+import com.vernu.sms.ui.components.AppOutlinedButton
 
 @Composable
 fun WelcomeScreen(
@@ -28,6 +29,7 @@ fun WelcomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -107,7 +109,7 @@ fun WelcomeScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        OutlinedButton(
+        AppOutlinedButton(
             onClick = onHaveDeviceId,
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,35 +118,35 @@ fun WelcomeScreen(
             Text("Reconnect a device", style = MaterialTheme.typography.labelLarge)
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        ChannelLinks.register?.let { url ->
+            Spacer(modifier = Modifier.height(16.dp))
 
-        TextButton(
-            onClick = {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://app.textbee.dev/register"))
+            TextButton(
+                onClick = {
+                    Links.open(context, url)
+                }
+            ) {
+                Text(
+                    text = "Don't have an account? Sign up free",
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
-        ) {
-            Text(
-                text = "Don't have an account? Sign up free",
-                style = MaterialTheme.typography.bodySmall
-            )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        ChannelLinks.home?.let { url ->
+            Spacer(modifier = Modifier.height(8.dp))
 
-        TextButton(
-            onClick = {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://textbee.dev"))
+            TextButton(
+                onClick = {
+                    Links.open(context, url)
+                }
+            ) {
+                Text(
+                    text = "textbee.dev",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        ) {
-            Text(
-                text = "textbee.dev",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
