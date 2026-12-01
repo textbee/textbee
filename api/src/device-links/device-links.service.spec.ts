@@ -22,10 +22,19 @@ const same = (a: unknown, b: unknown) =>
     ? new Date(a as any).getTime() === new Date(b as any).getTime()
     : String(a) === String(b)
 
+// A dotted path through an array gives the values of its entries
+const valueAt = (row: Row, key: string): any =>
+  key
+    .split('.')
+    .reduce(
+      (value, part) => (Array.isArray(value) ? value.map((entry) => entry?.[part]) : value?.[part]),
+      row,
+    )
+
 function matches(row: Row, filter: Row): boolean {
   return Object.entries(filter).every(([key, condition]) => {
     if (key === '$or') return (condition as Row[]).some((part) => matches(row, part))
-    const value = row[key]
+    const value = valueAt(row, key)
     const isOperator =
       condition &&
       typeof condition === 'object' &&
@@ -41,6 +50,7 @@ function matches(row: Row, filter: Row): boolean {
         case '$exists':
           return arg ? value !== undefined : value === undefined
         case '$ne':
+          if (Array.isArray(value)) return !value.some((entry) => same(entry, arg))
           return value === undefined || !same(value, arg)
         case '$in':
           return (arg as unknown[]).some((entry) => same(value, entry))
@@ -63,6 +73,14 @@ function applyUpdate(row: Row, update: Row, inserting: boolean) {
   const ops = Object.keys(update).some((key) => key.startsWith('$')) ? update : { $set: update }
   for (const [key, value] of Object.entries(ops.$set ?? {})) row[key] = value
   for (const [key, value] of Object.entries(ops.$inc ?? {})) row[key] = (row[key] ?? 0) + value
+  for (const key of Object.keys(ops.$unset ?? {})) delete row[key]
+  for (const [key, value] of Object.entries(ops.$push ?? {}) as Array<[string, any]>) {
+    let list = [...(row[key] ?? []), ...(value?.$each ?? [value])]
+    if (value?.$slice !== undefined) {
+      list = value.$slice < 0 ? list.slice(value.$slice) : list.slice(0, value.$slice)
+    }
+    row[key] = list
+  }
   if (inserting) for (const [key, value] of Object.entries(ops.$setOnInsert ?? {})) row[key] = value
   row.updatedAt = new Date()
 }
@@ -1641,6 +1659,225 @@ describe('DeviceLinksService', () => {
       expect(
         await failure(service.approve(alice as any, created.displayCode, { action: 'new' }, browser())),
       ).toMatchObject({ status: 400 })
+    })
+  })
+
+  describe('networks of the same phone', () => {
+    const SECOND_IP = '192.0.2.44'
+    const viaCloudflare = (ip: string, asn = '64500', country = 'CA', headers: Row = {}) => ({
+      ip: '10.0.0.1',
+      headers: { 'cf-connecting-ip': ip, 'cf-ipcountry': country, 'x-client-asn': asn, ...headers },
+    })
+    const appCall = (ip: string) => ({ ip, headers: { 'x-install-id': 'i1' } })
+    // A paced poll from an address, like the poll helper
+    const pollFrom = async (pollToken: string, ip: string) => {
+      for (const row of links.rows) if (row.lastPolledAt) backdate(row, 'lastPolledAt', 2000)
+      return service.poll({ pollToken }, appCall(ip))
+    }
+    const pixel = { browserModel: 'Pixel 8', browserPlatform: 'Android' }
+    const lookupFields = (code: string) => {
+      const row = linkOf(code)
+      return {
+        browserMatch: row.browserMatch,
+        browserModelMatch: row.browserModelMatch,
+        browserNetKind: row.browserNetKind,
+        browserAsn: row.browserAsn,
+        browserCountry: row.browserCountry,
+      }
+    }
+
+    it('stores the create network as the first seen network, as a hash only', async () => {
+      const created = await start()
+      const row = linkOf(created.displayCode)
+      expect(row.seenNetworks).toEqual([{ netKind: 'v4', netHash: row.netHash }])
+      expect(JSON.stringify(row.seenNetworks)).not.toContain('203.0.113')
+    })
+
+    it('adds the network of each poll once, newest last, keeping at most 10', async () => {
+      const created = await start()
+      for (const ip of [SECOND_IP, SECOND_IP, PHONE_IP]) await pollFrom(created.pollToken, ip)
+      const row = linkOf(created.displayCode)
+      expect(row.seenNetworks.map((seen: Row) => seen.netHash)).toEqual([
+        row.netHash,
+        input.serverHash('net', SECOND_IP),
+      ])
+      for (let n = 1; n <= 12; n++) await pollFrom(created.pollToken, `198.51.100.${n}`)
+      const capped = linkOf(created.displayCode).seenNetworks
+      expect(capped).toHaveLength(10)
+      expect(capped[9].netHash).toBe(input.serverHash('net', '198.51.100.12'))
+      expect(JSON.stringify(capped)).not.toContain('198.51.100')
+    })
+
+    it('adds nothing for a poll without an address', async () => {
+      const created = await start()
+      await poll(created.pollToken)
+      expect(linkOf(created.displayCode).seenNetworks).toHaveLength(1)
+    })
+
+    it('adds nothing for a poll that comes too soon', async () => {
+      const created = await start()
+      await pollFrom(created.pollToken, SECOND_IP)
+      await service.poll({ pollToken: created.pollToken }, appCall(OTHER_IP))
+      expect(linkOf(created.displayCode).seenNetworks).toHaveLength(2)
+    })
+
+    it('adds nothing once the request is approved, denied or expired', async () => {
+      const approved = await start()
+      await service.approve(alice as any, approved.displayCode, { action: 'new' }, browser())
+      await pollFrom(approved.pollToken, SECOND_IP)
+      expect(linkOf(approved.displayCode).seenNetworks).toHaveLength(1)
+
+      const denied = await start(createBody, phoneRequest(PHONE_IP, { 'x-install-id': 'i2' }))
+      await service.deny(alice as any, denied.displayCode)
+      await pollFrom(denied.pollToken, SECOND_IP)
+      expect(linkOf(denied.displayCode).seenNetworks).toHaveLength(1)
+
+      const expired = await start(createBody, phoneRequest(PHONE_IP, { 'x-install-id': 'i3' }))
+      backdate(linkOf(expired.displayCode), 'expiresAt', 11 * 60 * 1000)
+      await expect(pollFrom(expired.pollToken, SECOND_IP)).resolves.toMatchObject({ status: 'expired' })
+      expect(linkOf(expired.displayCode).seenNetworks).toHaveLength(1)
+    })
+
+    it('answers the poll when the network record fails', async () => {
+      const created = await start()
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+      const updateOne = links.updateOne.bind(links)
+      jest.spyOn(links, 'updateOne').mockImplementation(async (filter: Row, update: Row, options?: Row) => {
+        if (update.$push) throw new Error('write failed')
+        return updateOne(filter, update, options)
+      })
+      await expect(pollFrom(created.pollToken, SECOND_IP)).resolves.toMatchObject({ status: 'pending' })
+      expect(linkOf(created.displayCode).seenNetworks).toHaveLength(1)
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('network record failed'))
+    })
+
+    it('a poll from another IPv6 address of the same /64 makes a browser in that /64 a strong match', async () => {
+      const created = await start()
+      await pollFrom(created.pollToken, '2001:db8:1:2::1')
+      const lookup = await service.lookup(alice as any, created.displayCode, browser('2001:db8:1:2:ffff::9'))
+      expect(lookup).toMatchObject({ strongSameNetwork: true, mustTypeCode: false })
+      expect(linkOf(created.displayCode).browserMatch).toBe('seen')
+      const other = await service.lookup(alice as any, created.displayCode, browser('2001:db8:1:3::1'))
+      expect(other).toMatchObject({ strongSameNetwork: false, mustTypeCode: true })
+    })
+
+    it('a poll from a second IPv4 address makes a browser on that address a strong match', async () => {
+      devices.seed({ user: alice._id, brand: 'Google', model: 'Pixel 8', enabled: true })
+      const created = await start()
+      const before = await service.lookup(alice as any, created.displayCode, browser(SECOND_IP))
+      expect(before).toMatchObject({ strongSameNetwork: false, mustTypeCode: true, suggested: null })
+      expect(linkOf(created.displayCode).browserMatch).toBe('none')
+
+      await pollFrom(created.pollToken, SECOND_IP)
+      const after = await service.lookup(alice as any, created.displayCode, browser(SECOND_IP))
+      expect(after).toMatchObject({
+        sameNetwork: true,
+        strongSameNetwork: true,
+        mustTypeCode: false,
+        suggested: String(devices.rows[0]._id),
+        message: null,
+      })
+      expect(linkOf(created.displayCode).browserMatch).toBe('seen')
+      await service.approve(alice as any, created.displayCode, { action: 'new' }, browser(SECOND_IP))
+      expect(linkOf(created.displayCode)).toMatchObject({ approveMatch: 'seen', codeTyped: false })
+    })
+
+    it('a request stored before seen networks existed still works and records later polls', async () => {
+      const created = await start()
+      const row = linkOf(created.displayCode)
+      delete row.seenNetworks
+      expect(
+        (await service.lookup(alice as any, created.displayCode, browser())).strongSameNetwork,
+      ).toBe(true)
+      await pollFrom(created.pollToken, SECOND_IP)
+      expect(linkOf(created.displayCode).seenNetworks).toEqual([
+        { netKind: 'v4', netHash: input.serverHash('net', SECOND_IP) },
+      ])
+      expect(
+        (await service.lookup(alice as any, created.displayCode, browser(SECOND_IP))).strongSameNetwork,
+      ).toBe(true)
+    })
+
+    it('a browser with the phone model on another address of the same kind still needs the typed code', async () => {
+      process.env.TRUSTED_PROXY = 'cloudflare'
+      const created = await start(createBody, viaCloudflare(PHONE_IP))
+      const fromBrowser = viaCloudflare(SECOND_IP)
+      const lookup = await service.lookup(alice as any, created.displayCode, fromBrowser, undefined, pixel)
+      expect(lookup).toMatchObject({ sameNetwork: false, strongSameNetwork: false, mustTypeCode: true })
+      expect(lookupFields(created.displayCode)).toEqual({
+        browserMatch: 'none',
+        browserModelMatch: true,
+        browserNetKind: 'v4',
+        browserAsn: 64500,
+        browserCountry: 'CA',
+      })
+      expect(
+        await failure(
+          service.approve(alice as any, created.displayCode, { action: 'new', ...pixel }, fromBrowser),
+        ),
+      ).toEqual({ status: 400, body: { error: ERRORS.codeMismatch, code: 'TYPED_CODE' } })
+      await service.approve(
+        alice as any,
+        created.displayCode,
+        { action: 'new', typedCode: created.displayCode, ...pixel },
+        fromBrowser,
+      )
+      expect(linkOf(created.displayCode)).toMatchObject({ approveMatch: 'none', codeTyped: true })
+    })
+
+    it('a browser with another model with the same network number and country still needs the typed code', async () => {
+      process.env.TRUSTED_PROXY = 'cloudflare'
+      const created = await start(createBody, viaCloudflare(PHONE_IP))
+      const fromBrowser = viaCloudflare(SECOND_IP)
+      const other = { browserModel: 'Pixel 9', browserPlatform: 'Android' }
+      const lookup = await service.lookup(alice as any, created.displayCode, fromBrowser, undefined, other)
+      expect(lookup).toMatchObject({ sameNetwork: false, mustTypeCode: true })
+      expect(lookupFields(created.displayCode)).toMatchObject({
+        browserMatch: 'none',
+        browserModelMatch: false,
+      })
+      expect(
+        await failure(
+          service.approve(alice as any, created.displayCode, { action: 'new', ...other }, fromBrowser),
+        ),
+      ).toEqual({ status: 400, body: { error: ERRORS.codeMismatch, code: 'TYPED_CODE' } })
+      await service.approve(
+        alice as any,
+        created.displayCode,
+        { action: 'new', typedCode: created.displayCode, ...other },
+        fromBrowser,
+      )
+      expect(linkOf(created.displayCode)).toMatchObject({ approveMatch: 'none', codeTyped: true })
+    })
+
+    it('stores which rule matched on each lookup, with the browser network and no address', async () => {
+      process.env.TRUSTED_PROXY = 'cloudflare'
+      const created = await start(createBody, viaCloudflare(PHONE_IP))
+      const code = created.displayCode
+      const lookupFrom = (req: Row, browserFields?: Row) =>
+        service.lookup(alice as any, code, req as any, undefined, browserFields)
+
+      await lookupFrom(viaCloudflare(PHONE_IP))
+      expect(lookupFields(code)).toEqual({
+        browserMatch: 'exact',
+        browserModelMatch: false,
+        browserNetKind: 'v4',
+        browserAsn: 64500,
+        browserCountry: 'CA',
+      })
+      await lookupFrom(viaCloudflare('2001:db8::1'))
+      expect(lookupFields(code)).toMatchObject({ browserMatch: 'mixed', browserNetKind: 'v6' })
+      // Fields the browser lacks are cleared, not kept from the last lookup
+      await lookupFrom({ ip: OTHER_IP, headers: {} })
+      expect(lookupFields(code)).toEqual({
+        browserMatch: 'none',
+        browserModelMatch: false,
+        browserNetKind: 'v4',
+        browserAsn: undefined,
+        browserCountry: undefined,
+      })
+      const text = JSON.stringify(linkOf(code))
+      for (const address of [PHONE_IP, OTHER_IP, '2001:db8']) expect(text).not.toContain(address)
     })
   })
 

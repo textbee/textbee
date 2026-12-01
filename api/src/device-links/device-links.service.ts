@@ -19,16 +19,18 @@ import { MailService } from '../mail/mail.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { UsersService } from '../users/users.service'
 import {
+  BrowserDevice,
   ChoiceDevice,
   Choices,
+  NetworkFacts,
   checkChoice,
   m2Text,
   networkFacts,
+  networkMatch,
   emailDeviceNames,
   knownPlace,
   placeLabel,
-  sameNetwork,
-  strongSameNetwork,
+  sameModel,
   buildChoices,
 } from './device-link-choices'
 import {
@@ -38,6 +40,7 @@ import {
   newPollToken,
   normalizeCode,
   parseApproveBody,
+  parseBrowserDevice,
   parseCreateBody,
   parseLinkHeaders,
   parsePollToken,
@@ -46,7 +49,12 @@ import {
   serverHash,
   sha256,
 } from './device-link-input'
-import { DeviceLink, DeviceLinkDocument } from './schemas/device-link.schema'
+import {
+  DeviceLink,
+  DeviceLinkDocument,
+  MAX_SEEN_NETWORKS,
+  NetworkMatch,
+} from './schemas/device-link.schema'
 
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
@@ -245,6 +253,10 @@ export class DeviceLinksService {
       ...(headers.phoneId && { phoneId: serverHash('phone', headers.phoneId) }),
       ...(headers.phoneSigner && { phoneSigner: headers.phoneSigner }),
       ...network,
+      ...(network.netKind &&
+        network.netHash && {
+          seenNetworks: [{ netKind: network.netKind, netHash: network.netHash }],
+        }),
       repeatCount: 0,
       expiresAt,
       deleteAt: new Date(expiresAt.getTime() + NEVER_APPROVED_KEEP_MS),
@@ -315,7 +327,30 @@ export class DeviceLinksService {
     )
     // Too soon after the last poll: no step runs, the phone just asks again
     if (paced.matchedCount === 0) return this.pendingAnswer()
+    if (link.status === 'pending' && link.expiresAt.getTime() > now.getTime()) {
+      await this.recordSeenNetwork(link, req)
+    }
     return this.answerFor(link, now)
+  }
+
+  // Adds the network of a paced poll of a pending request, once per network
+  private async recordSeenNetwork(link: DeviceLink, req: RequestLike): Promise<void> {
+    const address = resolveClientAddress(req)
+    const { netKind, netHash } = networkFacts(address.ip, address.asn, address.country)
+    if (!netKind || !netHash) return
+    if (link.seenNetworks?.some((seen) => seen.netHash === netHash)) return
+    try {
+      await this.deviceLinkModel.updateOne(
+        { _id: link._id, status: 'pending', 'seenNetworks.netHash': { $ne: netHash } },
+        {
+          $push: {
+            seenNetworks: { $each: [{ netKind, netHash }], $slice: -MAX_SEEN_NETWORKS },
+          },
+        },
+      )
+    } catch (error) {
+      this.logger.error(`device link network record failed: ${error?.message ?? error}`)
+    }
   }
 
   // The poll answer for the stored state of a request
@@ -724,11 +759,14 @@ export class DeviceLinksService {
     req: RequestLike,
     now: Date,
     preferredDeviceId?: string,
+    browserDevice?: BrowserDevice,
   ): Promise<{
     choices: Choices
     same: boolean
     strong: boolean
-    browserCountry?: string
+    match: NetworkMatch
+    browser: NetworkFacts
+    modelMatch: boolean
     defaultChoice: { currentDefaultName: string | null } | null
   }> {
     const devices = await this.deviceModel
@@ -766,8 +804,9 @@ export class DeviceLinksService {
 
     const address = resolveClientAddress(req)
     const browser = networkFacts(address.ip, address.asn, address.country)
-    const same = sameNetwork(link, browser)
-    const strong = strongSameNetwork(link, browser)
+    const match = networkMatch(link, browser)
+    const strong = match === 'exact' || match === 'seen'
+    const same = match !== 'none'
     const choices = buildChoices({
       request: {
         brand: link.brand,
@@ -798,28 +837,46 @@ export class DeviceLinksService {
         : ''
       defaultChoice = { currentDefaultName: name || null }
     }
-    return { choices, same, strong, browserCountry: address.country, defaultChoice }
+    return {
+      choices,
+      same,
+      strong,
+      match,
+      browser,
+      modelMatch: sameModel(link.model, browserDevice),
+      defaultChoice,
+    }
   }
 
-  // preferredDevice: the device the dashboard's Reconnect named, if any
-  async lookup(user: AccountUser, rawCode: unknown, req: RequestLike, preferredDevice?: unknown) {
+  // preferredDevice: the device the dashboard's Reconnect named, if any.
+  // browser: browserModel and browserPlatform as the page read them.
+  async lookup(
+    user: AccountUser,
+    rawCode: unknown,
+    req: RequestLike,
+    preferredDevice?: unknown,
+    browser?: unknown,
+  ) {
     this.assertOn(user)
     await this.countCodeAttempt(user)
     const now = new Date()
     const { link, view } = await this.findForUser(user, rawCode, now)
-    const { choices, same, strong, browserCountry, defaultChoice } = await this.choicesFor(
-      link,
-      user,
-      req,
-      now,
-      cleanObjectId(preferredDevice),
-    )
+    const { choices, same, strong, match, browser: browserNetwork, modelMatch, defaultChoice } =
+      await this.choicesFor(
+        link,
+        user,
+        req,
+        now,
+        cleanObjectId(preferredDevice),
+        parseBrowserDevice(browser),
+      )
+    if (view === 'pending') await this.recordLookup(link, match, browserNetwork, modelMatch)
     return {
       mode: choices.mode,
       status: view,
       phone: { name: link.deviceName, brand: link.brand, model: link.model },
       requestedFrom: placeLabel(link.country),
-      browserFrom: placeLabel(browserCountry),
+      browserFrom: placeLabel(browserNetwork.country),
       sameNetwork: same,
       strongSameNetwork: strong,
       mustTypeCode: !same,
@@ -834,6 +891,35 @@ export class DeviceLinksService {
       message: choices.message,
       options: choices.options,
       defaultChoice,
+    }
+  }
+
+  private async recordLookup(
+    link: DeviceLink,
+    match: NetworkMatch,
+    browser: NetworkFacts,
+    modelMatch: boolean,
+  ): Promise<void> {
+    const fields: Record<string, unknown> = {
+      browserMatch: match,
+      browserModelMatch: modelMatch,
+      browserNetKind: browser.netKind,
+      browserAsn: browser.asn,
+      browserCountry: browser.country,
+    }
+    const $set: Record<string, unknown> = {}
+    const $unset: Record<string, ''> = {}
+    for (const [key, value] of Object.entries(fields)) {
+      if (value === undefined) $unset[key] = ''
+      else $set[key] = value
+    }
+    try {
+      await this.deviceLinkModel.updateOne(
+        { _id: link._id },
+        Object.keys($unset).length ? { $set, $unset } : { $set },
+      )
+    } catch (error) {
+      this.logger.error(`device link lookup record failed: ${error?.message ?? error}`)
     }
   }
 
@@ -854,7 +940,14 @@ export class DeviceLinksService {
     // with the suggestion the page showed
     const preferred =
       body && typeof body === 'object' ? cleanObjectId((body as Record<string, unknown>).device) : undefined
-    const { choices, same } = await this.choicesFor(link, user, req, now, preferred)
+    const { choices, same, match } = await this.choicesFor(
+      link,
+      user,
+      req,
+      now,
+      preferred,
+      parseBrowserDevice(body),
+    )
     // On another network the page must send the code the user typed
     // TYPED_CODE tells the page to show the code field
     if (!same && input.typedCode === undefined) {
@@ -884,6 +977,8 @@ export class DeviceLinksService {
       action: chosen.action,
       mode: choices.mode,
       changedSuggestion: choices.suggested !== null && choices.suggested !== picked,
+      approveMatch: match,
+      codeTyped: input.typedCode !== undefined,
       approvedAt: decidedAt,
       deleteAt: new Date((link.createdAt ?? now).getTime() + KEEP_MS),
     }

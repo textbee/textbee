@@ -24,6 +24,22 @@ const CODE_PARAM = {
   description: 'The code the app shows, with or without the hyphen, in any letter case.',
 } as const
 
+const BROWSER_MODEL = {
+  type: 'string',
+  maxLength: 64,
+  description:
+    'The phone model the browser reports through User-Agent Client Hints, if any. Only recorded, as whether it equals the phone\'s model; it does not change the answer. A missing, empty or longer value is ignored.',
+  example: 'Pixel 8',
+} as const
+
+const BROWSER_PLATFORM = {
+  type: 'string',
+  maxLength: 32,
+  description:
+    'The platform the browser reports through User-Agent Client Hints, if any. The model is compared only when this is Android. A missing, empty or longer value is ignored.',
+  example: 'Android',
+} as const
+
 // Connect a phone by sign-in: the app asks for a code, a logged-in user
 // approves it in the browser, and the app collects a key for that phone.
 @ApiTags('auth')
@@ -93,6 +109,8 @@ export class DeviceLinksController {
     description:
       'A device of the account to suggest, as the dashboard Reconnect action sends it. It is suggested only when it is one of the choices and the phone and the browser are on the same network; any other value is ignored.',
   })
+  @ApiQuery({ name: 'browserModel', required: false, schema: BROWSER_MODEL })
+  @ApiQuery({ name: 'browserPlatform', required: false, schema: BROWSER_PLATFORM })
   @ApiResponse({ status: 200, description: 'The request and its choices.' })
   @ApiResponse({ status: 401, description: 'No dashboard login, or an API key was sent.' })
   @ApiResponse({ status: 404, description: 'The code is not valid or has expired.' })
@@ -101,8 +119,17 @@ export class DeviceLinksController {
   @ApiBearerAuth()
   @UseGuards(LoginSessionGuard, AuthGuard)
   @Get('/device-links/:code')
-  async lookup(@Param('code') code: string, @Query('device') device: unknown, @Request() req) {
-    const data = await this.deviceLinks.lookup(req.user, code, req, device)
+  async lookup(
+    @Param('code') code: string,
+    @Query('device') device: unknown,
+    @Request() req,
+    @Query('browserModel') browserModel?: unknown,
+    @Query('browserPlatform') browserPlatform?: unknown,
+  ) {
+    const data = await this.deviceLinks.lookup(req.user, code, req, device, {
+      browserModel,
+      browserPlatform,
+    })
     return { data }
   }
 
@@ -147,6 +174,14 @@ export class DeviceLinksController {
           type: 'boolean',
           description:
             'For reconnect to a device that is off: true turns it on, false keeps it off. Without it, the device is turned on in mode choose and stays as it is in mode reconnect-only. True is refused with 409 when the plan has no room for another active device. Ignored for a device that is on.',
+        },
+        browserModel: {
+          ...BROWSER_MODEL,
+          description: `${BROWSER_MODEL.description} Send the same value as on the lookup.`,
+        },
+        browserPlatform: {
+          ...BROWSER_PLATFORM,
+          description: `${BROWSER_PLATFORM.description} Send the same value as on the lookup.`,
         },
       },
     },

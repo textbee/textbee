@@ -33,13 +33,28 @@ describe('DeviceLinksController', () => {
     await expect(controller.settings(req)).resolves.toEqual({
       data: { enabled: false, defaultTab: 'key' },
     })
-    expect(service.lookup).toHaveBeenCalledWith(user, 'K7QX-2M9P', req, undefined)
+    expect(service.lookup).toHaveBeenCalledWith(user, 'K7QX-2M9P', req, undefined, {
+      browserModel: undefined,
+      browserPlatform: undefined,
+    })
   })
 
   it('passes the device query of the lookup to the service as it came', async () => {
     const req = { user, headers: {} }
     await controller.lookup('K7QX-2M9P', '665f1c2ab3d4e5f6a7b8c9d0', req)
-    expect(service.lookup).toHaveBeenLastCalledWith(user, 'K7QX-2M9P', req, '665f1c2ab3d4e5f6a7b8c9d0')
+    expect(service.lookup).toHaveBeenLastCalledWith(user, 'K7QX-2M9P', req, '665f1c2ab3d4e5f6a7b8c9d0', {
+      browserModel: undefined,
+      browserPlatform: undefined,
+    })
+  })
+
+  it('passes the browser model and platform of the lookup to the service as they came', async () => {
+    const req = { user, headers: {} }
+    await controller.lookup('K7QX-2M9P', undefined, req, 'Pixel 8', 'Android')
+    expect(service.lookup).toHaveBeenLastCalledWith(user, 'K7QX-2M9P', req, undefined, {
+      browserModel: 'Pixel 8',
+      browserPlatform: 'Android',
+    })
   })
 
   it('marks the poll answer as not cacheable and answers 200', () => {

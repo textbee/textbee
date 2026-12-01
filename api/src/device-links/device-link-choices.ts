@@ -3,7 +3,7 @@
 import { isIP } from 'net'
 import { canonicalAddress, rawAddress } from '../common/client-address'
 import { serverHash } from './device-link-input'
-import type { DeviceLinkMode } from './schemas/device-link.schema'
+import type { DeviceLinkMode, NetworkMatch, SeenNetwork } from './schemas/device-link.schema'
 
 const MINUTE_MS = 60 * 1000
 const MIN_ONLINE_WINDOW_MS = 65 * MINUTE_MS
@@ -410,30 +410,46 @@ export function networkFacts(
   return facts
 }
 
-/** Same address kind and the same address; for IPv6 the same first 64 bits. */
-export function strongSameNetwork(phone: NetworkFacts, browser: NetworkFacts): boolean {
-  return (
-    !!phone.netKind &&
-    phone.netKind === browser.netKind &&
-    !!phone.netHash &&
-    phone.netHash === browser.netHash
-  )
+// The phone's create facts and the networks of its later calls
+export type PhoneNetworks = NetworkFacts & { seenNetworks?: SeenNetwork[] }
+
+// What an Android browser reports about the phone it runs on; recorded only
+export type BrowserDevice = { model?: string; platform?: string }
+
+const sameAddress = (a: NetworkFacts, b: NetworkFacts) =>
+  !!a.netKind && a.netKind === b.netKind && !!a.netHash && a.netHash === b.netHash
+
+const sameAsnAndCountry = (a: NetworkFacts, b: NetworkFacts) =>
+  a.asn !== undefined && a.asn === b.asn && !!a.country && a.country === b.country
+
+/** The browser runs on Android and reports the model the phone sent. */
+export function sameModel(phoneModel: string | undefined, browser: BrowserDevice | undefined): boolean {
+  if (browser?.platform?.trim().toLowerCase() !== 'android') return false
+  const phone = phoneModel?.trim().toLowerCase()
+  return !!phone && phone === browser.model?.trim().toLowerCase()
+}
+
+/**
+ * Which rule matches the browser to the phone. exact: the create address.
+ * seen: an address of a later call of the app. mixed: different address
+ * kinds with the same network number and country.
+ */
+export function networkMatch(phone: PhoneNetworks, browser: NetworkFacts): NetworkMatch {
+  if (sameAddress(phone, browser)) return 'exact'
+  if ((phone.seenNetworks ?? []).some((seen) => sameAddress(seen, browser))) return 'seen'
+  if (!phone.netKind || !browser.netKind || phone.netKind === browser.netKind) return 'none'
+  return sameAsnAndCountry(phone, browser) ? 'mixed' : 'none'
+}
+
+/** The create address or an address of a later call; for IPv6 the same first 64 bits. */
+export function strongSameNetwork(phone: PhoneNetworks, browser: NetworkFacts): boolean {
+  const match = networkMatch(phone, browser)
+  return match === 'exact' || match === 'seen'
 }
 
 /** The strong match, or different address kinds with the same network number and country. */
-export function sameNetwork(phone: NetworkFacts, browser: NetworkFacts): boolean {
-  if (phone.netKind && browser.netKind && phone.netKind === browser.netKind) {
-    return strongSameNetwork(phone, browser)
-  }
-  if (phone.netKind && browser.netKind) {
-    return (
-      phone.asn !== undefined &&
-      phone.asn === browser.asn &&
-      !!phone.country &&
-      phone.country === browser.country
-    )
-  }
-  return false
+export function sameNetwork(phone: PhoneNetworks, browser: NetworkFacts): boolean {
+  return networkMatch(phone, browser) !== 'none'
 }
 
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })

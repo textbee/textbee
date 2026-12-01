@@ -12,6 +12,8 @@ const LOCALE = /^[A-Za-z0-9_-]{1,35}$/
 const INT32_MAX = 2147483647
 const HEADER_MAX = 64
 const NAME_MAX = 60
+export const BROWSER_MODEL_MAX = 64
+export const BROWSER_PLATFORM_MAX = 32
 
 export type CreateLinkInput = {
   deviceName: string
@@ -186,6 +188,17 @@ export function parseApproveBody(body: unknown): ApproveInput | null {
     return withTyped({ action: 'reconnect' as const, deviceId, ...turnOn })
   }
   return null
+}
+
+/**
+ * browserModel and browserPlatform as the link page reads them from the
+ * browser. A bad or too long value is dropped; both are optional.
+ */
+export function parseBrowserDevice(source: unknown): { model?: string; platform?: string } {
+  if (!isPlainObject(source)) return {}
+  const model = safeText(own(source, 'browserModel'), BROWSER_MODEL_MAX)
+  const platform = safeText(own(source, 'browserPlatform'), BROWSER_PLATFORM_MAX)
+  return { ...(model && { model }), ...(platform && { platform }) }
 }
 
 // Secret for the server hashes of network addresses and phone ids

@@ -21,6 +21,14 @@ export type DeviceLinkAction = (typeof DEVICE_LINK_ACTIONS)[number]
 export const DEVICE_LINK_MODES = ['choose', 'reconnect-only', 'blocked'] as const
 export type DeviceLinkMode = (typeof DEVICE_LINK_MODES)[number]
 
+export const NETWORK_MATCHES = ['exact', 'seen', 'mixed', 'none'] as const
+export type NetworkMatch = (typeof NETWORK_MATCHES)[number]
+
+// Networks the phone's app called from; at most this many, newest last
+export const MAX_SEEN_NETWORKS = 10
+
+export type SeenNetwork = { netKind: 'v4' | 'v6'; netHash: string }
+
 // One attempt of a phone to connect to an account by sign-in
 @Schema({ timestamps: true, collection: 'devicelinks' })
 export class DeviceLink {
@@ -104,6 +112,29 @@ export class DeviceLink {
   @Prop({ type: String })
   country?: string
 
+  // Networks of the phone's create and later calls, as kind and server hash
+  @Prop({
+    type: [{ _id: false, netKind: { type: String, enum: ['v4', 'v6'] }, netHash: String }],
+    default: undefined,
+  })
+  seenNetworks?: SeenNetwork[]
+
+  // The last lookup's network rule and browser network
+  @Prop({ type: String, enum: NETWORK_MATCHES })
+  browserMatch?: NetworkMatch
+
+  @Prop({ type: Boolean })
+  browserModelMatch?: boolean
+
+  @Prop({ type: String, enum: ['v4', 'v6'] })
+  browserNetKind?: 'v4' | 'v6'
+
+  @Prop({ type: Number })
+  browserAsn?: number
+
+  @Prop({ type: String })
+  browserCountry?: string
+
   // The account that approved the request
   @Prop({ type: SchemaTypes.ObjectId, ref: User.name })
   user?: Types.ObjectId
@@ -136,6 +167,13 @@ export class DeviceLink {
   // means the rule of the mode: on in choose, unchanged in reconnect-only.
   @Prop({ type: Boolean })
   turnOn?: boolean
+
+  // The network rule at approval, and whether the user typed the code
+  @Prop({ type: String, enum: NETWORK_MATCHES })
+  approveMatch?: NetworkMatch
+
+  @Prop({ type: Boolean })
+  codeTyped?: boolean
 
   @Prop({ type: Date })
   approvedAt?: Date
