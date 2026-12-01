@@ -6,15 +6,24 @@ import {
   type UseMutationOptions,
   type UseQueryOptions,
 } from '@tanstack/react-query'
+import { useCallback, useState } from 'react'
+import axios, { type AxiosError } from 'axios'
+import { useSession } from 'next-auth/react'
 import httpBrowserClient from '@/lib/httpBrowserClient'
+import { toast } from '@/hooks/use-toast'
 import { ApiEndpoints } from '@/config/api'
 import { queryKeys } from './query-keys'
 import type {
   ApiKey,
   ApiKeyStatusFilter,
   Device,
+  DeviceLinkSettings,
   GatewayStats,
+  NotificationEvent,
+  NotificationFeed,
   Plan,
+  SimNumber,
+  SmsPermissionStatus,
   Subscription,
   User,
   WebhookNotification,
@@ -68,14 +77,17 @@ export function useSubscription(options?: QueryOpts<Subscription>) {
   })
 }
 
-export function useBillingPlans(options?: ListQueryOpts<Plan>) {
+// /billing/plans returns a bare array, not a { data } envelope. It carries the
+// live checkout promotion, which the API refreshes every minute, so a sale UI
+// ends within about a minute of the promotion.
+export function useBillingPlans(options?: QueryOpts<Plan[]>) {
   return useQuery({
     queryKey: queryKeys.billingPlans,
     queryFn: () =>
       httpBrowserClient
         .get(ApiEndpoints.billing.plans())
-        .then((r) => r.data as ListEnvelope<Plan>),
-    select: selectList<Plan>,
+        .then(unwrapBody<Plan[]>),
+    staleTime: 60 * 1000,
     ...options,
   })
 }
@@ -105,6 +117,69 @@ export function useDevices(options?: ListQueryOpts<Device>) {
   })
 }
 
+// Polled so the alert clears within a minute of the fix on the phone.
+export function useSmsPermissionStatus(options?: {
+  refetchInterval?: QueryOpts<SmsPermissionStatus>['refetchInterval']
+}) {
+  return useQuery({
+    queryKey: queryKeys.smsPermissionStatus,
+    queryFn: () =>
+      httpBrowserClient
+        .get(ApiEndpoints.gateway.smsPermissionStatus())
+        .then(unwrapData<SmsPermissionStatus>),
+    refetchInterval: options?.refetchInterval ?? 60_000,
+  })
+}
+
+const FAST_POLL_INTERVAL_MS = 3_000
+const FAST_POLL_WINDOW_MS = 90_000
+// A failure long after the send belongs to another message.
+const SEND_FAILURE_WINDOW_MS = 10 * 60_000
+// failedAt is server time; allow for a browser clock that runs a little fast.
+const CLOCK_SKEW_MS = 2 * 60_000
+
+// Call start() right before a send to poll fast until the phone reports the outcome.
+export function useSmsPermissionFastPoll() {
+  const queryClient = useQueryClient()
+  const [pollWindow, setPollWindow] = useState<{
+    startedAt: number
+    until: number
+    baselineFailedAt: string | null
+  } | null>(null)
+
+  const query = useSmsPermissionStatus({
+    refetchInterval: () =>
+      pollWindow && Date.now() < pollWindow.until ? FAST_POLL_INTERVAL_MS : 60_000,
+  })
+
+  const start = useCallback(() => {
+    const current = queryClient.getQueryData<SmsPermissionStatus>(
+      queryKeys.smsPermissionStatus
+    )
+    const startedAt = Date.now()
+    setPollWindow({
+      startedAt,
+      until: startedAt + FAST_POLL_WINDOW_MS,
+      baselineFailedAt: current?.failedAt ?? null,
+    })
+  }, [queryClient])
+
+  const status = query.data
+  // A failure already on screen before the send does not count as this send's.
+  const sendFailedForPermission =
+    pollWindow !== null &&
+    status?.needsSmsPermission === true &&
+    status.source === 'failure' &&
+    !!status.failedAt &&
+    status.failedAt !== pollWindow.baselineFailedAt &&
+    new Date(status.failedAt).getTime() >=
+      pollWindow.startedAt - CLOCK_SKEW_MS &&
+    new Date(status.failedAt).getTime() <
+      pollWindow.until + SEND_FAILURE_WINDOW_MS
+
+  return { status, start, sendFailedForPermission }
+}
+
 export function useDeleteDevice() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -113,6 +188,79 @@ export function useDeleteDevice() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
     },
+  })
+}
+
+export function useSetDefaultDevice() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      httpBrowserClient.post(ApiEndpoints.gateway.setDefaultDevice(id)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
+    },
+  })
+}
+
+// An empty phoneNumber removes that slot's label.
+export function useUpdateSimNumbers() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, simNumbers }: { id: string; simNumbers: SimNumber[] }) =>
+      httpBrowserClient.patch(ApiEndpoints.gateway.updateDevice(id), {
+        simNumbers,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
+    },
+  })
+}
+
+// ---------- phone sign-in ----------
+
+// The dashboard waits this long for the settings, then keeps the API key way
+export const DEVICE_LINK_SETTINGS_TIMEOUT_MS = 3000
+
+// Asked once per page session, when the dashboard loads. Nothing asks again:
+// what the dashboard shows is decided from the answer that is there.
+
+export function useDeviceLinkSettings(options?: QueryOpts<DeviceLinkSettings>) {
+  const { data: session } = useSession()
+  const userId = session?.user?.id ?? ''
+  return useQuery({
+    queryKey: queryKeys.deviceLinkSettings(userId),
+    queryFn: async () => {
+      // A timer of its own, so a slow answer ends the wait in every browser
+      const controller = new AbortController()
+      const timer = setTimeout(
+        () => controller.abort(),
+        DEVICE_LINK_SETTINGS_TIMEOUT_MS
+      )
+      try {
+        const res = await httpBrowserClient.get(
+          ApiEndpoints.auth.deviceLinkSettings(),
+          { signal: controller.signal }
+        )
+        return res.data.data as DeviceLinkSettings
+      } catch (error) {
+        // A server without the route: sign-in is off
+        if (axios.isAxiosError(error) && error.response?.status === 404) {
+          return { enabled: false }
+        }
+        throw error
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    retry: false,
+    retryOnMount: false,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    ...options,
+    enabled: !!userId && (options?.enabled ?? true),
   })
 }
 
@@ -140,6 +288,8 @@ export function useRevokeApiKey() {
       httpBrowserClient.post(ApiEndpoints.auth.revokeApiKey(id)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeysAll })
+      // Devices that used the key now show it as revoked.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
     },
   })
 }
@@ -238,6 +388,55 @@ export function useVerifyEmail() {
   })
 }
 
+export type CorrectEmailEligibility = {
+  eligible: boolean
+  reason?: 'verified' | 'has_activity' | 'not_available'
+}
+
+export function useCorrectEmailEligibility(
+  options?: QueryOpts<CorrectEmailEligibility>
+) {
+  return useQuery({
+    queryKey: queryKeys.correctEmailEligibility,
+    queryFn: () =>
+      httpBrowserClient
+        .get(ApiEndpoints.auth.correctEmail())
+        .then(unwrapBody<CorrectEmailEligibility>),
+    ...options,
+  })
+}
+
+export type CorrectEmailPayload = { newEmail: string; currentPassword: string }
+
+export type CorrectEmailResult = { message: string; email: string; sent: boolean }
+
+// Writes the new address into the cache at once, then refetches the user.
+export function useCorrectEmail() {
+  const queryClient = useQueryClient()
+  const refetchState = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.correctEmailEligibility,
+    })
+  }
+  return useMutation({
+    mutationFn: (payload: CorrectEmailPayload) =>
+      httpBrowserClient
+        .post(ApiEndpoints.auth.correctEmail(), payload)
+        .then(unwrapBody<CorrectEmailResult>),
+    onSuccess: ({ email }) => {
+      queryClient.setQueryData<User>(queryKeys.currentUser, (user) =>
+        user ? { ...user, email } : user
+      )
+      refetchState()
+    },
+    // A 403 means the account is no longer eligible, so the form must update.
+    onError: (error) => {
+      if ((error as AxiosError)?.response?.status === 403) refetchState()
+    },
+  })
+}
+
 export type UpdateOnboardingPayload = {
   skipStepId?: string
   complete?: boolean
@@ -255,6 +454,13 @@ export function useUpdateOnboarding() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
       void queryClient.invalidateQueries({ queryKey: queryKeys.stats })
       void queryClient.invalidateQueries({ queryKey: queryKeys.subscription })
+    },
+    // A failed skip or step change must not look like nothing happened
+    onError: () => {
+      toast({
+        variant: 'destructive',
+        title: 'Could not update setup. Try again.',
+      })
     },
   })
 }
@@ -371,27 +577,30 @@ export function useWebhookNotifications(filters: WebhookNotificationFilters) {
 // Matches the zod-inferred SendSmsFormData shape; validation happens via the
 // schema before the payload reaches here.
 export type SendSmsPayload = {
-  // Required: it goes into the request path, so an absent one would POST to
-  // /gateway/devices/undefined/send-sms. Both callers validate it first.
+  // Optional to the API, which falls back to the default device, but required
+  // here: the dashboard always has an explicit selection, and the invalidation
+  // below keys the message list off it.
   deviceId: string
   recipients?: string[]
   message?: string
+  // Zero-based slot: 0 is SIM 1. Never sent with simSubscriptionId.
+  simSlotIndex?: number
   simSubscriptionId?: number
 }
 
 // A send adds to the device's history and consumes quota, so it has to refresh
-// the message list, the dashboard stats and the subscription usage. Exported
-// because the bulk sender posts its own mutation and must invalidate the same
-// three keys (issue #261).
-export function invalidateAfterSend(
-  queryClient: QueryClient,
-  deviceId: string
-) {
-  void queryClient.invalidateQueries({
-    queryKey: queryKeys.deviceMessages(deviceId),
-  })
+// the message list, the dashboard stats, the subscription usage and the SMS
+// permission status. Exported because the bulk sender posts its own mutation
+// and must invalidate the same keys (issue #261).
+export function invalidateAfterSend(queryClient: QueryClient) {
+  // Whole prefix, not one device key: the visible list may be the 'all' view
+  // or a multi-device selection that does not key on the sending device.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.messagesAll })
   void queryClient.invalidateQueries({ queryKey: queryKeys.stats })
   void queryClient.invalidateQueries({ queryKey: queryKeys.subscription })
+  void queryClient.invalidateQueries({
+    queryKey: queryKeys.smsPermissionStatus,
+  })
 }
 
 export function useSendSms() {
@@ -399,9 +608,8 @@ export function useSendSms() {
   return useMutation({
     mutationKey: ['send-sms'],
     mutationFn: (data: SendSmsPayload) =>
-      httpBrowserClient.post(ApiEndpoints.gateway.sendSMS(data.deviceId), data),
-    onSuccess: (_, variables) =>
-      invalidateAfterSend(queryClient, variables.deviceId),
+      httpBrowserClient.post(ApiEndpoints.gateway.sendSMS(), data),
+    onSuccess: () => invalidateAfterSend(queryClient),
   })
 }
 
@@ -410,6 +618,12 @@ export type DeviceMessagesParams = {
   page?: number
   limit?: number
   search?: string
+  status?: string
+  // ISO timestamps: from is inclusive, to is exclusive.
+  from?: string
+  to?: string
+  order?: 'desc' | 'asc'
+  smsBatchId?: string
 }
 
 export type DeviceMessagesEnvelope = {
@@ -417,35 +631,118 @@ export type DeviceMessagesEnvelope = {
   meta?: { page?: number; limit?: number; total?: number; totalPages?: number }
 }
 
-// Returns the raw { data, meta } message-history envelope for a device.
-// `search` is handled server-side (gateway getMessages matches it against the
-// message body, recipient and sender), so it searches all of a device's
-// history rather than only the page already loaded.
+// Returns the raw { data, meta } message-history envelope for the account.
+// `deviceIds` narrows to a selection of devices; empty means every device.
+// `search` is handled server-side (it matches the message body, recipient and
+// sender), so it searches all history rather than only the page loaded.
 export function useDeviceMessages(
-  deviceId: string,
+  deviceIds: string[],
   params: DeviceMessagesParams = {},
   options?: QueryOpts<DeviceMessagesEnvelope>
 ) {
-  const { type = 'all', page = 1, limit = 20, search = '' } = params
+  const {
+    type = 'all',
+    page = 1,
+    limit = 20,
+    search = '',
+    status = '',
+    from = '',
+    to = '',
+    order = 'desc',
+    smsBatchId = '',
+  } = params
+  // Sorted so [a,b] and [b,a] share a cache entry.
+  const selection = deviceIds.length ? [...deviceIds].sort().join(',') : 'all'
   return useQuery({
     // search joins the key so each term caches separately.
-    queryKey: queryKeys.deviceMessages(deviceId, { type, page, limit, search }),
-    enabled: !!deviceId,
+    queryKey: queryKeys.deviceMessages(selection, {
+      type,
+      page,
+      limit,
+      search,
+      status,
+      from,
+      to,
+      order,
+      smsBatchId,
+    }),
     queryFn: () => {
       const query = new URLSearchParams({
-        type,
+        direction: type,
         page: String(page),
         limit: String(limit),
       })
+      if (selection !== 'all') query.set('deviceIds', selection)
       if (search) query.set('search', search)
+      if (status) query.set('status', status)
+      if (from) query.set('from', from)
+      if (to) query.set('to', to)
+      if (order !== 'desc') query.set('order', order)
+      if (smsBatchId) query.set('smsBatchId', smsBatchId)
 
       return httpBrowserClient
-        .get(`${ApiEndpoints.gateway.getMessages(deviceId)}?${query}`)
+        .get(`${ApiEndpoints.gateway.getMessages()}?${query}`)
         .then(unwrapBody<DeviceMessagesEnvelope>)
     },
     // Inbound messages arrive from outside the tab, so stay fresher than the
     // 60s client-wide default. Before ...options so callers can override.
     staleTime: 15_000,
     ...options,
+  })
+}
+
+// ---------- dashboard notifications ----------
+
+export function useNotificationFeed(options?: QueryOpts<NotificationFeed>) {
+  return useQuery({
+    queryKey: queryKeys.notificationFeed,
+    queryFn: () =>
+      httpBrowserClient
+        .get(ApiEndpoints.notifications.feed())
+        .then(unwrapBody<NotificationFeed>),
+    // The feed is cheap and the flag on it decides which implementation the
+    // dashboard renders, so it should not be served from a long-stale cache.
+    staleTime: 30_000,
+    // One retry is enough. On failure the caller keeps showing the built-in
+    // messages, so failing fast is better than sitting on an empty slot.
+    retry: 1,
+    ...options,
+  })
+}
+
+/**
+ * Impressions, clicks and dismissals, sent as a batch. Deliberately separate
+ * from the feed: a refetch or a prefetch would otherwise count as another view.
+ */
+export function useTrackNotificationEvents(
+  options?: MutationOpts<{ recorded: number }, NotificationEvent[]>,
+) {
+  return useMutation({
+    mutationFn: (events: NotificationEvent[]) =>
+      httpBrowserClient
+        .post(ApiEndpoints.notifications.events(), { events })
+        .then(unwrapBody<{ recorded: number }>),
+    ...options,
+  })
+}
+
+export function useDismissNotification(
+  options?: MutationOpts<
+    { success: boolean },
+    { id: string; snoozeHours?: number }
+  >,
+) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, snoozeHours }) =>
+      httpBrowserClient
+        .post(ApiEndpoints.notifications.dismiss(id), { snoozeHours })
+        .then(unwrapBody<{ success: boolean }>),
+    ...options,
+    onSuccess: (...args) => {
+      // Refetch so whatever was held back by the cap can take the freed slot.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed })
+      options?.onSuccess?.(...args)
+    },
   })
 }

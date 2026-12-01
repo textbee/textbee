@@ -15,21 +15,53 @@ import {
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiParam,
   ApiQuery,
+  ApiResponse,
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger'
+import { Throttle } from '@nestjs/throttler'
 import {
+  ApiKeyCreatedResponseDTO,
+  ApiKeyListResponseDTO,
+  AuthSessionResponseDTO,
+  ChangePasswordInputDTO,
+  CorrectEmailEligibilityDTO,
+  CorrectEmailInputDTO,
+  CorrectEmailResponseDTO,
+  GoogleLoginInputDTO,
   LoginInputDTO,
+  MessageResponseDTO,
   RegisterInputDTO,
+  RenameApiKeyInputDTO,
   RequestResetPasswordInputDTO,
   ResetPasswordInputDTO,
   UpdateOnboardingDTO,
+  UpdateProfileInputDTO,
+  UserResponseDTO,
+  WhoAmIResponseDTO,
+  VerifyEmailInputDTO,
 } from './auth.dto'
 import { AuthGuard } from './guards/auth.guard'
 import { AuthService } from './auth.service'
+import { resolveRequestContext } from '../common/request-context'
 import { UsersService } from '../users/users.service'
 import { CanModifyApiKey } from './guards/can-modify-api-key.guard'
+import { EmailCorrectionService } from './email-correction.service'
+import { DEVICE_LINK_KEY_SOURCE } from './schemas/api-key.schema'
+import { ModuleRef } from '@nestjs/core'
+import { GatewayService } from '../gateway/gateway.service'
+
+const API_KEY_ID_PARAM = {
+  name: 'id',
+  description: 'API key id, from GET /auth/api-keys.',
+} as const
+
+const UNAUTHORIZED_RESPONSE = {
+  status: 401,
+  description: 'Missing or invalid credentials.',
+} as const
 
 @ApiTags('auth')
 @Controller('auth')
@@ -37,68 +69,176 @@ export class AuthController {
   constructor(
     private authService: AuthService,
     private usersService: UsersService,
+    private emailCorrectionService: EmailCorrectionService,
+    // The gateway module imports this one, so its service is looked up when used
+    private moduleRef: ModuleRef,
   ) {}
 
-  @ApiOperation({ summary: 'Login' })
+  @ApiOperation({
+    summary: 'Sign in with email and password',
+    description:
+      'Returns a JWT for the dashboard. Programmatic callers use an API key instead and never need this endpoint.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed in.',
+    type: AuthSessionResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'The Turnstile check failed.',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Wrong email or password.',
+  })
   @HttpCode(HttpStatus.OK)
   @Post('/login')
-  async login(@Body() input: LoginInputDTO) {
-    const data = await this.authService.login(input)
+  async login(@Body() input: LoginInputDTO, @Request() req) {
+    const data = await this.authService.login(
+      input,
+      resolveRequestContext(input.client, req),
+    )
     return { data }
   }
 
-  @ApiOperation({ summary: 'Login With Google' })
+  @ApiOperation({
+    summary: 'Sign in with Google',
+    description:
+      'Exchanges a Google ID token for a textbee session. Creates the account on first sign in.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed in.',
+    type: AuthSessionResponseDTO,
+  })
+  @ApiResponse({
+    status: 401,
+    description:
+      'The Google token is invalid, was issued for another app, or its email is unverified.',
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'The email belongs to an account linked to another Google account.',
+  })
   @HttpCode(HttpStatus.OK)
   @Post('/google-login')
-  async googleLogin(@Body() input: any) {
-    const data = await this.authService.loginWithGoogle(input.idToken)
+  async googleLogin(@Body() input: GoogleLoginInputDTO, @Request() req) {
+    const data = await this.authService.loginWithGoogle(input.idToken, {
+      attribution: input.attribution,
+      ...resolveRequestContext(input.client, req),
+    })
     return { data }
   }
 
-  @ApiOperation({ summary: 'Register' })
+  @ApiOperation({
+    summary: 'Create an account',
+    description:
+      'Creates the account and signs it in. Verify the email before sending, since unverified accounts cannot send messages.',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'The account was created.',
+    type: AuthSessionResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'The email is already in use, or the Turnstile check failed.',
+  })
   @Post('/register')
-  async register(@Body() input: RegisterInputDTO) {
-    const data = await this.authService.register(input)
+  async register(@Body() input: RegisterInputDTO, @Request() req) {
+    const data = await this.authService.register(
+      input,
+      resolveRequestContext(input.client, req),
+    )
     return { data }
   }
 
-  @ApiOperation({ summary: 'Get current logged in user' })
+  @ApiOperation({
+    summary: 'Get the current account',
+    description:
+      'The account behind the credentials on the request. Useful to check which account an API key belongs to.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The current account.',
+    type: WhoAmIResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @UseGuards(AuthGuard)
   @Get('/who-am-i')
   async whoAmI(@Request() req) {
-    return { data: req.user }
+    // A login session gets the account as before
+    if (!req.apiKey) return { data: req.user }
+    // The app shows this label for the account; left out without an email
+    const label = req.user?.email ? { accountLabel: req.user.email } : {}
+    // A phone sign-in key gets only what the app shows
+    if (req.apiKey.source === DEVICE_LINK_KEY_SOURCE) {
+      return { data: { name: req.user?.name, email: req.user?.email, ...label } }
+    }
+    const user = typeof req.user?.toJSON === 'function' ? req.user.toJSON() : req.user
+    return { data: { ...user, ...label } }
   }
 
-  @ApiOperation({ summary: 'Update Profile' })
+  @ApiOperation({
+    summary: 'Update your profile',
+    description: 'Changes the name and phone number on the account.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated account.',
+    type: UserResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @UseGuards(AuthGuard)
   @Patch('/update-profile')
   async updateProfile(
-    @Body() input: { name: string; phone: string },
+    @Body() input: UpdateProfileInputDTO,
     @Request() req,
   ) {
     return await this.authService.updateProfile(input, req.user)
   }
 
-  @ApiOperation({ summary: 'Change Password' })
+  @ApiOperation({
+    summary: 'Change your password',
+    description: 'Requires the current password.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The password was changed.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse({ status: 400, description: 'The current password is wrong.' })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @UseGuards(AuthGuard)
   @Post('/change-password')
   async changePassword(
-    @Body() input: { oldPassword: string; newPassword: string },
+    @Body() input: ChangePasswordInputDTO,
     @Request() req,
   ) {
     return await this.authService.changePassword(input, req.user)
   }
 
   @UseGuards(AuthGuard)
-  @ApiOperation({ summary: 'Generate Api Key' })
+  @ApiOperation({
+    summary: 'Create an API key',
+    description:
+      'Creates a key with full access to the account. The full key is returned once and only stored hashed, so copy it now.',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'The new key, in full.',
+    type: ApiKeyCreatedResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @Post('/api-keys')
@@ -108,14 +248,24 @@ export class AuthController {
   }
 
   @UseGuards(AuthGuard)
-  @ApiOperation({ summary: 'Get Api Key List (masked***)' })
+  @ApiOperation({
+    summary: 'List your API keys',
+    description:
+      'Keys are returned masked, newest first. The full key is only ever shown when it is created.',
+  })
   @ApiQuery({
     name: 'status',
     required: false,
     enum: ['active', 'revoked', 'all'],
-    description:
-      'Filter keys: active (default), revoked only, or all (legacy full list)',
+    description: 'Which keys to return. Default active.',
   })
+  @ApiResponse({
+    status: 200,
+    description: 'Your keys, masked.',
+    type: ApiKeyListResponseDTO,
+  })
+  @ApiResponse({ status: 400, description: 'Unknown status value.' })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @Get('/api-keys')
@@ -123,12 +273,27 @@ export class AuthController {
     @Request() req,
     @Query('status') status?: string,
   ) {
-    const data = await this.authService.getUserApiKeys(req.user, status)
+    const data = await this.authService.getUserApiKeysWithDevices(
+      req.user,
+      status,
+    )
     return { data }
   }
 
   @UseGuards(AuthGuard, CanModifyApiKey)
-  @ApiOperation({ summary: 'Delete Api Key' })
+  @ApiOperation({
+    summary: 'Delete an API key',
+    description:
+      'Removes the key and its usage record. Revoke instead if you want to keep the record.',
+  })
+  @ApiParam(API_KEY_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The key was deleted.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({ status: 404, description: 'No such key on your account.' })
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @HttpCode(HttpStatus.OK)
@@ -139,28 +304,72 @@ export class AuthController {
   }
 
   @UseGuards(AuthGuard, CanModifyApiKey)
-  @ApiOperation({ summary: 'Revoke Api Key' })
+  @ApiOperation({
+    summary: 'Revoke an API key',
+    description:
+      'Stops the key working immediately while keeping it in the list. Use this when a key may have leaked. For a key made by signing in from the textbee app, the server also tries to disconnect its device: the device is turned off, loses its push address, and its waiting messages fail, unless another working key is in use by that device. The answer confirms the revoke of the key only. The device step is best effort; revoking the key again tries it again.',
+  })
+  @ApiParam(API_KEY_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The key was revoked.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({ status: 404, description: 'No such key on your account.' })
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @HttpCode(HttpStatus.OK)
   @Post('/api-keys/:id/revoke')
   async revokeApiKey(@Param() params) {
-    await this.authService.revokeApiKey(params.id)
+    const apiKey = await this.authService.revokeApiKey(params.id)
+    // A sign-in key: its device stops sending, as with the app's own
+    // disconnect. Safe to repeat, so a second revoke finishes one that
+    // failed; the key is revoked either way.
+    if (apiKey.source === DEVICE_LINK_KEY_SOURCE) {
+      try {
+        await this.moduleRef
+          .get(GatewayService, { strict: false })
+          .disconnectRevokedSignInKey(apiKey)
+      } catch (error) {
+        console.error('failed to disconnect the device of a revoked sign-in key', error)
+      }
+    }
     return { message: 'API Key Revoked' }
   }
 
   @UseGuards(AuthGuard, CanModifyApiKey)
-  @ApiOperation({ summary: 'Rename Api Key' })
+  @ApiOperation({
+    summary: 'Rename an API key',
+    description: 'Changes the label only. The key itself is unchanged.',
+  })
+  @ApiParam(API_KEY_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The key was renamed.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({ status: 404, description: 'No such key on your account.' })
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @HttpCode(HttpStatus.OK)
   @Patch('/api-keys/:id/rename')
-  async renameApiKey(@Param() params, @Body() input: { name: string }) {
+  async renameApiKey(@Param() params, @Body() input: RenameApiKeyInputDTO) {
     await this.authService.renameApiKey(params.id, input.name)
     return { message: 'API Key Renamed' }
   }
 
-  @ApiOperation({ summary: 'Update dashboard onboarding progress' })
+  @ApiOperation({
+    summary: 'Update dashboard onboarding progress',
+    description: 'Tracks which onboarding step the dashboard should show next.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated account.',
+    type: UserResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
   @UseGuards(AuthGuard)
@@ -173,14 +382,36 @@ export class AuthController {
     return { data: user }
   }
 
-  @ApiOperation({ summary: 'Request Password Reset' })
+  @ApiOperation({
+    summary: 'Request a password reset code',
+    description:
+      'Emails a one time code. The response is the same whether or not the address has an account.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The request was accepted.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse({ status: 400, description: 'The Turnstile check failed.' })
   @HttpCode(HttpStatus.OK)
   @Post('/request-password-reset')
   async requestPasswordReset(@Body() input: RequestResetPasswordInputDTO) {
     return await this.authService.requestResetPassword(input)
   }
 
-  @ApiOperation({ summary: 'Reset Password' })
+  @ApiOperation({
+    summary: 'Set a new password with a reset code',
+    description: 'Completes the reset started by the request endpoint.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The password was reset.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'The code is wrong or has expired.',
+  })
   @HttpCode(HttpStatus.OK)
   @Post('/reset-password')
   async resetPassword(@Body() input: ResetPasswordInputDTO) {
@@ -188,7 +419,17 @@ export class AuthController {
   }
 
   // send email verification code
-  @ApiOperation({ summary: 'Send Email Verification Code' })
+  @ApiOperation({
+    summary: 'Send an email verification code',
+    description:
+      'Emails a code to the current account. Sending messages is blocked until the email is verified.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The email was sent.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiSecurity('x-api-key')
@@ -198,11 +439,79 @@ export class AuthController {
     return await this.authService.sendEmailVerificationEmail(req.user)
   }
 
-  @ApiOperation({ summary: 'Verify Email' })
+  @ApiOperation({
+    summary: 'Verify an email address',
+    description: 'Confirms the code from the verification email.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The email is verified.',
+    type: MessageResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'The code is wrong or has expired.',
+  })
+  @ApiResponse({ status: 404, description: 'No such account.' })
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @Post('/verify-email')
-  async verifyEmail(@Body() input: { userId: string; verificationCode: string }) {
+  async verifyEmail(@Body() input: VerifyEmailInputDTO) {
     return await this.authService.verifyEmail(input)
+  }
+
+  @ApiOperation({
+    summary: 'Check if you can correct your email',
+    description:
+      'Tells the verify page whether to offer the email correction form. Only unverified password accounts with no devices, API keys, messages, webhooks or billing records can correct their own email. Always answers 200.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Whether the account can correct its email, and why not.',
+    type: CorrectEmailEligibilityDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @Get('/correct-email')
+  async correctEmailEligibility(@Request() req) {
+    return await this.emailCorrectionService.eligibility(req)
+  }
+
+  @ApiOperation({
+    summary: 'Correct the email of an unverified account',
+    description:
+      'Changes the email of an unverified account with no activity and sends a verification link to the new address. Requires a dashboard session and the current password. Old verification links and password reset codes stop working. Limited to 3 changes and 10 attempts per account per day, and 10 requests per hour per IP address.',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'The email was changed. sent says whether the verification link went out, and the message says what to do next.',
+    type: CorrectEmailResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'The email is invalid, is the current email or cannot receive mail, or the password is wrong.',
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description:
+      'The request used an API key, the email is already verified, or the account must contact support.',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Another account uses the email, or another request changed the email at the same time.',
+  })
+  @ApiResponse({ status: 429, description: 'Too many changes or attempts.' })
+  @Throttle({ default: { limit: 10, ttl: 60 * 60 * 1000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @Post('/correct-email')
+  async correctEmail(@Body() input: CorrectEmailInputDTO, @Request() req) {
+    return await this.emailCorrectionService.correctEmail(req, input)
   }
 }

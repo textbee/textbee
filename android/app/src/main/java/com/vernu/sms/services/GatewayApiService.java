@@ -6,9 +6,13 @@ import com.vernu.sms.dtos.RegisterDeviceInputDTO;
 import com.vernu.sms.dtos.RegisterDeviceResponseDTO;
 import com.vernu.sms.dtos.HeartbeatInputDTO;
 import com.vernu.sms.dtos.HeartbeatResponseDTO;
+import com.vernu.sms.dtos.PendingMessagesResponseDTO;
+import com.vernu.sms.dtos.ClaimMessagesInputDTO;
+import com.vernu.sms.dtos.ClaimMessagesResponseDTO;
 
 import retrofit2.Call;
 import retrofit2.http.Body;
+import retrofit2.http.GET;
 import retrofit2.http.Header;
 import retrofit2.http.PATCH;
 import retrofit2.http.POST;
@@ -29,4 +33,10 @@ public interface GatewayApiService {
 
     @POST("gateway/devices/{deviceId}/heartbeat")
     Call<HeartbeatResponseDTO> heartbeat(@Path("deviceId") String deviceId, @Header("x-api-key") String apiKey, @Body() HeartbeatInputDTO body);
+
+    @GET("gateway/devices/{deviceId}/messages/pending")
+    Call<PendingMessagesResponseDTO> getPendingMessages(@Path("deviceId") String deviceId, @Header("x-api-key") String apiKey);
+
+    @POST("gateway/devices/{deviceId}/messages/claim")
+    Call<ClaimMessagesResponseDTO> claimMessages(@Path("deviceId") String deviceId, @Header("x-api-key") String apiKey, @Body() ClaimMessagesInputDTO body);
 }

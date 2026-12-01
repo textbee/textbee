@@ -12,7 +12,7 @@ export interface User {
   avatar?: string | null
   emailVerifiedAt?: string | null
   onboardingCompletedAt?: string | null
-  // Set when the user asks for deletion, which starts a 7-day window. Real
+  // Set when the user asks for deletion, which starts a 30-day window. Real
   // field on the user schema, and read by the account-deletion banner, but it
   // was missing from this type.
   accountDeletionRequestedAt?: string | null
@@ -33,33 +33,111 @@ export interface GatewayStats {
   totalApiKeyCount?: number
 }
 
+export interface SmsPermissionStatus {
+  needsSmsPermission: boolean | null
+  hoursSinceFailure: number | null
+  deviceId: string | null
+  deviceName: string | null
+  failedAt: string | null
+  // failure: the latest send failed. heartbeat: the phone reports it off.
+  source: 'failure' | 'heartbeat' | null
+}
+
 export interface Device {
   _id: string
   brand?: string
   model?: string
+  // Custom name the user set in the dashboard.
+  name?: string | null
   enabled?: boolean
+  // The device the API sends from when a request omits deviceId.
+  isDefault?: boolean
   // No `status` field: the Device schema has none and the API never sends one,
   // so `device.status === 'online'` was always false and every device rendered
   // with the muted "inactive" badge even while enabled and working.
-  //
-  // The device does report real telemetry through its heartbeat (battery,
-  // network type, last heartbeat, SIM details) which the API stores and
-  // returns. It is deliberately not modelled here yet: surfacing it is a
-  // feature, not a fix, and belongs in its own change.
+  // Online state is derived from the heartbeat fields below.
+  lastHeartbeat?: string | null
+  heartbeatEnabled?: boolean
+  heartbeatIntervalMinutes?: number
   appVersionCode?: number
+  appVersionName?: string | null
+  // From the latest status update; newer than the registration fields above.
+  appVersionInfo?: {
+    versionCode?: number | null
+    versionName?: string | null
+  } | null
+  appStateInfo?: {
+    hasSendSmsPermission?: boolean
+    hasReadPhoneStatePermission?: boolean
+    lastUpdated?: string
+  }
+  // The phone's last SIM report, replaced whole on every heartbeat.
+  simInfo?: {
+    lastUpdated?: string
+    sims?: DeviceSim[]
+  } | null
+  // Phone numbers the user typed per slot. A label only.
+  simNumbers?: SimNumber[] | null
+  // The API key the app on this phone last used is revoked.
+  apiKeyRevoked?: boolean
+  // 'device-link' when that key was made by phone sign-in
+  apiKeySource?: string
+  // When the dashboard's Disconnect device turned it off; only while it is off for that reason
+  disconnectedAt?: string | null
   createdAt?: string
+}
+
+export interface DeviceSim {
+  subscriptionId?: number
+  // Zero-based: 0 is SIM 1
+  simSlotIndex?: number
+  carrierName?: string
+  displayName?: string
+}
+
+export interface SimNumber {
+  slotIndex: number
+  phoneNumber: string
+}
+
+// A device whose app last used the key and reported in the last 7 days.
+export interface ApiKeyDevice {
+  _id: string
+  name?: string | null
+  brand?: string
+  model?: string
+  lastHeartbeat: string
 }
 
 export interface ApiKey {
   _id: string
   apiKey: string
+  // Last 4 characters; missing on an older key not used since the field was added
+  keyTail?: string
   name?: string
   status?: 'active' | 'revoked'
   lastUsedAt?: string | null
   createdAt?: string
   revokedAt?: string
   usageCount?: number
+  // Active keys only.
+  devices?: ApiKeyDevice[]
+  // 'device-link' for a key made by phone sign-in; missing for a hand-made key
+  source?: string
+  // The phone a sign-in key works for; null when that device was deleted
+  linkedDevice?: LinkedDevice | null
 }
+
+export interface LinkedDevice {
+  _id: string
+  name?: string | null
+  brand?: string | null
+  model?: string | null
+  lastHeartbeat?: string | null
+  enabled?: boolean
+}
+
+export const SIGN_IN_KEY_SOURCE = 'device-link'
 
 export interface Plan {
   name?: string
@@ -67,6 +145,8 @@ export interface Plan {
   monthlyLimit?: number
   bulkSendLimit?: number
   deviceLimit?: number
+  // Absent means the server default applies. -1 means unlimited.
+  webhookLimit?: number
   // Prices are in cents and live on the plan as monthlyPrice/yearlyPrice.
   // This type previously declared amount/currency/recurringInterval, which the
   // plans endpoint has never sent: those belong to Subscription, populated
@@ -75,6 +155,20 @@ export interface Plan {
   monthlyPrice?: number
   yearlyPrice?: number
   isActive?: boolean
+  // Live checkout promotion for this plan. Absent or null when none applies.
+  promotion?: PlanPromotion | null
+}
+
+/** A promotion from /billing/plans. Prices are in cents. */
+export interface PlanPromotion {
+  label: string
+  percentOff: number
+  endsAt: string | null
+  duration: 'once' | 'repeating' | 'forever'
+  durationInMonths: number | null
+  monthlyPrice: number | null
+  yearlyPrice: number | null
+  newCheckoutsOnly: boolean
 }
 
 export interface SubscriptionUsage {
@@ -82,12 +176,18 @@ export interface SubscriptionUsage {
   monthlyLimit?: number
   bulkSendLimit?: number
   deviceLimit?: number
+  webhookLimit?: number
   processedSmsToday?: number
+  // Counts the current billing period; the name predates periods.
   processedSmsLastMonth?: number
+  monthlyPeriodStart?: string
+  monthlyResetAt?: string
   dailyRemaining?: number
   monthlyRemaining?: number
   dailyUsagePercentage?: number
   monthlyUsagePercentage?: number
+  /** Message limits are reduced until an unpaid renewal goes through. */
+  paymentHold?: boolean
 }
 
 export type SubscriptionStatus = 'active' | 'past_due' | 'canceled' | string
@@ -101,6 +201,8 @@ export interface Subscription {
   recurringInterval?: string
   subscriptionStartDate?: string
   currentPeriodEnd?: string
+  cancelAtPeriodEnd?: boolean
+  discountId?: string | null
   customDailyLimit?: number | null
   customMonthlyLimit?: number | null
   customBulkSendLimit?: number | null
@@ -124,7 +226,7 @@ export interface WebhookNotification {
   createdAt?: string
   status: string
   computedStatus?: string
-  deviceData?: { brand?: string; model?: string }
+  deviceData?: { brand?: string; model?: string; name?: string | null }
   smsData?: { _id?: string }
   payload?: unknown
 }
@@ -136,4 +238,119 @@ export interface WebhookSubscription {
   events?: string[]
   isActive?: boolean
   createdAt?: string
+}
+
+// ---------- dashboard notifications ----------
+
+export type NotificationTone =
+  | 'info'
+  | 'success'
+  | 'warning'
+  | 'critical'
+  | 'promo'
+
+export interface NotificationAction {
+  label: string
+  href: string
+  style?: string
+  target?: string
+  trackAs?: string
+}
+
+export interface ServedNotification {
+  id: string
+  key: string
+  kind: 'system' | 'campaign'
+  placement: 'tile' | 'modal'
+  tone: NotificationTone
+  renderer: string
+  rank: number
+  variantId: string
+  title: string
+  body?: string
+  actions: NotificationAction[]
+  dismissible: boolean
+  dismissAfterSeconds?: number
+}
+
+export interface NotificationFeed {
+  // False means this account should render the dashboard's own built-in
+  // messages instead. The engine is then off for it and the list is empty.
+  engineEnabled: boolean
+  settings: { maxTilesAtOnce: number; maxModalsPerLoad: number } | null
+  notifications: ServedNotification[]
+}
+
+export type NotificationEventType = 'impression' | 'click' | 'dismiss'
+
+export interface NotificationEvent {
+  notificationId: string
+  type: NotificationEventType
+  variantId?: string
+}
+
+// Phone sign-in: the link page's view of one request. The server builds the
+// choices and every text; the page only shows them.
+export interface DeviceLinkWarning {
+  code: string
+  text: string
+}
+
+export interface DeviceLinkDeviceOption {
+  type: 'reconnect'
+  deviceId: string
+  name: string | null
+  brand: string | null
+  model: string | null
+  lastSeenAt: string | null
+  enabled: boolean
+  match?: string
+  warning: DeviceLinkWarning | null
+  allowed: boolean
+  group: 'main' | 'replace'
+  // The "Turn this device on" box, for a device that is off. Null or missing:
+  // no box. allowed is false when turning it on would pass the plan's limit.
+  // disconnectedAt: when the dashboard's Disconnect device turned it off.
+  turnOn?: { default: boolean; allowed: boolean; disconnectedAt?: string | null } | null
+}
+
+export interface DeviceLinkNewOption {
+  type: 'new'
+  allowed: boolean
+  warning: DeviceLinkWarning | null
+  group: 'main'
+}
+
+export type DeviceLinkOption = DeviceLinkDeviceOption | DeviceLinkNewOption
+
+export interface DeviceLinkLookup {
+  mode: 'choose' | 'reconnect-only' | 'blocked'
+  status: 'pending' | 'approved' | 'denied'
+  phone: { name?: string | null; brand?: string | null; model?: string | null }
+  requestedFrom?: string
+  browserFrom?: string
+  sameNetwork?: boolean
+  strongSameNetwork?: boolean
+  mustTypeCode: boolean
+  accountEmail?: string
+  emailVerified?: boolean
+  expiresAt: string
+  // Seconds left on the server's clock, when the server sends them
+  secondsLeft?: number
+  // null or missing: no default choice. Otherwise the page offers to make a
+  // new phone the account's default device.
+  defaultChoice?: { currentDefaultName: string | null } | null
+  defaultName?: string
+  // limit is null on a plan without a device limit
+  deviceLimit?: { limit: number | null; active: number; reached: boolean }
+  // A Device ID, 'new', or null
+  suggested: string | null
+  message: string | null
+  options: DeviceLinkOption[]
+}
+
+// Whether the dashboard offers the code field, and which tab opens first
+export interface DeviceLinkSettings {
+  enabled: boolean
+  defaultTab?: string
 }

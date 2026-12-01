@@ -17,7 +17,13 @@ import {
   renderTemplate,
   type CsvRow,
 } from './bulk-csv'
-import { FALLBACK_MAX_ROWS, MAX_FILE_SIZE } from './constants'
+import {
+  BULK_RECIPIENT_WARN_THRESHOLD,
+  DEFAULT_SEND_DELAY_SECONDS,
+  FALLBACK_MAX_ROWS,
+  MAX_FILE_SIZE,
+} from './constants'
+import { SIM_ID_ERROR } from '@/lib/sim-id'
 
 // All bulk-send state in one place, mirroring get-started/use-onboarding.
 // The steps are presentation only and read this through a single prop.
@@ -28,6 +34,8 @@ export function useBulkSend() {
   const [recipientColumn, setRecipientColumn] = useState('')
   const [template, setTemplate] = useState('')
   const [deviceId, setDeviceId] = useState<string | null>(null)
+  // Zero-based slot, or the older subscription ID. Only one is ever set.
+  const [simSlotIndex, setSimSlotIndex] = useState<number>()
   const [simSubscriptionId, setSimSubscriptionId] = useState<number>()
   const [previewIndex, setPreviewIndex] = useState(0)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -59,11 +67,6 @@ export function useBulkSend() {
     setFileWarning(null)
   }
 
-  // Derived rather than checked once at drop time. The subscription can still
-  // be loading when a file lands, in which case maxRows is undefined and the
-  // old imperative check was skipped entirely and never revisited, so an
-  // over-cap file sailed through on a limited plan.
-  const rowCapExceeded = maxRows !== undefined && rows.length > maxRows
   const rowCapUnknown = rows.length > 0 && maxRows === undefined
 
   const handleRecipientColumnChange = (value: string) => {
@@ -74,6 +77,13 @@ export function useBulkSend() {
   }
 
   const onDrop = useCallback((accepted: File[], rejections: FileRejection[]) => {
+    // react-dropzone 20 keeps the first valid file of a multi-file drop, so
+    // count every dropped file before taking accepted[0].
+    if (accepted.length + rejections.length > 1) {
+      setFileError('Please drop a single CSV file.')
+      return
+    }
+
     const file = accepted[0]
 
     // react-dropzone still calls onDrop when every file was filtered out by
@@ -164,10 +174,36 @@ export function useBulkSend() {
     [template, columns]
   )
 
+  // The number that is actually sent, after blanks, invalid numbers, and
+  // duplicates are dropped. The plan cap is measured against this rather than
+  // the raw row count: a 60-row file with 15 unusable rows is 45 recipients,
+  // and charging the user for rows that are never sent blocked legal sends.
+  const recipientCount = plan.valid.length
+
+  // Derived rather than checked once at drop time. The subscription can still
+  // be loading when a file lands, in which case maxRows is undefined and the
+  // old imperative check was skipped entirely and never revisited, so an
+  // over-cap file sailed through on a limited plan.
+  const rowCapExceeded = maxRows !== undefined && recipientCount > maxRows
+
   const selectedDevice = devices?.find((d) => d._id === deviceId)
-  const availableSims = Array.isArray((selectedDevice as any)?.simInfo?.sims)
-    ? (selectedDevice as any).simInfo.sims
-    : []
+  // NaN while the typed SIM ID is not a whole number; the send waits for a fix
+  const simIdInvalid =
+    simSubscriptionId !== undefined && Number.isNaN(simSubscriptionId)
+
+  // A phone sends one message at a time with a configurable pause between
+  // each, so a batch takes as long as the pacing says it will. The device
+  // already reports its own delay, so this is the real figure, not a guess.
+  const sendDelaySeconds =
+    (selectedDevice as any)?.smsSendDelaySeconds || DEFAULT_SEND_DELAY_SECONDS
+  const estimatedSendMs = recipientCount * sendDelaySeconds * 1000
+
+  // Advisory only. Suppressed when the hard cap already blocks the send, so a
+  // user never gets a warning and an error about the same file. This covers a
+  // high finite cap too, not just an uncapped plan: a 10,000 limit still lets
+  // someone start a multi-hour send with nothing said about it.
+  const overWarnThreshold =
+    !rowCapExceeded && recipientCount > BULK_RECIPIENT_WARN_THRESHOLD
 
   // Clamped, so the preview can never be stranded past the end of a shorter
   // list. Anything that shrinks plan.valid (changing the phone column, most
@@ -203,24 +239,25 @@ export function useBulkSend() {
     reset: resetSend,
   } = useMutation({
     mutationFn: async () => {
+      if (simIdInvalid) throw new Error(SIM_ID_ERROR)
       // Only rows that survived validation are sent. The previous version
       // mapped every parsed row, including blanks and duplicates.
       const messages = plan.valid.map((row) => ({
         message: renderTemplate(template, row.data),
         recipients: [row.raw],
+        ...(simSlotIndex !== undefined && { simSlotIndex }),
         ...(simSubscriptionId !== undefined && { simSubscriptionId }),
       }))
 
-      return httpBrowserClient.post(
-        ApiEndpoints.gateway.sendBulkSMS(deviceId!),
-        { messageTemplate: template, messages }
-      )
+      return httpBrowserClient.post(ApiEndpoints.gateway.sendBulkSMS(), {
+        deviceId,
+        messageTemplate: template,
+        messages,
+      })
     },
     // A campaign moves the quota bar the most, so it invalidates the same keys
     // as a single send.
-    onSuccess: () => {
-      if (deviceId) invalidateAfterSend(queryClient, deviceId)
-    },
+    onSuccess: () => invalidateAfterSend(queryClient),
   })
 
   const insertVariable = (column: string) => {
@@ -249,6 +286,8 @@ export function useBulkSend() {
     setTemplate,
     deviceId,
     setDeviceId,
+    simSlotIndex,
+    setSimSlotIndex,
     simSubscriptionId,
     setSimSubscriptionId,
     previewIndex,
@@ -258,9 +297,14 @@ export function useBulkSend() {
     templateRef,
     devices,
     maxRows,
+    paymentHold: subscription?.usage?.paymentHold === true,
     resetFile,
     rowCapExceeded,
     rowCapUnknown,
+    recipientCount,
+    estimatedSendMs,
+    overWarnThreshold,
+    warnThreshold: BULK_RECIPIENT_WARN_THRESHOLD,
     handleRecipientColumnChange,
     getRootProps,
     getInputProps,
@@ -268,7 +312,7 @@ export function useBulkSend() {
     plan,
     unknownVariables,
     selectedDevice,
-    availableSims,
+    simIdInvalid,
     safePreviewIndex,
     previewRow,
     previewMessage,

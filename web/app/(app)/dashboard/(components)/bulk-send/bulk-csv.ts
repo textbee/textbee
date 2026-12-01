@@ -56,6 +56,10 @@ const RECIPIENT_COLUMN_HINTS = [
 // data.
 const EXACT_ONLY_HINTS = new Set(['to', 'tel', 'cell'])
 
+// "order_number" or "invoice_number" holds ids, not phones. Short codes are
+// valid recipients, so a column of short ids would otherwise pass as valid.
+const NOT_A_PHONE_COLUMN = /order|invoice|account|tracking|serial|ref|(^|_)id(_|$)/
+
 /**
  * Guess which column holds the phone number.
  *
@@ -75,7 +79,9 @@ export function detectRecipientColumn(columns: string[]): string | undefined {
 
   for (const hint of RECIPIENT_COLUMN_HINTS) {
     if (EXACT_ONLY_HINTS.has(hint)) continue
-    const partial = normalized.find((c) => c.key.includes(hint))
+    const partial = normalized.find(
+      (c) => c.key.includes(hint) && !NOT_A_PHONE_COLUMN.test(c.key)
+    )
     if (partial) return partial.original
   }
 
@@ -177,6 +183,21 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
   const mb = bytes / (1024 * 1024)
   return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`
+}
+
+/** Rough send duration, so a large batch states its cost in time up front. */
+export function formatSendDuration(ms: number): string {
+  // Boundaries compare raw ms. Rounding first would report 59.9 seconds as
+  // "about 1 minute" and 89.9 minutes as hours, each below its stated bound.
+  if (ms < 60_000) return 'under a minute'
+  const minutes = Math.round(ms / 60_000)
+  if (ms < 90 * 60_000) {
+    return `about ${minutes} minute${minutes === 1 ? '' : 's'}`
+  }
+  const hours = ms / 3_600_000
+  if (hours < 24) return `about ${hours.toFixed(1)} hours`
+  const days = hours / 24
+  return `about ${days.toFixed(1)} days`
 }
 
 export { isPlausiblePhone, normalizePhone }

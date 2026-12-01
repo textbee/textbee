@@ -6,8 +6,8 @@ import {
   Injectable,
 } from '@nestjs/common'
 import mongoose from 'mongoose'
-import { UserRole } from '../../users/user-roles.enum'
 import { GatewayService } from '../gateway.service'
+import { parseLinkHeaders } from '../../device-links/device-link-input'
 
 @Injectable()
 export class CanModifyDevice implements CanActivate {
@@ -27,15 +27,29 @@ export class CanModifyDevice implements CanActivate {
       )
     }
 
-    const device = await this.gatewayService.getDeviceById(deviceId)
-    if (
-      !!userId &&
-      (device?.user == userId.toString() ||
-        request.user?.role == UserRole.ADMIN)
-    ) {
-      return true
+    // Without a user id the scoped lookup would degrade to an unscoped one
+    if (!userId) {
+      throw new HttpException({ error: 'Unauthorized' }, HttpStatus.UNAUTHORIZED)
     }
 
-    throw new HttpException({ error: 'Unauthorized' }, HttpStatus.UNAUTHORIZED)
+    const device = await this.gatewayService.getDeviceById(
+      deviceId,
+      userId,
+      '+ownerInstallId',
+    )
+
+    if (!device) {
+      throw new HttpException(
+        { error: 'Device not found' },
+        HttpStatus.NOT_FOUND,
+      )
+    }
+
+    this.gatewayService.recordOtherInstallCall(
+      device,
+      request,
+      parseLinkHeaders(request.headers),
+    )
+    return true
   }
 }

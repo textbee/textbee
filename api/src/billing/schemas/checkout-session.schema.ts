@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
-import { Document, Types } from 'mongoose'
+import { Document, SchemaTypes, Types } from 'mongoose'
 import { User } from '../../users/schemas/user.schema'
 
 export type CheckoutSessionDocument = CheckoutSession & Document
@@ -8,7 +8,7 @@ export type CheckoutSessionDocument = CheckoutSession & Document
 export class CheckoutSession {
   _id?: Types.ObjectId
 
-  @Prop({ type: Types.ObjectId, ref: User.name, required: true })
+  @Prop({ type: SchemaTypes.ObjectId, ref: User.name, required: true })
   user: User
 
   @Prop({ type: String, required: true })
@@ -37,6 +37,15 @@ export class CheckoutSession {
 
   @Prop({ type: Date })
   completedAt?: Date
+
+  // Set on every new checkout, since one document is reused per user.
+  @Prop({ type: Date })
+  sessionStartedAt?: Date
+
+  // Polar discount attached to this checkout, null when none. A cached
+  // checkout is reused only while it matches the live promotion.
+  @Prop({ type: String, default: null })
+  discountId?: string | null
 }
 
 export const CheckoutSessionSchema = SchemaFactory.createForClass(CheckoutSession)

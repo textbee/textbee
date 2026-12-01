@@ -1,13 +1,17 @@
 'use client'
 
 import { useEffect } from 'react'
+import Link from 'next/link'
 import { signIn } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
+import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import PasswordInput from './password-input'
+import { authButtonClass, authFieldClass } from './auth-styles'
 
 import {
   Form,
@@ -19,6 +23,10 @@ import {
 } from '@/components/ui/form'
 import { Routes } from '@/config/routes'
 import { useTurnstile } from '@/lib/turnstile'
+import { redirectFromLocation } from '@/lib/auth-redirect'
+import { isLinkDevicePath, loadPage } from '@/lib/device-link'
+import { saveLastLoginMethod, useLastLoginMethod } from '@/lib/last-login-method'
+import LastUsedLabel from './last-used-label'
 
 const loginSchema = z.object({
   email: z.string().email({ message: 'Invalid email address' }),
@@ -32,6 +40,7 @@ type LoginFormValues = z.infer<typeof loginSchema>
 
 export default function LoginForm() {
   const router = useRouter()
+  const lastMethod = useLastLoginMethod()
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -93,12 +102,22 @@ export default function LoginForm() {
       if (result?.error) {
         form.setError('root', {
           type: 'manual',
-          message: 'Invalid email or password',
+          message:
+            lastMethod === 'google' && process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID
+              ? 'Invalid email or password. You last logged in with Google on this browser.'
+              : 'Invalid email or password',
         })
         return
       }
 
-      router.push(Routes.dashboard)
+      saveLastLoginMethod('password')
+      const destination = redirectFromLocation() ?? Routes.dashboard
+      // The link page arrives as its own document, with its own headers
+      if (isLinkDevicePath(destination)) {
+        loadPage(destination)
+        return
+      }
+      router.push(destination)
       router.refresh()
     } catch (error) {
       console.error('login error:', error)
@@ -111,18 +130,27 @@ export default function LoginForm() {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className='space-y-4'>
+      <form
+        noValidate
+        onSubmit={form.handleSubmit(onSubmit)}
+        className='space-y-4'
+      >
         <FormField
           control={form.control}
           name='email'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Email</FormLabel>
+              <div className='flex min-h-5 items-center justify-between gap-3'>
+                <FormLabel>Email</FormLabel>
+                {lastMethod === 'password' && <LastUsedLabel />}
+              </div>
               <FormControl>
                 <Input
-                  placeholder='m@example.com'
+                  type='email'
+                  autoComplete='email'
+                  placeholder='you@company.com'
+                  className={authFieldClass}
                   {...field}
-                  className='dark:text-white dark:bg-gray-800'
                 />
               </FormControl>
               <FormMessage />
@@ -134,12 +162,21 @@ export default function LoginForm() {
           name='password'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Password</FormLabel>
+              <div className='flex items-center justify-between gap-3'>
+                <FormLabel>Password</FormLabel>
+                <Link
+                  href={Routes.resetPassword}
+                  className='text-sm font-medium text-primary underline-offset-4 hover:underline'
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <FormControl>
-                <Input
-                  type='password'
+                <PasswordInput
+                  autoComplete='current-password'
+                  placeholder='Enter your password'
+                  className={authFieldClass}
                   {...field}
-                  className='dark:text-white dark:bg-gray-800'
                 />
               </FormControl>
               <FormMessage />
@@ -162,22 +199,22 @@ export default function LoginForm() {
           )}
         />
         {form.formState.errors.root && (
-          <p className='text-sm font-medium text-red-500'>
+          <p className='text-sm font-medium text-destructive'>
             {form.formState.errors.root.message}
           </p>
         )}
         <Button
-          className='w-full'
+          className={authButtonClass}
           type='submit'
           disabled={form.formState.isSubmitting}
         >
           {form.formState.isSubmitting ? (
             <>
-              {/* <Icons.spinner className="mr-2 h-4 w-4 animate-spin" /> */}
-              Signing in...
+              <Loader2 className='animate-spin' aria-hidden />
+              Logging in...
             </>
           ) : (
-            'Sign In'
+            'Log in'
           )}
         </Button>
       </form>

@@ -32,6 +32,9 @@ export async function mockApi(page: Page, overrides: MockApiOverrides = {}) {
   await page.route('**/api/v1/**', (route) => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
 
+    // Create a per-invocation device-state copy before routing
+    const devicesCopy = mockDevices.map((d) => ({ ...d }))
+
     // Kept in-origin so following the redirect does not leave the test app.
     if (path === '/billing/checkout') {
       if (overrides.checkoutError) {
@@ -41,17 +44,49 @@ export async function mockApi(page: Page, overrides: MockApiOverrides = {}) {
     }
 
     if (path === '/auth/who-am-i') return json(route, { data: mockUser })
+    if (path === '/auth/correct-email')
+      return json(route, { eligible: false, reason: 'verified' })
     if (path === '/billing/current-subscription')
       return json(route, overrides.subscription ?? mockSubscription)
-    if (path === '/billing/plans') return json(route, { data: mockBillingPlans })
-    if (path === '/gateway/devices') return json(route, { data: mockDevices })
+    if (path === '/billing/plans') return json(route, mockBillingPlans)
+    if (path === '/gateway/devices') return json(route, { data: devicesCopy })
     if (path === '/gateway/stats') return json(route, { data: mockStats })
     if (path === '/webhooks') return json(route, { data: mockWebhooks })
     if (path === '/webhooks/notifications')
       return json(route, mockWebhookNotifications)
     if (path === '/auth/api-keys') return json(route, { data: mockApiKeys })
-    if (/\/gateway\/devices\/[^/]+\/(messages|get-received-sms)/.test(path))
-      return json(route, mockMessages)
+    // Today's production API has no phone sign-in routes
+    if (path === '/auth/device-link-settings')
+      return json(route, { message: 'Not Found', statusCode: 404 }, 404)
+    if (path === '/gateway/messages') return json(route, mockMessages)
+
+    // Sends are device-agnostic now: the id travels in the body.
+    if (path === '/gateway/send-sms' || path === '/gateway/send-bulk-sms')
+      return json(route, { data: { success: true } })
+
+    const setDefault = path.match(/\/gateway\/devices\/([^/]+)\/set-default/)
+    if (setDefault) {
+      const device = devicesCopy.find((d) => d._id === setDefault[1])
+      if (!device) {
+        return json(route, { error: 'Device not found' }, 404)
+      }
+      devicesCopy.forEach((d) => {
+        d.isDefault = d._id === setDefault[1]
+      })
+      return json(route, { data: { ...device, isDefault: true } })
+    }
+
+    // The dashboard asks which messaging implementation to render. Answering
+    // "engine off" keeps these tests on the built-in messages, which is what the
+    // localStorage suppression in session.ts silences. Stated explicitly rather
+    // than relying on the unmapped fallback below, so a change there cannot
+    // quietly move every test onto the engine path.
+    if (path === '/notifications/feed')
+      return json(route, {
+        engineEnabled: false,
+        settings: null,
+        notifications: [],
+      })
 
     // Any unmapped backend call still gets a benign mocked response so the test
     // cannot fall through to a real backend.

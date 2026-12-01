@@ -2,7 +2,7 @@
 
 ## Overview
 
-TextBee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jetpack Compose. The new UI runs in parallel with the legacy UI — users can switch between them via Settings. The SplashActivity routes to the appropriate UI on launch.
+textbee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jetpack Compose. The new UI runs in parallel with the legacy UI — users can switch between them via Settings. The SplashActivity routes to the appropriate UI on launch.
 
 ---
 
@@ -12,7 +12,7 @@ TextBee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jet
 | File | Notes |
 |---|---|
 | `ui/theme/Color.kt` | Brand orange (`#C4620A`), full light/dark palette |
-| `ui/theme/Theme.kt` | `TextBeeTheme` wrapper, `dynamicColor = false` to preserve brand color |
+| `ui/theme/Theme.kt` | `TextbeeTheme` wrapper, `dynamicColor = false` to preserve brand color |
 | `ui/theme/Type.kt` | Material3 typography scale |
 
 ### Infrastructure
@@ -104,14 +104,8 @@ All helpers are Kotlin `object` with `@JvmStatic` on every public method — at 
 |---|---|---|
 | `AppConstants.java` | Low | Constants only — convert when touching other things |
 | `SMSGatewayApplication.java` | Low | Application class, minimal logic |
-| `TextBeeUtils.java` | Medium | Heavily used utility; convert once helpers are stable |
+| `TextbeeUtils.java` | Medium | Heavily used utility; convert once helpers are stable |
 | `ApiManager.java` | Low | Still used by legacy UI; delete after legacy removal |
-
-### Activities (Legacy UI)
-| File | Priority | Notes |
-|---|---|---|
-| `activities/MainActivity.java` | High | Legacy main UI — remove after full Compose rollout |
-| `activities/SMSFilterActivity.java` | Medium | Legacy filter screen — still reachable from legacy UI only |
 
 ### Helpers
 | File | Priority | Notes |
@@ -161,19 +155,8 @@ All workers, receivers, and services ported to Kotlin; Java originals deleted.
 
 ---
 
-### Phase 7 — Legacy UI Removal
-Once Compose UI is stable and rolled out to all users, remove the legacy UI entirely.
-
-**Steps:**
-1. Remove the "Switch to Legacy UI" row from `SettingsScreen.kt`
-2. Remove `USE_NEW_UI_KEY` logic from `SplashActivity.kt` (always route to new UI)
-3. Delete `activities/MainActivity.java` and its XML layouts
-4. Delete `activities/SMSFilterActivity.java`
-5. Delete `services/GatewayApiService.java` (Java Retrofit interface)
-6. Delete `ApiManager.java`
-7. Remove "Try New UI" button from any remaining legacy layout XML
-8. Clean up `AppConstants.java` — remove `SHARED_PREFS_USE_NEW_UI_KEY`
-9. Convert `SMSGatewayApplication.java` → Kotlin
+### Phase 7 - Legacy UI Removal ✅ Complete
+Done in 2.10: the classic screen, its filter screen and their layouts are deleted. `.activities.MainActivity` is now an alias of `SplashActivity`, so old shortcuts still open the app.
 
 ---
 
@@ -181,7 +164,7 @@ Once Compose UI is stable and rolled out to all users, remove the legacy UI enti
 
 - **`dynamicColor = false`** in `Theme.kt` — Material You overrides the brand orange on Android 12+; must stay false
 - **`primaryContainer` avoided** in TopAppBar/nav — causes orange-on-orange in dark mode; use `surface` for bars, `surfaceVariant` for nav indicator
-- **Java/Kotlin interop** — Only `ApiManager.java`, `TextBeeUtils.java`, legacy activities, and `GatewayApiService.java` remain Java; all others are Kotlin
+- **Java/Kotlin interop** — Only `ApiManager.java`, `TextbeeUtils.java`, legacy activities, and `GatewayApiService.java` remain Java; all others are Kotlin
 - **WorkManager workers** — kept as `Worker` subclass (not `CoroutineWorker`) to avoid adding `work-runtime-ktx`; straightforward conversion candidate in a future cleanup
 - **Sticky notification on Android 12+** — `ForegroundServiceStartNotAllowedException` is caught broadly; `DashboardViewModel` restarts service on every launch to compensate for OS killing it in the background
 - **Room DB** — all DB logic remains commented out; do not uncomment until the feature is explicitly re-enabled

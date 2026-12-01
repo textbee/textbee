@@ -9,8 +9,8 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Routes } from '@/config/routes'
 import { useToast } from '@/hooks/use-toast'
-import { useGenerateApiKey } from '@/lib/api'
-import { QrCode, Copy, Smartphone, Download, AlertTriangle } from 'lucide-react'
+import { useDeviceLinkSettings, useGenerateApiKey } from '@/lib/api'
+import { QrCode, KeyRound, Copy, Smartphone, Download, AlertTriangle } from 'lucide-react'
 import React, { forwardRef, useImperativeHandle, useState } from 'react'
 import QRCode from 'react-qr-code'
 
@@ -61,6 +61,8 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
       })
 
     const { toast } = useToast()
+    // While phone sign-in is on, a device on app 2.11.0 or newer needs no key
+    const signInOn = useDeviceLinkSettings().data?.enabled === true
 
     const handleCopyKey = () => {
       if (!generatedApiKey?.data) return
@@ -74,7 +76,12 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
       <>
         {showTrigger ? (
           <Button variant={triggerVariant} onClick={handleConfirmGenerateKey}>
-            <QrCode className='mr-2 h-4 w-4' />
+            {/* With sign-in the key is for code only, not a QR code to scan */}
+            {signInOn ? (
+              <KeyRound className='mr-2 h-4 w-4' />
+            ) : (
+              <QrCode className='mr-2 h-4 w-4' />
+            )}
             {triggerLabel}
           </Button>
         ) : null}
@@ -99,7 +106,7 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
               >
                 {isGeneratingApiKey ? (
                   <div className='flex justify-center items-center h-full'>
-                    <Spinner size='sm' className='text-white dark:text-black' />
+                    <Spinner size='sm' className='text-primary-foreground' />
                   </div>
                 ) : (
                   'Generate API Key'
@@ -152,10 +159,19 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
                     <Smartphone className='h-4 w-4' />
                     For Device Registration
                   </h4>
-                  <p className='text-muted-foreground'>
-                    Open the TextBee app and scan the QR code, or manually enter
-                    the API key in the app and click register/update.
-                  </p>
+                  {signInOn ? (
+                    <p className='text-muted-foreground'>
+                      On app 2.11.0 or newer, a device connects without a key:
+                      tap Sign in with textbee in the app. To use this key, tap
+                      Use an API key instead, then scan the QR code or enter the
+                      key. Older apps show the QR code screen first.
+                    </p>
+                  ) : (
+                    <p className='text-muted-foreground'>
+                      Open the textbee app and scan the QR code, or manually
+                      enter the API key in the app and click register/update.
+                    </p>
+                  )}
                 </div>
 
                 <div className='space-y-2'>
@@ -181,16 +197,16 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
                   <h4 className='font-medium'>For External Services</h4>
                   <p className='text-muted-foreground'>
                     Copy the API key and store it securely for authenticating your
-                    external service with TextBee.
+                    external service with textbee.
                   </p>
                 </div>
 
-                <div className='rounded-md bg-yellow-50 dark:bg-yellow-900/30 p-3 mt-4'>
-                  <div className='flex items-center gap-2 text-yellow-800 dark:text-yellow-200'>
+                <div className='rounded-md bg-warning/10 p-3 mt-4'>
+                  <div className='flex items-center gap-2 text-warning'>
                     <AlertTriangle className='h-4 w-4' />
                     <p className='text-sm font-medium'>Important</p>
                   </div>
-                  <p className='mt-2 text-sm text-yellow-700 dark:text-yellow-300'>
+                  <p className='mt-2 text-sm text-warning'>
                     Once you close this modal, you will not be able to view your
                     API key again. Make sure to save it before closing.
                   </p>

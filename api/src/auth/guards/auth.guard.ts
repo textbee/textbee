@@ -8,6 +8,7 @@ import {
 import { JwtService } from '@nestjs/jwt'
 import { UsersService } from '../../users/users.service'
 import { AuthService } from '../auth.service'
+import { assertKeyScope } from '../key-scope'
 
 @Injectable()
 // Guard for authenticating users by either jwt token or api key
@@ -29,7 +30,7 @@ export class AuthGuard implements CanActivate {
         userId = payload.sub
       } catch (e) {
         throw new HttpException(
-          { error: 'Unauthorized' },
+          { error: 'Unauthorized', code: 'AUTH_INVALID' },
           HttpStatus.UNAUTHORIZED,
         )
       }
@@ -37,6 +38,7 @@ export class AuthGuard implements CanActivate {
       const apiKey = await this.authService.verifyApiKey(apiKeyString)
 
       if (apiKey) {
+        assertKeyScope(request, apiKey)
         userId = apiKey.user
         request.apiKey = apiKey
       }
@@ -51,6 +53,9 @@ export class AuthGuard implements CanActivate {
       }
     }
 
-    throw new HttpException({ error: 'Unauthorized' }, HttpStatus.UNAUTHORIZED)
+    throw new HttpException(
+      { error: 'Unauthorized', code: 'AUTH_INVALID' },
+      HttpStatus.UNAUTHORIZED,
+    )
   }
 }

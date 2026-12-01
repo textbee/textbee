@@ -3,6 +3,7 @@ import { httpServerClient } from './httpServerClient'
 import type { DefaultSession, NextAuthOptions } from 'next-auth'
 import { ApiEndpoints } from '@/config/api'
 import { Routes } from '@/config/routes'
+import { clientContextFromHeaders } from '@/lib/analytics/client-context'
 
 // add custom fields to the session and user interfaces
 declare module 'next-auth' {
@@ -13,6 +14,7 @@ declare module 'next-auth' {
       phone?: string
       avatar?: string
       accessToken?: string
+      isNewUser?: boolean
     } & DefaultSession['user']
   }
 
@@ -24,6 +26,7 @@ declare module 'next-auth' {
     phone?: string
     avatar?: string
     accessToken?: string
+    isNewUser?: boolean
   }
 }
 
@@ -36,6 +39,20 @@ declare module 'next-auth/jwt' {
     phone?: string
     avatar?: string
     accessToken?: string
+    isNewUser?: boolean
+  }
+}
+
+
+// Credentials cross the wire as strings, so the attribution blob arrives as
+// JSON. A bad value must not block a signup, so parsing failures are dropped.
+function parseAttribution(raw: unknown) {
+  if (typeof raw !== 'string' || !raw || raw === 'undefined') return undefined
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -49,7 +66,7 @@ export const authOptions: NextAuthOptions = {
         password: { label: 'Password', type: 'password' },
         turnstileToken: { label: 'Turnstile Token', type: 'text' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         // NextAuth can invoke authorize with no credentials at all. There is
         // nothing to authenticate in that case, so refuse rather than posting
         // undefined fields to the login endpoint.
@@ -60,6 +77,7 @@ export const authOptions: NextAuthOptions = {
             email,
             password,
             turnstileToken,
+            client: clientContextFromHeaders(req?.headers),
           })
 
           const user = res.data.data.user
@@ -69,9 +87,7 @@ export const authOptions: NextAuthOptions = {
             ...user,
             accessToken,
           }
-        } catch (e) {
-          console.log(e)
-
+        } catch {
           return null
         }
       },
@@ -84,9 +100,11 @@ export const authOptions: NextAuthOptions = {
         password: { label: 'Password', type: 'password' },
         name: { label: 'Name', type: 'text' },
         phone: { label: 'Phone', type: 'text' },
+        marketingOptIn: { label: 'Marketing Opt In', type: 'text' },
+        attribution: { label: 'Attribution', type: 'text' },
         turnstileToken: { label: 'Turnstile Token', type: 'text' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         if (!credentials) return null
         const { email, password, name, phone, turnstileToken } = credentials
         try {
@@ -97,6 +115,12 @@ export const authOptions: NextAuthOptions = {
               password,
               name,
               phone,
+              // Arrives as a string, and Boolean('false') is true.
+              marketingOptIn: credentials.marketingOptIn === 'true',
+              attribution: parseAttribution(credentials.attribution),
+              // Without this the API would record this server's address and
+              // user agent instead of the visitor's.
+              client: clientContextFromHeaders(req?.headers),
               turnstileToken,
             }
           )
@@ -108,8 +132,7 @@ export const authOptions: NextAuthOptions = {
             ...user,
             accessToken,
           }
-        } catch (e) {
-          console.log(e)
+        } catch {
           return null
         }
       },
@@ -119,8 +142,9 @@ export const authOptions: NextAuthOptions = {
       name: 'google-id-token-login',
       credentials: {
         idToken: { label: 'idToken', type: 'text' },
+        attribution: { label: 'Attribution', type: 'text' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         if (!credentials) return null
         const { idToken } = credentials
         try {
@@ -128,6 +152,8 @@ export const authOptions: NextAuthOptions = {
             ApiEndpoints.auth.signInWithGoogle(),
             {
               idToken,
+              attribution: parseAttribution(credentials.attribution),
+              client: clientContextFromHeaders(req?.headers),
             }
           )
 
@@ -137,10 +163,15 @@ export const authOptions: NextAuthOptions = {
           return {
             ...user,
             accessToken,
+            isNewUser: res.data.data.isNewUser === true,
           }
         } catch (e) {
-          console.log(e)
-
+          const response = (e as any)?.response
+          const message = response?.data?.error
+          if (response?.status === 409 && typeof message === 'string') {
+            // next-auth hands a thrown message to the client as result.error.
+            throw new Error(message)
+          }
           return null
         }
       },
@@ -170,6 +201,7 @@ export const authOptions: NextAuthOptions = {
         token.accessToken = user.accessToken
         token.avatar = user.avatar
         token.phone = user.phone
+        token.isNewUser = user.isNewUser
       }
       return token
     },
@@ -179,6 +211,7 @@ export const authOptions: NextAuthOptions = {
       session.user.accessToken = token.accessToken
       session.user.avatar = token.avatar
       session.user.phone = token.phone
+      session.user.isNewUser = token.isNewUser
       return session
     },
   },
