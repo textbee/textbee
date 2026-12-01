@@ -56,6 +56,7 @@ describe('Webhook retry recovery with MongoDB', () => {
       queue as any,
       {} as any,
       {} as any,
+      {} as any,
     )
   })
 
