@@ -24,11 +24,11 @@ import { useOnboarding } from './use-onboarding'
 
 const MINIMIZED_KEY = 'textbee.onboarding.minimized'
 
-function encouragement(percent: number): string {
-  if (percent >= 100) return 'All steps complete!'
-  if (percent <= 33) return "You're about 3 minutes away from your first SMS"
-  if (percent <= 83) return 'Great progress, keep going'
-  return 'Almost there, one more step'
+function encouragement(done: number, total: number): string {
+  if (done >= total) return 'All steps complete!'
+  if (total - done === 1) return 'Almost there, one more step'
+  if (done / total <= 1 / 3) return "You're about 3 minutes away from your first SMS"
+  return 'Great progress, keep going'
 }
 
 // Onboarding checklist card: the activation funnel. Fail-closed states, a
@@ -164,7 +164,7 @@ export default function GetStartedCard() {
           <div className='min-w-0'>
             <h3 className='text-lg font-semibold'>Get started</h3>
             <p className='mt-0.5 text-sm text-muted-foreground'>
-              {encouragement(progressPercent)}
+              {encouragement(doneCount, totalSteps)}
             </p>
           </div>
           <div className='flex shrink-0 items-center gap-2'>
@@ -293,14 +293,12 @@ export default function GetStartedCard() {
                       <p className='mt-1 text-sm text-muted-foreground'>
                         {!step.isDone
                           ? step.description
-                          : (step.isSkipped && step.skippedDescription) ||
-                            (step.doneDescription ?? step.description)}
+                          : (step.doneDescription ?? step.description)}
                       </p>
                       <div className='mt-3 flex flex-wrap items-center gap-2'>
                         <StepActions
                           stepId={step.id}
                           isDone={step.isDone}
-                          isSkipped={step.isSkipped}
                           isSaving={savingOnboarding}
                           subLoading={subLoading}
                           userEmail={userData?.email}

@@ -98,8 +98,6 @@ type StepActionsProps = {
   // may want a second device or a replacement key), but anything that only
   // makes sense for an unfinished step, like Skip, is dropped.
   isDone?: boolean
-  // Done only by a skip: the action reads as a first one, not "another"
-  isSkipped?: boolean
   isSaving: boolean
   subLoading: boolean
   userEmail?: string
@@ -112,7 +110,6 @@ type StepActionsProps = {
 export default function StepActions({
   stepId,
   isDone = false,
-  isSkipped = false,
   isSaving,
   subLoading,
   userEmail,
@@ -148,26 +145,10 @@ export default function StepActions({
       )
     case 'api_key':
       return (
-        <>
-          <GenerateApiKey
-            triggerLabel={
-              isDone && !isSkipped ? 'Generate another API key' : 'Generate API Key'
-            }
-            triggerVariant={isDone && !isSkipped ? 'outline' : 'default'}
-          />
-          {/* With sign-in, a device connects without a key */}
-          {signIn && !isDone && (
-            <Button
-              variant='link'
-              size='sm'
-              className='h-auto px-2 text-muted-foreground'
-              disabled={isSaving}
-              onClick={() => onSkipStep('api_key')}
-            >
-              Skip →
-            </Button>
-          )}
-        </>
+        <GenerateApiKey
+          triggerLabel={isDone ? 'Generate another API key' : 'Generate API Key'}
+          triggerVariant={isDone ? 'outline' : 'default'}
+        />
       )
     case 'register_device':
       return signIn ? <ConnectPhoneAction /> : <InlineRegisterPanel />
