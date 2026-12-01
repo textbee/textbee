@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { InjectQueue } from '@nestjs/bull'
 import { Queue } from 'bull'
-import { Model, Types } from 'mongoose'
+import { Model, Types, UpdateQuery } from 'mongoose'
 import {
   BillingNotification,
   BillingNotificationDocument,
@@ -91,7 +91,7 @@ export class BillingNotificationsService {
 
     let doc = existing
     if (refresh || hit) {
-      const update: Record<string, any> = refresh
+      const update: UpdateQuery<BillingNotificationDocument> = refresh
         ? { $set: { title, message, meta }, $setOnInsert: { user, type } }
         : { $setOnInsert: { user, type, title, message, meta } }
       if (hit) {
