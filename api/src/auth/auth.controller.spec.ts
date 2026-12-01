@@ -19,6 +19,7 @@ describe('AuthController correct-email routes', () => {
     {} as any,
     {} as any,
     emailCorrectionService as any,
+    {} as any,
   )
   const handler = (name: keyof AuthController) =>
     AuthController.prototype[name] as (...args: any[]) => unknown
@@ -63,5 +64,101 @@ describe('AuthController correct-email routes', () => {
     expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler('correctEmail'))).toBe(
       60 * 60 * 1000,
     )
+  })
+})
+
+describe('AuthController who-am-i', () => {
+  const controller = new AuthController({} as any, {} as any, {} as any, {} as any)
+  const user = {
+    _id: 'user_1',
+    name: 'Sam',
+    email: 'sam@example.com',
+    phone: '+15555550123',
+    role: 'regular',
+    signupLocation: { city: 'Toronto' },
+  }
+
+  it('answers the whole account for a login session, as before', async () => {
+    const answer = await controller.whoAmI({ user })
+    expect(answer.data).toBe(user)
+  })
+
+  it('answers the whole account and the account label for a hand-made key', async () => {
+    const handMade = { user, apiKey: { _id: 'key_1', user: 'user_1' } }
+    await expect(controller.whoAmI(handMade)).resolves.toEqual({
+      data: { ...user, accountLabel: 'sam@example.com' },
+    })
+  })
+
+  it('leaves the account label out for an account without an email', async () => {
+    const noEmail = { _id: 'user_2', name: 'Sam' }
+    const handMade = await controller.whoAmI({ user: noEmail, apiKey: { _id: 'key_1' } })
+    expect(handMade.data).not.toHaveProperty('accountLabel')
+    const signIn = await controller.whoAmI({
+      user: noEmail,
+      apiKey: { _id: 'key_2', source: 'device-link', linkedDevice: 'd1' },
+    })
+    expect(signIn.data).not.toHaveProperty('accountLabel')
+  })
+
+  it('answers only the name, the email and the account label for a phone sign-in key', async () => {
+    const req = { user, apiKey: { _id: 'key_2', source: 'device-link', linkedDevice: 'd1' } }
+    await expect(controller.whoAmI(req)).resolves.toEqual({
+      data: { name: 'Sam', email: 'sam@example.com', accountLabel: 'sam@example.com' },
+    })
+  })
+})
+
+describe('AuthController revoke', () => {
+  const disconnectRevokedSignInKey = jest.fn()
+  const moduleRef = { get: jest.fn().mockReturnValue({ disconnectRevokedSignInKey }) }
+  const revokeApiKey = jest.fn()
+  const controller = new AuthController(
+    { revokeApiKey } as any,
+    {} as any,
+    {} as any,
+    moduleRef as any,
+  )
+  const signIn = { _id: 'key_2', source: 'device-link', linkedDevice: 'd1' }
+
+  beforeEach(() => {
+    disconnectRevokedSignInKey.mockReset().mockResolvedValue(undefined)
+    revokeApiKey.mockReset()
+  })
+
+  it('disconnects the device of a sign-in key', async () => {
+    revokeApiKey.mockResolvedValue(signIn)
+
+    await expect(controller.revokeApiKey({ id: 'key_2' })).resolves.toEqual({
+      message: 'API Key Revoked',
+    })
+    expect(disconnectRevokedSignInKey).toHaveBeenCalledWith(signIn)
+  })
+
+  it('touches no device for a hand-made key, as before', async () => {
+    revokeApiKey.mockResolvedValue({ _id: 'key_1' })
+    await controller.revokeApiKey({ id: 'key_1' })
+    expect(disconnectRevokedSignInKey).not.toHaveBeenCalled()
+  })
+
+  it('runs the disconnect again for a sign-in key that was revoked already, so a retry heals a failed one', async () => {
+    revokeApiKey.mockResolvedValue({ ...signIn, revokedAt: new Date() })
+    await controller.revokeApiKey({ id: 'key_2' })
+    expect(disconnectRevokedSignInKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 200 and logs when the disconnect fails after the revoke', async () => {
+    revokeApiKey.mockResolvedValue(signIn)
+    disconnectRevokedSignInKey.mockRejectedValue(new Error('database down'))
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await expect(controller.revokeApiKey({ id: 'key_2' })).resolves.toEqual({
+      message: 'API Key Revoked',
+    })
+    expect(log).toHaveBeenCalledWith(
+      'failed to disconnect the device of a revoked sign-in key',
+      expect.any(Error),
+    )
+    log.mockRestore()
   })
 })

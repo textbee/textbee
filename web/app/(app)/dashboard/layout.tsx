@@ -8,6 +8,7 @@ import { NotificationTileStack } from '@/components/notifications/notification-t
 import { NotificationModalHost } from '@/components/notifications/notification-modal-host'
 import Footer from '@/components/shared/footer'
 import ThemeToggle from '@/components/shared/theme-toggle'
+import UpdateNotice from '@/components/update-notice'
 import BreadcrumbNav from './(components)/breadcrumb-nav'
 import CommandMenu from './(components)/search/command-menu'
 import SearchTrigger from './(components)/search/search-trigger'
@@ -19,6 +20,7 @@ import {
 } from './(components)/nav-items'
 import { cn } from '@/lib/utils'
 import { captureCheckoutSource } from '@/lib/analytics/checkout-source'
+import { useDeviceLinkSettings } from '@/lib/api'
 
 export default function DashboardLayout({
   children,
@@ -29,6 +31,8 @@ export default function DashboardLayout({
   // Owned here, not inside the palette, so both the sidebar trigger (desktop)
   // and the app header search button (mobile) open the same dialog.
   const [searchOpen, setSearchOpen] = useState(false)
+  // Phone sign-in settings, asked once when the dashboard loads
+  useDeviceLinkSettings()
 
   useEffect(() => {
     captureCheckoutSource()
@@ -114,6 +118,7 @@ export default function DashboardLayout({
       </nav>
 
       <NotificationModalHost />
+      <UpdateNotice />
     </div>
     </NotificationProvider>
   )

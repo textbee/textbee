@@ -124,7 +124,7 @@ describe('EmailTemplatesService', () => {
     expect(r.document).toBeUndefined()
   })
 
-  it.each(['T1', 'T2', 'T3'])('keeps %s on when a row disables it, with a warning', async (key) => {
+  it.each(['T1', 'T2', 'T3', 'T4'])('keeps %s on when a row disables it, with a warning', async (key) => {
     const { service, warn } = build([{ key, enabled: false, version: 2 }])
     const vars = {
       ...T3_VARS,
@@ -132,6 +132,15 @@ describe('EmailTemplatesService', () => {
       verificationUrl: 'https://app.test/v',
       resetUrl: 'https://app.test/r',
       otp: '123456',
+      deviceName: 'Pixel 8',
+      deviceModel: 'Google Pixel 8',
+      customName: 'Pixel 8',
+      connectedAt: '26 Nov 2026, 12:10 UTC',
+      requestedFrom: 'Unknown place',
+      action: 'added as a new device',
+      keyName: 'Device sign-in: Pixel 8',
+      apiKeysUrl: 'https://app.test/dashboard',
+      changePasswordUrl: 'https://app.test/dashboard/account/change-password',
     }
 
     const r = await service.render(key, vars)
@@ -139,6 +148,28 @@ describe('EmailTemplatesService', () => {
     expect(r.enabled).toBe(true)
     expect(r.document.subject).toBeTruthy()
     expect(warn).toHaveBeenCalledWith(`email_template_disable_ignored key=${key}`)
+  })
+
+  it('leaves the Where line out of T4 when the place is unknown', async () => {
+    const { service } = build([])
+    const vars = {
+      ...T3_VARS,
+      deviceName: 'Pixel 8',
+      deviceModel: 'Google Pixel 8',
+      customName: 'Pixel 8',
+      connectedAt: '26 Nov 2026, 12:10 UTC',
+      action: 'added as a new device',
+      keyName: 'Device sign-in: Pixel 8',
+      apiKeysUrl: 'https://app.test/dashboard',
+      changePasswordUrl: 'https://app.test/dashboard/account/change-password',
+    }
+
+    const unknown = (await service.render('T4', { ...vars, requestedFrom: '' })).document.text
+    expect(unknown).not.toContain('Where')
+    expect(unknown).toMatch(/When: [^\n]+\n\nAction: /)
+    expect((await service.render('T4', { ...vars, requestedFrom: 'Canada (approximate)' })).document.text).toContain(
+      'Where: Canada (approximate)',
+    )
   })
 
   it('applies a footer override and ignores one with a foreign placeholder', async () => {

@@ -17,6 +17,7 @@ import com.vernu.sms.helpers.HealthRow
 import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,8 +74,8 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
             context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, enabled
         )
         try {
-            if (enabled) TextbeeUtils.startStickyNotificationService(context)
-            else TextbeeUtils.stopStickyNotificationService(context)
+            if (enabled) KeepAlive.start(context)
+            else KeepAlive.stop(context)
         } catch (e: Exception) {
             TextbeeUtils.logException(e, "Sticky notification toggle from health screen failed")
         }
@@ -116,6 +117,7 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                     context, AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY, false
                 ),
                 apiKeyRejectedAtMs = ApiKeyStatus.rejectedAt(context),
+                stickyAvailable = KeepAlive.AVAILABLE,
             )
         }
 

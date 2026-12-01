@@ -13,7 +13,9 @@ import com.vernu.sms.helpers.DeviceHealth
 import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.HomeCard
 import com.vernu.sms.helpers.PermissionItem
+import com.vernu.sms.helpers.SmsDisclosure
 import com.vernu.sms.helpers.SmsPermissionHelp
+import com.vernu.sms.ui.components.SmsDisclosureDialog
 import com.vernu.sms.ui.components.StringSetSaver
 
 // The red and amber permission cards of the home screen, and what their buttons do
@@ -83,6 +85,26 @@ fun rememberPermissionBanners(receiveSmsEnabled: Boolean): PermissionBannersStat
         }.toSet()
     }
 
+    // The permissions waiting for the disclosure dialog
+    var disclosureFor by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
+
+    fun request(permissions: List<String>) {
+        pending = permissions.toSet()
+        launcher.launch(permissions.toTypedArray())
+    }
+
+    if (disclosureFor.isNotEmpty()) {
+        SmsDisclosureDialog(
+            onAgree = {
+                val toRequest = disclosureFor.toList()
+                disclosureFor = emptySet()
+                SmsDisclosure.accept(context)
+                request(toRequest)
+            },
+            onDismiss = { disclosureFor = emptySet() }
+        )
+    }
+
     return PermissionBannersState(
         redItems = permissionItems.filter { it.homeCard == HomeCard.RED },
         amberItems = permissionItems.filter { it.homeCard == HomeCard.AMBER },
@@ -91,8 +113,11 @@ fun rememberPermissionBanners(receiveSmsEnabled: Boolean): PermissionBannersStat
         act = { action ->
             when (action) {
                 is CardAction.Ask -> {
-                    pending = action.permissions.toSet()
-                    launcher.launch(action.permissions.toTypedArray())
+                    if (SmsDisclosure.needed(context, action.permissions)) {
+                        disclosureFor = action.permissions.toSet()
+                    } else {
+                        request(action.permissions)
+                    }
                 }
                 CardAction.OpenSettings -> SmsPermissionHelp.openAppSettings(context)
             }

@@ -502,6 +502,22 @@ export class UserResponseDTO {
   data: UserDTO
 }
 
+export class WhoAmIDTO extends UserDTO {
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'A short label of the account, for display. Sent only for a request with an API key, and left out for an account without an email. Today the email address.',
+    example: 'sam@example.com',
+  })
+  accountLabel?: string
+}
+
+export class WhoAmIResponseDTO {
+  @ApiProperty({ type: WhoAmIDTO, description: 'The account.' })
+  data: WhoAmIDTO
+}
+
 export class MessageResponseDTO {
   @ApiProperty({
     type: String,
@@ -553,6 +569,15 @@ export class ApiKeyDTO {
     example: '2a1b3c4d5e6f7g8h9******************',
   })
   apiKey: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Last 4 characters of the key. Absent on an older key that was not used since this field was added.',
+    example: 'Zr4m',
+  })
+  keyTail?: string
 
   @ApiProperty({ type: String, description: 'Label for the key.' })
   name: string

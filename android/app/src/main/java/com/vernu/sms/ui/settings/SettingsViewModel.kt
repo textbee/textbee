@@ -15,6 +15,7 @@ import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PreferredSim
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.SimReport
+import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +30,8 @@ data class SimOption(val slot: Int, val label: String)
 data class SettingsState(
     val deviceId: String = "",
     val apiKey: String = "",
+    // The account label; empty when the server never sent one
+    val accountLabel: String = "",
     val deviceName: String = "",
     val isGatewayEnabled: Boolean = false,
     val isReceiveSmsEnabled: Boolean = false,
@@ -65,6 +68,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         val deviceName = SharedPreferenceHelper.getSharedPreferenceString(
             context, AppConstants.SHARED_PREFS_DEVICE_NAME_KEY, ""
         ) ?: ""
+        val accountLabel = SharedPreferenceHelper.getSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY, ""
+        ) ?: ""
         val isGatewayEnabled = SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, false
         )
@@ -96,6 +102,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 deviceId = deviceId,
                 apiKey = apiKey,
+                accountLabel = accountLabel,
                 deviceName = deviceName.ifEmpty { "${Build.BRAND} ${Build.MODEL}" },
                 isGatewayEnabled = isGatewayEnabled,
                 isReceiveSmsEnabled = isReceiveSms,
@@ -128,10 +135,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     _state.update { it.copy(isGatewayEnabled = enabled, healthIssueCount = DeviceHealthViewModel.issueCount(context)) }
                     if (enabled) {
-                        TextbeeUtils.startStickyNotificationService(context)
+                        KeepAlive.start(context)
                         HeartbeatManager.scheduleHeartbeat(context)
                     } else {
-                        TextbeeUtils.stopStickyNotificationService(context)
+                        KeepAlive.stop(context)
                         HeartbeatManager.cancelHeartbeat(context)
                     }
                 } else {
@@ -157,8 +164,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, enabled
         )
         try {
-            if (enabled) TextbeeUtils.startStickyNotificationService(context)
-            else TextbeeUtils.stopStickyNotificationService(context)
+            if (enabled) KeepAlive.start(context)
+            else KeepAlive.stop(context)
         } catch (e: Exception) {
             TextbeeUtils.logException(e, "Sticky notification toggle failed")
             _state.update { it.copy(snackbarMessage = "Could not start notification service") }

@@ -21,6 +21,7 @@ import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.serverErrorMessage
+import com.vernu.sms.helpers.ChannelLinks
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -118,6 +119,11 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         _state.update { it.copy(errorMessage = null) }
     }
 
+    // Sign-in connected the phone; the done screen shows this device
+    fun setRegistered(deviceId: String, name: String) {
+        _state.update { it.copy(registeredDeviceId = deviceId, registeredDeviceName = name) }
+    }
+
     fun registerOrUpdateDevice(context: Context) {
         val current = _state.value
         val apiKey = current.apiKey
@@ -211,6 +217,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                         context, AppConstants.SHARED_PREFS_API_KEY_KEY, apiKey
                     )
                     ApiKeyStatus.clear(context)
+                    // A label saved for another account must not stay; the next who-am-i answer sets the right one
+                    SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY)
                     val resolvedName = name.ifEmpty { current.deviceName }
                     if (!current.isAddingApiKey || name.isNotEmpty()) {
                         SharedPreferenceHelper.setSharedPreferenceString(
@@ -246,7 +254,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                                        else "Invalid API key. Go back and check that you copied the whole key and nothing more."
                                 404 -> if (current.isAddingApiKey) "This API key belongs to a different account than this device."
                                        else "Device ID not found. Verify it in your dashboard."
-                                429 -> response.serverErrorMessage()
+                                429 -> ChannelLinks.deviceLimitText
+                                    ?: response.serverErrorMessage()
                                     ?: "You've reached your plan's device limit. Disable or remove another device, or upgrade your plan."
                                 in 500..599 -> "Server error. Please try again in a moment."
                                 else -> "Request failed (${response.code()}). Please try again."

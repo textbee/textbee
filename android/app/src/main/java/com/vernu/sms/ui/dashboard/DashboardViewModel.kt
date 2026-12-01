@@ -11,6 +11,7 @@ import com.vernu.sms.dtos.RegisterDeviceInputDTO
 import com.vernu.sms.dtos.SimInfoDTO
 import com.vernu.sms.dtos.SubscriptionResponse
 import com.vernu.sms.dtos.UserProfile
+import com.vernu.sms.helpers.AccountLabel
 import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.AppNotice
 import com.vernu.sms.helpers.HeartbeatManager
@@ -18,6 +19,8 @@ import com.vernu.sms.helpers.NoticeNotifier
 import com.vernu.sms.helpers.Notices
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.serverErrorMessage
+import com.vernu.sms.helpers.ChannelLinks
+import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -136,7 +139,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
         // Restarted on every launch, since the OS kills the service on modern Android
         if (isEnabled) {
-            TextbeeUtils.startStickyNotificationService(context)
+            KeepAlive.start(context)
             if (deviceId.isNotEmpty()) HeartbeatManager.scheduleHeartbeat(context)
         }
     }
@@ -156,11 +159,23 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                 ApiKeyStatus.record(context, response.code(), apiKey)
                 if (isStale(apiKey)) return@launch
                 if (response.isSuccessful) {
-                    _state.update { it.copy(userProfile = response.body()?.data) }
+                    val profile = response.body()?.data
+                    _state.update { it.copy(userProfile = profile) }
+                    saveAccountLabel(profile?.accountLabel)
                 }
             } catch (e: Exception) {
                 TextbeeUtils.logException(e, "User profile fetch failed")
             }
+        }
+    }
+
+    // The server may rename the account, so the Settings row follows it. A missing label keeps the saved one.
+    private fun saveAccountLabel(fromServer: String?) {
+        val saved = SharedPreferenceHelper.getSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY, ""
+        )
+        AccountLabel.toSave(fromServer, saved)?.let {
+            SharedPreferenceHelper.setSharedPreferenceString(context, AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY, it)
         }
     }
 
@@ -233,11 +248,11 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                                     context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, false
                                 )
                             ) {
-                                TextbeeUtils.startStickyNotificationService(context)
+                                KeepAlive.start(context)
                             }
                             HeartbeatManager.scheduleHeartbeat(context)
                         } else {
-                            TextbeeUtils.stopStickyNotificationService(context)
+                            KeepAlive.stop(context)
                             HeartbeatManager.cancelHeartbeat(context)
                         }
                     } catch (e: Exception) {
@@ -251,7 +266,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     // Surface the server's reason (e.g. device-limit 429) so the
                     // toggle doesn't silently snap back with no explanation.
-                    val message = response.serverErrorMessage()
+                    val message = ChannelLinks.deviceLimitText.takeIf { response.code() == 429 }
+                        ?: response.serverErrorMessage()
                         ?: if (response.code() == 429) {
                             "You've reached your plan's device limit. Disable or remove another device, or upgrade your plan."
                         } else {

@@ -21,6 +21,10 @@ import { SmsBatchStatusService } from './sms-batch-status.service'
 import { SEND_JOB_TIMEOUT_MS } from './queue/send-timeout'
 import { AppConfig, AppConfigSchema } from './schemas/app-config.schema'
 import { appConfigProviderFactory } from './app-config.provider'
+import {
+  DeviceLink,
+  DeviceLinkSchema,
+} from '../device-links/schemas/device-link.schema'
 
 @Module({
   imports: [
@@ -49,6 +53,8 @@ import { appConfigProviderFactory } from './app-config.provider'
         name: AppConfig.name,
         schema: AppConfigSchema,
       },
+      // Read and updated when a phone sign-in completes
+      { name: DeviceLink.name, schema: DeviceLinkSchema },
     ]),
     BullModule.registerQueueAsync({
       name: 'sms',
@@ -61,11 +67,6 @@ import { appConfigProviderFactory } from './app-config.provider'
         },
         defaultJobOptions: {
           timeout: SEND_JOB_TIMEOUT_MS,
-          attempts: 2,
-          backoff: {
-            type: 'exponential',
-            delay: 1000,
-          },
           removeOnComplete: { age: 24 * 3600 }, // 24 hours
           removeOnFail: { age: 72 * 3600 }, // 72 hours
         },
