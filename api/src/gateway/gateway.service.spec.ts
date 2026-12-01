@@ -1658,7 +1658,7 @@ describe('GatewayService', () => {
       expect(result).toEqual({
         ...mockFcmResponse,
         success: true,
-        message: 'SMS sent to the device',
+        message: 'SMS pushed to the device',
         smsBatchId: mockSmsBatch._id,
         recipientCount: 1,
       })

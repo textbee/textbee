@@ -1358,7 +1358,7 @@ export class GatewayService {
       return {
         ...response,
         success: true,
-        message: 'SMS sent to the device',
+        message: 'SMS pushed to the device',
         smsBatchId: smsBatch._id,
         recipientCount: recipients.length,
         ...(warning && { warning }),
