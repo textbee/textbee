@@ -432,7 +432,7 @@ describe('UsersService - updateOnboarding', () => {
     jest.clearAllMocks()
   })
 
-  it('lets the API key step be skipped, as a device can connect without one', async () => {
+  it('still accepts a skip of the API key step from older dashboards', async () => {
     const doc = account()
     userModel.findOne.mockResolvedValue(doc)
 

@@ -242,6 +242,8 @@ describe('GetStartedCard states', () => {
     server.use(noDeviceStats)
     renderWithProviders(<GetStartedCard />)
 
+    // The sign-in order is on screen before the click
+    expect(await screen.findByText('Connect your phone')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /Skip/ }))
 
     await waitFor(() =>
@@ -250,6 +252,21 @@ describe('GetStartedCard states', () => {
         currentStepId: 'register_device',
       })
     )
+  })
+
+  // Earlier dashboards left sign-in users on the key step
+  it('opens the first open step for a user saved on the old key step', async () => {
+    signedInNoKey({
+      onboarding: { currentStepId: 'api_key', skippedStepIds: ['api_key'] },
+    })
+    server.use(noDeviceStats)
+    renderWithProviders(<GetStartedCard />)
+
+    expect(await screen.findByText(/ of 5$/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Download APK/ })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /generate api key/i })
+    ).not.toBeInTheDocument()
   })
 
   it('completes setup without a key while sign-in is on', async () => {
