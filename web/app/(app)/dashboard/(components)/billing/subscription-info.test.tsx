@@ -1,13 +1,17 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { mockBillingPlansWithPromotion } from '@/test/fixtures'
 import SubscriptionInfo from './subscription-info'
 
 const useSubscription = vi.fn()
+let plansData: unknown = undefined
 const useCurrentUser = vi.fn()
 
 vi.mock('@/lib/api', () => ({
   useSubscription: () => useSubscription(),
   useCurrentUser: () => useCurrentUser(),
+  // Without prices the yearly offer stays hidden; yearly-switch-card.test covers it.
+  useBillingPlans: () => ({ data: plansData, isPending: false }),
 }))
 
 vi.mock('@/hooks/use-toast', () => ({
@@ -102,13 +106,13 @@ describe('SubscriptionInfo', () => {
       render(<SubscriptionInfo />)
       expect(
         screen.getByRole('link', { name: /Upgrade to Pro/ })
-      ).toHaveAttribute('href', '/checkout/pro')
+      ).toHaveAttribute('href', '/checkout/pro?billingInterval=yearly&from=app_billing')
     })
 
     it('still shows the plan limits', () => {
       render(<SubscriptionInfo />)
       expect(screen.getByText('Daily')).toBeInTheDocument()
-      expect(screen.getByText('Last 30 days')).toBeInTheDocument()
+      expect(screen.getByText('Monthly')).toBeInTheDocument()
     })
   })
 
@@ -135,7 +139,7 @@ describe('SubscriptionInfo', () => {
 
       expect(
         screen.getByRole('link', { name: /Upgrade to Scale/ })
-      ).toHaveAttribute('href', '/checkout/scale')
+      ).toHaveAttribute('href', '/checkout/scale?billingInterval=yearly&from=app_billing')
       expect(
         screen.queryByRole('link', { name: /Upgrade to Pro/ })
       ).not.toBeInTheDocument()
@@ -179,6 +183,42 @@ describe('SubscriptionInfo', () => {
       expect(
         screen.getByRole('link', { name: /Compare all plans/ })
       ).toBeInTheDocument()
+    })
+  })
+
+  describe('a subscriber scheduled to cancel', () => {
+    beforeEach(() =>
+      setSubscription({ ...proSubscription, cancelAtPeriodEnd: true })
+    )
+
+    it('shows when access ends instead of a next payment', () => {
+      render(<SubscriptionInfo />)
+
+      expect(screen.getByText('Access ends')).toBeInTheDocument()
+      expect(screen.queryByText('Next payment')).not.toBeInTheDocument()
+    })
+
+    it('says the plan will not renew and when it ends', () => {
+      render(<SubscriptionInfo />)
+
+      const notice = screen.getByText(/will not renew/)
+      expect(notice).toHaveTextContent('Aug 1, 2026')
+      expect(notice).toHaveTextContent('moves to Free')
+    })
+
+    it('shows the cancellation in the status pill', () => {
+      render(<SubscriptionInfo />)
+
+      expect(screen.getByText('Canceled')).toBeInTheDocument()
+      expect(screen.queryByText('Active')).not.toBeInTheDocument()
+    })
+
+    it('offers to renew through the customer portal', () => {
+      render(<SubscriptionInfo />)
+
+      expect(
+        screen.getByRole('link', { name: /Renew subscription/ })
+      ).toHaveAttribute('href', expect.stringContaining('user%40example.com'))
     })
   })
 
@@ -240,5 +280,38 @@ describe('SubscriptionInfo', () => {
     render(<SubscriptionInfo />)
 
     expect(screen.getByText(/Failed to load subscription/i)).toBeInTheDocument()
+  })
+})
+
+describe('SubscriptionInfo with a live promotion', () => {
+  beforeEach(() => {
+    plansData = mockBillingPlansWithPromotion()
+  })
+  afterEach(() => {
+    plansData = undefined
+  })
+
+  it('names the discount on the upgrade button of a free account', () => {
+    setSubscription(freeSubscription)
+    render(<SubscriptionInfo />)
+
+    expect(screen.getByRole('link', { name: /Upgrade to Pro · 20% off/ })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=yearly&from=app_billing'
+    )
+  })
+
+  it('offers a paid monthly account the sale price on the yearly switch', () => {
+    setSubscription(proSubscription)
+    render(<SubscriptionInfo />)
+
+    expect(screen.getAllByText(/% off/).length).toBeGreaterThan(0)
+  })
+
+  it('offers a paid account that has a discount no sale', () => {
+    setSubscription({ ...proSubscription, discountId: 'disc_existing' })
+    render(<SubscriptionInfo />)
+
+    expect(screen.queryByText(/% off/)).not.toBeInTheDocument()
   })
 })

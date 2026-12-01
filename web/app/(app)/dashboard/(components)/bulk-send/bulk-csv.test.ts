@@ -6,6 +6,7 @@ import {
   extractTemplateVariables,
   findUnknownVariables,
   formatFileSize,
+  formatSendDuration,
   isPlausiblePhone,
   normalizePhone,
   renderTemplate,
@@ -41,6 +42,12 @@ describe('detectRecipientColumn', () => {
     // But an exact "to" column is still a valid recipient column.
     expect(detectRecipientColumn(['to', 'body'])).toBe('to')
   })
+
+  it('does not take an order or invoice number for a phone', () => {
+    // Short codes are valid recipients, so short ids would pass as valid.
+    expect(detectRecipientColumn(['order_number', 'name'])).toBeUndefined()
+    expect(detectRecipientColumn(['invoice number', 'phone number'])).toBe('phone number')
+  })
 })
 
 describe('normalizePhone', () => {
@@ -57,10 +64,20 @@ describe('isPlausiblePhone', () => {
     expect(isPlausiblePhone('0911000001')).toBe(true)
   })
 
+  it('accepts short codes', () => {
+    expect(isPlausiblePhone('605')).toBe(true)
+    expect(isPlausiblePhone('12345')).toBe(true)
+  })
+
+  it('accepts the longest E.164 number', () => {
+    expect(isPlausiblePhone('+123456789012345')).toBe(true)
+  })
+
   it('rejects text, empties and impossible lengths', () => {
     expect(isPlausiblePhone('not a number')).toBe(false)
     expect(isPlausiblePhone('')).toBe(false)
-    expect(isPlausiblePhone('12345')).toBe(false)
+    expect(isPlausiblePhone('12')).toBe(false)
+    expect(isPlausiblePhone('MYBANK')).toBe(false)
     expect(isPlausiblePhone('1234567890123456789')).toBe(false)
   })
 })
@@ -193,5 +210,33 @@ describe('csv column extraction', () => {
     expect(detectRecipientColumn(parsed.meta.fields ?? [])).toBe('phone')
     // Whereas the short first row offers nothing to detect.
     expect(detectRecipientColumn(Object.keys(parsed.data[0]))).toBeUndefined()
+  })
+})
+
+describe('formatSendDuration', () => {
+  // The phone paces sends, so the review step quotes the batch in time. These
+  // are the boundaries where the unit changes.
+  it('reports sub-minute sends without a number', () => {
+    expect(formatSendDuration(20_000)).toBe('under a minute')
+    // Just under the boundary. Rounding before comparing called this 1 minute.
+    expect(formatSendDuration(59_999)).toBe('under a minute')
+  })
+
+  it('reports minutes up to the 90 minute boundary', () => {
+    expect(formatSendDuration(60_000)).toBe('about 1 minute')
+    expect(formatSendDuration(5 * 60_000)).toBe('about 5 minutes')
+    expect(formatSendDuration(89 * 60_000)).toBe('about 89 minutes')
+  })
+
+  it('switches to hours past 90 minutes', () => {
+    // Just under the boundary, so still minutes.
+    expect(formatSendDuration(89 * 60_000 + 59_999)).toBe('about 90 minutes')
+    expect(formatSendDuration(90 * 60_000)).toBe('about 1.5 hours')
+    // 2500 recipients at the default 5 second pacing, the case this exists for
+    expect(formatSendDuration(2_500 * 5 * 1000)).toBe('about 3.5 hours')
+  })
+
+  it('switches to days past 24 hours', () => {
+    expect(formatSendDuration(30 * 3_600_000)).toBe('about 1.3 days')
   })
 })

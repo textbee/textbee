@@ -7,9 +7,11 @@ import android.provider.Telephony
 import android.util.Log
 import com.vernu.sms.AppConstants
 import com.vernu.sms.dtos.SMSDTO
+import com.vernu.sms.helpers.DeviceLog
+import com.vernu.sms.helpers.DirectUpload
 import com.vernu.sms.helpers.SMSFilterHelper
 import com.vernu.sms.helpers.SharedPreferenceHelper
-import com.vernu.sms.workers.SMSReceivedWorker
+import com.vernu.sms.helpers.SimLookup
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -55,10 +57,28 @@ class SMSBroadcastReceiver : BroadcastReceiver() {
             dto.receivedAtInMillis = message.timestampMillis
         }
 
+        // The SIM is read first because the filter can check it.
+        dto.simUsed = SimLookup.fromReceivedIntent(context, intent)
+        val simSlot = dto.simUsed?.slotIndex
+
         val sender = dto.sender
-        if (sender != null && !SMSFilterHelper.shouldProcessSMS(sender, dto.message, context)) {
-            Log.d(TAG, "SMS from $sender filtered out by filter rules")
-            return
+        val filterConfig = SMSFilterHelper.loadFilterConfig(context)
+        when (SMSFilterHelper.decide(filterConfig, sender, dto.message, simSlot)) {
+            SMSFilterHelper.Decision.BLOCKED_BY_SIM -> {
+                Log.d(TAG, "SMS from $sender on SIM ${simSlot!! + 1} filtered out by the SIM filter")
+                DeviceLog.log(context, "sms_filtered", "from $sender, SIM ${simSlot + 1} not allowed")
+                return
+            }
+            SMSFilterHelper.Decision.BLOCKED_BY_RULES -> {
+                Log.d(TAG, "SMS from $sender filtered out by filter rules")
+                DeviceLog.log(context, "sms_filtered", "from $sender, by rules")
+                return
+            }
+            SMSFilterHelper.Decision.PROCESS -> {
+                if (simSlot == null && SMSFilterHelper.filtersBySim(filterConfig)) {
+                    DeviceLog.log(context, "sms_sim_unknown", "from $sender, SIM filter skipped")
+                }
+            }
         }
 
         val fingerprint = generateFingerprint(dto.sender, dto.message, dto.receivedAtInMillis)
@@ -74,7 +94,8 @@ class SMSBroadcastReceiver : BroadcastReceiver() {
         processedFingerprints[fingerprint] = currentTime
         cleanupCache(currentTime)
 
-        SMSReceivedWorker.enqueueWork(context, deviceId, apiKey, dto)
+        DeviceLog.log(context, "sms_received", "from ${dto.sender}")
+        DirectUpload.received(context, deviceId, apiKey, dto)
     }
 
     private fun generateFingerprint(sender: String?, message: String, timestamp: Long): String {

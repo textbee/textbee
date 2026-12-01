@@ -2,6 +2,20 @@ import { expect, test } from '@playwright/test'
 import { authenticate } from './session'
 import { mockApi } from './mock-api'
 import { mockDevices } from '../test/fixtures'
+import { buildEndpoints } from '../app/(app)/dashboard/messaging/(components)/api-guide/snippets'
+
+// The page streams behind a loading.tsx boundary, so its HTML can paint before
+// React hydrates, and a tab or copy click landing in that gap is silently
+// dropped. Prism tokens are not the signal to wait on: react-syntax-highlighter
+// renders its spans server-side too, so they are in the SSR payload already.
+// The snippets interpolate a device id from the client-side devices fetch, so
+// the real id appearing is what proves hydration effects have run.
+async function gotoGuide(page: import('@playwright/test').Page) {
+  await page.goto('/dashboard/messaging/api-guide')
+  await expect(
+    page.getByText(mockDevices[0]._id, { exact: false }).first()
+  ).toBeVisible()
+}
 
 test.describe('api guide (mocked API, no real backend)', () => {
   test('shows content immediately, not a collapsed accordion', async ({
@@ -42,17 +56,21 @@ test.describe('api guide (mocked API, no real backend)', () => {
   test('switching language swaps every sample', async ({ page, context }) => {
     await authenticate(context)
     await mockApi(page)
-    await page.goto('/dashboard/messaging/api-guide')
+    await gotoGuide(page)
 
     // cURL is the default.
     await expect(page.getByText('curl -X POST').first()).toBeVisible()
 
-    await page.getByRole('tab', { name: 'Python' }).click()
+    await page.getByRole('tab', { name: 'Python', exact: true }).click()
     await expect(page.getByText('import os, requests').first()).toBeVisible()
     await expect(page.getByText('curl -X POST')).toHaveCount(0)
 
     await page.getByRole('tab', { name: 'Go' }).click()
     await expect(page.getByText('package main').first()).toBeVisible()
+
+    await page.getByRole('tab', { name: 'Python SDK', exact: true }).click()
+    await expect(page.getByText('pip install textbee')).toBeVisible()
+    await expect(page.getByText('from textbee import Textbee').first()).toBeVisible()
   })
 
   // The guide applies Prism themes, so it must render with the Prism
@@ -67,7 +85,15 @@ test.describe('api guide (mocked API, no real backend)', () => {
     await mockApi(page)
     await page.goto('/dashboard/messaging/api-guide')
 
-    for (const language of ['cURL', 'Node.js', 'Python', 'PHP', 'Go']) {
+    for (const language of [
+      'cURL',
+      'Node.js',
+      'Python',
+      'PHP',
+      'Go',
+      'JS SDK',
+      'Python SDK',
+    ]) {
       await page.getByRole('tab', { name: language, exact: true }).click()
       await expect(
         page.locator('pre code .token').first(),
@@ -86,22 +112,29 @@ test.describe('api guide (mocked API, no real backend)', () => {
     await authenticate(context)
     await mockApi(page)
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await page.goto('/dashboard/messaging/api-guide')
+    await gotoGuide(page)
     // navigator.clipboard.writeText rejects when the document is not focused,
     // which is the state a backgrounded page sits in while workers run in
     // parallel. Granting permissions alone does not cover it.
     await page.bringToFront()
 
-    await page.getByRole('button', { name: 'Copy code' }).first().click()
+    // The page's first Copy code button belongs to the Base URL chip, so the
+    // click has to be scoped to the send-sms sample it is asserting on.
+    await page
+      .locator('#send-sms')
+      .getByRole('button', { name: 'Copy code' })
+      .click()
 
-    // The button relabels itself only after the async clipboard write resolves,
-    // so this is the signal that there is something to read back.
-    await expect(page.getByRole('button', { name: 'Copied' }).first()).toBeVisible()
-
-    const clipboard = await page.evaluate(() =>
-      navigator.clipboard.readText()
-    )
-    expect(clipboard).toContain('api.textbee.dev')
+    // Assert on the clipboard, not on the button's "Copied" label. That label
+    // clears itself two seconds after the click (code-block.tsx setTimeout), so
+    // waiting for it races a window narrow enough to miss on a loaded runner.
+    // The clipboard content is the behaviour under test and it does not expire.
+    const expectedCurl = buildEndpoints(mockDevices[0]._id).find(
+      (endpoint) => endpoint.id === 'send-sms'
+    )!.samples.curl
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(expectedCurl)
   })
 
   test('does not scroll sideways at 375px', async ({ page, context }) => {

@@ -1,0 +1,157 @@
+name: Android
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yaml'
+
+  pull_request:
+    branches:
+      - main
+      - dev
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yaml'
+
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to run workflow on'
+        required: true
+        default: 'main'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # google-services.json is written from repository secrets, and GitHub
+    # withholds secrets from fork pull requests, so skip on forks rather than
+    # fail every outside contribution.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [dev, prod]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref }}
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '7.2'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x android/gradlew
+
+      # A throwaway key. APKs built here cannot update an installed app;
+      # release builds are signed locally with the long-lived keystore.
+      - name: Create debug keystore
+        run: |
+          mkdir -p ~/.android
+          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Create google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ matrix.variant == 'dev' && secrets.GOOGLE_SERVICES_JSON_DEV || secrets.GOOGLE_SERVICES_JSON_PROD }}
+        run: |
+          mkdir -p android/app/src/${{ matrix.variant }}
+          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/src/${{ matrix.variant }}/google-services.json
+
+      - name: Run unit tests
+        run: |
+          cd android
+          ./gradlew test${{ matrix.variant }}DirectDebugUnitTest test${{ matrix.variant }}StoreDebugUnitTest
+
+      - name: Build
+        run: |
+          cd android
+          ./gradlew assemble${{ matrix.variant }}DirectDebug assemble${{ matrix.variant }}StoreDebug
+
+      - name: Sanitize ref name for artifact
+        shell: bash
+        run: echo "SAFE_REF_NAME=${GITHUB_REF_NAME//\//-}" >> $GITHUB_ENV
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: textbee-${{ matrix.variant }}-build-${{ env.SAFE_REF_NAME }}-${{ github.sha }}.apk
+          path: android/app/build/outputs/apk/${{ matrix.variant }}Direct/debug/app-${{ matrix.variant }}-direct-debug.apk
+          retention-days: 7
+
+  build-fork:
+    name: Compile Android (fork PR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The build job above needs secrets that GitHub withholds from fork pull
+    # requests. Compile the dev variant against the committed sample Firebase
+    # config instead, so outside contributions are still checked. No artifact
+    # is uploaded, since the resulting APK points at a placeholder project.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '7.2'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x android/gradlew
+
+      # A throwaway key. APKs built here cannot update an installed app;
+      # release builds are signed locally with the long-lived keystore.
+      - name: Create debug keystore
+        run: |
+          mkdir -p ~/.android
+          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Use sample google-services.json
+        run: cp android/app/src/dev/google-services.sample.json android/app/src/dev/google-services.json
+
+      - name: Run unit tests
+        run: |
+          cd android
+          ./gradlew testDevDirectDebugUnitTest testDevStoreDebugUnitTest
+
+      - name: Build
+        run: |
+          cd android
+          ./gradlew assembleDevDirectDebug assembleDevStoreDebug

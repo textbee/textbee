@@ -35,7 +35,7 @@ export default function InlineRegisterPanel() {
       <div className='flex flex-col gap-4 sm:flex-row'>
         <ol className='flex-1 list-decimal space-y-2 pl-5 text-sm text-muted-foreground'>
           <li>
-            Install the TextBee app on your Android phone from{' '}
+            Install the textbee app on your Android phone from{' '}
             <a
               href={Routes.downloadAndroidApp}
               target='_blank'
@@ -46,11 +46,15 @@ export default function InlineRegisterPanel() {
             </a>
             .
           </li>
-          <li>Open the app and grant SMS permissions when prompted.</li>
           <li>
             {apiKey
-              ? 'Scan this QR code in the app (or paste the key manually).'
-              : 'Generate a key, then scan its QR code in the app.'}
+              ? 'Open the app and scan this QR code (or paste the key).'
+              : 'Generate a key, then open the app and scan its QR code.'}
+          </li>
+          <li>
+            Allow the SMS permission when the app asks. On Android 15 and newer,
+            Android blocks it at first: open App info, tap the menu (⋮), choose
+            Allow restricted settings, then allow SMS.
           </li>
         </ol>
 

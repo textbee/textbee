@@ -9,13 +9,32 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { ArrowDownLeft, ArrowUpRight, MessageSquare, Reply, Smartphone } from 'lucide-react'
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Layers,
+  MessageSquare,
+  Reply,
+  Smartphone,
+} from 'lucide-react'
 import { CopyButton } from '@/components/shared/copy-button'
 import { getStatusBadge } from './utils'
 import { messageDate, messageDirection } from './group'
+import {
+  simFullLabel,
+  simMismatch,
+  simName,
+  simRequested,
+  simSlotMismatch,
+} from './sim-label'
+import { SimChip } from './sim-chip'
 import { toExactLabel } from '@/components/shared/relative-time'
 import SmsComposerDialog from './sms-composer-dialog'
-import { cn } from '@/lib/utils'
+import FailureDetails from './failure-details'
+import { cn, formatDeviceName } from '@/lib/utils'
+import { hasLetters, isPlausiblePhone } from '@/lib/sms'
+import { simNumberForSlot } from '@/lib/sim-slots'
+import type { Device } from '@/lib/api'
 import type { SmsMessage } from './types'
 
 type SmsDetailsDialogProps = {
@@ -26,6 +45,10 @@ type SmsDetailsDialogProps = {
   // `device`, but replying must still work if that is ever missing, otherwise
   // the composer opens with no device selected and cannot send.
   fallbackDeviceId?: string
+  // Full device from the account list, preferred over the populated copy.
+  device?: Device
+  // Narrows the history to this message's batch. Omitted, the action is hidden.
+  onShowBatch?: (batchId: string) => void
 }
 
 // Ordered by what people open this for: the message itself first, then the
@@ -36,20 +59,32 @@ export default function SmsDetailsDialog({
   open,
   onOpenChange,
   fallbackDeviceId,
+  device,
+  onShowBatch,
 }: SmsDetailsDialogProps) {
   const [isReplyOpen, setIsReplyOpen] = useState(false)
   const [isFollowUpOpen, setIsFollowUpOpen] = useState(false)
 
   const statusBadge = getStatusBadge(message?.status)
   const isSent = messageDirection(message) === 'sent'
-  const counterparty = isSent
-    ? message.recipient || message.recipients?.[0] || 'Unknown'
-    : message.sender || 'Unknown'
+  const counterpartyNumber = isSent
+    ? message.recipient || message.recipients?.[0] || ''
+    : message.sender || ''
+  const counterparty = counterpartyNumber || 'Unknown'
+  // A sender name such as "MYBANK" is a label, not an address, so no message
+  // can reach it. The check matches the send form, so the composer never opens
+  // with a recipient it then rejects.
+  const canMessage =
+    Boolean(counterpartyNumber) && isPlausiblePhone(counterpartyNumber)
   const date = messageDate(message)
   const composerDeviceId = message.device?._id || fallbackDeviceId
-  const deviceName = [message.device?.brand, message.device?.model]
-    .filter(Boolean)
-    .join(' ')
+  const deviceSource = device ?? message.device
+  const deviceName = deviceSource ? formatDeviceName(deviceSource) : ''
+  const sim = simFullLabel(
+    message,
+    simNumberForSlot(deviceSource?.simNumbers, message.simUsed?.slotIndex)
+  )
+  const requested = isSent ? simRequested(message) : undefined
 
   return (
     <>
@@ -67,7 +102,7 @@ export default function SmsDetailsDialog({
                   'flex h-7 w-7 shrink-0 items-center justify-center rounded-full',
                   isSent
                     ? 'bg-primary/10 text-primary'
-                    : 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
+                    : 'bg-success/10 text-success'
                 )}
                 aria-hidden
               >
@@ -120,9 +155,27 @@ export default function SmsDetailsDialog({
             </span>
 
             {deviceName && (
-              <span className='inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-muted-foreground'>
-                <Smartphone className='h-3 w-3' />
-                {deviceName}
+              <span
+                className='inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-muted-foreground'
+                title={deviceName}
+              >
+                <Smartphone className='h-3 w-3 shrink-0' />
+                <span className='sr-only'>Device: </span>
+                <span className='truncate'>{deviceName}</span>
+              </span>
+            )}
+
+            {sim && (
+              <SimChip
+                message={message}
+                text={sim}
+                className='gap-1.5 rounded-full bg-muted px-2.5 py-1 text-muted-foreground'
+              />
+            )}
+
+            {requested && (
+              <span className='inline-flex items-center rounded-full bg-muted px-2.5 py-1 text-muted-foreground'>
+                {requested}
               </span>
             )}
 
@@ -141,29 +194,57 @@ export default function SmsDetailsDialog({
             )}
           </div>
 
-          {(message.errorCode || message.errorMessage) && (
-            <div className='space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/5 p-3'>
-              <p className='text-sm font-medium text-destructive'>
-                Delivery failed
-              </p>
-              {message.errorCode && (
-                <p className='break-words text-xs text-destructive'>
-                  Code: {message.errorCode}
-                </p>
-              )}
-              {message.errorMessage && (
-                <p className='break-words text-xs text-destructive'>
-                  {message.errorMessage}
-                </p>
-              )}
-            </div>
+          {simMismatch(message) && (
+            <p className='rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-foreground'>
+              The request asked for SIM ID {message.simSubscriptionId}, but the
+              phone used {simName(message)}. This usually means no SIM in the
+              phone has that ID. SIM IDs can change when a SIM is removed,
+              reinserted or swapped. Copy the current ID from the SIM Cards
+              section of the textbee app.
+            </p>
           )}
 
-          <div className='flex justify-end'>
+          {simSlotMismatch(message) && (
+            <p className='rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-foreground'>
+              The request asked for SIM {(message.simSlotIndex ?? 0) + 1}, but the
+              phone used {simName(message)}. This can happen with an older textbee
+              app when the SIMs change after the request. Update the textbee app on
+              the phone so it sends from the chosen SIM.
+            </p>
+          )}
+
+          <FailureDetails message={message} />
+
+          {!canMessage && counterpartyNumber && (
+            <p className='text-xs text-muted-foreground'>
+              {!hasLetters(counterpartyNumber)
+                ? `${counterpartyNumber} is not a phone number or short code, so it cannot receive SMS.`
+                : isSent
+                  ? `${counterpartyNumber} contains letters, so it cannot receive SMS.`
+                  : `${counterpartyNumber} is a sender name, not a phone number. Sender names cannot receive SMS.`}
+            </p>
+          )}
+
+          <div className='flex flex-col-reverse gap-2 sm:flex-row sm:justify-end'>
+            {message.smsBatch && onShowBatch && (
+              <Button
+                size='sm'
+                variant='outline'
+                className='w-full sm:w-auto'
+                onClick={() => {
+                  onOpenChange(false)
+                  onShowBatch(message.smsBatch as string)
+                }}
+              >
+                <Layers className='h-4 w-4' />
+                Messages in this batch
+              </Button>
+            )}
             {isSent ? (
               <Button
                 size='sm'
                 className='w-full sm:w-auto'
+                disabled={!canMessage}
                 onClick={() => {
                   onOpenChange(false)
                   setIsFollowUpOpen(true)
@@ -176,6 +257,7 @@ export default function SmsDetailsDialog({
               <Button
                 size='sm'
                 className='w-full sm:w-auto'
+                disabled={!canMessage}
                 onClick={() => {
                   onOpenChange(false)
                   setIsReplyOpen(true)
@@ -211,7 +293,7 @@ export default function SmsDetailsDialog({
           description='Send another message to this recipient.'
           icon={MessageSquare}
           deviceId={composerDeviceId}
-          recipient={message.recipient || message.recipients?.[0] || ''}
+          recipient={counterpartyNumber}
           submitLabel='Send follow up'
           successTitle='Follow up sent'
           errorTitle='Could not send the follow up'

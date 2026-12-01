@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { authenticate } from './session'
 import { mockApi } from './mock-api'
+import { mockDevices } from '../test/fixtures'
 
 // The defect this guards: the previous implementation mapped every parsed row
 // into the payload, so blank cells produced messages addressed to "" and the
@@ -41,9 +42,9 @@ async function gotoBulkPage(page: import('@playwright/test').Page) {
 // render outside the viewport on a short page, which made the click flaky.
 async function selectDevice(page: import('@playwright/test').Page) {
   // Fixtures: Google Pixel 8 is the enabled device.
-  await page.getByLabel('Send from').press('Enter')
+  await page.getByLabel('Send from', { exact: true }).press('Enter')
   await page.getByRole('option', { name: /Google Pixel 8/ }).press('Enter')
-  await expect(page.getByLabel('Send from')).toContainText('Google Pixel 8')
+  await expect(page.getByLabel('Send from', { exact: true })).toContainText('Google Pixel 8')
 }
 
 test.describe('bulk send (mocked API, no real backend)', () => {
@@ -56,7 +57,7 @@ test.describe('bulk send (mocked API, no real backend)', () => {
 
     // Capture what the app actually posts to the gateway.
     let payload: any = null
-    await page.route('**/api/v1/gateway/devices/*/send-bulk-sms', (route) => {
+    await page.route('**/api/v1/gateway/send-bulk-sms', (route) => {
       payload = route.request().postDataJSON()
       return route.fulfill({
         status: 200,
@@ -89,6 +90,9 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     // The payload is the real assertion.
     expect(payload).not.toBeNull()
     expect(payload.messages).toHaveLength(2)
+    // The device is no longer in the URL, so the body is the only thing
+    // carrying the explicit selection.
+    expect(payload.deviceId).toBe(mockDevices[0]._id)
 
     const recipients = payload.messages.flatMap((m: any) => m.recipients)
     expect(recipients).toEqual(['+14155550101', '+16475550187'])
@@ -213,5 +217,82 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     })
 
     await expect(page.getByText(/is not a CSV/)).toBeVisible()
+  })
+
+  test('rejects a drop of two CSVs instead of using only the first', async ({
+    page,
+    context,
+  }) => {
+    await authenticate(context)
+    await mockApi(page)
+    await gotoBulkPage(page)
+
+    // react-dropzone 20 keeps the first file of a multi-file drop, which
+    // would load one file with no word about the other.
+    const dataTransfer = await page.evaluateHandle((csv) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([csv], 'a.csv', { type: 'text/csv' }))
+      dt.items.add(new File([csv], 'b.csv', { type: 'text/csv' }))
+      return dt
+    }, CSV_WITH_PROBLEM_ROWS)
+    await page
+      .locator('input[type="file"]')
+      .locator('..')
+      .dispatchEvent('drop', { dataTransfer })
+
+    await expect(page.getByText('Please drop a single CSV file.')).toBeVisible()
+    await expect(page.getByText('a.csv')).toHaveCount(0)
+  })
+
+  test('rejects a drop of one CSV and one other file', async ({
+    page,
+    context,
+  }) => {
+    await authenticate(context)
+    await mockApi(page)
+    await gotoBulkPage(page)
+
+    const dataTransfer = await page.evaluateHandle((csv) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([csv], 'a.csv', { type: 'text/csv' }))
+      dt.items.add(new File(['x'], 'notes.txt', { type: 'text/plain' }))
+      return dt
+    }, CSV_WITH_PROBLEM_ROWS)
+    await page
+      .locator('input[type="file"]')
+      .locator('..')
+      .dispatchEvent('drop', { dataTransfer })
+
+    await expect(page.getByText('Please drop a single CSV file.')).toBeVisible()
+    await expect(page.getByText('a.csv')).toHaveCount(0)
+  })
+
+  test('accepts a CSV while a page translator has rewritten the text', async ({
+    page,
+    context,
+  }) => {
+    await authenticate(context)
+    await mockApi(page)
+    await gotoBulkPage(page)
+
+    // Same DOM change Chrome Translate makes: each text node becomes <font><font>.
+    await page.evaluate(() => {
+      const root = document.getElementById('main-content')!
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      const nodes: Text[] = []
+      while (walker.nextNode()) nodes.push(walker.currentNode as Text)
+      nodes.forEach((node) => {
+        const outer = document.createElement('font')
+        const inner = document.createElement('font')
+        inner.textContent = node.nodeValue
+        outer.appendChild(inner)
+        node.parentNode!.replaceChild(outer, node)
+      })
+    })
+
+    await uploadCsv(page, CSV_WITH_PROBLEM_ROWS)
+
+    await expect(page.getByText('5 rows, 4 columns')).toBeVisible()
+    await expect(page.getByText(/couldn.t load/)).toHaveCount(0)
   })
 })

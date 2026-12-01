@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.vernu.sms.ApiManagerKt
 import com.vernu.sms.AppConstants
 import com.vernu.sms.dtos.SendSmsRequest
+import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.helpers.ChannelLinks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,8 +22,10 @@ data class ComposeState(
     val message: String = "",
     val isSending: Boolean = false,
     val sendError: String? = null,
+    val upgradeUrl: String? = null,
     val sendSuccess: Boolean = false
 )
+
 
 class ComposeViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -43,7 +47,7 @@ class ComposeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() {
-        _state.update { it.copy(sendError = null) }
+        _state.update { it.copy(sendError = null, upgradeUrl = null) }
     }
 
     fun clearSuccess() {
@@ -84,16 +88,22 @@ class ComposeViewModel(app: Application) : AndroidViewModel(app) {
                 val response = ApiManagerKt.getApiService().sendSms(
                     deviceId, apiKey, SendSmsRequest(s.message, s.recipients)
                 )
+                ApiKeyStatus.record(context, response.code(), apiKey)
                 if (response.isSuccessful) {
                     _state.update { it.copy(isSending = false, sendSuccess = true) }
                 } else {
                     _state.update {
-                        it.copy(isSending = false, sendError = extractErrorMessage(response))
+                        it.copy(
+                            isSending = false,
+                            sendError = ChannelLinks.sendLimitText.takeIf { response.code() == 429 }
+                                ?: extractErrorMessage(response),
+                            upgradeUrl = if (response.code() == 429) ChannelLinks.quotaUpgrade else null
+                        )
                     }
                 }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(isSending = false, sendError = "Network error. Please try again.")
+                    it.copy(isSending = false, sendError = "Network error. Please try again.", upgradeUrl = null)
                 }
             }
         }

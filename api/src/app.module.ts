@@ -1,9 +1,4 @@
-import {
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-} from '@nestjs/common'
+import { Module } from '@nestjs/common'
 import { MongooseModule } from '@nestjs/mongoose'
 import { GatewayModule } from './gateway/gateway.module'
 import { AuthModule } from './auth/auth.module'
@@ -11,24 +6,21 @@ import { UsersModule } from './users/users.module'
 import { ThrottlerModule } from '@nestjs/throttler'
 import { APP_GUARD } from '@nestjs/core/constants'
 import { WebhookModule } from './webhook/webhook.module'
-import { ThrottlerByIpGuard } from './auth/guards/throttle-by-ip.guard'
-import { Injectable, NestMiddleware } from '@nestjs/common'
-import { Request, Response, NextFunction } from 'express'
+import {
+  IP_THROTTLE_LIMIT,
+  IP_THROTTLE_TTL_MS,
+  ThrottlerByIpGuard,
+} from './auth/guards/throttle-by-ip.guard'
 import { ScheduleModule } from '@nestjs/schedule'
 import { BillingModule } from './billing/billing.module'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { BullModule } from '@nestjs/bull'
 import { SupportModule } from './support/support.module'
+import { AnalyticsModule } from './analytics/analytics.module'
+import { NotificationsModule } from './notifications/notifications.module'
 import { EventEmitterModule } from '@nestjs/event-emitter'
-
-@Injectable()
-export class LoggerMiddleware implements NestMiddleware {
-  use(req: Request, res: Response, next: NextFunction) {
-    if (next) {
-      next()
-    }
-  }
-}
+import { HealthModule } from './health/health.module'
+import { DeviceLinksModule } from './device-links/device-links.module'
 
 @Module({
   imports: [
@@ -39,8 +31,8 @@ export class LoggerMiddleware implements NestMiddleware {
     EventEmitterModule.forRoot(),
     ThrottlerModule.forRoot([
       {
-        ttl: 60000,
-        limit: 500,
+        ttl: IP_THROTTLE_TTL_MS,
+        limit: IP_THROTTLE_LIMIT,
       },
     ]),
     ScheduleModule.forRoot(),
@@ -59,6 +51,10 @@ export class LoggerMiddleware implements NestMiddleware {
     WebhookModule,
     BillingModule,
     SupportModule,
+    AnalyticsModule,
+    NotificationsModule,
+    HealthModule,
+    DeviceLinksModule,
   ],
   controllers: [],
   providers: [
@@ -68,10 +64,4 @@ export class LoggerMiddleware implements NestMiddleware {
     },
   ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer
-      .apply(LoggerMiddleware)
-      .forRoutes({ path: '*', method: RequestMethod.ALL })
-  }
-}
+export class AppModule {}

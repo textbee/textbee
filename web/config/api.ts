@@ -11,6 +11,7 @@ export const ApiEndpoints = {
 
     sendEmailVerificationEmail: () => '/auth/send-email-verification-email',
     verifyEmail: () => '/auth/verify-email',
+    correctEmail: () => '/auth/correct-email',
 
     requestPasswordReset: () => '/auth/request-password-reset',
     resetPassword: () => '/auth/reset-password',
@@ -23,14 +24,30 @@ export const ApiEndpoints = {
     revokeApiKey: (id: string) => `/auth/api-keys/${id}/revoke`,
     renameApiKey: (id: string) => `/auth/api-keys/${id}/rename`,
     deleteApiKey: (id: string) => `/auth/api-keys/${id}`,
+
+    deviceLinkSettings: () => '/auth/device-link-settings',
+    // device: a device of the account to suggest, from the dashboard's Reconnect
+    deviceLink: (code: string, device?: string) =>
+      `/auth/device-links/${encodeURIComponent(code)}${
+        device ? `?device=${encodeURIComponent(device)}` : ''
+      }`,
+    approveDeviceLink: (code: string) =>
+      `/auth/device-links/${encodeURIComponent(code)}/approve`,
+    denyDeviceLink: (code: string) =>
+      `/auth/device-links/${encodeURIComponent(code)}/deny`,
   },
   gateway: {
     listDevices: () => '/gateway/devices',
     deleteDevice: (id: string) => `/gateway/devices/${id}`,
-    sendSMS: (id: string) => `/gateway/devices/${id}/send-sms`,
-    sendBulkSMS: (id: string) => `/gateway/devices/${id}/send-bulk-sms`,
-    getReceivedSMS: (id: string) => `/gateway/devices/${id}/get-received-sms`,
-    getMessages: (id: string) => `/gateway/devices/${id}/messages`,
+    updateDevice: (id: string) => `/gateway/devices/${id}`,
+    setDefaultDevice: (id: string) => `/gateway/devices/${id}/set-default`,
+    // Device-agnostic: the id now travels in the body, optionally, and the API
+    // falls back to the account's default device when it is absent.
+    sendSMS: () => '/gateway/send-sms',
+    sendBulkSMS: () => '/gateway/send-bulk-sms',
+    // Account-level: device selection travels as a deviceIds query param,
+    // absent means every live device on the account.
+    getMessages: () => '/gateway/messages',
 
     getWebhooks: () => '/webhooks',
     getWebhookNotifications: () => '/webhooks/notifications',
@@ -38,6 +55,7 @@ export const ApiEndpoints = {
     updateWebhook: (id: string) => `/webhooks/${id}`,
     deleteWebhook: (id: string) => `/webhooks/${id}`,
     getStats: () => '/gateway/stats',
+    smsPermissionStatus: () => '/gateway/sms-permission-status',
   },
   billing: {
     currentSubscription: () => '/billing/current-subscription',
@@ -48,5 +66,10 @@ export const ApiEndpoints = {
   support: {
     customerSupport: () => '/support/customer-support',
     requestAccountDeletion: () => '/support/request-account-deletion',
+  },
+  notifications: {
+    feed: () => '/notifications/feed',
+    events: () => '/notifications/events',
+    dismiss: (id: string) => `/notifications/${id}/dismiss`,
   },
 }

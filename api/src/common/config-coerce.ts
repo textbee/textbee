@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config'
 
-// ConfigService.get<T>() does NOT coerce — the generic is only a type assertion.
+// ConfigService.get<T>() does not coerce: the generic is only a type assertion.
 // Env vars always arrive as strings, so read booleans/numbers through these helpers.
 
 export function getBool(
@@ -11,7 +11,7 @@ export function getBool(
   const raw = config.get<string | boolean>(key)
   if (raw === undefined || raw === null || raw === '') return fallback
   if (typeof raw === 'boolean') return raw
-  return String(raw).trim().toLowerCase() === 'true'
+  return ['true', '1', 'yes', 'on'].includes(String(raw).trim().toLowerCase())
 }
 
 export function getNumber(

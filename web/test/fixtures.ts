@@ -43,6 +43,8 @@ export const mockSubscription = {
     deviceLimit: 5,
     processedSmsToday: 320,
     processedSmsLastMonth: 18450,
+    monthlyPeriodStart: '2026-09-17T22:15:00.000Z',
+    monthlyResetAt: '2026-10-17T22:15:00.000Z',
     dailyRemaining: 4680,
     monthlyRemaining: 81550,
     dailyUsagePercentage: 6.4,
@@ -82,6 +84,8 @@ export const mockFreeSubscription = {
     deviceLimit: 1,
     processedSmsToday: 4,
     processedSmsLastMonth: 40,
+    monthlyPeriodStart: '2026-09-28T09:30:00.000Z',
+    monthlyResetAt: '2026-10-28T09:30:00.000Z',
     dailyRemaining: 46,
     monthlyRemaining: 260,
     dailyUsagePercentage: 8,
@@ -95,6 +99,7 @@ export const mockDevices = [
     brand: 'Google',
     model: 'Pixel 8',
     enabled: true,
+    isDefault: true,
     batteryLevel: 82,
     appVersionCode: 17,
     createdAt: new Date('2026-05-10T00:00:00.000Z').toISOString(),
@@ -104,6 +109,7 @@ export const mockDevices = [
     brand: 'Samsung',
     model: 'Galaxy S23',
     enabled: false,
+    isDefault: false,
     batteryLevel: 40,
     appVersionCode: 16,
     createdAt: new Date('2026-05-20T00:00:00.000Z').toISOString(),
@@ -180,10 +186,12 @@ export const mockMessages = {
 // fixture used amount/currency, fields that endpoint has never sent, so a
 // component reading them looked correct in tests and rendered every paid plan
 // as free in production.
+// The prices are made up so tests never pin the live ones.
 export const mockBillingPlans = [
   {
-    name: 'Free',
+    name: 'free',
     monthlyPrice: 0,
+    yearlyPrice: 0,
     dailyLimit: 50,
     monthlyLimit: 500,
     bulkSendLimit: 50,
@@ -191,8 +199,9 @@ export const mockBillingPlans = [
     isActive: true,
   },
   {
-    name: 'Pro',
+    name: 'pro',
     monthlyPrice: 1900,
+    yearlyPrice: 12000,
     dailyLimit: 5000,
     monthlyLimit: 100000,
     bulkSendLimit: 500,
@@ -200,8 +209,9 @@ export const mockBillingPlans = [
     isActive: true,
   },
   {
-    name: 'Scale',
+    name: 'scale',
     monthlyPrice: 4900,
+    yearlyPrice: 36000,
     dailyLimit: -1,
     monthlyLimit: -1,
     bulkSendLimit: 2000,
@@ -209,3 +219,56 @@ export const mockBillingPlans = [
     isActive: true,
   },
 ]
+
+// A live checkout promotion as /billing/plans sends it: 20% off forever,
+// ending 11:59 pm Pacific on March 31. Made-up name, prices and date.
+export const mockPlanPromotion = (over: Record<string, unknown> = {}) => ({
+  label: 'Spring offer',
+  percentOff: 20,
+  endsAt: '2030-04-01T06:59:59.000Z',
+  duration: 'forever' as const,
+  durationInMonths: null,
+  monthlyPrice: 1520,
+  yearlyPrice: 9600,
+  newCheckoutsOnly: false as const,
+  ...over,
+})
+
+// mockBillingPlans with the promotion on Pro: $15.20 or $96.00 yearly.
+export const mockBillingPlansWithPromotion = (over: Record<string, unknown> = {}) =>
+  mockBillingPlans.map((plan) =>
+    plan.name === 'pro'
+      ? { ...plan, promotion: mockPlanPromotion(over) }
+      : { ...plan, promotion: null }
+  )
+
+// A feed with the engine on and one promo tile. Kept minimal on purpose: the
+// ordering and capping are decided server side and tested there, so the client
+// fixtures only need to exercise rendering and the flag.
+export const mockNotificationFeed = {
+  engineEnabled: true,
+  settings: { maxTilesAtOnce: 2, maxModalsPerLoad: 1 },
+  notifications: [
+    {
+      id: '6700000000000000000000a1',
+      key: 'upgrade-to-pro',
+      kind: 'campaign',
+      placement: 'tile',
+      tone: 'promo',
+      renderer: 'standard',
+      rank: 1,
+      variantId: 'v1',
+      title: 'Upgrade to Pro',
+      body: 'More messages every month.',
+      actions: [{ label: 'See Pro', href: '/checkout/pro' }],
+      dismissible: true,
+    },
+  ],
+}
+
+/** The shape returned while the engine is switched off for an account. */
+export const mockNotificationFeedDisabled = {
+  engineEnabled: false,
+  settings: null,
+  notifications: [],
+}

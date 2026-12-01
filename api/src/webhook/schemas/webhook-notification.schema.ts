@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
-import { Document, Types } from 'mongoose'
+import { Document, SchemaTypes, Types } from 'mongoose'
 import { WebhookSubscription } from './webhook-subscription.schema'
 import { SMS } from '../../gateway/schemas/sms.schema'
 
@@ -9,7 +9,7 @@ export type WebhookNotificationDocument = WebhookNotification & Document
 export class WebhookNotification {
   _id?: Types.ObjectId
 
-  @Prop({ type: Types.ObjectId, ref: WebhookSubscription.name, required: true })
+  @Prop({ type: SchemaTypes.ObjectId, ref: WebhookSubscription.name, required: true })
   webhookSubscription: Types.ObjectId | WebhookSubscription
 
   @Prop({ type: String, required: true })
@@ -18,7 +18,7 @@ export class WebhookNotification {
   @Prop({ type: Object, required: true })
   payload: object
 
-  @Prop({ type: Types.ObjectId, ref: SMS.name })
+  @Prop({ type: SchemaTypes.ObjectId, ref: SMS.name })
   sms: SMS
 
   @Prop({ type: Date })
@@ -54,3 +54,15 @@ export class WebhookNotification {
 
 export const WebhookNotificationSchema =
   SchemaFactory.createForClass(WebhookNotification)
+
+// Serves the repeated-report check on every status update. Build on Atlas
+// before deploying.
+WebhookNotificationSchema.index({ sms: 1, event: 1, webhookSubscription: 1 })
+
+// Serves delivery history: one subscription's notifications, newest first,
+// and their count. Build on Atlas before deploying.
+WebhookNotificationSchema.index({
+  webhookSubscription: 1,
+  createdAt: -1,
+  _id: -1,
+})

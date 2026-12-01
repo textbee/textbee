@@ -21,11 +21,14 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useDevices } from '@/lib/api'
 import { formatDeviceName, cn } from '@/lib/utils'
+import PackageManagerTabs from '@/components/shared/package-manager-tabs'
 import CodeBlock from './code-block'
 import {
   API_BASE_URL,
   buildEndpoints,
   LANGUAGES,
+  PYTHON_SDK_PACKAGE,
+  SDK_PACKAGE,
   type LanguageId,
 } from './snippets'
 
@@ -39,7 +42,11 @@ export default function ApiGuide() {
 
   const enabledDevices = devices?.filter((d) => d.enabled) ?? []
   const selectedDeviceId =
-    deviceId || enabledDevices[0]?._id || devices?.[0]?._id || ''
+    deviceId ||
+    enabledDevices.find((d) => d.isDefault)?._id ||
+    enabledDevices[0]?._id ||
+    devices?.[0]?._id ||
+    ''
   const hasDevice = Boolean(selectedDeviceId)
 
   const endpoints = useMemo(
@@ -61,12 +68,14 @@ export default function ApiGuide() {
             <code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>
               x-api-key
             </code>{' '}
-            header, and the id of the device that will send the message.
+            header. A device id is optional when sending: leave it out and the
+            API uses your default device, or otherwise the enabled device with
+            the most recent heartbeat. The read endpoints still name a device.
           </p>
         </div>
 
         <div className='grid gap-3 sm:grid-cols-2'>
-          <div className='rounded-lg border border-border bg-card p-4'>
+          <div className='frame rounded-lg border border-border bg-card p-4'>
             <div className='mb-2 flex items-center gap-2'>
               <KeyRound className='h-4 w-4 text-primary' />
               <p className='text-sm font-medium'>API key</p>
@@ -80,7 +89,7 @@ export default function ApiGuide() {
             </Button>
           </div>
 
-          <div className='rounded-lg border border-border bg-card p-4'>
+          <div className='frame rounded-lg border border-border bg-card p-4'>
             <div className='mb-2 flex items-center gap-2'>
               <Smartphone className='h-4 w-4 text-primary' />
               <p className='text-sm font-medium'>Device</p>
@@ -170,6 +179,24 @@ export default function ApiGuide() {
         </div>
       </div>
 
+      {/* One install step for the whole guide, since the language picker above
+          is global. Only the SDKs need installing; the REST samples do not. */}
+      {language === 'sdk' && (
+        <div className='space-y-1.5'>
+          <p className='text-sm font-medium'>Install the SDK</p>
+          <PackageManagerTabs pkg={SDK_PACKAGE} />
+        </div>
+      )}
+      {language === 'python-sdk' && (
+        <div className='space-y-1.5'>
+          <p className='text-sm font-medium'>Install the SDK</p>
+          <CodeBlock
+            code={`pip install ${PYTHON_SDK_PACKAGE}`}
+            language='bash'
+          />
+        </div>
+      )}
+
       {/* Endpoints */}
       <div className='space-y-8'>
         {endpoints.map((endpoint) => (
@@ -186,10 +213,8 @@ export default function ApiGuide() {
             <div className='flex flex-wrap items-center gap-2'>
               <span
                 className={cn(
-                  'rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold',
-                  endpoint.method === 'POST'
-                    ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
-                    : 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300'
+                  'rounded border bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-semibold',
+                  endpoint.method === 'POST' ? 'text-success' : 'text-foreground'
                 )}
               >
                 {endpoint.method}
@@ -234,6 +259,26 @@ export default function ApiGuide() {
             >
               <ExternalLink className='h-3.5 w-3.5' />
               Full API reference
+            </a>
+          </Button>
+          <Button asChild variant='outline' size='sm'>
+            <a
+              href='https://www.npmjs.com/package/@textbee/sdk'
+              target='_blank'
+              rel='noopener noreferrer'
+            >
+              <ExternalLink className='h-3.5 w-3.5' />
+              JavaScript SDK on npm
+            </a>
+          </Button>
+          <Button asChild variant='outline' size='sm'>
+            <a
+              href='https://pypi.org/project/textbee/'
+              target='_blank'
+              rel='noopener noreferrer'
+            >
+              <ExternalLink className='h-3.5 w-3.5' />
+              Python SDK on PyPI
             </a>
           </Button>
         </div>

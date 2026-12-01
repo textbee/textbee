@@ -11,7 +11,13 @@ class RegisterDeviceInputDTO {
     var buildId: String? = null
     var os: String? = null
     var osVersion: String? = null
+    var osApiLevel: Int? = null
+    var osBuildFingerprint: String? = null
     var appVersionName: String? = null
-    var appVersionCode: Int = 0
+    var appVersionCode: Int? = null
     var simInfo: SimInfoCollectionDTO? = null
+    var installId: String? = null
+    var installerPackage: String? = null
+    var initiatingPackage: String? = null
+    var appLastUpdateTime: Long? = null
 }

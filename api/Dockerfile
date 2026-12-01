@@ -1,9 +1,9 @@
 # Stage 1: Dependencies
-FROM node:22-alpine AS deps
+FROM node:24-alpine AS deps
 WORKDIR /app
 
 # Install pnpm
-RUN npm install -g pnpm@9
+RUN corepack enable && corepack prepare pnpm@9.14.2 --activate
 
 # Copy package.json and pnpm-lock.yaml
 COPY package.json pnpm-lock.yaml ./
@@ -12,11 +12,11 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
 # Stage 2: Builder
-FROM node:22-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 
 # Install pnpm
-RUN npm install -g pnpm@9
+RUN corepack enable && corepack prepare pnpm@9.14.2 --activate
 
 # Copy dependencies from deps stage
 COPY --from=deps /app/node_modules ./node_modules
@@ -26,11 +26,11 @@ COPY . .
 RUN pnpm build
 
 # Stage 3: Production
-FROM node:22-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
 # Install pnpm
-RUN npm install -g pnpm@9
+RUN corepack enable && corepack prepare pnpm@9.14.2 --activate
 
 # Set NODE_ENV to production
 ENV NODE_ENV production

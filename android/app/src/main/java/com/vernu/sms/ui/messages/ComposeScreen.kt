@@ -1,5 +1,9 @@
 package com.vernu.sms.ui.messages
 
+import androidx.compose.ui.platform.LocalContext
+import android.net.Uri
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +30,7 @@ fun ComposeScreen(
     val state by viewModel.state.collectAsState()
     var recipientInput by remember { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     LaunchedEffect(state.sendSuccess) {
         if (state.sendSuccess) {
@@ -35,13 +40,28 @@ fun ComposeScreen(
     }
 
     LaunchedEffect(state.sendError) {
-        state.sendError?.let {
-            snackbarHostState.showSnackbar(it)
+        state.sendError?.let { message ->
+            val upgradeUrl = state.upgradeUrl
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (upgradeUrl != null) "Upgrade" else null,
+                duration = if (upgradeUrl != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed && upgradeUrl != null) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upgradeUrl)))
+                } catch (e: ActivityNotFoundException) {
+                    val page = upgradeUrl.substringAfter("://").substringBefore("?")
+                    snackbarHostState.showSnackbar("No browser found. Open $page on another device.")
+                }
+            }
             viewModel.clearError()
         }
     }
 
+    // The main frame already applies the navigation bar
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -57,12 +77,14 @@ fun ComposeScreen(
                 )
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        // The window no longer shrinks for the keyboard on Android 15 and newer
+        snackbarHost = { SnackbarHost(snackbarHostState, Modifier.imePadding()) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -110,6 +132,11 @@ fun ComposeScreen(
                             selected = false,
                             onClick = {},
                             label = { Text(number) },
+                            border = InputChipDefaults.inputChipBorder(
+                                enabled = true,
+                                selected = false,
+                                borderColor = MaterialTheme.colorScheme.outline,
+                            ),
                             trailingIcon = {
                                 IconButton(
                                     onClick = { viewModel.removeRecipient(number) },

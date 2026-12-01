@@ -12,6 +12,12 @@ describe('config-coerce', () => {
     expect(getBool(fake({ USE_SMS_QUEUE: 'true' }), 'USE_SMS_QUEUE', false)).toBe(
       true,
     )
+    expect(getBool(fake({ USE_SMS_QUEUE: ' TRUE ' }), 'USE_SMS_QUEUE', false)).toBe(
+      true,
+    )
+    expect(getBool(fake({ USE_SMS_QUEUE: '1' }), 'USE_SMS_QUEUE', false)).toBe(true)
+    expect(getBool(fake({ USE_SMS_QUEUE: 'yes' }), 'USE_SMS_QUEUE', false)).toBe(true)
+    expect(getBool(fake({ USE_SMS_QUEUE: '0' }), 'USE_SMS_QUEUE', true)).toBe(false)
     expect(getBool(fake({}), 'USE_SMS_QUEUE', false)).toBe(false)
     expect(getBool(fake({ X: true }), 'X', false)).toBe(true)
   })

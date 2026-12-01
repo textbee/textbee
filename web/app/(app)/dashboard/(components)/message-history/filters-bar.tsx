@@ -1,13 +1,6 @@
 'use client'
 
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -19,8 +12,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RefreshCw, Search, Timer, X } from 'lucide-react'
-import { formatDeviceName, cn } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import type { Device } from '@/lib/api'
+import DeviceFilter from './device-filter'
+import FiltersPopover from './filters-popover'
+import ActiveFilters from './active-filters'
+import type { ExtraFilters } from './extra-filters'
 
 const AUTO_REFRESH_INTERVALS = [
   { value: 0, label: 'Off' },
@@ -37,10 +34,13 @@ const TYPES = [
 
 type FiltersBarProps = {
   devices: Device[]
-  currentDevice: string
-  onDeviceChange: (deviceId: string) => void
+  // Empty selection means all devices.
+  selectedDeviceIds: string[]
+  onDeviceSelectionChange: (deviceIds: string[]) => void
   messageType: string
   onMessageTypeChange: (type: string) => void
+  extraFilters: ExtraFilters
+  onExtraFiltersChange: (patch: Partial<ExtraFilters>) => void
   search: string
   onSearchChange: (value: string) => void
   onRefresh: () => void
@@ -53,10 +53,12 @@ type FiltersBarProps = {
 // visible without scrolling past the controls.
 export default function FiltersBar({
   devices,
-  currentDevice,
-  onDeviceChange,
+  selectedDeviceIds,
+  onDeviceSelectionChange,
   messageType,
   onMessageTypeChange,
+  extraFilters,
+  onExtraFiltersChange,
   search,
   onSearchChange,
   onRefresh,
@@ -69,7 +71,7 @@ export default function FiltersBar({
   return (
     <div className='space-y-3'>
       <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
-        <div className='relative flex-1'>
+        <div className='relative flex-1 sm:max-w-sm'>
           <Search className='pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground' />
           <Label htmlFor='message-search' className='sr-only'>
             Search messages
@@ -97,22 +99,17 @@ export default function FiltersBar({
         </div>
 
         <div className='flex items-center gap-2'>
-          <Label htmlFor='history-device' className='sr-only'>
-            Device
-          </Label>
-          <Select value={currentDevice} onValueChange={onDeviceChange}>
-            <SelectTrigger id='history-device' className='h-9 w-full sm:w-52'>
-              <SelectValue placeholder='Select a device' />
-            </SelectTrigger>
-            <SelectContent>
-              {devices.map((device) => (
-                <SelectItem key={device._id} value={device._id}>
-                  {formatDeviceName(device)}
-                  {device.enabled ? '' : ' (disabled)'}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <DeviceFilter
+            devices={devices}
+            value={selectedDeviceIds}
+            onChange={onDeviceSelectionChange}
+          />
+
+          <FiltersPopover
+            value={extraFilters}
+            direction={messageType}
+            onApply={onExtraFiltersChange}
+          />
 
           <Button
             type='button'
@@ -120,7 +117,6 @@ export default function FiltersBar({
             size='icon'
             className='h-9 w-9 shrink-0'
             onClick={onRefresh}
-            disabled={!currentDevice}
             aria-label='Refresh messages'
           >
             <RefreshCw
@@ -168,28 +164,31 @@ export default function FiltersBar({
         </div>
       </div>
 
-      <div
-        className='flex w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1 sm:w-fit'
-        role='tablist'
-        aria-label='Message direction'
-      >
-        {TYPES.map((type) => (
-          <button
-            key={type.value}
-            type='button'
-            role='tab'
-            aria-selected={messageType === type.value}
-            onClick={() => onMessageTypeChange(type.value)}
-            className={cn(
-              'shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
-              messageType === type.value
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {type.label}
-          </button>
-        ))}
+      <div className='flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center'>
+        <div
+          className='flex w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1 sm:w-fit'
+          role='tablist'
+          aria-label='Message direction'
+        >
+          {TYPES.map((type) => (
+            <button
+              key={type.value}
+              type='button'
+              role='tab'
+              aria-selected={messageType === type.value}
+              onClick={() => onMessageTypeChange(type.value)}
+              className={cn(
+                'shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+                messageType === type.value
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {type.label}
+            </button>
+          ))}
+        </div>
+        <ActiveFilters value={extraFilters} onChange={onExtraFiltersChange} />
       </div>
     </div>
   )
