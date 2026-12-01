@@ -2,17 +2,31 @@ plugins {
     id 'com.android.application'
     id 'com.google.gms.google-services'
     id 'com.google.firebase.crashlytics'
-    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// Release signing reads environment variables first, then android/keystore.properties.
+def releaseSigningKeys = ['TEXTBEE_KEYSTORE_PATH', 'TEXTBEE_KEYSTORE_PASSWORD', 'TEXTBEE_KEY_ALIAS', 'TEXTBEE_KEY_PASSWORD']
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def releaseSigningValue = { String key -> System.getenv(key) ?: keystoreProperties.getProperty(key) }
+def missingReleaseSigningKeys = releaseSigningKeys.findAll { !releaseSigningValue(it) }
+// Gradle does not expand a leading "~" in a path
+def expandHome = { String path ->
+    (path == '~' || path.startsWith('~/')) ? System.getProperty('user.home') + path.substring(1) : path
 }
 
 android {
-    compileSdk 34
+    compileSdk = 37
 
     defaultConfig {
         minSdk 24
-        targetSdk 34
-        versionCode 21
-        versionName "2.10.0-beta.1"
+        targetSdk = 36
+        versionCode 24
+        versionName "2.12.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -23,26 +37,33 @@ android {
             keyAlias "androiddebugkey"
             keyPassword "android"
         }
+        release {
+            if (missingReleaseSigningKeys.isEmpty()) {
+                storeFile rootProject.file(expandHome(releaseSigningValue('TEXTBEE_KEYSTORE_PATH')))
+                storePassword releaseSigningValue('TEXTBEE_KEYSTORE_PASSWORD')
+                keyAlias releaseSigningValue('TEXTBEE_KEY_ALIAS')
+                keyPassword releaseSigningValue('TEXTBEE_KEY_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // TODO: Change to release signing config
-            signingConfig signingConfigs.debug
+            signingConfig = signingConfigs.release
             manifestPlaceholders = [crashReportsEnabled: "true"]
         }
         debug {
             minifyEnabled false
             debuggable true
             manifestPlaceholders = [crashReportsEnabled: "false"]
-            signingConfig signingConfigs.debug
+            signingConfig = signingConfigs.debug
         }
     }
 
-    flavorDimensions "environment"
-    
+    flavorDimensions "environment", "channel"
+
     productFlavors {
         dev {
             dimension "environment"
@@ -60,55 +81,77 @@ android {
             buildConfigField "String", "ENVIRONMENT", '"production"'
             resValue "string", "app_name", "textbee.dev"
         }
+
+        // direct: the build offered as a download, with self-update and website links
+        direct {
+            dimension "channel"
+            isDefault = true
+        }
+
+        // store: a lean build without self-update, website links, keep-alive service or QR scanner
+        store {
+            dimension "channel"
+        }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
-    }
-
-    kotlinOptions {
-        jvmTarget = '1.8'
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {
-        compose true
+        compose = true
+        buildConfig = true
+        resValues = true
     }
+    namespace = 'com.vernu.sms'
+}
 
-    composeOptions {
-        kotlinCompilerExtensionVersion '1.4.8'
+// Fail release packaging early with a clear message when signing values are missing.
+// Debug builds, unit tests and lint do not run these tasks.
+// Android Studio's signed build wizard passes its own values as android.injected.signing.*.
+def wizardSigning = project.hasProperty('android.injected.signing.store.file')
+tasks.configureEach { task ->
+    if (!wizardSigning && !missingReleaseSigningKeys.isEmpty() &&
+            task.name ==~ /(validateSigning\w*Release|package\w*Release(Bundle)?|sign\w*ReleaseBundle)/) {
+        task.doFirst {
+            throw new GradleException(
+                "Release signing is not configured. Missing: ${missingReleaseSigningKeys.join(', ')}. " +
+                "Set these environment variables or add them to android/keystore.properties.")
+        }
     }
 }
 
 dependencies {
+    constraints {
+        // Play services asks for an old fragment, too old for activity results
+        implementation 'androidx.fragment:fragment:1.3.6'
+    }
 
-    implementation 'androidx.appcompat:appcompat:1.3.0'
-    implementation 'com.google.android.material:material:1.8.0'
-    implementation 'androidx.recyclerview:recyclerview:1.3.2'
-    implementation 'androidx.constraintlayout:constraintlayout:2.0.4'
     testImplementation 'junit:junit:4.13.2'
-    androidTestImplementation 'androidx.test.ext:junit:1.1.3'
-    androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'
+    androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
 
-    implementation platform('com.google.firebase:firebase-bom:29.2.1')
+    implementation platform('com.google.firebase:firebase-bom:35.2.0')
     implementation 'com.google.firebase:firebase-analytics'
     implementation 'com.google.firebase:firebase-messaging'
-    implementation 'com.google.firebase:firebase-messaging-directboot'
     implementation 'com.google.firebase:firebase-crashlytics'
 
-    implementation 'com.google.code.gson:gson:2.9.0'
-    implementation 'com.squareup.retrofit2:retrofit:2.9.0'
-    implementation 'com.squareup.retrofit2:converter-gson:2.9.0'
+    implementation 'com.google.code.gson:gson:2.13.2'
+    implementation 'com.squareup.retrofit2:retrofit:2.12.0'
+    implementation 'com.squareup.retrofit2:converter-gson:2.12.0'
     // Declared rather than taken transitively from Retrofit: the app builds its
     // own client to name itself in outgoing requests.
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
-    
-    implementation 'androidx.work:work-runtime:2.7.1'
-    implementation 'androidx.concurrent:concurrent-futures:1.1.0'
+    directImplementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    // Opens the sign-in page in a browser tab over the app
+    implementation 'androidx.browser:browser:1.10.0'
+
+    implementation 'androidx.work:work-runtime:2.12.0'
+    implementation 'androidx.concurrent:concurrent-futures:1.3.0'
 
     // Jetpack Compose
-    implementation platform('androidx.compose:compose-bom:2023.08.00')
+    implementation platform('androidx.compose:compose-bom:2026.09.00')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.ui:ui-tooling-preview'
@@ -116,12 +159,12 @@ dependencies {
     debugImplementation 'androidx.compose.ui:ui-tooling'
 
     // Compose integration
-    implementation 'androidx.activity:activity-compose:1.7.2'
-    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.6.1'
-    implementation 'androidx.navigation:navigation-compose:2.7.2'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0'
+    implementation 'androidx.navigation:navigation-compose:2.10.2'
 
     // Coroutines + Lifecycle
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
-    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.0'
 }
 

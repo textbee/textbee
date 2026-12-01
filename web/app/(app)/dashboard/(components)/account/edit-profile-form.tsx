@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -12,7 +13,9 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useToast } from '@/hooks/use-toast'
 import { useCurrentUser, useUpdateProfile } from '@/lib/api'
 import { Spinner } from '@/components/ui/spinner'
+import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import { useSession } from 'next-auth/react'
+import { Routes } from '@/config/routes'
 
 const updateProfileSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -24,6 +27,14 @@ const updateProfileSchema = z.object({
 })
 
 type UpdateProfileFormData = z.infer<typeof updateProfileSchema>
+
+// The server message first. Validation errors arrive as a list.
+const updateErrorDescription = (err: unknown): string | undefined => {
+  const serverMessage: unknown = apiErrorMessage(err)
+  if (Array.isArray(serverMessage)) return serverMessage.join(', ')
+  if (typeof serverMessage === 'string' && serverMessage) return serverMessage
+  return err instanceof Error ? err.message : undefined
+}
 
 export default function EditProfileForm() {
   const { toast } = useToast()
@@ -44,14 +55,9 @@ export default function EditProfileForm() {
     },
   })
 
-  const handleVerifyEmail = () => {
-    // TODO: Implement email verification
-  }
-
   const {
     mutate: updateProfile,
     isPending: isUpdatingProfile,
-    error: updateProfileError,
     isSuccess: isUpdateProfileSuccess,
   } = useUpdateProfile({
     onSuccess: () => {
@@ -64,9 +70,11 @@ export default function EditProfileForm() {
         phone: updateProfileForm.getValues().phone,
       })
     },
-    onError: () => {
+    onError: (err) => {
       toast({
+        variant: 'destructive',
         title: 'Failed to update profile',
+        description: updateErrorDescription(err),
       })
     },
   })
@@ -118,18 +126,11 @@ export default function EditProfileForm() {
             disabled
           />
           {!currentUser?.emailVerifiedAt ? (
-            <Button
-              type='button'
-              variant='outline'
-              onClick={handleVerifyEmail}
-              disabled={true}
-            >
-              {isUpdatingProfile ? (
-                <Loader2 className='h-4 w-4 animate-spin' />
-              ) : (
+            <Button variant='outline' asChild>
+              <Link href={Routes.verifyEmail}>
                 <Mail className='h-4 w-4 mr-2' />
-              )}
-              Verify
+                Verify
+              </Link>
             </Button>
           ) : (
             <Button variant='outline' disabled>

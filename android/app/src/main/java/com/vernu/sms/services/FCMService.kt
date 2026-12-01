@@ -9,9 +9,13 @@ import com.vernu.sms.AppConstants
 import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.dtos.RegisterDeviceInputDTO
 import com.vernu.sms.dtos.RegisterDeviceResponseDTO
+import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.DeviceLog
 import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
+import com.vernu.sms.helpers.InstallId
+import com.vernu.sms.helpers.PullClient
+import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.models.SMSPayload
 import com.vernu.sms.workers.SmsSendWorker
@@ -29,6 +33,14 @@ class FCMService : FirebaseMessagingService() {
         val pushReceivedAt = System.currentTimeMillis()
 
         try {
+            val storedDeviceId = SharedPreferenceHelper.getSharedPreferenceString(
+                this, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
+            )
+            if (RegistrationChecks.isForOtherDevice(remoteMessage.data["deviceId"], storedDeviceId)) {
+                DeviceLog.log(this, "push_ignored", "other device")
+                return
+            }
+
             val messageType = remoteMessage.data["type"]
             if (messageType == "heartbeat_check") {
                 DeviceLog.log(this, "push_received", "heartbeat check")
@@ -36,10 +48,17 @@ class FCMService : FirebaseMessagingService() {
                 return
             }
 
+            // A doorbell carries no message; the phone asks the server for work
+            if (messageType == "poll" && remoteMessage.data["smsData"].isNullOrEmpty()) {
+                DeviceLog.log(this, "push_received", "poll")
+                PullClient.claimNow(this, "fcm_doorbell")
+                return
+            }
+
             val smsPayload = Gson().fromJson(remoteMessage.data["smsData"], SMSPayload::class.java)
 
             if (remoteMessage.data.isNotEmpty()) {
-                sendSMS(smsPayload, pushReceivedAt)
+                sendSMS(smsPayload, pushReceivedAt, storedDeviceId)
             }
         } catch (e: Exception) {
             TextbeeUtils.logException(e, "Error processing FCM message")
@@ -70,7 +89,8 @@ class FCMService : FirebaseMessagingService() {
         HeartbeatManager.scheduleHeartbeat(this)
     }
 
-    private fun sendSMS(smsPayload: SMSPayload?, pushReceivedAt: Long) {
+    // deviceId is the stored id the push was checked against
+    private fun sendSMS(smsPayload: SMSPayload?, pushReceivedAt: Long, deviceId: String?) {
         if (smsPayload == null) {
             Log.e(TAG, "SMS payload is null")
             return
@@ -86,14 +106,34 @@ class FCMService : FirebaseMessagingService() {
             DeviceLog.log(this, "push_invalid", "missing id or message")
             return
         }
+        val registered = RegistrationChecks.hasRegistration(
+            deviceId, SharedPreferenceHelper.getSharedPreferenceString(this, AppConstants.SHARED_PREFS_API_KEY_KEY, "")
+        )
+        if (!registered) {
+            DeviceLog.log(this, "push_ignored", "not connected", smsPayload.smsId)
+            return
+        }
+        // The phone could not report what it sends, so it sends nothing until the key works again
+        if (ApiKeyStatus.refusesSend(this)) {
+            DeviceLog.log(this, "push_ignored", "key rejected", smsPayload.smsId)
+            return
+        }
         DeviceLog.log(this, "push_received", "${recipients.size} recipient(s)", smsPayload.smsId)
+        SharedPreferenceHelper.setSharedPreferenceLong(
+            this, AppConstants.SHARED_PREFS_LAST_PUSH_RECEIVED_AT_MS_KEY, pushReceivedAt
+        )
 
         for (recipient in recipients) {
-            SmsSendWorker.enqueue(
-                this, recipient, smsPayload.message ?: "",
-                smsPayload.smsId, smsPayload.smsBatchId, smsPayload.simSubscriptionId,
-                pushReceivedAt
-            )
+            // One recipient that cannot be queued must not stop the others
+            try {
+                SmsSendWorker.enqueue(
+                    this, recipient, smsPayload.message ?: "",
+                    smsPayload.smsId, smsPayload.smsBatchId, smsPayload.simSubscriptionId,
+                    smsPayload.simSlotIndex, pushReceivedAt, deviceId
+                )
+            } catch (e: Exception) {
+                TextbeeUtils.logException(e, "Could not queue a pushed message")
+            }
         }
 
         Log.d(TAG, "Enqueued ${recipients.size} SMS for sending - Batch: ${smsPayload.smsBatchId}")
@@ -117,7 +157,10 @@ class FCMService : FirebaseMessagingService() {
             return
         }
 
-        val updateInput = RegisterDeviceInputDTO().apply { fcmToken = token }
+        val updateInput = RegisterDeviceInputDTO().apply {
+            fcmToken = token
+            installId = InstallId.get(this@FCMService)
+        }
         Log.d(TAG, "Updating FCM token for device: $deviceId")
 
         ApiManager.getApiService()
@@ -127,6 +170,7 @@ class FCMService : FirebaseMessagingService() {
                     call: Call<RegisterDeviceResponseDTO>,
                     response: Response<RegisterDeviceResponseDTO>
                 ) {
+                    ApiKeyStatus.record(this@FCMService, response.code(), apiKey)
                     if (response.isSuccessful) {
                         Log.d(TAG, "FCM token updated successfully")
                     } else {

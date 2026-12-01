@@ -15,6 +15,23 @@ const DEFAULT_INTERVAL_MINUTES = 30
 
 export type DevicePresence = 'online' | 'offline' | 'disabled' | 'unknown'
 
+// The status text and its colour, for the device list and the API key list
+export const PRESENCE: Record<DevicePresence, { label: string; className: string }> = {
+  online: { label: 'Online', className: 'text-success' },
+  offline: { label: 'Offline', className: 'text-warning' },
+  disabled: { label: 'Disabled', className: 'text-muted-foreground' },
+  // No heartbeat yet, so only the enabled flag is known.
+  unknown: { label: 'Enabled', className: 'text-success' },
+}
+
+// The tint of the status chip, which only phones show
+export const PRESENCE_CHIP: Record<DevicePresence, string> = {
+  online: 'max-md:bg-success/10',
+  offline: 'max-md:bg-warning/10',
+  disabled: 'max-md:bg-muted',
+  unknown: 'max-md:bg-success/10',
+}
+
 type PresenceInput = Pick<
   Device,
   'enabled' | 'lastHeartbeat' | 'heartbeatIntervalMinutes'

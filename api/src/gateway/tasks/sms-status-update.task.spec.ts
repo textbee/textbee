@@ -1,9 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { EXPIRE_CHUNK_SIZE, SmsStatusUpdateTask } from './sms-status-update.task';
+import {
+  EXPIRE_CHUNK_SIZE,
+  SmsStatusUpdateTask,
+  dispatchedTimeoutMinutes,
+} from './sms-status-update.task';
 import { SMS } from '../schemas/sms.schema';
 import { SMSBatch } from '../schemas/sms-batch.schema';
 import { SmsBatchStatusService } from '../sms-batch-status.service';
+import { WebhookService } from '../../webhook/webhook.service';
 
 describe('SmsStatusUpdateTask', () => {
   let task: SmsStatusUpdateTask;
@@ -22,8 +27,18 @@ describe('SmsStatusUpdateTask', () => {
     retryFailed: jest.fn(),
   };
 
+  const webhookService = { deliverNotification: jest.fn() };
+
+  const env = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...env };
+  });
+
   beforeEach(async () => {
     jest.clearAllMocks();
+    delete process.env.SMS_DISPATCHED_TIMEOUT_MINUTES;
+    delete process.env.SMS_FINAL_FAILURE_ENABLED;
     findResults = { pending: [], dispatched: [] };
     smsModel.find.mockImplementation((filter) => ({
       limit: () => ({
@@ -44,6 +59,7 @@ describe('SmsStatusUpdateTask', () => {
         { provide: getModelToken(SMS.name), useValue: smsModel },
         { provide: getModelToken(SMSBatch.name), useValue: smsBatchModel },
         { provide: SmsBatchStatusService, useValue: batchStatus },
+        { provide: WebhookService, useValue: webhookService },
       ],
     }).compile();
 
@@ -111,6 +127,30 @@ describe('SmsStatusUpdateTask', () => {
       expect(batchStatus.refresh).toHaveBeenCalledWith(['batch-3']);
     });
 
+    it('gives dispatched messages 2 hours and pending ones 20 minutes', async () => {
+      await task.handlePendingSmsTimeout();
+
+      const filters = smsModel.find.mock.calls.map(([filter]) => filter);
+      const pending = filters.find((filter) => filter.status === 'pending');
+      const dispatched = filters.find((filter) => filter.status === 'dispatched');
+      const ageMinutes = (cutoff: Date) => (Date.now() - cutoff.getTime()) / 60_000;
+      expect(ageMinutes(pending.requestedAt.$lt)).toBeCloseTo(20, 1);
+      expect(ageMinutes(dispatched.dispatchedAt.$lt)).toBeCloseTo(120, 1);
+      const [batchFilter] = smsBatchModel.updateMany.mock.calls[0];
+      expect(ageMinutes(batchFilter.createdAt.$lt)).toBeCloseTo(20, 1);
+    });
+
+    it('reads the dispatched timeout from the environment', async () => {
+      process.env.SMS_DISPATCHED_TIMEOUT_MINUTES = '45';
+
+      await task.handlePendingSmsTimeout();
+
+      const dispatched = smsModel.find.mock.calls
+        .map(([filter]) => filter)
+        .find((filter) => filter.status === 'dispatched');
+      expect((Date.now() - dispatched.dispatchedAt.$lt.getTime()) / 60_000).toBeCloseTo(45, 1);
+    });
+
     it('keeps going in chunks until a short page', async () => {
       const full = Array.from({ length: EXPIRE_CHUNK_SIZE }, (_, i) => ({
         _id: `sms-${i}`,
@@ -151,6 +191,80 @@ describe('SmsStatusUpdateTask', () => {
       );
       expect(batchStatus.retryFailed).toHaveBeenCalled();
       expect(batchStatus.recomputeStaleProcessing).toHaveBeenCalled();
+    });
+  });
+
+  describe('dispatchedTimeoutMinutes', () => {
+    it('defaults to 120 and never goes below 20', () => {
+      expect(dispatchedTimeoutMinutes()).toBe(120);
+
+      process.env.SMS_DISPATCHED_TIMEOUT_MINUTES = 'abc';
+      expect(dispatchedTimeoutMinutes()).toBe(120);
+
+      process.env.SMS_DISPATCHED_TIMEOUT_MINUTES = '0';
+      expect(dispatchedTimeoutMinutes()).toBe(120);
+
+      process.env.SMS_DISPATCHED_TIMEOUT_MINUTES = '5';
+      expect(dispatchedTimeoutMinutes()).toBe(20);
+
+      process.env.SMS_DISPATCHED_TIMEOUT_MINUTES = '180';
+      expect(dispatchedTimeoutMinutes()).toBe(180);
+    });
+  });
+
+  describe('messages no phone collected', () => {
+    const heldFilters = () =>
+      smsModel.find.mock.calls
+        .map(([filter]) => filter)
+        .filter((filter) => filter['metadata.claimableAt']);
+
+    it('does not look for them when the switch is off', async () => {
+      await task.handlePendingSmsTimeout();
+      expect(heldFilters()).toHaveLength(0);
+      expect(webhookService.deliverNotification).not.toHaveBeenCalled();
+    });
+
+    it('fails only rows never handed to a phone, 73 hours after they were due', async () => {
+      process.env.SMS_FINAL_FAILURE_ENABLED = 'true';
+      const failedSms = {
+        _id: 'sms-9',
+        user: { _id: 'user-1' },
+        depopulate: jest.fn(),
+      };
+      smsModel.find.mockImplementation((filter) => {
+        if (filter['metadata.claimableAt']) {
+          return {
+            limit: () => ({ lean: async () => [{ _id: 'sms-9', smsBatch: 'batch-9' }] }),
+          };
+        }
+        if (filter.status === 'failed') {
+          return { populate: async () => [failedSms] };
+        }
+        return { limit: () => ({ lean: async () => [] }) };
+      });
+      webhookService.deliverNotification.mockResolvedValue(undefined);
+
+      await task.handlePendingSmsTimeout();
+      const after = Date.now();
+
+      const [filter] = heldFilters();
+      expect(filter.status).toEqual({ $in: ['pending', 'unknown'] });
+      expect(filter['metadata.handedTo']).toEqual({ $exists: false });
+      expect(filter['metadata.fcmMessageId']).toEqual({ $exists: false });
+      const cutoff = filter.requestedAt.$lt.getTime();
+      expect(after - cutoff).toBeGreaterThanOrEqual(73 * 3600 * 1000);
+      expect(filter.$or[1].dispatchDueAt.$lt.getTime()).toBe(cutoff);
+
+      const [, update] = smsModel.updateMany.mock.calls.find(
+        ([updateFilter]) => updateFilter['metadata.claimableAt'],
+      );
+      expect(update[0].$set.status).toEqual({ $literal: 'failed' });
+      expect(update[0].$set.errorCode).toEqual({ $literal: 'SEND_TIMEOUT' });
+      expect(webhookService.deliverNotification).toHaveBeenCalledTimes(1);
+      expect(webhookService.deliverNotification.mock.calls[0][0].event).toBe(
+        'MESSAGE_FAILED',
+      );
+      expect(batchStatus.refresh).toHaveBeenCalledWith(['batch-9']);
     });
   });
 });

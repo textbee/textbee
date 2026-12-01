@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vernu.sms.AppConstants
 import com.vernu.sms.TextbeeUtils
+import com.vernu.sms.helpers.ApiKeyStatus
+import com.vernu.sms.helpers.DeviceConfig
 import com.vernu.sms.helpers.DeviceHealth
 import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.HealthInputs
@@ -15,6 +17,7 @@ import com.vernu.sms.helpers.HealthRow
 import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,8 +74,8 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
             context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, enabled
         )
         try {
-            if (enabled) TextbeeUtils.startStickyNotificationService(context)
-            else TextbeeUtils.stopStickyNotificationService(context)
+            if (enabled) KeepAlive.start(context)
+            else KeepAlive.stop(context)
         } catch (e: Exception) {
             TextbeeUtils.logException(e, "Sticky notification toggle from health screen failed")
         }
@@ -106,6 +109,15 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                     context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, false
                 ),
                 sdkInt = Build.VERSION.SDK_INT,
+                periodMinutes = DeviceHealthRows.healthPeriodMinutes(
+                    HeartbeatManager.appliedPeriodMinutes(context),
+                    DeviceConfig.periodicJobMinutes(context)
+                ),
+                receiveSmsEnabled = SharedPreferenceHelper.getSharedPreferenceBoolean(
+                    context, AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY, false
+                ),
+                apiKeyRejectedAtMs = ApiKeyStatus.rejectedAt(context),
+                stickyAvailable = KeepAlive.AVAILABLE,
             )
         }
 
