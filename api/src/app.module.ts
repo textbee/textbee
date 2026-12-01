@@ -20,6 +20,7 @@ import { AnalyticsModule } from './analytics/analytics.module'
 import { NotificationsModule } from './notifications/notifications.module'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { HealthModule } from './health/health.module'
+import { DeviceLinksModule } from './device-links/device-links.module'
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { HealthModule } from './health/health.module'
     AnalyticsModule,
     NotificationsModule,
     HealthModule,
+    DeviceLinksModule,
   ],
   controllers: [],
   providers: [

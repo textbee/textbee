@@ -2,7 +2,6 @@ package com.vernu.sms.dtos
 
 class SimInfoDTO {
     var subscriptionId: Int = 0
-    var iccId: String? = null
     var cardId: Int? = null
     var carrierName: String? = null
     var displayName: String? = null

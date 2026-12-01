@@ -14,6 +14,7 @@ describe('GatewayController API key recording', () => {
     heartbeat: jest.Mock
     registerDevice: jest.Mock
     updateDevice: jest.Mock
+    completeSignInConnect: jest.Mock
   }
   let controller: GatewayController
 
@@ -22,6 +23,7 @@ describe('GatewayController API key recording', () => {
       heartbeat: jest.fn().mockResolvedValue({ success: true }),
       registerDevice: jest.fn().mockResolvedValue({ _id: deviceId }),
       updateDevice: jest.fn().mockResolvedValue({ _id: deviceId }),
+      completeSignInConnect: jest.fn().mockResolvedValue(undefined),
     }
     controller = new GatewayController(
       gatewayService as unknown as GatewayService,
@@ -35,7 +37,16 @@ describe('GatewayController API key recording', () => {
       deviceId,
       {},
       apiKeyId,
+      {},
+      false,
     )
+  })
+
+  it('says when the key of a heartbeat is a phone sign-in key', async () => {
+    const signInRequest = { user, apiKey: { _id: apiKeyId, user: user._id, source: 'device-link' } }
+    await controller.heartbeat(deviceId, {} as any, signInRequest)
+
+    expect(gatewayService.heartbeat).toHaveBeenCalledWith(deviceId, {}, apiKeyId, {}, true)
   })
 
   it('passes no key id for a heartbeat signed in with a dashboard session', async () => {
@@ -45,6 +56,8 @@ describe('GatewayController API key recording', () => {
       deviceId,
       {},
       undefined,
+      {},
+      false,
     )
   })
 
@@ -55,6 +68,7 @@ describe('GatewayController API key recording', () => {
       { model: 'Pixel 8' },
       user,
       apiKeyId,
+      {},
     )
   })
 
@@ -65,18 +79,45 @@ describe('GatewayController API key recording', () => {
       { model: 'Pixel 8' },
       user,
       undefined,
+      {},
     )
   })
 
-  it('records nothing for a device update, even with a key or a key field in the body', async () => {
-    await controller.updateDevice(deviceId, {
-      name: 'Office',
-      apiKey: String(apiKeyId),
-    } as any)
+  it('passes a hand-made key as the request key, not as a sign-in key, and ignores a key field in the body', async () => {
+    await controller.updateDevice(
+      deviceId,
+      { name: 'Office', apiKey: String(apiKeyId) } as any,
+      apiKeyRequest,
+    )
 
-    expect(gatewayService.updateDevice).toHaveBeenCalledWith(deviceId, {
-      name: 'Office',
+    expect(gatewayService.updateDevice).toHaveBeenCalledWith(
+      deviceId,
+      { name: 'Office' },
+      { apiKeyId: undefined, requestKeyId: apiKeyId, phone: {} },
+    )
+  })
+
+  it('records a phone sign-in key for a device update and completes its connect', async () => {
+    const signInKey = {
+      _id: apiKeyId,
+      user: user._id,
+      source: 'device-link',
+      linkedDevice: deviceId,
+    }
+    const headers = { 'x-install-id': 'install-a', 'x-phone-id': 'p'.repeat(64), 'x-app-signer': 's'.repeat(64) }
+    await controller.updateDevice(deviceId, { fcmToken: 'token-a' } as any, {
+      user,
+      apiKey: signInKey,
+      headers,
     })
+
+    const phone = { installId: 'install-a', phoneId: 'p'.repeat(64), phoneSigner: 's'.repeat(64) }
+    expect(gatewayService.updateDevice).toHaveBeenCalledWith(
+      deviceId,
+      { fcmToken: 'token-a' },
+      { apiKeyId, requestKeyId: apiKeyId, phone },
+    )
+    expect(gatewayService.completeSignInConnect).toHaveBeenCalledWith(deviceId, signInKey, phone)
   })
 
   it('passes the install id of a registration to the service', async () => {
@@ -89,20 +130,23 @@ describe('GatewayController API key recording', () => {
       { fcmToken: 'token-a', installId: 'install-a' },
       user,
       apiKeyId,
+      {},
     )
   })
 
   it('passes the install id of a device update to the service', async () => {
-    await controller.updateDevice(deviceId, {
-      fcmToken: 'token-a',
-      installId: 'install-a',
-      pushInstallId: 'x',
-    } as any)
+    await controller.updateDevice(
+      deviceId,
+      { fcmToken: 'token-a', installId: 'install-a', pushInstallId: 'x' } as any,
+      sessionRequest,
+    )
 
-    expect(gatewayService.updateDevice).toHaveBeenCalledWith(deviceId, {
-      fcmToken: 'token-a',
-      installId: 'install-a',
-    })
+    expect(gatewayService.updateDevice).toHaveBeenCalledWith(
+      deviceId,
+      { fcmToken: 'token-a', installId: 'install-a' },
+      { apiKeyId: undefined, requestKeyId: undefined, phone: {} },
+    )
+    expect(gatewayService.completeSignInConnect).not.toHaveBeenCalled()
   })
 })
 

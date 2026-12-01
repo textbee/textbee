@@ -80,6 +80,10 @@ export interface Device {
   simNumbers?: SimNumber[] | null
   // The API key the app on this phone last used is revoked.
   apiKeyRevoked?: boolean
+  // 'device-link' when that key was made by phone sign-in
+  apiKeySource?: string
+  // When the dashboard's Disconnect device turned it off; only while it is off for that reason
+  disconnectedAt?: string | null
   createdAt?: string
 }
 
@@ -108,6 +112,8 @@ export interface ApiKeyDevice {
 export interface ApiKey {
   _id: string
   apiKey: string
+  // Last 4 characters; missing on an older key not used since the field was added
+  keyTail?: string
   name?: string
   status?: 'active' | 'revoked'
   lastUsedAt?: string | null
@@ -116,7 +122,22 @@ export interface ApiKey {
   usageCount?: number
   // Active keys only.
   devices?: ApiKeyDevice[]
+  // 'device-link' for a key made by phone sign-in; missing for a hand-made key
+  source?: string
+  // The phone a sign-in key works for; null when that device was deleted
+  linkedDevice?: LinkedDevice | null
 }
+
+export interface LinkedDevice {
+  _id: string
+  name?: string | null
+  brand?: string | null
+  model?: string | null
+  lastHeartbeat?: string | null
+  enabled?: boolean
+}
+
+export const SIGN_IN_KEY_SOURCE = 'device-link'
 
 export interface Plan {
   name?: string
@@ -134,6 +155,20 @@ export interface Plan {
   monthlyPrice?: number
   yearlyPrice?: number
   isActive?: boolean
+  // Live checkout promotion for this plan. Absent or null when none applies.
+  promotion?: PlanPromotion | null
+}
+
+/** A promotion from /billing/plans. Prices are in cents. */
+export interface PlanPromotion {
+  label: string
+  percentOff: number
+  endsAt: string | null
+  duration: 'once' | 'repeating' | 'forever'
+  durationInMonths: number | null
+  monthlyPrice: number | null
+  yearlyPrice: number | null
+  newCheckoutsOnly: boolean
 }
 
 export interface SubscriptionUsage {
@@ -167,6 +202,7 @@ export interface Subscription {
   subscriptionStartDate?: string
   currentPeriodEnd?: string
   cancelAtPeriodEnd?: boolean
+  discountId?: string | null
   customDailyLimit?: number | null
   customMonthlyLimit?: number | null
   customBulkSendLimit?: number | null
@@ -251,4 +287,70 @@ export interface NotificationEvent {
   notificationId: string
   type: NotificationEventType
   variantId?: string
+}
+
+// Phone sign-in: the link page's view of one request. The server builds the
+// choices and every text; the page only shows them.
+export interface DeviceLinkWarning {
+  code: string
+  text: string
+}
+
+export interface DeviceLinkDeviceOption {
+  type: 'reconnect'
+  deviceId: string
+  name: string | null
+  brand: string | null
+  model: string | null
+  lastSeenAt: string | null
+  enabled: boolean
+  match?: string
+  warning: DeviceLinkWarning | null
+  allowed: boolean
+  group: 'main' | 'replace'
+  // The "Turn this device on" box, for a device that is off. Null or missing:
+  // no box. allowed is false when turning it on would pass the plan's limit.
+  // disconnectedAt: when the dashboard's Disconnect device turned it off.
+  turnOn?: { default: boolean; allowed: boolean; disconnectedAt?: string | null } | null
+}
+
+export interface DeviceLinkNewOption {
+  type: 'new'
+  allowed: boolean
+  warning: DeviceLinkWarning | null
+  group: 'main'
+}
+
+export type DeviceLinkOption = DeviceLinkDeviceOption | DeviceLinkNewOption
+
+export interface DeviceLinkLookup {
+  mode: 'choose' | 'reconnect-only' | 'blocked'
+  status: 'pending' | 'approved' | 'denied'
+  phone: { name?: string | null; brand?: string | null; model?: string | null }
+  requestedFrom?: string
+  browserFrom?: string
+  sameNetwork?: boolean
+  strongSameNetwork?: boolean
+  mustTypeCode: boolean
+  accountEmail?: string
+  emailVerified?: boolean
+  expiresAt: string
+  // Seconds left on the server's clock, when the server sends them
+  secondsLeft?: number
+  // null or missing: no default choice. Otherwise the page offers to make a
+  // new phone the account's default device.
+  defaultChoice?: { currentDefaultName: string | null } | null
+  defaultName?: string
+  // limit is null on a plan without a device limit
+  deviceLimit?: { limit: number | null; active: number; reached: boolean }
+  // A Device ID, 'new', or null
+  suggested: string | null
+  message: string | null
+  options: DeviceLinkOption[]
+}
+
+// Whether the dashboard offers the code field, and which tab opens first
+export interface DeviceLinkSettings {
+  enabled: boolean
+  defaultTab?: string
 }

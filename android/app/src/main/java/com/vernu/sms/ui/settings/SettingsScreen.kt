@@ -1,7 +1,6 @@
 package com.vernu.sms.ui.settings
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,12 +24,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.vernu.sms.BuildConfig
+import com.vernu.sms.helpers.ApiKeyMask
+import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.PreferredSim
 import com.vernu.sms.helpers.SmsPermissionHelp
+import com.vernu.sms.helpers.UpdateNotifier
+import com.vernu.sms.services.KeepAlive
 import com.vernu.sms.ui.components.rememberReceiveSmsPermission
 import com.vernu.sms.ui.onboarding.OnboardingActivity
+import com.vernu.sms.ui.components.AppOutlinedButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +49,7 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showDisconnectDialog by remember { mutableStateOf(false) }
+    var disconnecting by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showDeviceNameDialog by remember { mutableStateOf(false) }
     var editedDeviceName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
@@ -71,7 +75,9 @@ fun SettingsScreen(
     val receivePermission = rememberReceiveSmsPermission()
     val receivePermissionMissing = state.isReceiveSmsEnabled && !receivePermission.granted
 
+    // The main frame already applies the navigation bar
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -96,6 +102,14 @@ fun SettingsScreen(
         ) {
             SettingsSectionHeader("Account")
 
+            if (state.accountLabel.isNotEmpty()) {
+                SettingsRow(
+                    icon = Icons.Default.AccountCircle,
+                    title = "Account",
+                    subtitle = state.accountLabel
+                )
+            }
+
             SettingsRow(
                 icon = Icons.Default.Fingerprint,
                 title = "Device ID",
@@ -111,19 +125,13 @@ fun SettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Key,
                 title = "API Key",
-                subtitle = if (state.apiKey.isEmpty()) "Not set" else "••••••••" + state.apiKey.takeLast(4),
-                trailing = {
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(state.apiKey)) }) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp))
-                    }
-                }
+                subtitle = if (state.apiKey.isEmpty()) "Not set" else ApiKeyMask.format(state.apiKey)
             )
 
             SettingsRow(
                 icon = Icons.Default.Key,
-                title = "Change API key",
-                subtitle = if (state.isApiKeyRejected) "Not working. Tap to add a new key."
-                    else "Use a different API key on this device",
+                title = "Reconnect this device",
+                subtitle = if (state.isApiKeyRejected) "Disconnected. Tap to reconnect." else null,
                 subtitleColor = if (state.isApiKeyRejected) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 onClick = { context.startActivity(OnboardingActivity.addApiKeyIntent(context)) },
@@ -252,13 +260,15 @@ fun SettingsScreen(
                 }
             )
 
-            SettingsSwitchRow(
-                icon = Icons.Default.NotificationsActive,
-                title = "Sticky Notification",
-                subtitle = "Keeps the gateway alive in the background",
-                checked = state.isStickyNotificationEnabled,
-                onCheckedChange = { viewModel.setStickyNotification(it) }
-            )
+            if (KeepAlive.AVAILABLE) {
+                SettingsSwitchRow(
+                    icon = Icons.Default.NotificationsActive,
+                    title = "Sticky Notification",
+                    subtitle = "Keeps the gateway alive in the background",
+                    checked = state.isStickyNotificationEnabled,
+                    onCheckedChange = { viewModel.setStickyNotification(it) }
+                )
+            }
 
             SettingsRow(
                 icon = Icons.Default.Info,
@@ -277,46 +287,51 @@ fun SettingsScreen(
                 }
             )
 
-            SettingsRow(
-                icon = Icons.Default.SystemUpdate,
-                title = "Check for Updates",
-                onClick = {
-                    val versionInfo = "${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})"
-                    val url = "https://textbee.dev/download?currentVersion=${Uri.encode(versionInfo)}"
-                    Links.open(context, url)
-                },
-                trailing = {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                }
-            )
+            UpdateNotifier.downloadUrl()?.let { url ->
+                SettingsRow(
+                    icon = Icons.Default.SystemUpdate,
+                    title = "Check for Updates",
+                    onClick = { Links.open(context, url) },
+                    trailing = {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                )
+            }
 
             SettingsSectionHeader("Community")
 
+            val supportByEmail = ChannelLinks.SUPPORT.startsWith("mailto:")
             SettingsRow(
-                icon = Icons.Default.SupportAgent,
+                icon = if (supportByEmail) Icons.Default.Email else Icons.Default.SupportAgent,
                 title = "Get Support",
                 onClick = {
-                    Links.open(context, "https://app.textbee.dev/dashboard/account/get-support")
+                    Links.open(context, ChannelLinks.SUPPORT)
                 },
-                trailing = {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                trailing = if (supportByEmail) null else {
+                    {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
                 }
             )
 
-            SettingsRow(
-                icon = Icons.Default.Forum,
-                title = "Join our Discord",
-                subtitle = "Get help from the community",
-                onClick = {
-                    Links.open(context, "https://textbee.dev/discord")
-                },
-                trailing = {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                }
-            )
+            val communityUrl = ChannelLinks.community
+            val communityTitle = ChannelLinks.communityTitle
+            if (communityUrl != null && communityTitle != null) {
+                SettingsRow(
+                    icon = Icons.Default.Forum,
+                    title = communityTitle,
+                    subtitle = "Get help from the community",
+                    onClick = {
+                        Links.open(context, communityUrl)
+                    },
+                    trailing = {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                )
+            }
 
             SettingsRow(
                 icon = Icons.Default.Share,
@@ -345,7 +360,7 @@ fun SettingsScreen(
                 icon = Icons.Default.Gavel,
                 title = "Terms of Service",
                 onClick = {
-                    Links.open(context, "https://textbee.dev/terms-of-service")
+                    Links.open(context, "https://textbee.dev/terms-of-service?view=app")
                 },
                 trailing = {
                     Icon(Icons.Default.OpenInBrowser, contentDescription = null,
@@ -357,7 +372,7 @@ fun SettingsScreen(
                 icon = Icons.Default.Policy,
                 title = "Privacy Policy",
                 onClick = {
-                    Links.open(context, "https://textbee.dev/privacy-policy")
+                    Links.open(context, "https://textbee.dev/privacy-policy?view=app")
                 },
                 trailing = {
                     Icon(Icons.Default.OpenInBrowser, contentDescription = null,
@@ -441,14 +456,16 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                Links.open(context, "https://textbee.dev")
+                        ChannelLinks.home?.let { url ->
+                            AppOutlinedButton(
+                                onClick = {
+                                    Links.open(context, url)
+                                }
+                            ) {
+                                Text("textbee.dev")
                             }
-                        ) {
-                            Text("textbee.dev")
                         }
-                        OutlinedButton(
+                        AppOutlinedButton(
                             onClick = {
                                 Links.open(context, "https://github.com/textbee/textbee")
                             }
@@ -467,12 +484,18 @@ fun SettingsScreen(
     if (showDisconnectDialog) {
         AlertDialog(
             onDismissRequest = { showDisconnectDialog = false },
-            title = { Text("Disconnect Device?") },
-            text = { Text("This will remove all credentials from this device. You'll need to reconnect to use the gateway.") },
+            title = { Text("Disconnect this phone?") },
+            text = {
+                Text(
+                    "It stops sending and receiving SMS. The device stays in your dashboard, turned off, " +
+                        "with its history. To use this phone with another account, disconnect first."
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showDisconnectDialog = false
+                        disconnecting = true
                         onDisconnect()
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -481,6 +504,19 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showDisconnectDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (disconnecting) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Disconnecting") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            },
+            confirmButton = {}
         )
     }
 }

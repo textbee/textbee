@@ -122,22 +122,23 @@ class DeviceHealthRowsTest {
     @Test
     fun aWorkingApiKeyIsGreen() {
         val row = DeviceHealthRows.apiKeyRow(0L)
-        assertEquals("API key", row.title)
+        assertEquals("Connection", row.title)
         assertEquals("Working", row.detail)
         assertEquals(HealthStatus.GREEN, row.status)
         assertEquals(HealthAction.NONE, row.action)
     }
 
     @Test
-    fun aRejectedApiKeyIsRedAndCounts() {
+    fun aRejectedApiKeyIsAmberAndCounts() {
         val row = DeviceHealthRows.apiKeyRow(now) { "Nov 12, 2026, 3:04 PM" }
-        assertEquals(HealthStatus.RED, row.status)
-        assertEquals("Rejected since Nov 12, 2026, 3:04 PM. Create a new API key in the dashboard and add it here.", row.detail)
+        assertEquals("Connection", row.title)
+        assertEquals(HealthStatus.AMBER, row.status)
+        assertEquals("Disconnected since Nov 12, 2026, 3:04 PM. textbee cannot send or receive messages on this device until you reconnect it.", row.detail)
         assertEquals(HealthAction.ADD_API_KEY, row.action)
-        assertEquals("Add API key", row.actionLabel)
+        assertEquals("Reconnect", row.actionLabel)
 
         val rows = DeviceHealthRows.build(inputs().copy(apiKeyRejectedAtMs = now, timeText = { "then" }))
-        assertEquals("Rejected since then. Create a new API key in the dashboard and add it here.",
+        assertEquals("Disconnected since then. textbee cannot send or receive messages on this device until you reconnect it.",
             rows.first { it.id == "api_key" }.detail)
         assertEquals(1, DeviceHealthRows.issueCount(rows))
     }
@@ -148,6 +149,13 @@ class DeviceHealthRowsTest {
         assertEquals(2, DeviceHealthRows.issueCount(rows))
         assertEquals(HealthAction.OPEN_BATTERY_SETTINGS, rows.first { it.id == "battery" }.action)
         assertEquals(HealthAction.TOGGLE_STICKY, rows.first { it.id == "sticky" }.action)
+    }
+
+    @Test
+    fun noStickyRowWithoutTheService() {
+        val rows = DeviceHealthRows.build(inputs(allGood.copy(stickyNotificationEnabled = false)).copy(stickyAvailable = false))
+        assertNull(rows.find { it.id == "sticky" })
+        assertEquals(0, DeviceHealthRows.issueCount(rows))
     }
 
     @Test

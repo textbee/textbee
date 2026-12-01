@@ -56,6 +56,8 @@ data class HealthInputs(
     val receiveSmsEnabled: Boolean = false,
     // 0 while the key works
     val apiKeyRejectedAtMs: Long = 0L,
+    // False in builds without the sticky notification service
+    val stickyAvailable: Boolean = true,
     val timeText: (Long) -> String = DeviceHealthRows::timeText,
 )
 
@@ -79,12 +81,14 @@ object DeviceHealthRows {
             null -> HealthRow("battery", "Battery usage", "Could not read", HealthStatus.AMBER, countsAsIssue = false)
         }
 
-        rows += if (s.stickyNotificationEnabled) {
-            HealthRow("sticky", "Sticky notification", "On. A permanent notification tells Android to keep textbee running.", HealthStatus.GREEN)
-        } else {
-            HealthRow("sticky", "Sticky notification",
-                "Off. Turning it on keeps a permanent notification, which is what tells Android not to shut the app down.",
-                HealthStatus.AMBER, HealthAction.TOGGLE_STICKY, "Turn on")
+        if (i.stickyAvailable) {
+            rows += if (s.stickyNotificationEnabled) {
+                HealthRow("sticky", "Sticky notification", "On. A permanent notification tells Android to keep textbee running.", HealthStatus.GREEN)
+            } else {
+                HealthRow("sticky", "Sticky notification",
+                    "Off. Turning it on keeps a permanent notification, which is what tells Android not to shut the app down.",
+                    HealthStatus.AMBER, HealthAction.TOGGLE_STICKY, "Turn on")
+            }
         }
 
         val powerNow = listOfNotNull(
@@ -167,11 +171,11 @@ object DeviceHealthRows {
 
     fun apiKeyRow(rejectedAtMs: Long, timeText: (Long) -> String = ::timeText): HealthRow =
         if (rejectedAtMs <= 0L) {
-            HealthRow("api_key", "API key", "Working", HealthStatus.GREEN)
+            HealthRow("api_key", "Connection", "Working", HealthStatus.GREEN)
         } else {
-            HealthRow("api_key", "API key",
-                "Rejected since ${timeText(rejectedAtMs)}. Create a new API key in the dashboard and add it here.",
-                HealthStatus.RED, HealthAction.ADD_API_KEY, "Add API key")
+            HealthRow("api_key", "Connection",
+                "Disconnected since ${timeText(rejectedAtMs)}. textbee cannot send or receive messages on this device until you reconnect it.",
+                HealthStatus.AMBER, HealthAction.ADD_API_KEY, "Reconnect")
         }
 
     fun timeText(ms: Long): String =

@@ -9,6 +9,7 @@ import {
   DeviceSchema,
 } from './schemas/device.schema'
 import { DeviceTombstone } from './schemas/device-tombstone.schema'
+import { DeviceLink } from '../device-links/schemas/device-link.schema'
 import { SMS } from './schemas/sms.schema'
 import { SMSBatch } from './schemas/sms-batch.schema'
 import { SMSPartReport } from './schemas/sms-part-report.schema'
@@ -101,6 +102,8 @@ describe('GatewayService', () => {
   const mockAuthService = {
     getUserApiKeys: jest.fn(),
     findActiveApiKeyIds: jest.fn(),
+    findSignInKeyIds: jest.fn().mockResolvedValue(new Set()),
+    revokeSignInKeysOfDevice: jest.fn().mockResolvedValue(undefined),
   }
 
   const mockWebhookService = {
@@ -187,6 +190,10 @@ describe('GatewayService', () => {
           provide: SmsBatchStatusService,
           useValue: mockBatchStatus,
         },
+        {
+          provide: getModelToken(DeviceLink.name),
+          useValue: { findOne: jest.fn(), updateOne: jest.fn() },
+        },
       ],
       imports: [ConfigModule],
     }).compile()
@@ -269,6 +276,7 @@ describe('GatewayService', () => {
           fcmTokenInvalidatedAt: undefined,
           fcmTokenInvalidReason: undefined,
         }),
+        { phone: {} },
       )
       expect(result).toBeDefined()
 
@@ -448,6 +456,7 @@ describe('GatewayService', () => {
         expect(updateDevice).toHaveBeenCalledWith(
           'device123',
           expect.objectContaining({ installerPackage: 'com.android.vending' }),
+          { phone: {} },
         )
         updateDevice.mockRestore()
       })
@@ -541,6 +550,44 @@ describe('GatewayService', () => {
         service.registerDevice(mockDeviceInput, mockUser),
       ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS })
       expect(mockDeviceModel.create).not.toHaveBeenCalled()
+    })
+
+    describe('device limit message', () => {
+      const limitMessage = async (installerPackage?: string) => {
+        mockDeviceModel.findOne.mockResolvedValue(null)
+        mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+        mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+        mockDeviceModel.countDocuments.mockResolvedValue(1)
+        const error: any = await service
+          .registerDevice({ ...mockDeviceInput, installerPackage }, mockUser)
+          .catch((e) => e)
+        return error.getResponse().message as string
+      }
+
+      it('keeps the pricing address for an APK install', async () => {
+        expect(await limitMessage('com.example.files')).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address when the installer name has spaces around it', async () => {
+        const message = await limitMessage(' com.android.vending ')
+        expect(message).not.toContain('pricing')
+      })
+
+      it('keeps the pricing address when the installer is not reported', async () => {
+        expect(await limitMessage(undefined)).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address for a play_store install', async () => {
+        const message = await limitMessage('com.android.vending')
+        expect(message).not.toContain('pricing')
+        expect(message).toBe(
+          'Active device limit reached: your plan allows up to 1 active device(s) and you have 1. Disable or delete another device',
+        )
+      })
     })
 
     it('should mark the first device of a user as the default', async () => {
@@ -744,6 +791,31 @@ describe('GatewayService', () => {
       expect(device).not.toHaveProperty('apiKey')
     })
 
+    it('names the key source only for a device whose key is a phone sign-in key', async () => {
+      const signInKeyId = new Types.ObjectId()
+      const handMadeKeyId = new Types.ObjectId()
+      findDevices([
+        stored({ _id: new Types.ObjectId(), model: 'Pixel 8', apiKey: signInKeyId }),
+        stored({ _id: new Types.ObjectId(), model: 'Pixel 7', apiKey: handMadeKeyId }),
+        stored({ _id: new Types.ObjectId(), model: 'Pixel 6' }),
+      ])
+      mockAuthService.findActiveApiKeyIds.mockResolvedValue(
+        new Set([String(signInKeyId), String(handMadeKeyId)]),
+      )
+      mockAuthService.findSignInKeyIds.mockResolvedValueOnce(new Set([String(signInKeyId)]))
+
+      const [phone, handMade, none] = await service.getDevicesForUser(mockUser)
+
+      expect(mockAuthService.findSignInKeyIds).toHaveBeenCalledWith(mockUser._id, [
+        signInKeyId,
+        handMadeKeyId,
+      ])
+      expect(phone.apiKeySource).toBe('device-link')
+      expect(handMade).not.toHaveProperty('apiKeySource')
+      expect(none).not.toHaveProperty('apiKeySource')
+      expect(JSON.stringify([phone, handMade, none])).not.toContain(String(signInKeyId))
+    })
+
     it('keeps the recorded API key out of every default device read and every serialized device', () => {
       expect(DeviceSchema.path('apiKey').options.select).toBe(false)
 
@@ -842,6 +914,24 @@ describe('GatewayService', () => {
       for (const field of hidden) {
         expect(json).not.toHaveProperty(field)
       }
+      expect(json.model).toBe('Pixel 8')
+    })
+
+    it('keeps the phone id, owner and call count fields out of every default device read and every serialized device', () => {
+      const fields = ['phoneId', 'phoneSigner', 'phoneIdSource', 'ownerInstallId', 'otherInstallCalls']
+      for (const field of fields) {
+        expect(DeviceSchema.path(field)?.options.select ?? DeviceSchema.path(`${field}.count`)?.options.select).toBe(false)
+        expect(DEVICE_HIDDEN_FIELDS).toContain(field)
+      }
+      const json = new DeviceModel({
+        model: 'Pixel 8',
+        phoneId: 'hash',
+        phoneSigner: 'signer',
+        phoneIdSource: 'sign-in',
+        ownerInstallId: 'install-a',
+        otherInstallCalls: { count: 2, lastAt: new Date() },
+      }).toJSON()
+      for (const field of fields) expect(json).not.toHaveProperty(field)
       expect(json.model).toBe('Pixel 8')
     })
 
@@ -1099,6 +1189,62 @@ describe('GatewayService', () => {
       ...mockDeviceInput,
     }
 
+    it('leaves out the pricing address when a play_store install is blocked by the device limit', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, {
+          ...mockDeviceInput,
+          enabled: true,
+          installerPackage: 'com.android.vending',
+        })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('uses the stored install source when the request only turns the device on', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+        appVersionHistory: [{ versionCode: 22, installSource: 'play_store' }],
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('keeps the pricing address for a device with no stored install source', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).toContain('https://textbee.dev/pricing')
+    })
+
     it('should update device if it exists', async () => {
       mockDeviceModel.findById.mockResolvedValue(mockDevice)
       mockDeviceModel.findByIdAndUpdate.mockResolvedValue({
@@ -1114,7 +1260,11 @@ describe('GatewayService', () => {
       )
       expect(mockDeviceModel.findByIdAndUpdate).toHaveBeenCalledWith(
         mockDeviceId,
-        { $set: mockDeviceInput },
+        // Setting enabled ends a dashboard disconnect record
+        {
+          $set: mockDeviceInput,
+          $unset: { turnedOffBy: 1, turnedOffAt: 1, turnedOffInstallId: 1, turnedOffKeyId: 1 },
+        },
         { returnDocument: 'after' },
       )
       expect(result).toBeDefined()
@@ -5558,10 +5708,18 @@ describe('GatewayService', () => {
         _id: deviceId,
         name: 'Pixel',
       })
+      mockDeviceModel.findOneAndUpdate.mockResolvedValue({
+        _id: deviceId,
+        name: 'Pixel',
+      })
     })
 
-    const heartbeatUpdate = () =>
-      mockDeviceModel.findByIdAndUpdate.mock.calls[0][1].$set
+    // The main write: guarded by a filter when it sets the push address or the key
+    const heartbeatWrites = () => [
+      ...mockDeviceModel.findOneAndUpdate.mock.calls,
+      ...mockDeviceModel.findByIdAndUpdate.mock.calls,
+    ]
+    const heartbeatUpdate = () => heartbeatWrites()[0][1].$set
 
     it('stores the android power state', async () => {
       await service.heartbeat(deviceId, {
@@ -5802,14 +5960,14 @@ describe('GatewayService', () => {
 
         expect(mockDeviceModel.findById.mock.calls[0]).toEqual([
           deviceId,
-          { '+apiKey': 1, ...APP_VERSION_HISTORY_PROJECTION },
+          { '+apiKey': 1, '+phoneId': 1, ...APP_VERSION_HISTORY_PROJECTION },
         ])
       })
 
       it('records a new key in the same write as the heartbeat', async () => {
         await service.heartbeat(deviceId, {} as any, apiKeyId)
 
-        expect(mockDeviceModel.findByIdAndUpdate).toHaveBeenCalledTimes(1)
+        expect(heartbeatWrites()).toHaveLength(1)
         expect(String(heartbeatUpdate().apiKey)).toBe(String(apiKeyId))
       })
 

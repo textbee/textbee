@@ -10,6 +10,9 @@ public class AppConstants {
     public static final String CLIENT_NAME = "textbee-android/" + BuildConfig.VERSION_NAME;
     public static final String SHARED_PREFS_DEVICE_ID_KEY = "DEVICE_ID";
     public static final String SHARED_PREFS_API_KEY_KEY = "API_KEY";
+    // The account label of the Settings "Account" row: set at sign-in, refreshed from who-am-i.
+    // Display text only, not always an email. The stored key keeps its first name.
+    public static final String SHARED_PREFS_ACCOUNT_EMAIL_KEY = "ACCOUNT_EMAIL";
     public static final String SHARED_PREFS_GATEWAY_ENABLED_KEY = "GATEWAY_ENABLED";
     // Subscription id saved by builds before the slot release. Read only to migrate it.
     public static final String SHARED_PREFS_PREFERRED_SIM_KEY = "PREFERRED_SIM";
@@ -20,6 +23,8 @@ public class AppConstants {
     public static final String SHARED_PREFS_LAST_VERSION_CODE_KEY = "LAST_VERSION_CODE";
     public static final String SHARED_PREFS_LAST_VERSION_NAME_KEY = "LAST_VERSION_NAME";
     public static final String SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY = "STICKY_NOTIFICATION_ENABLED";
+    // Set when the user agrees to the SMS disclosure shown before the SMS permission prompt
+    public static final String SHARED_PREFS_SMS_DISCLOSURE_ACCEPTED_KEY = "SMS_DISCLOSURE_ACCEPTED";
     public static final String HEARTBEAT_WORK_TAG = "heartbeat";
     public static final String SHARED_PREFS_SMS_FILTER_CONFIG_KEY = "SMS_FILTER_CONFIG";
     public static final String SHARED_PREFS_DEVICE_NAME_KEY = "DEVICE_NAME";
@@ -64,11 +69,14 @@ public class AppConstants {
     public static final String SHARED_PREFS_LAST_PERMISSION_NOTIFIED_AT_KEY = "LAST_PERMISSION_NOTIFIED_AT";
     // When the server first refused the API key, 0 while it works
     public static final String SHARED_PREFS_API_KEY_REJECTED_AT_KEY = "API_KEY_REJECTED_AT";
+    // A hash of the key the server refused, so the mark never applies to another key
+    public static final String SHARED_PREFS_API_KEY_REJECTED_KEY_HASH_KEY = "API_KEY_REJECTED_KEY_HASH";
     public static final String SHARED_PREFS_LAST_API_KEY_NOTIFIED_AT_KEY = "LAST_API_KEY_NOTIFIED_AT";
 
     // Claiming messages from the server
     public static final String SHARED_PREFS_CONFIG_PULL_KEY = "CONFIG_PULL_ENABLED";
     public static final String SHARED_PREFS_CONFIG_PART_REPORTS_KEY = "CONFIG_PART_REPORTS_ENABLED";
+    public static final String SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY = "CONFIG_REFUSE_SEND_WITH_REJECTED_KEY";
     public static final String SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY = "PULL_LAST_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY = "PULL_NEXT_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_MORE_KEY = "PULL_MORE";

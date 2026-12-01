@@ -148,16 +148,15 @@ export class NotificationContextLoader {
   }
 
   private milestonesContext(user: UserDocument, now: Date): EvaluationContext {
-    // These were added in September 2026 and not backfilled, so an older
-    // account reads as never having reached a step it in fact reached. The
-    // backfill in user-rollup.service fills them in; until it has run for an
-    // account, treat milestone targeting as unreliable rather than wrong.
+    // These were added in September 2026, so an account older than that can
+    // read as never having reached a step it in fact reached. Treat milestone
+    // targeting as unreliable for such accounts rather than wrong.
     const milestones = user.milestones
     return {
       'milestones.hasDevice': Boolean(milestones?.firstDeviceAt),
       'milestones.hasApiKey': Boolean(milestones?.firstApiKeyAt),
       // Backed by the rollup as well as the milestone, so this one boolean is
-      // trustworthy even for an account the milestone backfill has not reached.
+      // trustworthy even for an account with no milestone date.
       // The rollup half only counts once it has been computed.
       'milestones.hasSentSms':
         Boolean(milestones?.firstSmsAt) ||
