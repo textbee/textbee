@@ -914,8 +914,9 @@ export class DeviceLinksService {
       else $set[key] = value
     }
     try {
+      // Only while pending, so a lookup that ends after an approval writes nothing
       await this.deviceLinkModel.updateOne(
-        { _id: link._id },
+        { _id: link._id, status: 'pending' },
         Object.keys($unset).length ? { $set, $unset } : { $set },
       )
     } catch (error) {
