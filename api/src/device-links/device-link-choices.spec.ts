@@ -11,9 +11,11 @@ import {
   isOnline,
   m2Text,
   networkFacts,
+  networkMatch,
   emailDeviceNames,
   knownPlace,
   placeLabel,
+  sameModel,
   sameNetwork,
   strongSameNetwork,
 } from './device-link-choices'
@@ -614,6 +616,77 @@ describe('sameNetwork', () => {
     const stored = facts('203.0.113.5', 64500, 'CA')
     expect(JSON.stringify(stored)).not.toContain('203.0.113')
     expect(stored).toMatchObject({ netKind: 'v4', asn: 64500, country: 'CA' })
+  })
+})
+
+describe('networkMatch', () => {
+  const facts = (ip: string | undefined, asn?: number, country?: string) =>
+    networkFacts(ip, asn, country)
+  const seen = (ip: string) => {
+    const { netKind, netHash } = facts(ip)
+    return { netKind: netKind!, netHash: netHash! }
+  }
+  const phone = (fields: Record<string, unknown> = {}) => ({
+    ...facts('203.0.113.5', 64500, 'CA'),
+    ...fields,
+  })
+  const android = { model: 'Pixel 8', platform: 'Android' }
+  const sameAsnOtherAddress = facts('203.0.113.77', 64500, 'CA')
+
+  it('names the create address exact', () => {
+    expect(networkMatch(phone(), facts('203.0.113.5', 64500, 'CA'))).toBe('exact')
+  })
+
+  it('names an address of a later app call seen, and counts it as strong', () => {
+    const later = phone({ seenNetworks: [seen('192.0.2.10'), seen('198.51.100.7')] })
+    expect(networkMatch(later, facts('198.51.100.7'))).toBe('seen')
+    expect(strongSameNetwork(later, facts('198.51.100.7'))).toBe(true)
+    expect(sameNetwork(later, facts('198.51.100.7'))).toBe(true)
+  })
+
+  it('needs the same address kind for a seen address', () => {
+    const later = phone({ seenNetworks: [{ ...seen('198.51.100.7'), netKind: 'v6' as const }] })
+    expect(networkMatch(later, facts('198.51.100.7'))).toBe('none')
+  })
+
+  it('works for a request stored without seen networks', () => {
+    const old = phone({ seenNetworks: undefined })
+    expect(networkMatch(old, facts('198.51.100.7'))).toBe('none')
+    expect(networkMatch(old, facts('203.0.113.5'))).toBe('exact')
+  })
+
+  it('names mixed address kinds with the same network number and country mixed', () => {
+    expect(networkMatch(phone(), facts('2001:db8::1', 64500, 'CA'))).toBe('mixed')
+  })
+
+  it('needs the network number and the country on both sides for mixed kinds', () => {
+    expect(networkMatch(phone(), facts('2001:db8::1', undefined, 'CA'))).toBe('none')
+    expect(networkMatch(phone(), facts('2001:db8::1', 64500, undefined))).toBe('none')
+    expect(networkMatch(phone({ asn: undefined }), facts('2001:db8::1', 64500, 'CA'))).toBe('none')
+    expect(networkMatch(phone({ country: undefined }), facts('2001:db8::1', 64500, 'CA'))).toBe('none')
+  })
+
+  it('keeps the same address kind with another address apart, even with the same network number and country', () => {
+    expect(networkMatch(phone(), sameAsnOtherAddress)).toBe('none')
+    expect(sameNetwork(phone(), sameAsnOtherAddress)).toBe(false)
+    expect(strongSameNetwork(phone(), sameAsnOtherAddress)).toBe(false)
+  })
+
+  it('compares the model only for an Android browser, never an empty one', () => {
+    expect(sameModel('Pixel 8', android)).toBe(true)
+    expect(sameModel(' pixel 8 ', { model: 'PIXEL 8', platform: 'android' })).toBe(true)
+    expect(sameModel('Pixel 8', { model: 'Pixel 9', platform: 'Android' })).toBe(false)
+    expect(sameModel('Pixel 8', { model: 'Pixel 8', platform: 'Windows' })).toBe(false)
+    expect(sameModel('Pixel 8', { model: 'Pixel 8' })).toBe(false)
+    expect(sameModel('', { model: '', platform: 'Android' })).toBe(false)
+    expect(sameModel('  ', { model: '  ', platform: 'Android' })).toBe(false)
+    expect(sameModel(undefined, { platform: 'Android' })).toBe(false)
+  })
+
+  it('reads the model match on its own', () => {
+    expect(sameModel('Pixel 8', android)).toBe(true)
+    expect(sameModel('Pixel 8', undefined)).toBe(false)
+    expect(sameModel('Pixel 8', { model: 'Pixel 8', platform: 'iOS' })).toBe(false)
   })
 })
 
