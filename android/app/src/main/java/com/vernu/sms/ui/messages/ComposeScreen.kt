@@ -51,7 +51,8 @@ fun ComposeScreen(
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upgradeUrl)))
                 } catch (e: ActivityNotFoundException) {
-                    snackbarHostState.showSnackbar("No browser found. Open textbee.dev/pricing on another device.")
+                    val page = upgradeUrl.substringAfter("://").substringBefore("?")
+                    snackbarHostState.showSnackbar("No browser found. Open $page on another device.")
                 }
             }
             viewModel.clearError()

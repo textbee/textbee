@@ -15,14 +15,19 @@ object Links {
         context.startActivity(intent)
         true
     } catch (e: ActivityNotFoundException) {
-        notOpened(context)
+        notOpened(context, url)
     } catch (e: SecurityException) {
         // Some phones have a browser entry that other apps may not start
-        notOpened(context)
+        notOpened(context, url)
     }
 
-    private fun notOpened(context: Context): Boolean {
-        Toast.makeText(context, "Could not open the link. Check that a web browser is installed.", Toast.LENGTH_LONG).show()
+    private fun notOpened(context: Context, url: String): Boolean {
+        val text = if (url.startsWith("mailto:")) {
+            "Could not open an email app. Write to ${url.removePrefix("mailto:")}."
+        } else {
+            "Could not open the link. Check that a web browser is installed."
+        }
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         return false
     }
 }
