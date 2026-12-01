@@ -47,7 +47,12 @@ function promotionBanner(tier: PricedPlanTier) {
   }
 }
 
-export default function UpgradeToProAlert() {
+export default function UpgradeToProAlert({
+  // Off: only the usage limit alerts show, never a plain upgrade or sale
+  showPromotions = true,
+}: {
+  showPromotions?: boolean
+} = {}) {
   const {
     data: currentSubscription,
     isLoading: isLoadingSubscription,
@@ -117,6 +122,10 @@ export default function UpgradeToProAlert() {
   const planName = currentSubscription?.plan?.name
 
   if (isLoadingSubscription || !currentSubscription || subscriptionError) {
+    return null
+  }
+
+  if (!showPromotions && alertConfig.urgency === 'normal') {
     return null
   }
 

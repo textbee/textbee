@@ -99,4 +99,22 @@ describe('UpgradeToProAlert', () => {
     expect(screen.queryByText(/%/)).not.toBeInTheDocument()
     expect(screen.queryByText(/discount/i)).not.toBeInTheDocument()
   })
+
+  it('shows no sale or plain upgrade while promotions are off', () => {
+    const { container } = render(<UpgradeToProAlert showPromotions={false} />)
+    expect(container).toBeEmptyDOMElement()
+
+    useBillingPlans.mockReturnValue({ data: mockBillingPlans })
+    const { container: plain } = render(<UpgradeToProAlert showPromotions={false} />)
+    expect(plain).toBeEmptyDOMElement()
+  })
+
+  it('still warns about the monthly limit while promotions are off', () => {
+    useSubscription.mockReturnValue(freeAt(100))
+    render(<UpgradeToProAlert showPromotions={false} />)
+
+    expect(
+      screen.getByText(/Monthly limit exceeded/)
+    ).toBeInTheDocument()
+  })
 })

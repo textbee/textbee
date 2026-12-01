@@ -7,6 +7,8 @@ import SmsPermissionAlert from '@/app/(app)/dashboard/(components)/alerts/sms-pe
 import UpgradeToProAlert from '@/app/(app)/dashboard/(components)/alerts/upgrade-to-pro-alert'
 import VerifyEmailAlert from '@/app/(app)/dashboard/(components)/alerts/verify-email-alert'
 import UpdateAppNotificationBar from '@/app/(app)/dashboard/(components)/devices/update-app-notification-bar'
+import { useCurrentUser } from '@/lib/api'
+import { isNewAccountQuiet } from './new-account-quiet'
 
 // The dashboard's original top-of-page messages in their original order, plus
 // the SMS permission alert. This is what renders while the notification engine is switched off,
@@ -17,6 +19,9 @@ import UpdateAppNotificationBar from '@/app/(app)/dashboard/(components)/devices
 // exposure long enough to trust. Until then they are the fallback for a feed
 // that errors, so they have to keep working.
 export function LegacyAlertStack() {
+  const { data: user } = useCurrentUser()
+  // Alerts about the account itself always show; promotions wait
+  const quiet = isNewAccountQuiet(user)
   return (
     <>
       <UpdateAppNotificationBar />
@@ -24,8 +29,8 @@ export function LegacyAlertStack() {
       <PastDueBillingAlert />
       <SmsPermissionAlert />
       <AccountDeletionAlert />
-      <UpgradeToProAlert />
-      <JoinDiscordBanner />
+      <UpgradeToProAlert showPromotions={!quiet} />
+      {!quiet && <JoinDiscordBanner />}
     </>
   )
 }
