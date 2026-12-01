@@ -74,59 +74,12 @@ describe('StepActions register_device', () => {
 })
 
 describe('StepActions api_key', () => {
-  it('offers Skip while sign-in is on, since a device connects without a key', async () => {
-    const onSkipStep = vi.fn()
+  it('offers a first key and no Skip', () => {
     renderWithProviders(
       <StepActions
         stepId='api_key'
         isSaving={false}
         subLoading={false}
-        signIn
-        onSkipStep={onSkipStep}
-      />
-    )
-    await userEvent.click(screen.getByRole('button', { name: /Skip/ }))
-    expect(onSkipStep).toHaveBeenCalledWith('api_key')
-  })
-
-  it('offers no Skip while sign-in is off', () => {
-    renderWithProviders(
-      <StepActions
-        stepId='api_key'
-        isSaving={false}
-        subLoading={false}
-        onSkipStep={vi.fn()}
-      />
-    )
-    expect(
-      screen.getByRole('button', { name: /Generate API Key/ })
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
-  })
-
-  it('offers no Skip once the user has a key', () => {
-    renderWithProviders(
-      <StepActions
-        stepId='api_key'
-        isDone
-        isSaving={false}
-        subLoading={false}
-        signIn
-        onSkipStep={vi.fn()}
-      />
-    )
-    expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
-  })
-
-  it('offers a first key, not another, when the step was only skipped', () => {
-    renderWithProviders(
-      <StepActions
-        stepId='api_key'
-        isDone
-        isSkipped
-        isSaving={false}
-        subLoading={false}
-        signIn
         onSkipStep={vi.fn()}
       />
     )
@@ -134,5 +87,20 @@ describe('StepActions api_key', () => {
       screen.getByRole('button', { name: /^generate api key$/i })
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument()
+  })
+
+  it('offers another key once the user has one', () => {
+    renderWithProviders(
+      <StepActions
+        stepId='api_key'
+        isDone
+        isSaving={false}
+        subLoading={false}
+        onSkipStep={vi.fn()}
+      />
+    )
+    expect(
+      screen.getByRole('button', { name: /generate another api key/i })
+    ).toBeInTheDocument()
   })
 })

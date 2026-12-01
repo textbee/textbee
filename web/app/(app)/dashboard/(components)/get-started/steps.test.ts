@@ -69,13 +69,12 @@ describe('onboarding steps', () => {
     ])
   })
 
-  it('puts the phone first and the key for own code second while sign-in is on', () => {
+  it('leaves the key step out while sign-in is on', () => {
     const steps = computeStepStates({}, {}, null, [], true)
     expect(steps.map((s) => s.label)).toEqual([
       'Verify your email',
       'Download the Android app',
       'Connect your phone',
-      'Create an API key for your code',
       'Choose your plan',
       'Send your first message',
     ])
@@ -83,57 +82,35 @@ describe('onboarding steps', () => {
       'verify_email',
       'download_app',
       'register_device',
-      'api_key',
       'choose_plan',
       'first_message',
     ])
   })
 
-  it('marks the phone done by its device and the key done by a hand-made key', () => {
-    const byIdOn = (id: string) => stepsFor(true).find((s) => s.id === id)!
+  it('marks the phone done by its device while sign-in is on', () => {
+    const connect = stepsFor(true).find((s) => s.id === 'register_device')!
     // A user who only signed in on a phone has a device and no key for their code
     expect(
-      byIdOn('register_device').checkDone({}, { totalDeviceCount: 1, totalApiKeyCount: 0 }, null, [])
+      connect.checkDone({}, { totalDeviceCount: 1, totalApiKeyCount: 0 }, null, [])
     ).toBe(true)
+  })
+
+  it('keeps the key step required while sign-in is off', () => {
+    const off = byId('api_key')
+    expect(off.optional).toBe(false)
     expect(
-      byIdOn('api_key').checkDone({}, { totalDeviceCount: 1, totalApiKeyCount: 0 }, null, [])
+      off.checkDone({}, { totalDeviceCount: 1, totalApiKeyCount: 0 }, null, ['api_key'])
     ).toBe(false)
   })
 
-  it('makes the key step optional and skippable only while sign-in is on', () => {
-    const on = stepsFor(true).find((s) => s.id === 'api_key')!
-    const off = byId('api_key')
-    const noKey = { totalDeviceCount: 1, totalApiKeyCount: 0 }
-    expect(on.optional).toBe(true)
-    expect(on.checkDone({}, noKey, null, ['api_key'])).toBe(true)
-    expect(on.checkDone({}, { totalApiKeyCount: 1 }, null, [])).toBe(true)
-    expect(off.optional).toBe(false)
-    expect(off.checkDone({}, noKey, null, ['api_key'])).toBe(false)
-  })
-
-  it('marks a signed-in user with a skipped key step as all done', () => {
+  it('marks a signed-in user with no key as all done', () => {
     const states = computeStepStates(
       { emailVerifiedAt: '2026-01-01' },
       { totalApiKeyCount: 0, totalDeviceCount: 1, totalSentSMSCount: 1 },
       { plan: { name: 'Pro' } },
-      ['api_key'],
+      [],
       true
     )
     expect(states.every((s) => s.isDone)).toBe(true)
-  })
-
-  it('flags a key step that only a skip marks done', () => {
-    const verified = { emailVerifiedAt: '2026-01-01' }
-    const keyStep = (keys: number) =>
-      computeStepStates(
-        verified,
-        { totalApiKeyCount: keys, totalDeviceCount: 1, totalSentSMSCount: 1 },
-        null,
-        ['api_key'],
-        true
-      ).find((s) => s.id === 'api_key')!
-    expect(keyStep(0)).toMatchObject({ isDone: true, isSkipped: true })
-    // A real key wins over the skip
-    expect(keyStep(1)).toMatchObject({ isDone: true, isSkipped: false })
   })
 })
