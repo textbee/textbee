@@ -15,6 +15,9 @@ import { BillingNotificationsService } from './billing-notifications.service'
 import { BillingNotificationType } from './schemas/billing-notification.schema'
 import { UsersService } from '../users/users.service'
 import { AnalyticsService } from '../analytics/analytics.service'
+import { CheckoutPromotionService } from './checkout-promotion.service'
+
+const noPromotion = { getLivePromotion: async () => null }
 
 // Pins apart three failures that used to share one misleading message.
 describe('BillingService - checkout guards', () => {
@@ -45,6 +48,7 @@ describe('BillingService - checkout guards', () => {
         { provide: BillingNotificationsService, useValue: {} },
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
+        { provide: CheckoutPromotionService, useValue: noPromotion },
       ],
     }).compile()
 
@@ -143,6 +147,7 @@ describe('BillingService - syncCheckoutSessionStatus', () => {
         { provide: BillingNotificationsService, useValue: {} },
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
+        { provide: CheckoutPromotionService, useValue: noPromotion },
       ],
     }).compile()
 
@@ -332,6 +337,7 @@ describe('BillingService - canPerformAction account checks', () => {
         { provide: BillingNotificationsService, useValue: mockBillingNotifications },
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
+        { provide: CheckoutPromotionService, useValue: noPromotion },
       ],
     }).compile()
 
@@ -441,6 +447,78 @@ describe('BillingService - canPerformAction account checks', () => {
       await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
         status: 403,
       })
+    })
+  })
+
+  describe('limit hit logging', () => {
+    const limitLines = () =>
+      (console.warn as jest.Mock).mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes('hasReachedLimit'))
+
+    const hitLimit = () =>
+      expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+        status: 429,
+      })
+
+    beforeEach(() => {
+      givenUser({
+        emailVerifiedAt: new Date(),
+        email: 'person@example.com',
+        name: 'Some Person',
+      })
+      mockSmsModel.countDocuments.mockResolvedValue(freePlan.dailyLimit)
+    })
+
+    it('writes one line without the email or name', async () => {
+      await hitLimit()
+
+      expect(limitLines()).toHaveLength(1)
+      expect(limitLines()[0]).toContain(userId)
+      expect(limitLines()[0]).not.toContain('person@example.com')
+      expect(limitLines()[0]).not.toContain('Some Person')
+    })
+
+    it('rejects every call but logs a repeat only once in the hour', async () => {
+      await hitLimit()
+      await hitLimit()
+      await hitLimit()
+
+      expect(limitLines()).toHaveLength(1)
+    })
+
+    it('reports the skipped count on the next line after the hour', async () => {
+      const start = Date.now()
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(start)
+      await hitLimit()
+      await hitLimit()
+      await hitLimit()
+
+      clock.mockReturnValue(start + 60 * 60 * 1000)
+      await hitLimit()
+
+      expect(limitLines()).toHaveLength(2)
+      expect(limitLines()[1]).toContain('"suppressed":2')
+    })
+
+    it('logs another account separately', async () => {
+      await hitLimit()
+      await expect(
+        service.canPerformAction('64b000000000000000000009', 'send_sms', 1),
+      ).rejects.toMatchObject({ status: 429 })
+
+      expect(limitLines()).toHaveLength(2)
+    })
+
+    it('logs each limit type separately for one account', async () => {
+      await hitLimit()
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', freePlan.bulkSendLimit + 1),
+      ).rejects.toMatchObject({ status: 429 })
+
+      expect(limitLines()).toHaveLength(2)
+      expect(limitLines()[0]).toContain('"tripped":"daily"')
+      expect(limitLines()[1]).toContain('"tripped":"bulk"')
     })
   })
 
@@ -934,6 +1012,355 @@ describe('BillingService - canPerformAction account checks', () => {
     })
   })
 
+  describe('unpaid renewal grace period', () => {
+    const DAY = 24 * 60 * 60 * 1000
+    const proPlan = { _id: 'plan_pro', name: 'pro', dailyLimit: -1, monthlyLimit: 5000, bulkSendLimit: -1 }
+    const customPlan = { _id: 'plan_c', name: 'custom-acme', dailyLimit: 1000, monthlyLimit: 10000, bulkSendLimit: 500 }
+    const daysAgo = (days: number) => new Date(Date.now() - days * DAY)
+    const givenPastDue = (days: number, fields: Record<string, unknown> = {}, plan: any = proPlan) => {
+      mockSubscriptionModel.findOne.mockResolvedValue({
+        plan: plan._id,
+        status: 'past_due',
+        pastDueAt: daysAgo(days),
+        ...fields,
+      })
+      mockPlanModel.findById.mockResolvedValue(plan)
+    }
+    const givenCounts = (today: number, thisPeriod: number) =>
+      mockSmsModel.countDocuments.mockResolvedValueOnce(today).mockResolvedValueOnce(thisPeriod)
+    const notices = () => mockBillingNotifications.notifyOnce.mock.calls.map(([n]) => n)
+    const original = process.env.PAYMENT_GRACE_DAYS
+
+    beforeEach(() => {
+      process.env.PAYMENT_GRACE_DAYS = '3'
+      givenUser({ emailVerifiedAt: new Date() })
+    })
+
+    afterEach(() => {
+      if (original === undefined) delete process.env.PAYMENT_GRACE_DAYS
+      else process.env.PAYMENT_GRACE_DAYS = original
+    })
+
+    it.each([undefined, '', 'soon', '-1'])('keeps the plan limits when the setting is %p', async (value) => {
+      if (value === undefined) delete process.env.PAYMENT_GRACE_DAYS
+      else process.env.PAYMENT_GRACE_DAYS = value
+      givenPastDue(10)
+      givenCounts(60, 400)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
+        overLimit: false,
+      })
+    })
+
+    it('keeps the plan limits inside the grace period', async () => {
+      givenPastDue(2)
+      givenCounts(60, 400)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
+        overLimit: false,
+      })
+    })
+
+    it('applies the free daily limit after the grace period', async () => {
+      givenPastDue(4)
+      givenCounts(50, 120)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+        status: 429,
+        response: {
+          hasReachedLimit: true,
+          paymentHold: true,
+          dailyLimit: 50,
+          monthlyLimit: 300,
+          message: expect.stringContaining('payment did not go through'),
+        },
+      })
+
+      expect(notices()).toHaveLength(1)
+      expect(notices()[0]).toMatchObject({
+        type: BillingNotificationType.DAILY_LIMIT_REACHED,
+        title: 'Your limits are reduced until your payment goes through',
+        emailKey: null,
+        recordHit: false,
+        meta: { paymentHold: true, planName: 'pro' },
+      })
+      expect(notices()[0].message).not.toContain('upgrade')
+    })
+
+    it('applies the free monthly limit without the paid allowance', async () => {
+      givenPastDue(4)
+      givenCounts(10, 300)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+        status: 429,
+        response: { paymentHold: true, monthlyLimit: 300 },
+      })
+      expect(notices()[0]).toMatchObject({
+        type: BillingNotificationType.MONTHLY_LIMIT_REACHED,
+        emailKey: null,
+      })
+    })
+
+    it('applies the free batch limit after the grace period', async () => {
+      givenPastDue(4)
+      givenCounts(0, 0)
+
+      await expect(service.canPerformAction(userId, 'bulk_send_sms', 60)).rejects.toMatchObject({
+        status: 429,
+        response: { paymentHold: true, bulkSendLimit: 50 },
+      })
+    })
+
+    it('allows a send within the reduced limits and raises no usage notice', async () => {
+      givenPastDue(4)
+      givenCounts(45, 100)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
+        overLimit: false,
+      })
+      expect(mockBillingNotifications.notifyOnce).not.toHaveBeenCalled()
+    })
+
+    describe('at the boundary', () => {
+      const now = new Date('2026-11-15T12:00:00.000Z')
+
+      beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(now)
+        givenUser({ emailVerifiedAt: now })
+      })
+
+      afterEach(() => jest.useRealTimers())
+
+      const givenPastDueAt = (pastDueAt: unknown) => {
+        mockSubscriptionModel.findOne.mockResolvedValue({
+          plan: proPlan._id,
+          status: 'past_due',
+          pastDueAt,
+        })
+        mockPlanModel.findById.mockResolvedValue(proPlan)
+      }
+
+      it('starts exactly at the end of the grace period', async () => {
+        givenPastDueAt(new Date(now.getTime() - 3 * DAY))
+        givenCounts(50, 120)
+
+        await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+          response: { paymentHold: true },
+        })
+      })
+
+      it('keeps the plan limits one millisecond earlier', async () => {
+        givenPastDueAt(new Date(now.getTime() - 3 * DAY + 1))
+        givenCounts(60, 400)
+
+        await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
+          overLimit: false,
+        })
+      })
+
+      it('reads a date stored as text', async () => {
+        givenPastDueAt(new Date(now.getTime() - 4 * DAY).toISOString())
+        givenCounts(50, 120)
+
+        await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+          response: { paymentHold: true },
+        })
+      })
+
+      it('applies at once when the setting is 0', async () => {
+        process.env.PAYMENT_GRACE_DAYS = '0'
+        givenPastDueAt(now)
+        givenCounts(50, 120)
+
+        await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+          response: { paymentHold: true },
+        })
+      })
+    })
+
+    it('never loosens a limit set on the account', async () => {
+      givenPastDue(4, { customDailyLimit: 10, customMonthlyLimit: 100, customBulkSendLimit: 5 })
+      givenCounts(10, 20)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+        response: { paymentHold: true, dailyLimit: 10, monthlyLimit: 100, bulkSendLimit: 5 },
+      })
+    })
+
+    it('tightens a looser limit set on the account', async () => {
+      givenPastDue(4, { customDailyLimit: 2000, customMonthlyLimit: -1 })
+      givenCounts(50, 120)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+        response: { paymentHold: true, dailyLimit: 50, monthlyLimit: 300 },
+      })
+    })
+
+    it('ignores the status on the free plan', async () => {
+      mockSubscriptionModel.findOne.mockResolvedValue({
+        plan: freePlan._id,
+        status: 'past_due',
+        pastDueAt: daysAgo(10),
+      })
+      mockPlanModel.findById.mockResolvedValue(freePlan)
+      givenCounts(50, 120)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).rejects.toMatchObject({
+        response: { message: expect.stringContaining('upgrade your plan') },
+      })
+      expect(notices()[0]).toMatchObject({ emailKey: 'U4', recordHit: true })
+    })
+
+    it('explains a batch that does not fit the reduced limits', async () => {
+      givenPastDue(4)
+      givenCounts(45, 100)
+
+      await expect(service.canPerformAction(userId, 'bulk_send_sms', 10)).rejects.toMatchObject({
+        status: 429,
+        response: {
+          paymentHold: true,
+          message: expect.stringMatching(
+            /^This batch had 10 recipients and your account has 5 messages left today\. Nothing was sent\. Your limits are reduced because your last payment did not go through\./,
+          ),
+        },
+      })
+      expect(notices()[0]).toMatchObject({
+        title: 'Your limits are reduced until your payment goes through',
+        emailKey: null,
+      })
+    })
+
+    it('reports an oversized batch without an email', async () => {
+      givenPastDue(4)
+      givenCounts(0, 0)
+
+      await expect(service.canPerformAction(userId, 'bulk_send_sms', 60)).rejects.toMatchObject({
+        response: { message: expect.stringContaining('batches are limited to 50 recipients') },
+      })
+      expect(notices()[0]).toMatchObject({
+        type: BillingNotificationType.BULK_SMS_LIMIT_REACHED,
+        emailKey: null,
+        recordHit: false,
+        meta: { paymentHold: true },
+      })
+    })
+
+    describe('received messages', () => {
+      const originalReceive = process.env.RECEIVE_SMS_OVER_LIMIT
+
+      afterEach(() => {
+        if (originalReceive === undefined) delete process.env.RECEIVE_SMS_OVER_LIMIT
+        else process.env.RECEIVE_SMS_OVER_LIMIT = originalReceive
+      })
+
+      it('are stored over the reduced limits by default', async () => {
+        delete process.env.RECEIVE_SMS_OVER_LIMIT
+        givenPastDue(4)
+        givenCounts(50, 120)
+
+        await expect(service.canPerformAction(userId, 'receive_sms', 1)).resolves.toEqual({
+          overLimit: true,
+        })
+        expect(notices()[0]).toMatchObject({
+          title: 'Your limits are reduced until your payment goes through',
+          emailKey: null,
+          recordHit: false,
+        })
+      })
+
+      it('are refused when the setting says so', async () => {
+        process.env.RECEIVE_SMS_OVER_LIMIT = 'reject'
+        givenPastDue(4)
+        givenCounts(50, 120)
+
+        await expect(service.canPerformAction(userId, 'receive_sms', 1)).rejects.toMatchObject({
+          status: 429,
+          response: { paymentHold: true },
+        })
+      })
+    })
+
+    it('reports the reduced limits on the current subscription', async () => {
+      const subscription = {
+        plan: proPlan,
+        status: 'past_due',
+        pastDueAt: daysAgo(4),
+        toObject: () => ({ status: 'past_due' }),
+      }
+      mockSubscriptionModel.findOne.mockReturnValue({
+        populate: jest.fn().mockResolvedValue(subscription),
+      })
+      givenCounts(12, 80)
+
+      await expect(
+        service.getCurrentSubscription({ _id: userId, createdAt: daysAgo(90) }),
+      ).resolves.toMatchObject({
+        status: 'past_due',
+        usage: { paymentHold: true, dailyLimit: 50, monthlyLimit: 300 },
+      })
+    })
+
+    it.each([
+      ['the status is active again', { status: 'active' }],
+      ['the status is missing', { status: undefined }],
+      ['the date is missing', { pastDueAt: undefined }],
+      ['the date is not a date', { pastDueAt: 'never' }],
+    ])('keeps the plan limits when %s', async (_name, fields) => {
+      givenPastDue(10, fields)
+      givenCounts(60, 400)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
+        overLimit: false,
+      })
+    })
+
+    it('keeps the limits of a custom plan', async () => {
+      givenPastDue(10, {}, customPlan)
+      givenCounts(60, 400)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
+        overLimit: false,
+      })
+    })
+
+    it('keeps the plan limits when the free plan cannot be read', async () => {
+      givenPastDue(10)
+      mockPlanModel.findOne.mockResolvedValue(null)
+      givenCounts(60, 400)
+
+      await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
+        overLimit: false,
+      })
+    })
+
+    it('reports the reduced limits in the usage summary', async () => {
+      select.mockResolvedValue({ _id: userId, createdAt: daysAgo(90) })
+      givenPastDue(4)
+      givenCounts(12, 80)
+
+      await expect(service.getUsage(userId)).resolves.toMatchObject({
+        paymentHold: true,
+        dailyLimit: 50,
+        monthlyLimit: 300,
+        bulkSendLimit: 50,
+        dailyRemaining: 38,
+        monthlyRemaining: 220,
+      })
+    })
+
+    it('reports the plan limits in the usage summary inside the grace period', async () => {
+      select.mockResolvedValue({ _id: userId, createdAt: daysAgo(90) })
+      givenPastDue(1)
+      givenCounts(12, 80)
+
+      await expect(service.getUsage(userId)).resolves.toMatchObject({
+        paymentHold: false,
+        dailyLimit: -1,
+        monthlyLimit: 5000,
+      })
+    })
+  })
+
   describe('billing period', () => {
     const signedUp = new Date('2026-01-17T22:15:00.000Z')
     const proPlan = { _id: 'plan_pro', name: 'pro', dailyLimit: -1, monthlyLimit: 5000, bulkSendLimit: -1 }
@@ -1069,6 +1496,7 @@ describe('BillingService - first payment reporting', () => {
         { provide: BillingNotificationsService, useValue: {} },
         { provide: UsersService, useValue: mockUsersService },
         { provide: AnalyticsService, useValue: mockAnalyticsService },
+        { provide: CheckoutPromotionService, useValue: noPromotion },
       ],
     }).compile()
 
@@ -1178,6 +1606,7 @@ describe('BillingService - reads raise no usage notices', () => {
       {} as any,
       {} as any,
       {} as any,
+      { getLivePromotion: async () => null } as any,
     )
 
     const result = await service.getCurrentSubscription({
@@ -1211,6 +1640,7 @@ describe('BillingService - payment retry state and end cause', () => {
       {} as any,
       {} as any,
       {} as any,
+      { getLivePromotion: async () => null } as any,
     )
     return { service, subscriptionModel, payloadModel }
   }
@@ -1333,6 +1763,7 @@ describe('BillingService - new checkout session', () => {
       {} as any,
       { checkoutStarted: jest.fn() } as any,
       {} as any,
+      { getLivePromotion: async () => null } as any,
     )
     ;(service as any).polarApi = {
       checkouts: {
@@ -1380,7 +1811,11 @@ describe('BillingService - Polar SDK calls', () => {
   const env = { ...process.env }
   const userId = new Types.ObjectId('507f1f77bcf86cd799439011')
 
-  const build = ({ plan = null as any, current = null as any } = {}) => {
+  const build = ({
+    plan = null as any,
+    current = null as any,
+    promotion = null as any,
+  } = {}) => {
     const subscriptionModel = {
       findOne: jest.fn(() => ({ populate: jest.fn().mockResolvedValue(current) })),
       updateOne: jest.fn().mockReturnValue({ catch: jest.fn() }),
@@ -1388,6 +1823,7 @@ describe('BillingService - Polar SDK calls', () => {
     const checkoutSessionModel = {
       updateOne: jest.fn().mockReturnValue({ catch: jest.fn() }),
     }
+    const checkoutAttemptModel = { create: jest.fn().mockResolvedValue({}) }
     const service = new BillingService(
       { findOne: jest.fn().mockResolvedValue(plan) } as any,
       subscriptionModel as any,
@@ -1398,9 +1834,10 @@ describe('BillingService - Polar SDK calls', () => {
       {} as any,
       {} as any,
       {} as any,
-      {} as any,
+      checkoutAttemptModel as any,
+      { getLivePromotion: async () => promotion } as any,
     )
-    return { service, subscriptionModel }
+    return { service, subscriptionModel, checkoutAttemptModel }
   }
 
   afterEach(() => {
@@ -1525,6 +1962,284 @@ describe('BillingService - Polar SDK calls', () => {
         polarSubscriptionId: 'sub_1',
         polarCustomerId: 'cus_1',
         cancelAtPeriodEnd: false,
+      })
+    })
+
+    describe('live promotion', () => {
+      const promotion = {
+        discount: {
+          id: 'disc_live',
+          name: 'Spring offer',
+          type: 'percentage',
+          basis_points: 3000,
+          duration: 'forever',
+          starts_at: null,
+          ends_at: null,
+          max_redemptions: null,
+          redemptions_count: 0,
+          products: [{ id: 'prod_pro_y' }],
+        },
+      }
+      const active = { ...polarSubscription, cancel_at_period_end: false }
+      const flush = () => new Promise((resolve) => setImmediate(resolve))
+      const change = (
+        service: BillingService,
+        billingInterval = 'yearly',
+        extra: Record<string, unknown> = {},
+      ) =>
+        service.changePlan({
+          user: { _id: userId },
+          payload: { planName: 'pro', billingInterval, ...extra },
+        })
+      const setup = (subscription: any = active) => {
+        const built = build({ plan, current, promotion })
+        const update = jest.fn().mockResolvedValue({
+          ...updated,
+          product_id: 'prod_pro_y',
+          discount_id: 'disc_live',
+        })
+        ;(built.service as any).polarApi = {
+          subscriptions: { get: jest.fn().mockResolvedValue(subscription), update },
+        }
+        const switchPlan = jest.spyOn(built.service, 'switchPlan').mockResolvedValue({} as any)
+        return { ...built, update, switchPlan }
+      }
+
+      it('applies a covering promotion in the same update as the product', async () => {
+        const { service, update, switchPlan, checkoutAttemptModel } = setup()
+
+        await change(service)
+        await flush()
+
+        expect(update).toHaveBeenCalledTimes(1)
+        expect(update).toHaveBeenCalledWith('sub_1', {
+          product_id: 'prod_pro_y',
+          discount_id: 'disc_live',
+        })
+        expect(switchPlan.mock.calls[0][0].discountId).toBe('disc_live')
+        expect(checkoutAttemptModel.create.mock.calls[0][0].discountId).toBe('disc_live')
+      })
+
+      it('keeps a discount the subscription already has', async () => {
+        const { service, update, checkoutAttemptModel } = setup({
+          ...active,
+          discount_id: 'disc_existing',
+        })
+
+        await change(service)
+        await flush()
+
+        expect(update).toHaveBeenCalledWith('sub_1', { product_id: 'prod_pro_y' })
+        expect(checkoutAttemptModel.create.mock.calls[0][0].discountId).toBeNull()
+      })
+
+      it('sends no discount when the promotion does not cover the new product', async () => {
+        const { service, update } = setup()
+
+        await change(service, 'monthly')
+
+        expect(update).toHaveBeenCalledWith('sub_1', { product_id: 'prod_pro_m' })
+      })
+
+      it('retries once without the discount when Polar refuses it', async () => {
+        const { service, update, checkoutAttemptModel } = setup()
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+        update.mockRejectedValueOnce(
+          new errors.HTTPValidationError(422, {
+            detail: [
+              {
+                loc: ['body', 'discount_id'],
+                msg: 'Discount does not apply',
+                type: 'value_error',
+              },
+            ],
+          } as any),
+        )
+
+        await change(service)
+        await flush()
+
+        expect(update).toHaveBeenCalledTimes(2)
+        expect(update).toHaveBeenNthCalledWith(1, 'sub_1', {
+          product_id: 'prod_pro_y',
+          discount_id: 'disc_live',
+        })
+        expect(update).toHaveBeenNthCalledWith(2, 'sub_1', { product_id: 'prod_pro_y' })
+        expect(checkoutAttemptModel.create.mock.calls[0][0].discountId).toBeNull()
+        expect(warn).toHaveBeenCalledWith(
+          'plan change with promotion discount disc_live was refused (422) for plan pro (yearly), retrying without it',
+        )
+      })
+
+      describe('when the subscriber confirmed the sale price', () => {
+        const shown = { promotionShown: true }
+
+        it('applies the promotion', async () => {
+          const { service, update } = setup()
+
+          await change(service, 'yearly', shown)
+
+          expect(update).toHaveBeenCalledWith('sub_1', {
+            product_id: 'prod_pro_y',
+            discount_id: 'disc_live',
+          })
+        })
+
+        it('refuses without retrying when Polar refuses the discount', async () => {
+          const { service, update } = setup()
+          update.mockRejectedValueOnce(
+            new errors.HTTPValidationError(422, {
+              detail: [{ loc: ['body', 'discount_id'], msg: 'No', type: 'value_error' }],
+            } as any),
+          )
+
+          await expect(change(service, 'yearly', shown)).rejects.toMatchObject({
+            response: { code: 'PROMOTION_UNAVAILABLE' },
+          })
+          expect(update).toHaveBeenCalledTimes(1)
+        })
+
+        it('restores a lifted cancellation when Polar refuses the discount', async () => {
+          jest.spyOn(console, 'error').mockImplementation(() => undefined)
+          const { service, update } = setup({ ...active, cancel_at_period_end: true })
+          update
+            .mockResolvedValueOnce({ ...active, cancel_at_period_end: false })
+            .mockRejectedValueOnce(
+              new errors.HTTPValidationError(422, {
+                detail: [{ loc: ['body', 'discount_id'], msg: 'No', type: 'value_error' }],
+              } as any),
+            )
+
+          await expect(change(service, 'yearly', shown)).rejects.toMatchObject({
+            response: { code: 'PROMOTION_UNAVAILABLE' },
+          })
+          expect(update).toHaveBeenCalledTimes(3)
+          expect(update).toHaveBeenNthCalledWith(3, 'sub_1', { cancel_at_period_end: true })
+        })
+
+        it('refuses when the live percentage differs from the one shown', async () => {
+          const { service, update } = setup()
+
+          await expect(
+            change(service, 'yearly', { ...shown, promotionPercentOff: 50 }),
+          ).rejects.toMatchObject({ response: { code: 'PROMOTION_UNAVAILABLE' } })
+          expect(update).not.toHaveBeenCalled()
+        })
+
+        it.each([
+          ['a string percentage', { ...shown, promotionPercentOff: '30' }],
+          ['a string flag', { promotionShown: 'true' }],
+        ])('refuses %s', async (_label, extra) => {
+          const { service, update } = setup()
+
+          await expect(change(service, 'yearly', extra)).rejects.toMatchObject({
+            response: { code: 'PROMOTION_UNAVAILABLE' },
+          })
+          expect(update).not.toHaveBeenCalled()
+        })
+
+        it('goes ahead when the live percentage matches the one shown', async () => {
+          const { service, update } = setup()
+
+          await change(service, 'yearly', { ...shown, promotionPercentOff: 30 })
+
+          expect(update).toHaveBeenCalledTimes(1)
+        })
+
+        it('logs when Polar drops the confirmed discount', async () => {
+          const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+          const { service, update } = setup()
+          update.mockResolvedValueOnce({ ...updated, product_id: 'prod_pro_y', discount_id: null })
+
+          await change(service, 'yearly', shown)
+
+          expect(error).toHaveBeenCalledWith(
+            'plan change on sub_1 went through without the confirmed promotion discount disc_live',
+          )
+        })
+
+        it('refuses before any update when the promotion does not apply', async () => {
+          const { service, update } = setup({
+            ...active,
+            cancel_at_period_end: true,
+            discount_id: 'disc_existing',
+          })
+
+          await expect(change(service, 'yearly', shown)).rejects.toMatchObject({
+            response: { code: 'PROMOTION_UNAVAILABLE' },
+          })
+          expect(update).not.toHaveBeenCalled()
+        })
+      })
+
+      it('records no discount when Polar drops it from the update', async () => {
+        const { service, update, checkoutAttemptModel } = setup()
+        update.mockResolvedValueOnce({ ...updated, product_id: 'prod_pro_y', discount_id: null })
+
+        await change(service)
+        await flush()
+
+        expect(checkoutAttemptModel.create.mock.calls[0][0].discountId).toBeNull()
+      })
+
+      it('lifts a scheduled cancellation, then applies the promotion with the product', async () => {
+        const { service, update } = setup({ ...active, cancel_at_period_end: true })
+
+        await change(service)
+
+        expect(update).toHaveBeenCalledTimes(2)
+        expect(update).toHaveBeenNthCalledWith(1, 'sub_1', { cancel_at_period_end: false })
+        expect(update).toHaveBeenNthCalledWith(2, 'sub_1', {
+          product_id: 'prod_pro_y',
+          discount_id: 'disc_live',
+        })
+      })
+
+      it('does not retry a 422 that is not about the discount', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { service, update } = setup()
+        update.mockRejectedValueOnce(
+          new errors.HTTPValidationError(422, {
+            detail: [{ loc: ['body', 'product_id'], msg: 'Invalid', type: 'value_error' }],
+          } as any),
+        )
+
+        await expect(change(service)).rejects.toMatchObject({
+          response: { code: 'PLAN_CHANGE_FAILED' },
+        })
+        expect(update).toHaveBeenCalledTimes(1)
+      })
+
+      it.each([
+        ['applies', active, 'yearly', true],
+        ['does not apply to a subscription with a discount', { ...active, discount_id: 'disc_x' }, 'yearly', false],
+        ['does not apply to an uncovered product', active, 'monthly', false],
+      ])('tells the preview the promotion %s', async (_label, subscription, billingInterval, expected) => {
+        const { service } = setup(subscription)
+
+        const result: any = await service.getCheckoutUrl({
+          user: { _id: userId },
+          payload: { planName: 'pro', billingInterval },
+          req: { headers: {} },
+        })
+
+        expect(result.planChange.promotionApplies).toBe(expected)
+      })
+
+      it('does not retry a declined payment', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { service, update } = setup()
+        update.mockRejectedValueOnce(
+          new errors.SubscriptionsUpdate402Error(402, {
+            error: 'PaymentFailed',
+            detail: 'declined',
+          } as any),
+        )
+
+        await expect(change(service)).rejects.toMatchObject({
+          response: { code: 'PAYMENT_FAILED' },
+        })
+        expect(update).toHaveBeenCalledTimes(1)
       })
     })
 
@@ -1708,6 +2423,7 @@ describe('BillingService - checkout attempts', () => {
       {} as any,
       { checkoutStarted: jest.fn() } as any,
       checkoutAttemptModel as any,
+      { getLivePromotion: async () => null } as any,
     )
     const create = jest.fn().mockResolvedValue({
       id: 'co_9',
@@ -1754,6 +2470,7 @@ describe('BillingService - checkout attempts', () => {
       fromCookie: false,
       checkoutSessionId: 'co_9',
       reusedCheckout: false,
+      discountId: null,
     })
     expect(create.mock.calls[0][0].metadata).toMatchObject({
       checkoutFrom: 'app_billing',
@@ -1809,6 +2526,7 @@ describe('BillingService - checkout attempts', () => {
       ref: 'U2',
       checkoutSessionId: 'co_cached',
       reusedCheckout: true,
+      discountId: null,
     })
   })
 
@@ -1884,6 +2602,7 @@ describe('BillingService - checkout attempts', () => {
         priorFrom: 'email',
         priorRef: 'yearly_switch',
         completedAt: expect.any(Date),
+        discountId: null,
       })
     })
 
@@ -1906,6 +2625,406 @@ describe('BillingService - checkout attempts', () => {
       await flush()
 
       expect(checkoutAttemptModel.create).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('BillingService - webhook limit', () => {
+  let service: BillingService
+  const userId = '507f1f77bcf86cd799439011'
+
+  const mockPlanModel = { findOne: jest.fn() }
+  const mockSubscriptionModel = { findOne: jest.fn() }
+  const emptyModel = {}
+
+  const subscribed = (subscription: Record<string, unknown> | null) =>
+    mockSubscriptionModel.findOne.mockReturnValue({
+      populate: jest.fn().mockResolvedValue(subscription),
+    })
+
+  const basePlan = { dailyLimit: 50, monthlyLimit: 300, bulkSendLimit: 50 }
+  const originalEnv = process.env.MAX_WEBHOOKS_PER_USER
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        BillingService,
+        { provide: getModelToken(Plan.name), useValue: mockPlanModel },
+        {
+          provide: getModelToken(Subscription.name),
+          useValue: mockSubscriptionModel,
+        },
+        { provide: getModelToken(User.name), useValue: emptyModel },
+        { provide: getModelToken(SMS.name), useValue: emptyModel },
+        {
+          provide: getModelToken(PolarWebhookPayload.name),
+          useValue: emptyModel,
+        },
+        { provide: getModelToken(CheckoutSession.name), useValue: emptyModel },
+        { provide: getModelToken(CheckoutAttempt.name), useValue: emptyModel },
+        { provide: BillingNotificationsService, useValue: {} },
+        { provide: UsersService, useValue: {} },
+        { provide: AnalyticsService, useValue: {} },
+        { provide: CheckoutPromotionService, useValue: noPromotion },
+      ],
+    }).compile()
+
+    service = module.get<BillingService>(BillingService)
+    jest.clearAllMocks()
+    delete process.env.MAX_WEBHOOKS_PER_USER
+  })
+
+  afterAll(() => {
+    if (originalEnv === undefined) delete process.env.MAX_WEBHOOKS_PER_USER
+    else process.env.MAX_WEBHOOKS_PER_USER = originalEnv
+  })
+
+  it('uses the subscription override over the plan value', async () => {
+    subscribed({
+      customWebhookLimit: 40,
+      plan: { ...basePlan, name: 'pro', webhookLimit: 10 },
+    })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.webhookLimit).toBe(40)
+  })
+
+  it('uses the plan value when there is no override', async () => {
+    subscribed({ plan: { ...basePlan, name: 'pro', webhookLimit: 10 } })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.webhookLimit).toBe(10)
+  })
+
+  it('uses the free plan value when there is no subscription', async () => {
+    subscribed(null)
+    mockPlanModel.findOne.mockResolvedValue({
+      ...basePlan,
+      name: 'free',
+      webhookLimit: 2,
+    })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.webhookLimit).toBe(2)
+  })
+
+  it('falls back to 5 when neither the plan nor the env sets a limit', async () => {
+    subscribed({ plan: { ...basePlan, name: 'pro' } })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.webhookLimit).toBe(5)
+  })
+
+  it('falls back to MAX_WEBHOOKS_PER_USER without capping it at 25', async () => {
+    process.env.MAX_WEBHOOKS_PER_USER = '100'
+    subscribed(null)
+    mockPlanModel.findOne.mockResolvedValue({ ...basePlan, name: 'free' })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.webhookLimit).toBe(100)
+  })
+
+  it.each([
+    ['an override', { customWebhookLimit: -1, plan: { ...basePlan, webhookLimit: 10 } }],
+    ['the plan', { plan: { ...basePlan, webhookLimit: -1 } }],
+  ])('keeps -1 from %s as unlimited', async (_source, subscription) => {
+    subscribed(subscription)
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.webhookLimit).toBe(-1)
+  })
+
+  it('keeps MAX_WEBHOOKS_PER_USER=-1 as unlimited', async () => {
+    process.env.MAX_WEBHOOKS_PER_USER = '-1'
+    subscribed({ plan: { ...basePlan, name: 'pro' } })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.webhookLimit).toBe(-1)
+  })
+
+  it.each(['abc', '0', '-5'])(
+    'uses 5 when MAX_WEBHOOKS_PER_USER is %s',
+    async (value) => {
+      process.env.MAX_WEBHOOKS_PER_USER = value
+      subscribed({ plan: { ...basePlan, name: 'pro' } })
+
+      const limits = await service.getUserLimits(userId)
+
+      expect(limits.webhookLimit).toBe(5)
+    },
+  )
+})
+
+describe('BillingService - checkout promotion', () => {
+  const userId = new Types.ObjectId('507f1f77bcf86cd799439011')
+  const plan = {
+    name: 'pro',
+    monthlyPrice: 1000,
+    yearlyPrice: 9000,
+    polarMonthlyProductId: 'prod_m',
+    polarYearlyProductId: 'prod_y',
+    isActive: true,
+  }
+  const discount = {
+    id: 'disc_live',
+    name: 'Spring offer',
+    type: 'percentage',
+    basis_points: 2000,
+    duration: 'forever',
+    starts_at: null,
+    ends_at: '2030-03-31T00:00:00Z',
+    max_redemptions: null,
+    redemptions_count: 0,
+    products: [{ id: 'prod_y' }],
+  }
+  const live = { discount }
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+
+  const build = ({ promotion = live as any, cached = null as any, plans = [plan] as any[] } = {}) => {
+    const planModel = {
+      findOne: jest.fn().mockResolvedValue(plan),
+      find: jest.fn(() => ({ lean: jest.fn().mockResolvedValue(plans) })),
+    }
+    const checkoutSessionModel = {
+      findOne: jest.fn().mockResolvedValue(cached),
+      updateOne: jest.fn().mockReturnValue({ catch: jest.fn() }),
+    }
+    const checkoutAttemptModel = { create: jest.fn().mockResolvedValue({}) }
+    const service = new BillingService(
+      planModel as any,
+      { findOne: jest.fn(() => ({ populate: jest.fn().mockResolvedValue(null) })) } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      checkoutSessionModel as any,
+      {} as any,
+      {} as any,
+      { checkoutStarted: jest.fn() } as any,
+      checkoutAttemptModel as any,
+      { getLivePromotion: async () => promotion } as any,
+    )
+    const create = jest.fn().mockResolvedValue({
+      id: 'co_new',
+      url: 'https://pay.test/co_new',
+      expires_at: '2030-03-02T00:00:00Z',
+    })
+    const getDiscount = jest.fn()
+    ;(service as any).polarApi = { checkouts: { create }, discounts: { get: getDiscount } }
+    return { service, create, getDiscount, checkoutSessionModel, checkoutAttemptModel }
+  }
+
+  const checkout = (service: BillingService, extra: Record<string, unknown> = {}) =>
+    service.getCheckoutUrl({
+      user: { _id: userId, email: 'a@example.com' },
+      payload: { planName: 'pro', billingInterval: 'yearly', ...extra },
+      req: { ip: '127.0.0.1', headers: {} },
+    })
+
+  afterEach(() => jest.restoreAllMocks())
+
+  describe('getPlans', () => {
+    it('adds the promotion to covered plans and null to the rest', async () => {
+      const free = { name: 'free', monthlyPrice: 0, yearlyPrice: 0, isActive: true }
+      const { service } = build({ plans: [free, plan] })
+
+      const result = await service.getPlans()
+
+      expect(Array.isArray(result)).toBe(true)
+      expect(result[0]).toEqual({ ...free, promotion: null })
+      expect(result[1]).toEqual({
+        ...plan,
+        promotion: {
+          label: 'Spring offer',
+          percentOff: 20,
+          endsAt: '2030-03-31T00:00:00.000Z',
+          duration: 'forever',
+          durationInMonths: null,
+          monthlyPrice: null,
+          yearlyPrice: 7200,
+          newCheckoutsOnly: false,
+        },
+      })
+    })
+
+    it('returns every plan with a null promotion when none is live', async () => {
+      const { service } = build({ promotion: null })
+
+      await expect(service.getPlans()).resolves.toEqual([{ ...plan, promotion: null }])
+    })
+  })
+
+  describe('getCheckoutUrl', () => {
+    it('attaches the live discount when it covers the chosen interval', async () => {
+      const { service, create, checkoutSessionModel, checkoutAttemptModel } = build()
+
+      await checkout(service)
+      await flush()
+
+      expect(create.mock.calls[0][0].discount_id).toBe('disc_live')
+      expect(checkoutSessionModel.updateOne.mock.calls[0][1].$set.discountId).toBe('disc_live')
+      expect(checkoutAttemptModel.create.mock.calls[0][0].discountId).toBe('disc_live')
+    })
+
+    it('attaches nothing when the promotion does not cover the chosen interval', async () => {
+      const { service, create, checkoutSessionModel } = build()
+
+      await checkout(service, { billingInterval: 'monthly' })
+
+      expect(create.mock.calls[0][0]).not.toHaveProperty('discount_id')
+      expect(checkoutSessionModel.updateOne.mock.calls[0][1].$set.discountId).toBeNull()
+    })
+
+    it('attaches nothing when no promotion is live', async () => {
+      const { service, create } = build({ promotion: null })
+
+      await checkout(service)
+
+      expect(create.mock.calls[0][0]).not.toHaveProperty('discount_id')
+    })
+
+    it('ignores a discount id sent by the client', async () => {
+      const { service, create, getDiscount } = build({ promotion: null })
+
+      await checkout(service, { discountId: 'disc_client' })
+
+      expect(create.mock.calls[0][0]).not.toHaveProperty('discount_id')
+      expect(getDiscount).not.toHaveBeenCalled()
+    })
+
+    it('ignores a client discount id while a promotion is live', async () => {
+      const { service, create } = build()
+
+      await checkout(service, { discountId: 'disc_client' })
+
+      expect(create.mock.calls[0][0].discount_id).toBe('disc_live')
+    })
+
+    const discountRefused = () =>
+      new errors.HTTPValidationError(422, {
+        detail: [
+          {
+            loc: ['body', 'discount_id'],
+            msg: 'Discount does not apply',
+            type: 'value_error',
+            input: { customer_email: 'a@example.com' },
+          },
+        ],
+      } as any)
+
+    it('retries once without the discount when Polar refuses the discount', async () => {
+      const { service, create, checkoutSessionModel, checkoutAttemptModel } = build()
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+      create.mockRejectedValueOnce(discountRefused())
+
+      await expect(checkout(service)).resolves.toEqual({ redirectUrl: 'https://pay.test/co_new' })
+      await flush()
+
+      expect(create).toHaveBeenCalledTimes(2)
+      expect(create.mock.calls[0][0].discount_id).toBe('disc_live')
+      expect(create.mock.calls[1][0]).not.toHaveProperty('discount_id')
+      expect(checkoutSessionModel.updateOne.mock.calls[0][1].$set.discountId).toBeNull()
+      expect(checkoutAttemptModel.create.mock.calls[0][0].discountId).toBeNull()
+      expect(warn).toHaveBeenCalledWith(
+        'checkout with promotion discount disc_live was refused (422) for plan pro (yearly), retrying without it',
+      )
+      expect(warn.mock.calls[0][0]).not.toContain('a@example.com')
+    })
+
+    it.each([
+      ['a network error', () => new Error('fetch failed')],
+      ['a server error', () => Object.assign(new Error('server error'), { statusCode: 503 })],
+      [
+        'a validation error on another field',
+        () =>
+          new errors.HTTPValidationError(422, {
+            detail: [
+              {
+                loc: ['body', 'customer_email'],
+                msg: 'Invalid email',
+                type: 'value_error',
+                input: { discount_id: 'disc_live' },
+              },
+            ],
+          } as any),
+      ],
+    ])('does not retry at full price after %s', async (_label, make) => {
+      const { service, create } = build()
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+      create.mockRejectedValue(make())
+
+      await expect(checkout(service)).rejects.toThrow('Failed to create checkout')
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('starts the checkout without a discount when the promotion lookup throws', async () => {
+      const { service, create } = build()
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      ;(service as any).checkoutPromotion = {
+        getLivePromotion: async () => {
+          throw new Error('unexpected')
+        },
+      }
+
+      await expect(checkout(service)).resolves.toEqual({ redirectUrl: 'https://pay.test/co_new' })
+      expect(create.mock.calls[0][0]).not.toHaveProperty('discount_id')
+    })
+
+    it('does not retry a failed checkout that had no discount', async () => {
+      const { service, create } = build({ promotion: null })
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      create.mockRejectedValue(new Error('polar down'))
+
+      await expect(checkout(service)).rejects.toThrow('Failed to create checkout')
+      expect(create).toHaveBeenCalledTimes(1)
+    })
+
+    describe('cached checkout reuse', () => {
+      const cached = {
+        checkoutSessionId: 'co_cached',
+        checkoutUrl: 'https://pay.test/co_cached',
+        planName: 'pro',
+        billingInterval: 'yearly',
+      }
+
+      it('reuses a cached checkout that carries the live discount', async () => {
+        const { service, create } = build({ cached: { ...cached, discountId: 'disc_live' } })
+
+        await expect(checkout(service)).resolves.toEqual({ redirectUrl: cached.checkoutUrl })
+        expect(create).not.toHaveBeenCalled()
+      })
+
+      it('replaces a cached checkout created before the promotion', async () => {
+        const { service, create } = build({ cached })
+
+        await expect(checkout(service)).resolves.toEqual({ redirectUrl: 'https://pay.test/co_new' })
+        expect(create.mock.calls[0][0].discount_id).toBe('disc_live')
+      })
+
+      it('replaces a cached checkout that carries an ended discount', async () => {
+        const { service, create } = build({
+          promotion: null,
+          cached: { ...cached, discountId: 'disc_old' },
+        })
+
+        await expect(checkout(service)).resolves.toEqual({ redirectUrl: 'https://pay.test/co_new' })
+        expect(create.mock.calls[0][0]).not.toHaveProperty('discount_id')
+      })
+
+      it('reuses a cached checkout without a discount when none is live', async () => {
+        const { service, create } = build({ promotion: null, cached })
+
+        await expect(checkout(service)).resolves.toEqual({ redirectUrl: cached.checkoutUrl })
+        expect(create).not.toHaveBeenCalled()
+      })
     })
   })
 })

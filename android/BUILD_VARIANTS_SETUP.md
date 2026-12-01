@@ -45,30 +45,66 @@ dev {
 }
 ```
 
+## Channels
+
+A second flavor dimension, `channel`, sets what the build includes. Variant names combine both, for example `prodDirectRelease` or `devStoreDebug`.
+
+| Channel | What it includes |
+|---------|------------------|
+| `direct` (default) | Update check, website links, sticky notification service, QR scanner |
+| `store` | None of these. Settings has an email support link. Limit errors show fixed texts. |
+
+Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. Each file has the same API in both folders, so `app/src/main/` compiles with either. Tests for direct-only code live in `app/src/testDirect/`.
+
 ## Building the App
 
 ### Using Android Studio:
 1. Open the "Build Variants" panel (View → Tool Windows → Build Variants)
-2. Select the desired variant:
-   - `devDebug` - Development build for debugging
-   - `devRelease` - Development release build
-   - `prodDebug` - Production build for debugging
-   - `prodRelease` - Production release build
+2. Select the desired variant. Each name is environment, then channel, then build type:
+   - `devDirectDebug` or `devStoreDebug`: development build for debugging
+   - `devDirectRelease` or `devStoreRelease`: development release build
+   - `prodDirectDebug` or `prodStoreDebug`: production build for debugging
+   - `prodDirectRelease` or `prodStoreRelease`: production release build
 
 ### Using Command Line:
 ```bash
 # Build dev debug
-./gradlew assembleDevDebug
+./gradlew assembleDevDirectDebug assembleDevStoreDebug
 
 # Build dev release
-./gradlew assembleDevRelease
+./gradlew assembleDevDirectRelease assembleDevStoreRelease
 
 # Build prod debug
-./gradlew assembleProdDebug
+./gradlew assembleProdDirectDebug assembleProdStoreDebug
 
-# Build prod release
-./gradlew assembleProdRelease
+# Build prod release (APKs, and an app bundle of the store channel)
+./gradlew assembleProdDirectRelease assembleProdStoreRelease bundleProdStoreRelease
 ```
+
+### Release signing:
+Release builds are signed with the key named by these values:
+
+| Variable | Value |
+|----------|-------|
+| `TEXTBEE_KEYSTORE_PATH` | Path to the keystore file (relative paths start at `android/`, a leading `~` means your home folder) |
+| `TEXTBEE_KEYSTORE_PASSWORD` | Keystore password |
+| `TEXTBEE_KEY_ALIAS` | Key alias |
+| `TEXTBEE_KEY_PASSWORD` | Key password |
+
+Set them as environment variables, or put them in `android/keystore.properties` (same keys, one `KEY=value` per line). That file is gitignored. Environment variables win over the file.
+
+When a value is missing, release packaging stops with an error that names the missing values. Debug builds, unit tests and lint do not need them.
+
+Sign both channels (`direct` and `store`) with the existing release key. A build signed with another key cannot update an installed app. Its certificate SHA-256 digest starts with `280d3c30` and ends with `af733`.
+
+Before you publish a release build, check the certificate:
+
+```bash
+apksigner verify --print-certs app/build/outputs/apk/prodDirect/release/app-prod-direct-release.apk
+apksigner verify --print-certs app/build/outputs/apk/prodStore/release/app-prod-store-release.apk
+```
+
+Each command must print `Signer #1 certificate SHA-256 digest: 280d3c30...af733`. Stop if it prints anything else.
 
 ## Installation
 

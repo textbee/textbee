@@ -1,45 +1,53 @@
 package com.vernu.sms.ui.dashboard
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -47,26 +55,39 @@ import com.vernu.sms.R
 import com.vernu.sms.dtos.SimInfoDTO
 import com.vernu.sms.dtos.SubscriptionResponse
 import com.vernu.sms.dtos.UserProfile
+import com.vernu.sms.helpers.AppNotice
+import com.vernu.sms.helpers.ChannelLinks
+import com.vernu.sms.helpers.Links
+import com.vernu.sms.helpers.NoticeAction
+import com.vernu.sms.helpers.NoticeLevel
+import com.vernu.sms.helpers.SimReport
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.RestrictedSettingsSteps
+import com.vernu.sms.ui.onboarding.OnboardingActivity
 import com.vernu.sms.ui.theme.StatusColors
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
-
-private val REQUIRED_PERMISSIONS = listOf(
-    Manifest.permission.SEND_SMS,
-    Manifest.permission.RECEIVE_SMS,
-    Manifest.permission.READ_PHONE_STATE
-)
+import com.vernu.sms.ui.components.AppOutlinedButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
+    onNavigateToHealth: () -> Unit = {},
     viewModel: DashboardViewModel = viewModel()
 ) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
+
+    // A notice can expire while the app is in the background
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.loadBanners()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(state.userMessage) {
         state.userMessage?.let { message ->
@@ -75,39 +96,13 @@ fun DashboardScreen(
         }
     }
 
-    fun checkMissingPermissions() = REQUIRED_PERMISSIONS.filter {
-        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
-    }
+    val permissions = rememberPermissionBanners(state.isReceiveSmsEnabled)
 
-    var missingPermissions by remember { mutableStateOf(checkMissingPermissions()) }
-    var permissionsDenied by remember { mutableStateOf(false) }
-    val sendSmsMissing = Manifest.permission.SEND_SMS in missingPermissions
-    val sendSmsMissingAtStart = remember { sendSmsMissing }
-    LaunchedEffect(sendSmsMissing) {
-        if (!sendSmsMissing && sendSmsMissingAtStart) SmsPermissionHelp.reportGranted(context)
-    }
+    fun openReconnect() = context.startActivity(OnboardingActivity.addApiKeyIntent(context))
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        val stillMissing = checkMissingPermissions()
-        missingPermissions = stillMissing
-        if (stillMissing.isNotEmpty()) permissionsDenied = true
-    }
-
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                missingPermissions = checkMissingPermissions()
-                if (missingPermissions.isEmpty()) permissionsDenied = false
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
+    // The main frame already applies the navigation bar
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -157,21 +152,52 @@ fun DashboardScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(4.dp))
-            if (missingPermissions.isNotEmpty()) {
-                PermissionWarningCard(
-                    missingPermissions = missingPermissions,
-                    showOpenSettings = permissionsDenied,
-                    showRestrictedSteps = Manifest.permission.SEND_SMS in missingPermissions && permissionsDenied,
-                    onGrant = { permissionLauncher.launch(missingPermissions.toTypedArray()) },
-                    onOpenSettings = { SmsPermissionHelp.openAppSettings(context) },
-                    onOpenGuide = { SmsPermissionHelp.openGuide(context) }
-                )
+            val notices = state.notices
+            // Emits nothing when no banner shows, so the screen stays as it was
+            if (state.isApiKeyRejected || permissions.hasRed || notices.isNotEmpty() || permissions.hasAmber) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.isApiKeyRejected) {
+                        DashboardBanner(
+                            tone = BannerTone.WARNING,
+                            title = "This device is disconnected",
+                            lines = listOf("textbee cannot send or receive messages on this device until you reconnect it."),
+                            actionLabel = "Reconnect",
+                            onAction = { openReconnect() }
+                        )
+                    }
+                    RedPermissionCard(permissions)
+                    notices.forEach { notice ->
+                        key(notice.id) {
+                            NoticeBanner(
+                                notice = notice,
+                                onClose = { viewModel.closeNotice(notice.id) },
+                                onOpenDeviceHealth = onNavigateToHealth
+                            )
+                        }
+                    }
+                    AmberPermissionCard(permissions)
+                }
             }
-            DeviceStatusCard(
+            DeviceIdentityHeader(deviceName = state.deviceName, deviceId = state.deviceId)
+            DeviceControlsCard(
                 state = state,
                 onToggle = { viewModel.toggleGateway(it) },
                 onReceiveSmsToggle = { viewModel.setReceiveSms(it) }
             )
+            if (state.availableSims.isNotEmpty()) {
+                // Own gap, so the label sits close to its card
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "SIM Cards",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    SimCardsSection(sims = state.availableSims)
+                }
+            }
             SubscriptionCard(
                 subscription = state.subscription,
                 isLoading = state.isSubscriptionLoading,
@@ -183,59 +209,90 @@ fun DashboardScreen(
     }
 }
 
+/** Flat surface card shared by the dashboard sections. */
 @Composable
-private fun DeviceStatusCard(
+private fun FlatCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, hairlineColor()),
+        content = content
+    )
+}
+
+/** Hairline color for dividers and outlines, subtle in dark and light. */
+@Composable
+private fun hairlineColor(): Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+
+@Composable
+private fun InsetDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        thickness = 1.dp,
+        color = hairlineColor()
+    )
+}
+
+@Composable
+private fun DeviceControlsCard(
     state: DashboardState,
     onToggle: (Boolean) -> Unit,
     onReceiveSmsToggle: (Boolean) -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            DeviceIdentityHeader(deviceName = state.deviceName, deviceId = state.deviceId)
-
-            Spacer(modifier = Modifier.height(16.dp))
-            GatewayStatusStrip(
-                enabled = state.isGatewayEnabled,
-                busy = state.isTogglingGateway,
-                onToggle = onToggle
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = "Receive SMS",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Received messages appear in your dashboard and API",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
-                }
-                Switch(
-                    checked = state.isReceiveSmsEnabled,
-                    onCheckedChange = onReceiveSmsToggle,
-                    modifier = Modifier
-                        .scale(0.75f)
-                        .semantics { contentDescription = "Receive SMS" }
+    FlatCard {
+        GatewayStatusRow(
+            enabled = state.isGatewayEnabled,
+            busy = state.isTogglingGateway,
+            onToggle = onToggle
+        )
+        InsetDivider()
+        // Start padding lines the text up with the gateway text
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 40.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = "Receive SMS",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Received messages appear in your dashboard and API",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (state.availableSims.isNotEmpty()) {
-                SimCardsSection(sims = state.availableSims)
-            }
+            Switch(
+                checked = state.isReceiveSmsEnabled,
+                onCheckedChange = onReceiveSmsToggle,
+                modifier = Modifier.semantics { contentDescription = "Receive SMS" }
+            )
         }
     }
 }
+
+/** Outlined phone glyph with no padding, so its drawn size is its laid-out size. */
+private val TallPhoneOutline: ImageVector = ImageVector.Builder(
+    name = "TallPhoneOutline",
+    defaultWidth = 14.dp,
+    defaultHeight = 22.dp,
+    viewportWidth = 14f,
+    viewportHeight = 22f
+).addPath(
+    pathData = addPathNodes(
+        "M11 0H3C1.34 0 0 1.34 0 3v16c0 1.66 1.34 3 3 3h8c1.66 0 3-1.34 3-3V3c0-1.66-1.34-3-3-3z" +
+        "m1.5 19c0 .83-.67 1.5-1.5 1.5H3c-.83 0-1.5-.67-1.5-1.5V3c0-.83.67-1.5 1.5-1.5h8" +
+        "c.83 0 1.5.67 1.5 1.5v16zM5.5 18h3v1h-3z"
+    ),
+    fill = SolidColor(Color.Black)
+).build()
 
 /** Device name, model and id as one compact block anchored by a device icon. */
 @Composable
@@ -246,26 +303,24 @@ private fun DeviceIdentityHeader(deviceName: String, deviceId: String) {
     val showModel = customName.isNotEmpty() &&
                     customName.lowercase() != hardwareModel.lowercase()
 
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.size(44.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Default.PhoneAndroid,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
+    // Fixed-size icon, aligned to the top of the text
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = TallPhoneOutline,
+            contentDescription = null,
+            modifier = Modifier.size(30.dp, 47.dp),
+            tint = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = displayName,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 32.sp),
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -290,12 +345,13 @@ private fun DeviceIdentityHeader(deviceName: String, deviceId: String) {
 private fun DeviceIdChip(deviceId: String) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val shape = MaterialTheme.shapes.small
+    val shape = RoundedCornerShape(8.dp)
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+        color = Color.Transparent,
         shape = shape,
+        border = BorderStroke(1.dp, hairlineColor()),
         modifier = Modifier
             .clip(shape)
             .clickable {
@@ -312,7 +368,8 @@ private fun DeviceIdChip(deviceId: String) {
         ) {
             Text(
                 text = deviceId,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
                 color = tint,
                 maxLines = 1,
@@ -331,12 +388,11 @@ private fun DeviceIdChip(deviceId: String) {
 }
 
 /**
- * The gateway state and the switch that changes it, in one bounded strip. The
- * bounds are what stop the label from being read against the row below it, and
- * the copy avoids the word receive for the same reason.
+ * The gateway state and the switch that changes it. A divider separates it from
+ * the row below, and the copy avoids the word receive so the two never mix.
  */
 @Composable
-private fun GatewayStatusStrip(
+private fun GatewayStatusRow(
     enabled: Boolean,
     busy: Boolean,
     onToggle: (Boolean) -> Unit
@@ -347,167 +403,259 @@ private fun GatewayStatusStrip(
     val statusDetail = if (enabled) "This phone is connected and ready."
                        else "This phone is not handling messages."
 
-    Surface(
-        color = statusColor.copy(alpha = 0.12f),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .background(statusColor, CircleShape)
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .background(statusColor, CircleShape)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = statusColor
             )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor
-                )
-                Text(
-                    text = statusDetail,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                enabled = !busy,
-                modifier = Modifier.semantics { contentDescription = "Gateway" }
+            Text(
+                text = statusDetail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            enabled = !busy,
+            modifier = Modifier.semantics { contentDescription = "Gateway" }
+        )
     }
 }
 
+internal enum class BannerTone { ERROR, WARNING, NEUTRAL }
+
+// The card style of the permission warning, in red, amber or neutral
 @Composable
-private fun PermissionWarningCard(
-    missingPermissions: List<String>,
-    showOpenSettings: Boolean,
-    showRestrictedSteps: Boolean,
-    onGrant: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenGuide: () -> Unit
+internal fun DashboardBanner(
+    tone: BannerTone,
+    title: String?,
+    lines: List<String>,
+    actionLabel: String?,
+    onAction: () -> Unit,
+    onClose: (() -> Unit)? = null,
+    filledAction: Boolean = true,
+    steps: Boolean = false,
+    onOpenGuide: () -> Unit = {}
 ) {
+    var stepsShown by rememberSaveable { mutableStateOf(false) }
+    val surface = MaterialTheme.colorScheme.surface
+    val accent = when (tone) {
+        BannerTone.ERROR -> MaterialTheme.colorScheme.error
+        BannerTone.WARNING -> StatusColors.warning
+        BannerTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val container = if (tone == BannerTone.ERROR) MaterialTheme.colorScheme.errorContainer
+                    else accent.copy(alpha = 0.12f).compositeOver(surface)
+    val content = if (tone == BannerTone.ERROR) MaterialTheme.colorScheme.onErrorContainer
+                  else MaterialTheme.colorScheme.onSurface
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        colors = CardDefaults.cardColors(containerColor = container),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    if (tone == BannerTone.NEUTRAL) Icons.Default.Info else Icons.Default.Warning,
+                    contentDescription = when (tone) {
+                        BannerTone.ERROR -> "Error"
+                        BannerTone.WARNING -> "Warning"
+                        BannerTone.NEUTRAL -> null
+                    },
+                    tint = accent,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
+                // With no title, the first line sits beside the icon
                 Text(
-                    text = "Permissions Required",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    text = title ?: lines.firstOrNull().orEmpty(),
+                    style = if (title != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+                    fontWeight = if (title != null) FontWeight.SemiBold else null,
+                    color = content,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onClose != null) {
+                    // Takes 20 dp in the row; the touch target spreads to 48 dp around it
+                    Box(modifier = Modifier.size(20.dp).wrapContentSize(unbounded = true)) {
+                        IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = content,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            (if (title != null) lines else lines.drop(1)).forEach { line ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = content
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "The gateway won't work without: ${missingPermissions.joinToString { friendlyPermissionName(it) }}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            if (showRestrictedSteps) {
+            // Collapsed by default, so the card stays short
+            if (steps && stepsShown) {
                 Spacer(modifier = Modifier.height(8.dp))
                 RestrictedSettingsSteps()
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Button(
-                onClick = if (showOpenSettings || showRestrictedSteps) onOpenSettings else onGrant,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                )
-            ) {
-                Text(if (showOpenSettings || showRestrictedSteps) "Open app settings" else "Grant Permissions")
-            }
-            if (showRestrictedSteps) {
-                TextButton(
-                    onClick = onOpenGuide,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)
+            if (actionLabel != null && filledAction) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = onAction,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = MaterialTheme.colorScheme.onError)
                 ) {
-                    Text("Show me with screenshots")
+                    Text(actionLabel)
+                }
+            } else if (actionLabel != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(onClick = onAction, contentPadding = PaddingValues(0.dp)) {
+                    Text(actionLabel)
+                }
+            }
+            if (steps) {
+                Row {
+                    TextButton(
+                        onClick = { stepsShown = !stepsShown },
+                        colors = ButtonDefaults.textButtonColors(contentColor = content)
+                    ) {
+                        Text(if (stepsShown) "Hide steps" else "Show steps")
+                    }
+                    if (stepsShown && ChannelLinks.smsPermissionGuide != null) {
+                        TextButton(
+                            onClick = onOpenGuide,
+                            colors = ButtonDefaults.textButtonColors(contentColor = content)
+                        ) {
+                            Text("Show me with screenshots")
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-private fun friendlyPermissionName(permission: String) = when (permission) {
-    Manifest.permission.SEND_SMS -> "Send SMS"
-    Manifest.permission.RECEIVE_SMS -> "Receive SMS"
-    Manifest.permission.READ_PHONE_STATE -> "Phone State"
-    else -> permission.substringAfterLast(".")
+@Composable
+private fun NoticeBanner(notice: AppNotice, onClose: () -> Unit, onOpenDeviceHealth: () -> Unit) {
+    val context = LocalContext.current
+    fun open(intent: Intent) = try {
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "Could not open the link", Toast.LENGTH_SHORT).show()
+    }
+    DashboardBanner(
+        tone = when (notice.level) {
+            NoticeLevel.ERROR -> BannerTone.ERROR
+            NoticeLevel.WARNING -> BannerTone.WARNING
+            NoticeLevel.INFO -> BannerTone.NEUTRAL
+        },
+        title = notice.title,
+        lines = listOf(notice.text),
+        actionLabel = notice.actionLabel?.takeIf { notice.action != null },
+        onAction = {
+            when (val action = notice.action) {
+                is NoticeAction.Web -> open(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(action.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                )
+                NoticeAction.DeviceHealth -> onOpenDeviceHealth()
+                NoticeAction.AddApiKey -> open(OnboardingActivity.addApiKeyIntent(context))
+                NoticeAction.BatterySettings -> try {
+                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (e: Exception) {
+                    // Some phones have no such screen, as on the Device health screen
+                    SmsPermissionHelp.openAppSettings(context)
+                }
+                null -> Unit
+            }
+        },
+        onClose = if (notice.dismissible) onClose else null,
+        filledAction = false
+    )
 }
+
 
 @Composable
 private fun SimCardsSection(sims: List<SimInfoDTO>) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    Divider(modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "SIM Cards",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = "simSubscriptionId",
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-        )
-    }
-    sims.forEach { sim ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "SIM ${(sim.simSlotIndex ?: 0) + 1} · ${sim.carrierName ?: sim.displayName ?: "Unknown"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    FlatCard {
+        sims.forEachIndexed { index, sim ->
+            if (index > 0) InsetDivider()
+            val slot = SimReport.usableSlotIndex(sim.simSlotIndex)
+            val subscriptionId = sim.subscriptionId.toString()
+            // The id is still accepted, so it stays reachable without taking room
+            val copySubscriptionId = {
+                clipboard.setText(AnnotatedString(subscriptionId))
+                Toast.makeText(context, "Subscription ID copied (older option)", Toast.LENGTH_SHORT).show()
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(subscriptionId) {
+                        detectTapGestures(onLongPress = { copySubscriptionId() })
+                    }
+                    .semantics {
+                        onLongClick(label = "Copy subscription ID") {
+                            copySubscriptionId()
+                            true
+                        }
+                    }
+                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = sim.subscriptionId.toString(),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "SIM ${(sim.simSlotIndex ?: 0) + 1} · ${sim.carrierName ?: sim.displayName ?: "Unknown"}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                Text(
+                    // Key and value together, so a bare number never sits next to "SIM 1"
+                    text = if (slot != null) "simSlotIndex: $slot" else subscriptionId,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
                 IconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(sim.subscriptionId.toString()))
-                        Toast.makeText(context, "Subscription ID copied", Toast.LENGTH_SHORT).show()
+                        if (slot != null) {
+                            clipboard.setText(AnnotatedString(SimReport.slotRequestField(slot)))
+                            Toast.makeText(context, "Copied for SIM ${slot + 1}", Toast.LENGTH_SHORT).show()
+                        } else {
+                            clipboard.setText(AnnotatedString(subscriptionId))
+                            Toast.makeText(context, "Subscription ID copied", Toast.LENGTH_SHORT).show()
+                        }
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         Icons.Default.ContentCopy,
-                        contentDescription = "Copy subscription ID",
-                        modifier = Modifier.size(13.dp),
+                        contentDescription = if (slot != null) "Copy simSlotIndex" else "Copy subscription ID",
+                        modifier = Modifier.size(15.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -524,11 +672,7 @@ private fun SubscriptionCard(
 ) {
     val context = LocalContext.current
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
+    FlatCard {
         when {
             isLoading -> {
                 Box(
@@ -544,54 +688,59 @@ private fun SubscriptionCard(
                 // silently hide rather than show an error card
             }
             else -> {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                     val planName = subscription.plan?.name?.uppercase() ?: "FREE"
                     val isFree = subscription.plan?.name?.lowercase() == "free" ||
                                  subscription.plan?.name == null
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Text(
+                            text = "Subscription",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = if (isFree) Color.Transparent
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.widthIn(max = 140.dp),
+                            border = if (isFree) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
+                        ) {
                             Text(
-                                text = "Subscription",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                text = planName,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (isFree) MaterialTheme.colorScheme.onSurfaceVariant
+                                        else MaterialTheme.colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                color = if (isFree) MaterialTheme.colorScheme.surfaceVariant
-                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                shape = MaterialTheme.shapes.small
-                            ) {
-                                Text(
-                                    text = planName,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isFree) MaterialTheme.colorScheme.onSurfaceVariant
-                                            else MaterialTheme.colorScheme.primary
-                                )
-                            }
                         }
-                        if (isFree) {
-                            OutlinedButton(
+                        val pricingUrl = ChannelLinks.pricing
+                        val accountUrl = ChannelLinks.account
+                        if (isFree && pricingUrl != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            AppOutlinedButton(
                                 onClick = {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://textbee.dev/pricing?ref=android-dashboard"))
-                                    )
+                                    Links.open(context, pricingUrl)
                                 }
                             ) {
                                 Text("Upgrade")
                             }
-                        } else {
+                        } else if (!isFree && accountUrl != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             TextButton(
                                 onClick = {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://app.textbee.dev/dashboard/account"))
-                                    )
+                                    Links.open(context, accountUrl)
                                 }
                             ) {
                                 Text("Manage")
@@ -600,12 +749,14 @@ private fun SubscriptionCard(
                     }
 
                     if (isFree) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Unlock higher limits, more devices & priority support",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (ChannelLinks.pricing != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Unlock higher limits, more devices & priority support",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     } else {
                         subscription.usage?.let { usage ->
                             Spacer(modifier = Modifier.height(16.dp))
@@ -679,6 +830,9 @@ private fun UsageRow(label: String, used: Int?, limit: Int?, pct: Int?) {
 @Composable
 private fun QuickActionsSection() {
     val context = LocalContext.current
+    val dashboardUrl = ChannelLinks.dashboard
+    val docsUrl = ChannelLinks.docs
+    if (dashboardUrl == null && docsUrl == null) return
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -690,11 +844,9 @@ private fun QuickActionsSection() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(
+            if (dashboardUrl != null) AppOutlinedButton(
                 onClick = {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://app.textbee.dev/dashboard"))
-                    )
+                    Links.open(context, dashboardUrl)
                 },
                 modifier = Modifier.weight(1f)
             ) {
@@ -702,11 +854,9 @@ private fun QuickActionsSection() {
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Dashboard")
             }
-            OutlinedButton(
+            if (docsUrl != null) AppOutlinedButton(
                 onClick = {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://textbee.dev/docs"))
-                    )
+                    Links.open(context, docsUrl)
                 },
                 modifier = Modifier.weight(1f)
             ) {

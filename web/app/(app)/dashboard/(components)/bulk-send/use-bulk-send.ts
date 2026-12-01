@@ -34,6 +34,8 @@ export function useBulkSend() {
   const [recipientColumn, setRecipientColumn] = useState('')
   const [template, setTemplate] = useState('')
   const [deviceId, setDeviceId] = useState<string | null>(null)
+  // Zero-based slot, or the older subscription ID. Only one is ever set.
+  const [simSlotIndex, setSimSlotIndex] = useState<number>()
   const [simSubscriptionId, setSimSubscriptionId] = useState<number>()
   const [previewIndex, setPreviewIndex] = useState(0)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -75,6 +77,13 @@ export function useBulkSend() {
   }
 
   const onDrop = useCallback((accepted: File[], rejections: FileRejection[]) => {
+    // react-dropzone 20 keeps the first valid file of a multi-file drop, so
+    // count every dropped file before taking accepted[0].
+    if (accepted.length + rejections.length > 1) {
+      setFileError('Please drop a single CSV file.')
+      return
+    }
+
     const file = accepted[0]
 
     // react-dropzone still calls onDrop when every file was filtered out by
@@ -236,6 +245,7 @@ export function useBulkSend() {
       const messages = plan.valid.map((row) => ({
         message: renderTemplate(template, row.data),
         recipients: [row.raw],
+        ...(simSlotIndex !== undefined && { simSlotIndex }),
         ...(simSubscriptionId !== undefined && { simSubscriptionId }),
       }))
 
@@ -276,6 +286,8 @@ export function useBulkSend() {
     setTemplate,
     deviceId,
     setDeviceId,
+    simSlotIndex,
+    setSimSlotIndex,
     simSubscriptionId,
     setSimSubscriptionId,
     previewIndex,
@@ -285,6 +297,7 @@ export function useBulkSend() {
     templateRef,
     devices,
     maxRows,
+    paymentHold: subscription?.usage?.paymentHold === true,
     resetFile,
     rowCapExceeded,
     rowCapUnknown,

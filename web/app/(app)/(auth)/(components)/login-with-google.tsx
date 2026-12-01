@@ -14,11 +14,18 @@ import { useTheme } from 'next-themes'
 import { readAttribution } from '@/lib/analytics/attribution'
 import { track } from '@/lib/analytics/track'
 import { safeRedirect } from '@/lib/auth-redirect'
+import { isLinkDevicePath, loadPage } from '@/lib/device-link'
+import { saveLastLoginMethod, useLastLoginMethod } from '@/lib/last-login-method'
+import LastUsedLabel from './last-used-label'
 
 // The provider lives here rather than in the app-wide tree so the Google
 // Identity SDK is only loaded on the two pages that render this button
 // (login and register) instead of on every dashboard page.
-export default function LoginWithGoogle() {
+export default function LoginWithGoogle({
+  showLastUsed = false,
+}: {
+  showLastUsed?: boolean
+}) {
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID
   // Without a client id there is no Google sign-in to offer, and rendering the
   // provider anyway would load Google's SDK on a self-hosted instance that
@@ -26,19 +33,20 @@ export default function LoginWithGoogle() {
   if (!clientId) return null
 
   return (
-    <GoogleOAuthProvider clientId={clientId}>
-      <GoogleLoginButton />
+    <GoogleOAuthProvider clientId={clientId} locale='en'>
+      <GoogleLoginButton showLastUsed={showLastUsed} />
     </GoogleOAuthProvider>
   )
 }
 
-function GoogleLoginButton() {
+function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const redirect = searchParams.get('redirect')
   const { resolvedTheme } = useTheme()
   const containerRef = useRef<HTMLDivElement>(null)
   const [buttonWidth, setButtonWidth] = useState<number>()
+  const lastMethod = useLastLoginMethod()
 
   // Google renders the button at a fixed pixel width between 200 and 400.
   // Small changes are ignored because each new width re-runs One Tap.
@@ -76,13 +84,17 @@ function GoogleLoginButton() {
     })
 
     if (result?.error) {
+      // next-auth reports its own failures as one-word codes.
+      const apiMessage = result.error.includes(' ') ? result.error : null
       toast({
         title: 'Error',
-        description: 'Could not sign you in with Google',
+        description: apiMessage ?? 'Could not sign you in with Google',
         variant: 'destructive',
       })
       return
     }
+
+    saveLastLoginMethod('google')
 
     toast({
       title: 'Success',
@@ -93,7 +105,9 @@ function GoogleLoginButton() {
     const session = await getSession()
     if (session?.user?.isNewUser) track('sign_up', { method: 'google' })
 
-    router.push(destination)
+    // The link page arrives as its own document, with its own headers
+    if (isLinkDevicePath(destination)) loadPage(destination)
+    else router.push(destination)
   }
 
   const onGoogleLoginError = () => {
@@ -108,7 +122,7 @@ function GoogleLoginButton() {
   return (
     <div
       ref={containerRef}
-      className='flex min-h-10 w-full justify-center [color-scheme:light]'
+      className='relative flex min-h-10 w-full justify-center [color-scheme:light]'
     >
       {resolvedTheme && buttonWidth && (
         <GoogleLogin
@@ -118,10 +132,13 @@ function GoogleLoginButton() {
           width={buttonWidth}
           size='large'
           shape='rectangular'
-          locale='en'
           theme={resolvedTheme === 'dark' ? 'filled_black' : 'outline'}
           text='continue_with'
         />
+      )}
+      {showLastUsed && lastMethod === 'google' && (
+        // Google draws the button in its own frame, so clicks must pass through.
+        <LastUsedLabel className='pointer-events-none absolute -top-2.5 right-2.5' />
       )}
     </div>
   )

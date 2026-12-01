@@ -73,6 +73,10 @@ export class Subscription {
   @Prop({ type: Number })
   customDeviceLimit?: number
 
+  // no default on purpose: absent means "no override", fall back to plan.webhookLimit
+  @Prop({ type: Number })
+  customWebhookLimit?: number
+
   // Start of the current payment retry period; cleared once payment succeeds.
   @Prop({ type: Date })
   pastDueAt?: Date
@@ -95,6 +99,10 @@ export class Subscription {
   // When Polar ended the subscription. An ended subscription is never revived.
   @Prop({ type: Date })
   polarEndedAt?: Date
+
+  // Polar discount on the subscription, null when none.
+  @Prop({ type: String })
+  discountId?: string | null
 }
 
 export const SubscriptionSchema = SchemaFactory.createForClass(Subscription)

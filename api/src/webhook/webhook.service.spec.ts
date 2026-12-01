@@ -2,7 +2,14 @@ import { HttpException } from '@nestjs/common'
 import * as crypto from 'crypto'
 import axios from 'axios'
 import * as dns from 'dns'
-import { WebhookService, redactDeliveryUrl } from './webhook.service'
+import {
+  NOTIFICATION_DEVICE_FIELDS,
+  WebhookService,
+  redactDeliveryUrl,
+} from './webhook.service'
+import { DEVICE_HIDDEN_FIELDS } from '../gateway/schemas/device.schema'
+import { WebhookEvent } from './webhook-event.enum'
+import { Types } from 'mongoose'
 
 jest.mock('axios')
 jest.mock('dns')
@@ -18,6 +25,9 @@ const build = () => {
     updateOne: jest.fn().mockResolvedValue(undefined),
   }
   const webhookNotificationModel: any = { findOneAndUpdate: jest.fn() }
+  const billingService: any = {
+    getUserLimits: jest.fn().mockResolvedValue({ webhookLimit: 5 }),
+  }
 
   const service = new WebhookService(
     webhookSubscriptionModel,
@@ -25,9 +35,15 @@ const build = () => {
     {} as any, // webhookQueueService
     {} as any, // mailService
     {} as any, // usersService
+    billingService,
   )
 
-  return { service, webhookSubscriptionModel, webhookNotificationModel }
+  return {
+    service,
+    webhookSubscriptionModel,
+    webhookNotificationModel,
+    billingService,
+  }
 }
 
 describe('redactDeliveryUrl', () => {
@@ -236,6 +252,225 @@ describe('WebhookService', () => {
     })
   })
 
+  describe('webhook subscription limit', () => {
+    const createDto = {
+      name: 'w',
+      events: [WebhookEvent.MESSAGE_RECEIVED],
+      deliveryUrl: 'https://example.com/hook',
+      signingSecret: 'a'.repeat(20),
+    }
+    const user = { _id: '507f1f77bcf86cd799439011' }
+
+    const setup = (limits: any, existingCount: number) => {
+      const built = build()
+      if (limits instanceof Error) {
+        built.billingService.getUserLimits.mockRejectedValue(limits)
+      } else {
+        built.billingService.getUserLimits.mockResolvedValue(limits)
+      }
+      built.webhookSubscriptionModel.countDocuments.mockResolvedValue(
+        existingCount,
+      )
+      built.webhookSubscriptionModel.create.mockResolvedValue({ _id: 'ws_new' })
+      return built
+    }
+
+    const originalEnv = process.env.MAX_WEBHOOKS_PER_USER
+    afterEach(() => {
+      jest.restoreAllMocks()
+      if (originalEnv === undefined) delete process.env.MAX_WEBHOOKS_PER_USER
+      else process.env.MAX_WEBHOOKS_PER_USER = originalEnv
+    })
+
+    it('blocks a create at the limit with a 400 and a clear message', async () => {
+      const { service, webhookSubscriptionModel } = setup({ webhookLimit: 10 }, 10)
+
+      const error = await service
+        .create({ user, createWebhookDto: createDto })
+        .catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error.getStatus()).toBe(400)
+      expect(error.getResponse()).toMatchObject({
+        message:
+          'Your plan allows up to 10 webhook subscriptions and you have 10. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+        hasReachedLimit: true,
+        webhookLimit: 10,
+        webhookCount: 10,
+      })
+      expect(webhookSubscriptionModel.create).not.toHaveBeenCalled()
+    })
+
+    it('allows a create below the limit', async () => {
+      const { service, webhookSubscriptionModel, billingService } = setup(
+        { webhookLimit: 10 },
+        9,
+      )
+
+      await service.create({ user, createWebhookDto: createDto })
+
+      expect(billingService.getUserLimits).toHaveBeenCalledWith(user._id)
+      expect(webhookSubscriptionModel.countDocuments).toHaveBeenCalledWith({
+        user: user._id,
+        deletedAt: null,
+      })
+      expect(webhookSubscriptionModel.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not cap the limit at 25', async () => {
+      const { service, webhookSubscriptionModel } = setup({ webhookLimit: 100 }, 60)
+
+      await service.create({ user, createWebhookDto: createDto })
+
+      expect(webhookSubscriptionModel.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('treats -1 as unlimited', async () => {
+      const { service, webhookSubscriptionModel } = setup({ webhookLimit: -1 }, 500)
+
+      await service.create({ user, createWebhookDto: createDto })
+
+      expect(webhookSubscriptionModel.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('returns 503 and creates nothing when the limit lookup fails', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const { service, webhookSubscriptionModel } = setup(new Error('db down'), 3)
+
+      const error = await service
+        .create({ user, createWebhookDto: createDto })
+        .catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error.getStatus()).toBe(503)
+      expect(error.message).toBe('Could not check your webhook limit. Please try again.')
+      expect(webhookSubscriptionModel.create).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('findWebhookNotificationsForUser', () => {
+    const setup = () => {
+      const built = build()
+      built.webhookSubscriptionModel.distinct = jest
+        .fn()
+        .mockResolvedValue([new Types.ObjectId('664a9b8cd0e1f2a3b4c5d6e7')])
+      built.webhookNotificationModel.countDocuments = jest
+        .fn()
+        .mockResolvedValue(0)
+      built.webhookNotificationModel.aggregate = jest.fn().mockResolvedValue([])
+      return built
+    }
+
+    it('removes signing secrets from each page', async () => {
+      const { service, webhookNotificationModel } = setup()
+
+      await service.findWebhookNotificationsForUser({ user: { _id: 'user_1' } })
+
+      const pipeline = webhookNotificationModel.aggregate.mock.calls[0][0]
+      expect(pipeline[pipeline.length - 1]).toEqual({
+        $project: { 'webhookSubscriptionData.signingSecret': 0 },
+      })
+    })
+
+    it('joins only the name, brand and model of the device', async () => {
+      const { service, webhookNotificationModel } = setup()
+
+      await service.findWebhookNotificationsForUser({ user: { _id: 'user_1' } })
+
+      const pipeline = webhookNotificationModel.aggregate.mock.calls[0][0]
+      const deviceLookup = pipeline.find(
+        (stage: any) => stage.$lookup?.from === 'devices',
+      ).$lookup
+      expect(deviceLookup.as).toBe('deviceData')
+      expect(deviceLookup.pipeline).toEqual([
+        { $project: { _id: 0, name: 1, brand: 1, model: 1 } },
+      ])
+      // An inclusion projection: no other device field, hidden or new, comes through
+      const kept = Object.entries(NOTIFICATION_DEVICE_FIELDS)
+        .filter(([, include]) => include === 1)
+        .map(([field]) => field)
+      for (const field of DEVICE_HIDDEN_FIELDS) {
+        expect(kept).not.toContain(field)
+      }
+    })
+
+    it('pages before the lookups and counts with the same filter', async () => {
+      const { service, webhookNotificationModel } = setup()
+      webhookNotificationModel.countDocuments.mockResolvedValue(25)
+
+      const result = await service.findWebhookNotificationsForUser({
+        user: { _id: 'user_1' },
+        page: 2,
+        limit: 10,
+        status: 'failed',
+        deviceId: '664a9b8cd0e1f2a3b4c5d6e8',
+      })
+
+      const pipeline = webhookNotificationModel.aggregate.mock.calls[0][0]
+      const stages = pipeline.map((stage: any) => Object.keys(stage)[0])
+      expect(stages.slice(0, 5)).toEqual([
+        '$match',
+        '$sort',
+        '$skip',
+        '$limit',
+        '$lookup',
+      ])
+      expect(pipeline[1].$sort).toEqual({ createdAt: -1, _id: -1 })
+      expect(pipeline[2].$skip).toBe(10)
+
+      const filter = webhookNotificationModel.countDocuments.mock.calls[0][0]
+      expect(pipeline[0].$match).toBe(filter)
+      expect(filter.deliveredAt).toBeNull()
+      expect(filter.$or).toEqual([
+        { deliveryAttemptAbortedAt: { $ne: null } },
+        { deliveryAttemptCount: { $gte: 10 } },
+      ])
+      expect(String(filter['payload.deviceId'])).toBe('664a9b8cd0e1f2a3b4c5d6e8')
+      expect(result.meta).toEqual({ page: 2, limit: 10, total: 25, totalPages: 3 })
+    })
+
+    it('returns an empty page for an unknown status without querying', async () => {
+      const { service, webhookNotificationModel } = setup()
+
+      const result = await service.findWebhookNotificationsForUser({
+        user: { _id: 'user_1' },
+        status: 'bogus',
+      })
+
+      expect(result).toEqual({
+        data: [],
+        meta: { page: 1, limit: 10, total: 0, totalPages: 0 },
+      })
+      expect(webhookNotificationModel.aggregate).not.toHaveBeenCalled()
+      expect(webhookNotificationModel.countDocuments).not.toHaveBeenCalled()
+    })
+
+    it('treats an inherited property name as an unknown status', async () => {
+      const { service, webhookNotificationModel } = setup()
+
+      const result = await service.findWebhookNotificationsForUser({
+        user: { _id: 'user_1' },
+        status: 'constructor',
+      })
+
+      expect(result.meta.total).toBe(0)
+      expect(webhookNotificationModel.countDocuments).not.toHaveBeenCalled()
+    })
+
+    it('rejects an eventType that is not a known event name', async () => {
+      const { service, webhookNotificationModel } = setup()
+
+      for (const eventType of [{ $ne: null } as any, 'NOT_AN_EVENT']) {
+        const error = await service
+          .findWebhookNotificationsForUser({ user: { _id: 'user_1' }, eventType })
+          .catch((e) => e)
+        expect(error).toBeInstanceOf(HttpException)
+        expect(error.getStatus()).toBe(400)
+      }
+      expect(webhookNotificationModel.countDocuments).not.toHaveBeenCalled()
+    })
+  })
+
   describe('attemptWebhookDelivery', () => {
     const activeSubscription = (overrides: Record<string, unknown> = {}) => ({
       _id: 'ws_1',
@@ -272,6 +507,88 @@ describe('WebhookService', () => {
       expect(mockedAxios.post).toHaveBeenCalledTimes(1)
       const [, , config] = mockedAxios.post.mock.calls[0]
       expect((config as any).headers['X-Signature']).toBe(expected)
+    })
+
+    describe('timestamped signature', () => {
+      const deliver = async () => {
+        const { service, webhookSubscriptionModel, webhookNotificationModel } =
+          build()
+        const sub = activeSubscription()
+        const notif = notification()
+        webhookNotificationModel.findOneAndUpdate.mockResolvedValue(notif)
+        webhookSubscriptionModel.findById.mockResolvedValue(sub)
+        mockedAxios.post.mockResolvedValue({ status: 200, data: 'ok' })
+
+        await service.attemptWebhookDelivery('wn_1')
+
+        const [, body, config] = mockedAxios.post.mock.calls[0]
+        return { sub, notif, body, headers: (config as any).headers, config: config as any }
+      }
+
+      afterEach(() => jest.restoreAllMocks())
+
+      it('sends X-Textbee-Timestamp and X-Textbee-Signature', async () => {
+        jest
+          .spyOn(Date, 'now')
+          .mockReturnValue(Date.parse('2026-11-05T12:00:00.000Z'))
+        const { headers } = await deliver()
+
+        const t = String(Date.parse('2026-11-05T12:00:00.000Z') / 1000)
+        expect(headers['X-Textbee-Timestamp']).toBe(t)
+        expect(headers['X-Textbee-Signature']).toMatch(
+          new RegExp(`^t=${t},v1=[0-9a-f]{64}$`),
+        )
+      })
+
+      it('v1 is the HMAC-SHA256 of "<t>.<body>" with the signing secret', async () => {
+        const { sub, body, headers } = await deliver()
+
+        const [tPart, v1Part] = headers['X-Textbee-Signature'].split(',')
+        const t = tPart.slice('t='.length)
+        const v1 = v1Part.slice('v1='.length)
+        const expected = crypto
+          .createHmac('sha256', sub.signingSecret)
+          .update(`${t}.${body}`)
+          .digest('hex')
+
+        expect(t).toBe(headers['X-Textbee-Timestamp'])
+        expect(v1).toBe(expected)
+      })
+
+      it('keeps the legacy X-Signature as the HMAC of the body alone', async () => {
+        const { sub, body, headers } = await deliver()
+
+        expect(headers['X-Signature']).toBe(
+          crypto
+            .createHmac('sha256', sub.signingSecret)
+            .update(body as string)
+            .digest('hex'),
+        )
+      })
+
+      it('posts the exact signed string as a JSON body', async () => {
+        const { notif, body, headers, config } = await deliver()
+
+        expect(typeof body).toBe('string')
+        expect(body).toBe(JSON.stringify(notif.payload))
+        expect(headers['Content-Type']).toBe('application/json')
+        // axios must pass the string through without re-serializing it
+        for (const transform of config.transformRequest) {
+          expect(transform(body, {})).toBe(body)
+        }
+      })
+
+      it('signs each attempt with a fresh timestamp', async () => {
+        const now = jest
+          .spyOn(Date, 'now')
+          .mockReturnValue(Date.parse('2026-11-05T12:00:00.000Z'))
+        const first = (await deliver()).headers['X-Textbee-Timestamp']
+        mockedAxios.post.mockClear()
+        now.mockReturnValue(Date.parse('2026-11-05T12:05:00.000Z'))
+        const second = (await deliver()).headers['X-Textbee-Timestamp']
+
+        expect(Number(second) - Number(first)).toBe(300)
+      })
     })
 
     it('follows redirects through the guarded agents', async () => {
@@ -491,6 +808,7 @@ describe('WebhookService repeated reports', () => {
       webhookQueueService,
       {} as any,
       {} as any,
+      {} as any,
     )
     return { service, webhookNotificationModel }
   }
@@ -542,6 +860,7 @@ describe('WebhookService repeated reports', () => {
       { addWebhookDeliveryJob: jest.fn().mockRejectedValue(new Error('redis down')) } as any,
       {} as any,
       {} as any,
+      {} as any,
     )
     jest.spyOn(console, 'log').mockImplementation(() => undefined)
 
@@ -588,6 +907,7 @@ describe('WebhookService payload simUsed', () => {
       webhookSubscriptionModel,
       webhookNotificationModel,
       webhookQueueService,
+      {} as any,
       {} as any,
       {} as any,
     )
@@ -641,5 +961,80 @@ describe('WebhookService payload simUsed', () => {
     )
 
     expect(payload).not.toHaveProperty('simUsed')
+  })
+})
+
+describe('WebhookService payload error text', () => {
+  const payloadFor = async (sms: Record<string, unknown>) => {
+    const webhookNotificationModel: any = {
+      distinct: jest.fn().mockResolvedValue([]),
+      create: jest.fn().mockResolvedValue({ _id: 'wn_1' }),
+    }
+    const service = new WebhookService(
+      {
+        find: jest
+          .fn()
+          .mockResolvedValue([
+            { _id: 'ws_1', deliveryUrl: 'https://example.com/hook' },
+          ]),
+      } as any,
+      webhookNotificationModel,
+      { addWebhookDeliveryJob: jest.fn().mockResolvedValue(undefined) } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    )
+    await service.deliverNotification({ sms, user: { _id: 'u1' }, event: 'MESSAGE_FAILED' })
+    return webhookNotificationModel.create.mock.calls[0][0].payload
+  }
+
+  it('sends the catalog text, the name and the phone text for a known code', async () => {
+    const payload = await payloadFor({
+      _id: 's1',
+      status: 'failed',
+      errorCode: '7',
+      errorMessage: 'Short code not allowed on this carrier. Use a full phone number.',
+      failedAt: new Date('2026-11-01T10:00:00Z'),
+    })
+
+    expect(payload.errorCode).toBe('7')
+    expect(payload.errorName).toBe('SHORT_CODE_CANCELLED')
+    expect(payload.errorMessage).toContain('Premium SMS access')
+    expect(payload.deviceMessage).toBe(
+      'Short code not allowed on this carrier. Use a full phone number.',
+    )
+    expect(payload.docsUrl).toBe(
+      'https://textbee.dev/docs/sending-sms/sending-sms#short-codes',
+    )
+  })
+
+  it('sends the stored text for an unknown code', async () => {
+    const payload = await payloadFor({
+      _id: 's1',
+      status: 'failed',
+      errorCode: '999',
+      errorMessage: 'SmsManager.RESULT_SOMETHING_NEW',
+      failedAt: new Date('2026-11-01T10:00:00Z'),
+    })
+
+    expect(payload.errorMessage).toBe('SmsManager.RESULT_SOMETHING_NEW')
+    expect(payload).not.toHaveProperty('errorName')
+    expect(payload).not.toHaveProperty('deviceMessage')
+    expect(payload).not.toHaveProperty('docsUrl')
+  })
+
+  it('sends push text for a push failure', async () => {
+    const payload = await payloadFor({
+      _id: 's1',
+      status: 'failed',
+      errorCode: 'FCM_TOKEN_NOT_REGISTERED',
+      errorMessage:
+        'FCM_DELIVERY_FAILED: NotRegistered. The device token is invalid.',
+      failedAt: new Date('2026-11-01T10:00:00Z'),
+    })
+
+    expect(payload.errorName).toBe('PUSH_TOKEN_NOT_REGISTERED')
+    expect(payload.errorMessage).toContain('register it again')
+    expect(payload).not.toHaveProperty('deviceMessage')
   })
 })

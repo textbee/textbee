@@ -10,8 +10,12 @@ import com.vernu.sms.AppConstants
 import com.vernu.sms.BuildConfig
 import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.dtos.RegisterDeviceInputDTO
+import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.HeartbeatManager
+import com.vernu.sms.helpers.PreferredSim
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.helpers.SimReport
+import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,22 +24,26 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import retrofit2.Response
 
-data class SimOption(val subscriptionId: Int, val displayName: String)
+/** One active SIM. [slot] is zero-based. */
+data class SimOption(val slot: Int, val label: String)
 
 data class SettingsState(
     val deviceId: String = "",
     val apiKey: String = "",
+    // The account label; empty when the server never sent one
+    val accountLabel: String = "",
     val deviceName: String = "",
     val isGatewayEnabled: Boolean = false,
     val isReceiveSmsEnabled: Boolean = false,
     val isStickyNotificationEnabled: Boolean = false,
     val smsSendDelaySeconds: Int = AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS,
-    val preferredSimSubscriptionId: Int = -1,
+    val preferredSimSlot: Int = PreferredSim.NONE,
     val availableSims: List<SimOption> = emptyList(),
     val appVersionName: String = BuildConfig.VERSION_NAME,
     val appVersionCode: Int = BuildConfig.VERSION_CODE,
     val isSavingDeviceName: Boolean = false,
     val healthIssueCount: Int = 0,
+    val isApiKeyRejected: Boolean = false,
     val snackbarMessage: String? = null
 )
 
@@ -60,6 +68,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         val deviceName = SharedPreferenceHelper.getSharedPreferenceString(
             context, AppConstants.SHARED_PREFS_DEVICE_NAME_KEY, ""
         ) ?: ""
+        val accountLabel = SharedPreferenceHelper.getSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY, ""
+        ) ?: ""
         val isGatewayEnabled = SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, false
         )
@@ -73,17 +84,16 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             context, AppConstants.SHARED_PREFS_SMS_SEND_DELAY_SECONDS_KEY,
             AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS
         )
-        val preferredSim = SharedPreferenceHelper.getSharedPreferenceInt(
-            context, AppConstants.SHARED_PREFS_PREFERRED_SIM_KEY, -1
-        )
+        val preferredSlot = PreferredSim.slot(context)
 
         val sims = try {
-            TextbeeUtils.getAvailableSimSlots(context).map { info ->
-                SimOption(
-                    subscriptionId = info.subscriptionId,
-                    displayName = "${info.carrierName} (SIM ${info.simSlotIndex + 1})"
-                )
+            TextbeeUtils.getAvailableSimSlots(context).mapNotNull { info ->
+                val slot = SimReport.usableSlotIndex(info.simSlotIndex) ?: return@mapNotNull null
+                val carrier = (info.carrierName ?: info.displayName)?.toString()
+                SimOption(slot = slot, label = SimReport.slotLabel(slot, carrier))
             }
+                .distinctBy { it.slot }
+                .sortedBy { it.slot }
         } catch (e: Exception) {
             emptyList()
         }
@@ -92,14 +102,16 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 deviceId = deviceId,
                 apiKey = apiKey,
+                accountLabel = accountLabel,
                 deviceName = deviceName.ifEmpty { "${Build.BRAND} ${Build.MODEL}" },
                 isGatewayEnabled = isGatewayEnabled,
                 isReceiveSmsEnabled = isReceiveSms,
                 isStickyNotificationEnabled = isSticky,
                 smsSendDelaySeconds = smsDelay,
-                preferredSimSubscriptionId = preferredSim,
+                preferredSimSlot = preferredSlot,
                 availableSims = sims,
-                healthIssueCount = DeviceHealthViewModel.issueCount(context)
+                healthIssueCount = DeviceHealthViewModel.issueCount(context),
+                isApiKeyRejected = ApiKeyStatus.rejectedAt(context) > 0L
             )
         }
     }
@@ -115,16 +127,18 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val input = RegisterDeviceInputDTO().apply { this.enabled = enabled }
                 val response = ApiManagerKt.getApiService().updateDevice(deviceId, apiKey, input)
+                ApiKeyStatus.record(context, response.code(), apiKey)
+                _state.update { it.copy(isApiKeyRejected = ApiKeyStatus.rejectedAt(context) > 0L) }
                 if (response.isSuccessful) {
                     SharedPreferenceHelper.setSharedPreferenceBoolean(
                         context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, enabled
                     )
                     _state.update { it.copy(isGatewayEnabled = enabled, healthIssueCount = DeviceHealthViewModel.issueCount(context)) }
                     if (enabled) {
-                        TextbeeUtils.startStickyNotificationService(context)
+                        KeepAlive.start(context)
                         HeartbeatManager.scheduleHeartbeat(context)
                     } else {
-                        TextbeeUtils.stopStickyNotificationService(context)
+                        KeepAlive.stop(context)
                         HeartbeatManager.cancelHeartbeat(context)
                     }
                 } else {
@@ -150,8 +164,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, enabled
         )
         try {
-            if (enabled) TextbeeUtils.startStickyNotificationService(context)
-            else TextbeeUtils.stopStickyNotificationService(context)
+            if (enabled) KeepAlive.start(context)
+            else KeepAlive.stop(context)
         } catch (e: Exception) {
             TextbeeUtils.logException(e, "Sticky notification toggle failed")
             _state.update { it.copy(snackbarMessage = "Could not start notification service") }
@@ -169,11 +183,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         HeartbeatManager.triggerHeartbeat(context)
     }
 
-    fun setPreferredSim(subscriptionId: Int) {
-        SharedPreferenceHelper.setSharedPreferenceInt(
-            context, AppConstants.SHARED_PREFS_PREFERRED_SIM_KEY, subscriptionId
-        )
-        _state.update { it.copy(preferredSimSubscriptionId = subscriptionId) }
+    fun setPreferredSim(slot: Int) {
+        PreferredSim.save(context, slot)
+        _state.update { it.copy(preferredSimSlot = slot) }
     }
 
     fun saveDeviceName(name: String) {

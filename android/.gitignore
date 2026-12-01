@@ -1,12 +1,9 @@
 *.iml
 .gradle
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+# release signing values
+keystore.properties
+/.idea/
 .DS_Store
 /build
 /captures
@@ -23,5 +20,9 @@ local.properties
 /app/google-services.json
 # Android Studio drops this file here and it ships inside the APK
 /app/src/main/assets/adi-registration.properties
-# local release output
-/app/prod/
+# signed build wizard output, for example app/prodStore/release/
+/app/dev*/
+/app/prod*/
+# keystores
+*.jks
+*.keystore

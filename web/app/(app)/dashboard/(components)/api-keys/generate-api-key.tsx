@@ -9,8 +9,8 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Routes } from '@/config/routes'
 import { useToast } from '@/hooks/use-toast'
-import { useGenerateApiKey } from '@/lib/api'
-import { QrCode, Copy, Smartphone, Download, AlertTriangle } from 'lucide-react'
+import { useDeviceLinkSettings, useGenerateApiKey } from '@/lib/api'
+import { QrCode, KeyRound, Copy, Smartphone, Download, AlertTriangle } from 'lucide-react'
 import React, { forwardRef, useImperativeHandle, useState } from 'react'
 import QRCode from 'react-qr-code'
 
@@ -61,6 +61,8 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
       })
 
     const { toast } = useToast()
+    // While phone sign-in is on, a device on app 2.11.0 or newer needs no key
+    const signInOn = useDeviceLinkSettings().data?.enabled === true
 
     const handleCopyKey = () => {
       if (!generatedApiKey?.data) return
@@ -74,7 +76,12 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
       <>
         {showTrigger ? (
           <Button variant={triggerVariant} onClick={handleConfirmGenerateKey}>
-            <QrCode className='mr-2 h-4 w-4' />
+            {/* With sign-in the key is for code only, not a QR code to scan */}
+            {signInOn ? (
+              <KeyRound className='mr-2 h-4 w-4' />
+            ) : (
+              <QrCode className='mr-2 h-4 w-4' />
+            )}
             {triggerLabel}
           </Button>
         ) : null}
@@ -152,10 +159,19 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
                     <Smartphone className='h-4 w-4' />
                     For Device Registration
                   </h4>
-                  <p className='text-muted-foreground'>
-                    Open the textbee app and scan the QR code, or manually enter
-                    the API key in the app and click register/update.
-                  </p>
+                  {signInOn ? (
+                    <p className='text-muted-foreground'>
+                      On app 2.11.0 or newer, a device connects without a key:
+                      tap Sign in with textbee in the app. To use this key, tap
+                      Use an API key instead, then scan the QR code or enter the
+                      key. Older apps show the QR code screen first.
+                    </p>
+                  ) : (
+                    <p className='text-muted-foreground'>
+                      Open the textbee app and scan the QR code, or manually
+                      enter the API key in the app and click register/update.
+                    </p>
+                  )}
                 </div>
 
                 <div className='space-y-2'>

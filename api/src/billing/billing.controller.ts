@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common'
 import { Response } from 'express'
 import { BillingService, PolarSubscriptionSync, toDate } from './billing.service'
-import { AuthGuard } from 'src/auth/guards/auth.guard'
+import { AuthGuard } from '../auth/guards/auth.guard'
 import {
   ApiTags,
   ApiBearerAuth,
@@ -130,7 +130,7 @@ export class BillingController {
   @ApiOperation({
     summary: 'Switch to another plan',
     description:
-      'Applies a plan change for an account that already has a paid subscription. Polar handles the proration.',
+      'Applies a plan change for an account that already has a paid subscription. Polar handles the proration. A live promotion that covers the new plan is applied when the subscription has no discount yet.',
   })
   @ApiResponse({
     status: 201,
@@ -243,6 +243,7 @@ export class BillingController {
         polarSubscriptionId: event?.id,
         polarCustomerId: event?.customer_id,
         cancelAtPeriodEnd: event?.cancel_at_period_end,
+        discountId: event?.discount_id,
         ...extra,
       })
 

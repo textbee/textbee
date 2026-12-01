@@ -1,9 +1,7 @@
 package com.vernu.sms.ui.onboarding.screens
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,26 +16,29 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.vernu.sms.helpers.Links
+import com.vernu.sms.helpers.SmsDisclosure
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.RestrictedSettingsCard
+import com.vernu.sms.ui.components.SmsDisclosureDialog
+import com.vernu.sms.ui.components.StringSetSaver
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PermissionsScreen(
     onContinue: () -> Unit,
-    onBack: () -> Unit
+    // Null when there is no screen to go back to
+    onBack: (() -> Unit)?
 ) {
     val context = LocalContext.current
     val activity = remember(context) { SmsPermissionHelp.findActivity(context) }
@@ -77,9 +78,10 @@ fun PermissionsScreen(
     }
 
     var grantedMap by remember { mutableStateOf(checkGranted()) }
-    var requested by rememberSaveable(
-        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
-    ) { mutableStateOf(emptySet()) }
+    var requested by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
+
+    // The permissions of the open dialog. A cancelled request returns no keys, so they come from here.
+    var pending by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
 
     // Bumped after each request and resume, so the blocked state is read again
     var checks by remember { mutableStateOf(0) }
@@ -87,7 +89,9 @@ fun PermissionsScreen(
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        requested = requested + results.keys
+        // Set after the dialog closes, so the blocked card does not show behind it
+        requested = requested + pending + results.keys
+        pending = emptySet()
         grantedMap = grantedMap + results
         checks++
     }
@@ -114,10 +118,35 @@ fun PermissionsScreen(
         }.toSet()
     }
 
-    // Recorded at the tap, because a cancelled request returns no result
     fun request(toRequest: Array<String>) {
-        requested = requested + toRequest
+        pending = toRequest.toSet()
         launcher.launch(toRequest)
+    }
+
+    var disclosureAccepted by remember { mutableStateOf(SmsDisclosure.isAccepted(context)) }
+    // The permissions waiting for the disclosure dialog
+    var disclosureFor by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
+    // "Not now" on the dialog also offers the skip path
+    var disclosureDeclined by rememberSaveable { mutableStateOf(false) }
+
+    fun acceptDisclosure() {
+        SmsDisclosure.accept(context)
+        disclosureAccepted = true
+    }
+
+    if (disclosureFor.isNotEmpty()) {
+        SmsDisclosureDialog(
+            onAgree = {
+                val toRequest = disclosureFor.toTypedArray()
+                disclosureFor = emptySet()
+                acceptDisclosure()
+                request(toRequest)
+            },
+            onDismiss = {
+                disclosureFor = emptySet()
+                disclosureDeclined = true
+            }
+        )
     }
 
     val allGranted = grantedMap.values.all { it }
@@ -135,8 +164,10 @@ fun PermissionsScreen(
             TopAppBar(
                 title = {},
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        }
                     }
                 }
             )
@@ -156,12 +187,12 @@ fun PermissionsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
-                text = "Grant Permissions",
+                text = SmsDisclosure.TITLE,
                 style = MaterialTheme.typography.headlineMedium
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "textbee needs the SMS permission to send messages. The others are optional.",
+                text = SmsDisclosure.BODY,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -181,13 +212,15 @@ fun PermissionsScreen(
                             .filter { grantedMap[it.permission] == false }
                             .map { it.permission }
                             .toTypedArray()
+                        // This screen shows the disclosure, so the tap is the agreement
+                        if (SmsDisclosure.needed(disclosureAccepted, missing.toList())) acceptDisclosure()
                         request(missing)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text("Grant All Permissions")
+                    Text(SmsDisclosure.AGREE)
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -198,7 +231,13 @@ fun PermissionsScreen(
                     item = item,
                     isGranted = isGranted,
                     isBlocked = item.permission in blocked,
-                    onGrant = { request(arrayOf(item.permission)) },
+                    onGrant = {
+                        if (SmsDisclosure.needed(disclosureAccepted, listOf(item.permission))) {
+                            disclosureFor = setOf(item.permission)
+                        } else {
+                            request(arrayOf(item.permission))
+                        }
+                    },
                     onOpenSettings = { SmsPermissionHelp.openAppSettings(context) }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -206,17 +245,9 @@ fun PermissionsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Text(
-                text = "These permissions are only used to send and receive SMS on your behalf. textbee never accesses your existing message history.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
             TextButton(
                 onClick = {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://textbee.dev/privacy-policy"))
-                    )
+                    Links.open(context, "https://textbee.dev/privacy-policy?view=app")
                 },
                 contentPadding = PaddingValues(0.dp)
             ) {
@@ -245,8 +276,8 @@ fun PermissionsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                // A way out for a phone that cannot grant it, shown only after a real attempt
-                if (!sendSmsGranted && requestedSendSms) {
+                // A way out for a phone that cannot grant it, shown after any real attempt or "Not now"
+                if (!sendSmsGranted && (requested.isNotEmpty() || disclosureDeclined)) {
                     TextButton(onClick = onContinue) {
                         Text("Skip for now. This phone will not send SMS.", style = MaterialTheme.typography.bodySmall)
                     }

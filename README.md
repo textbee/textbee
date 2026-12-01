@@ -23,7 +23,7 @@
 <p align="center">
   <a href="https://github.com/textbee/textbee"><img src="https://img.shields.io/github/stars/textbee/textbee?style=flat&logo=github&color=f97316" alt="GitHub stars"></a>
   <a href="https://github.com/textbee/textbee/releases"><img src="https://img.shields.io/github/v/release/textbee/textbee?style=flat&color=f97316" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/textbee/textbee?style=flat" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/textbee/textbee?style=flat" alt="AGPLv3 license"></a>
   <a href="https://github.com/textbee/textbee/actions/workflows/api.yaml"><img src="https://github.com/textbee/textbee/actions/workflows/api.yaml/badge.svg" alt="API build"></a>
   <a href="https://github.com/textbee/textbee/actions/workflows/web.yaml"><img src="https://github.com/textbee/textbee/actions/workflows/web.yaml/badge.svg" alt="Web build"></a>
   <a href="https://github.com/textbee/textbee/actions/workflows/android.yaml"><img src="https://github.com/textbee/textbee/actions/workflows/android.yaml/badge.svg" alt="Android build"></a>
@@ -72,10 +72,10 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 |---|---|---|
 | **Cost per SMS** | Your carrier plan, often free or unlimited | Per-message fee plus a monthly number fee |
 | **Sender number** | Your own SIM. Recipients see a real local number | Rented number, often flagged as unknown |
-| **Setup** | About 2 minutes: install the app, scan a QR code | Account approval, compliance forms, number registration |
+| **Setup** | About 2 minutes: install the app, tap Sign in with textbee | Account approval, compliance forms, number registration |
 | **Receive SMS** | Yes, on the same SIM | Yes, on the rented number |
 | **Self-hostable** | Yes, full control over your data | No |
-| **Open source** | Yes, MIT | No |
+| **Open source** | Yes, AGPLv3 | No |
 | **Works with AI agents** | Yes, official MCP server | Third-party only |
 
 ## Features
@@ -107,9 +107,13 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 You need an Android phone (Android 7.0 or newer) with a SIM card. The app is distributed as an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme), not through the Play Store.
 
 1. Create an account at [textbee.dev](https://textbee.dev?ref=gh-readme).
-2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) and grant it the SMS permissions.
-3. In the [dashboard](https://textbee.dev/dashboard?ref=gh-readme), click **Add device** and scan the QR code with the app. This creates an API key and registers the phone.
-4. Send your first message from the dashboard, or from your code as shown below.
+2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
+3. Open the app. On **Connect this phone**, tap **Sign in with textbee**. The app shows a short code.
+4. Approve the code. On the phone, tap **Continue on this phone** and log in. On a computer, click **Add device** in the [dashboard](https://textbee.dev/dashboard?ref=gh-readme) and enter the code in the **Enter code** tab. Then click **Connect device**.
+5. Grant the SMS permissions when the app asks.
+6. Send your first message from the dashboard. To send from your code, click **Generate API Key** in the dashboard and use the key as shown below.
+
+On app 2.10.0 or older, or if you tap **Use an API key instead** in the app, connect with an API key: in the dashboard, click **Add device**, open the **QR code or API key** tab and scan the QR code with the app. This creates an API key and registers the device.
 
 That is the whole setup. The [getting started guide](https://textbee.dev/docs/getting-started?ref=gh-readme) covers each step with screenshots.
 
@@ -427,7 +431,7 @@ The complete guide, with every environment variable explained, is at [textbee.de
 
 ### What you need
 
-- A server with Docker, or with Node.js 22, `pnpm`, `pm2`, MongoDB, and Redis
+- A server with Docker, or with Node.js 24.15 or newer, `pnpm`, `pm2`, MongoDB, and Redis
 - A domain with HTTPS. The phone and your code reach the API over the internet
 - A [Firebase](https://firebase.google.com) project with Cloud Messaging enabled: a service account key for the API and a `google-services.json` for the Android app
 - An SMTP account for verification emails and notices
@@ -514,7 +518,7 @@ The app must point at your domain and your Firebase project.
    ./gradlew assembleRelease
    ```
 
-Install the APK on the phone, then register it from your dashboard the same way as on the hosted service.
+Install the APK on the phone, then register it from your dashboard. Sign in with textbee is off on a self-hosted server until you set `DEVICE_LINKS_ENABLED=true` in `api/.env`, and `DEVICE_LINKS_IN_DASHBOARD=true` for the **Enter code** tab in the dashboard. Then restart the API so it reads the new values (with Docker Compose: `docker compose up -d --force-recreate textbee-api`). Update the API and the dashboard before or together with the app. While sign-in is off, the app opens the API key screens: click **Add device** in the dashboard and scan the QR code, or paste an API key in the app.
 
 ## Architecture
 
@@ -610,7 +614,7 @@ cd api && cp .env.example .env && pnpm install && pnpm start:dev
 cd web && cp .env.example .env && pnpm install && pnpm dev
 
 # Tests
-cd api && pnpm exec jest
+cd api && pnpm test
 cd web && pnpm test
 ```
 
@@ -633,4 +637,4 @@ Do not open a public issue for a vulnerability. Email [contact@textbee.dev](mail
 
 ## License
 
-textbee is open source under the [MIT License](LICENSE).
+textbee is open source under the [GNU Affero General Public License v3.0](LICENSE).

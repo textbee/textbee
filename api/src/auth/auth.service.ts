@@ -1,20 +1,25 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
-import { UsersService } from '../users/users.service'
+import { USER_EMAIL_EXISTS_ERROR, UsersService } from '../users/users.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { sanitizeAttribution } from '../users/attribution'
 import { AnalyticsService } from '../analytics/analytics.service'
 import { JwtService } from '@nestjs/jwt'
 import * as bcrypt from 'bcryptjs'
-import { createHash, randomInt } from 'crypto'
-import { v4 as uuidv4 } from 'uuid'
+import { createHash, randomInt, randomUUID } from 'crypto'
 import { InjectModel } from '@nestjs/mongoose'
-import { ApiKey, ApiKeyDocument } from './schemas/api-key.schema'
+import {
+  ApiKey,
+  ApiKeyDocument,
+  DEVICE_LINK_KEY_SOURCE,
+} from './schemas/api-key.schema'
 import {
   ApiKeyTombstone,
   ApiKeyTombstoneDocument,
 } from './schemas/api-key-tombstone.schema'
 import { Model, Types } from 'mongoose'
 import { User, UserDocument } from '../users/schemas/user.schema'
+import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
+import { API_KEY_DEVICE_WINDOW_MS } from '../gateway/api-key-usage'
 import axios from 'axios'
 import {
   PasswordReset,
@@ -31,20 +36,54 @@ import {
   EmailVerification,
   EmailVerificationDocument,
 } from './schemas/email-verification.schema'
+import {
+  EmailHistory,
+  EmailHistoryDocument,
+} from './schemas/email-history.schema'
+import { TemplatedResult } from '../mail/mail.service'
 
 // Failed OTP submissions allowed against a single password reset record.
 const MAX_PASSWORD_RESET_ATTEMPTS = 5
+
+// Verification emails per day, per address and across all addresses.
+const MAX_VERIFICATION_EMAILS_PER_ADDRESS = 5
+const MAX_VERIFICATION_EMAILS_PER_USER = 8
 
 export const API_KEY_PREFIX = 'txb_'
 const API_KEY_BODY_LENGTH = 32
 const API_KEY_BODY_ALPHABET =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 
+// The legacy lookup goes by the first 17 characters of a key. Every key it
+// can find starts like a UUID or like a key in the current format.
+const LEGACY_LOOKUP_KEY_START =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{3}|txb_[A-Za-z0-9]{13})/
+
+// The last 4 characters of a current-format key, stored so the dashboard
+// can show them. Never for an older UUID key: its stored start already shows
+// much of it, and the tail would leave too few unknown bits beside its hash.
+export function keyTailOf(apiKey: string): string | undefined {
+  return apiKey.startsWith(API_KEY_PREFIX) ? apiKey.slice(-4) : undefined
+}
+
+export function canUseLegacyKeyLookup(apiKeyString: string): boolean {
+  return LEGACY_LOOKUP_KEY_START.test(apiKeyString)
+}
+
 // For register and login, which hold the hash in memory before responding.
 export const withoutPassword = (user: UserDocument) => {
   const { password, ...safe } = user.toObject()
   return safe
 }
+
+const googleAccountConflict = () =>
+  new HttpException(
+    {
+      error:
+        'This email is linked to another Google account. Sign in with your password or reset it.',
+    },
+    HttpStatus.CONFLICT,
+  )
 
 @Injectable()
 export class AuthService {
@@ -63,13 +102,23 @@ export class AuthService {
     private readonly mailService: MailService,
     private readonly turnstileService: TurnstileService,
     private readonly analyticsService: AnalyticsService,
+    @InjectModel(EmailHistory.name)
+    private emailHistoryModel: Model<EmailHistoryDocument>,
+    @InjectModel(Device.name) private deviceModel: Model<DeviceDocument>,
   ) {}
 
   async login(userData: any, requestContext?: RequestContext) {
     await this.turnstileService.verify(userData.turnstileToken)
 
+    if (typeof userData.email !== 'string') {
+      throw new HttpException(
+        { error: 'Invalid credentials' },
+        HttpStatus.UNAUTHORIZED,
+      )
+    }
+
     const user = await this.usersService.findOneWithPassword({
-      email: userData.email,
+      email: userData.email.trim(),
     })
     if (!user) {
       throw new HttpException(
@@ -78,7 +127,12 @@ export class AuthService {
       )
     }
 
-    if (!(await bcrypt.compare(userData.password, user.password))) {
+    // Accounts created with Google have no stored password.
+    if (
+      !userData.password ||
+      !user.password ||
+      !(await bcrypt.compare(userData.password, user.password))
+    ) {
       throw new HttpException(
         { error: 'Invalid credentials' },
         HttpStatus.UNAUTHORIZED,
@@ -144,29 +198,136 @@ export class AuthService {
     this.assertGoogleTokenIsForThisApp(response.data)
 
     const { sub: googleId, name, email, picture } = response.data
-    let user = await this.usersService.findOne({ email })
-
-    // The same button serves sign-in and sign-up, so attribution is sent every
-    // time and applied only when this call is what creates the account.
-    const isNewUser = !user
-
-    if (!user) {
-      user = await this.usersService.create({
-        name,
-        email,
-        attribution: sanitizeAttribution(signupContext?.attribution),
-        userAgent: signupContext?.userAgent,
-        country: signupContext?.country,
-        location: pickLocation(signupContext),
-      })
+    if (
+      typeof googleId !== 'string' ||
+      !googleId ||
+      typeof email !== 'string' ||
+      !email.trim()
+    ) {
+      throw new HttpException(
+        { error: 'Unauthorized' },
+        HttpStatus.UNAUTHORIZED,
+      )
+    }
+    const profile = {
+      googleId,
+      email: email.trim().toLowerCase(),
+      name,
+      picture,
     }
 
-    if (user.googleId !== googleId) {
-      user.googleId = googleId
+    let result: { user: UserDocument; isNewUser: boolean } | null
+    try {
+      result = await this.findOrCreateGoogleUser(profile, signupContext)
+    } catch (e) {
+      // A concurrent first sign-in created or linked the account first.
+      const isDuplicate =
+        e?.code === 11000 ||
+        (e instanceof HttpException &&
+          e.getStatus() === HttpStatus.BAD_REQUEST &&
+          (e.getResponse() as { error?: unknown })?.error ===
+            USER_EMAIL_EXISTS_ERROR)
+      if (!isDuplicate) throw e
+      result = null
+    }
+    // No result: the account changed after it was read, so look it up once more.
+    if (!result) {
+      result = await this.findOrCreateGoogleUser(profile, signupContext)
+    }
+    if (!result) throw googleAccountConflict()
+    const { user, isNewUser } = result
+
+    if (isNewUser) {
+      this.analyticsService.userRegistered(user as any, signupContext)
     }
 
-    if (!user.emailVerifiedAt) {
-      user.emailVerifiedAt = new Date()
+    const payload = { email: user.email, sub: user._id }
+    return {
+      accessToken: this.jwtService.sign(payload),
+      user: withoutPassword(user),
+      isNewUser,
+    }
+  }
+
+  private async findOrCreateGoogleUser(
+    profile: { googleId: string; email: string; name: string; picture: string },
+    signupContext?: RequestContext & { attribution?: unknown },
+  ): Promise<{ user: UserDocument; isNewUser: boolean } | null> {
+    const { googleId, email, name, picture } = profile
+    let isNewUser = false
+    const linked = await this.usersService.find(
+      { googleId, 'meta.mergedInto': { $exists: false } },
+      { sort: { lastLoginAt: -1 }, limit: 5 },
+    )
+    let user =
+      linked.find((candidate) => candidate.email?.toLowerCase() === email) ??
+      linked[0] ??
+      null
+
+    if (user) {
+      if (!user.emailVerifiedAt && user.email?.toLowerCase() === email) {
+        user.emailVerifiedAt = new Date()
+      }
+    } else {
+      user = await this.usersService.findOne({ email })
+
+      if (!user) {
+        // Attribution is sent on every sign-in, applied only to a new account.
+        user = await this.usersService.create({
+          name,
+          email,
+          googleId,
+          emailVerifiedAt: new Date(),
+          attribution: sanitizeAttribution(signupContext?.attribution),
+          userAgent: signupContext?.userAgent,
+          country: signupContext?.country,
+          location: pickLocation(signupContext),
+        })
+        isNewUser = true
+      } else if (user.googleId && user.googleId !== googleId) {
+        throw googleAccountConflict()
+      } else if (!user.googleId) {
+        const now = new Date()
+        const unverified = !user.emailVerifiedAt
+        // An unproven address loses its password and open links, unless waived.
+        const clearCredentials =
+          unverified &&
+          !(await this.usersService.findOne({
+            _id: user._id,
+            emailVerificationWaivedAt: { $ne: null },
+          }))
+        const isLinked = await this.usersService.linkGoogleAccount(
+          user._id,
+          email,
+          googleId,
+          {
+            verifiedAt: unverified ? now : undefined,
+            removePassword: clearCredentials,
+          },
+        )
+        if (!isLinked) return null
+
+        if (clearCredentials) {
+          await Promise.all([
+            this.passwordResetModel.updateMany(
+              { user: user._id, expiresAt: { $gt: now } },
+              { $set: { expiresAt: now } },
+            ),
+            this.emailVerificationModel.updateMany(
+              { user: user._id, expiresAt: { $gt: now } },
+              { $set: { expiresAt: now } },
+            ),
+          ])
+        }
+
+        // Already written by the link, so the save below does not send them.
+        user.googleId = googleId
+        user.unmarkModified('googleId')
+        if (unverified) {
+          user.emailVerifiedAt = now
+          user.unmarkModified('emailVerifiedAt')
+        }
+      }
     }
 
     if (user.name !== name) {
@@ -183,24 +344,18 @@ export class AuthService {
     }
     await user.save()
 
-    if (isNewUser) {
-      this.analyticsService.userRegistered(user as any, signupContext)
-    }
-
-    const payload = { email: user.email, sub: user._id }
-    return {
-      accessToken: this.jwtService.sign(payload),
-      user: withoutPassword(user),
-      isNewUser,
-    }
+    return { user, isNewUser }
   }
 
   async register(userData: any, requestContext?: RequestContext) {
     await this.turnstileService.verify(userData.turnstileToken)
 
-    const existingUser = await this.usersService.findOne({
-      email: userData.email,
-    })
+    if (typeof userData.email !== 'string') {
+      throw new HttpException({ error: 'Invalid email' }, HttpStatus.BAD_REQUEST)
+    }
+    const email = userData.email.trim()
+
+    const existingUser = await this.usersService.findOne({ email })
     if (existingUser) {
       throw new HttpException(
         { error: 'User already exists, please login instead' },
@@ -208,7 +363,7 @@ export class AuthService {
       )
     }
 
-    await this.validateEmail(userData.email)
+    await this.validateEmail(email)
     await this.validatePassword(userData.password)
 
     const hashedPassword = await bcrypt.hash(userData.password, 10)
@@ -217,7 +372,7 @@ export class AuthService {
     // let any field reach the document.
     const user = await this.usersService.create({
       name: userData.name,
-      email: userData.email,
+      email,
       phone: userData.phone,
       password: hashedPassword,
       marketingOptIn: userData.marketingOptIn === true,
@@ -287,6 +442,7 @@ export class AuthService {
     const hashedOtp = await bcrypt.hash(otp, 10)
     const passwordReset = new this.passwordResetModel({
       user: user._id,
+      email: user.email,
       otp: hashedOtp,
       expiresAt,
     })
@@ -321,17 +477,29 @@ export class AuthService {
     if (!user) {
       throw invalidOtp
     }
-    const latestReset = await this.passwordResetModel.findOne(
-      {
-        user: user._id,
-        expiresAt: { $gt: new Date() },
-      },
-      null,
-      { sort: { createdAt: -1 } },
-    )
+    const latestReset =
+      await this.passwordResetModel.findOne<PasswordResetDocument>(
+        {
+          user: user._id,
+          expiresAt: { $gt: new Date() },
+        },
+        null,
+        { sort: { createdAt: -1 } },
+      )
 
     if (!latestReset) {
       throw new HttpException({ error: 'Invalid OTP' }, HttpStatus.BAD_REQUEST)
+    }
+
+    // Older rows carry no address: they hold only if the email has not changed since.
+    const isStale = latestReset.email
+      ? latestReset.email !== user.email
+      : !!(await this.emailHistoryModel.exists({
+          user: user._id,
+          changedAt: { $gt: latestReset.createdAt ?? new Date(0) },
+        }))
+    if (isStale) {
+      throw invalidOtp
     }
 
     // Claim an attempt atomically so concurrent guesses cannot all read the
@@ -340,6 +508,7 @@ export class AuthService {
     const passwordReset = await this.passwordResetModel.findOneAndUpdate(
       {
         _id: latestReset._id,
+        expiresAt: { $gt: new Date() },
         // Records predating this counter have no attempts field at all.
         $or: [
           { attempts: { $lt: MAX_PASSWORD_RESET_ATTEMPTS } },
@@ -347,7 +516,7 @@ export class AuthService {
         ],
       },
       { $inc: { attempts: 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     )
 
     if (!passwordReset || !(await bcrypt.compare(otp, passwordReset.otp))) {
@@ -387,7 +556,11 @@ export class AuthService {
     if (!userToUpdate) {
       throw new HttpException({ error: 'User not found' }, HttpStatus.NOT_FOUND)
     }
-    if (!(await bcrypt.compare(input.oldPassword, userToUpdate.password))) {
+    if (
+      !input.oldPassword ||
+      !userToUpdate.password ||
+      !(await bcrypt.compare(input.oldPassword, userToUpdate.password))
+    ) {
       throw new HttpException(
         { error: 'Invalid old password' },
         HttpStatus.BAD_REQUEST,
@@ -402,15 +575,32 @@ export class AuthService {
   }
 
   async sendEmailVerificationEmail(user: UserDocument) {
-    // Reminder links do not count toward the resend cap.
-    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000)
-    const verificationCount = await this.emailVerificationModel.countDocuments({
-      user: user._id,
-      createdAt: { $gte: twentyFourHoursAgo },
-      source: { $ne: 'reminder' },
-    })
+    await this.sendVerificationLink(user, user.email)
+    return { message: 'Email verification email sent' }
+  }
 
-    if (verificationCount >= 5) {
+  /** Mails a T1 link bound to `email`, within the per-address and per-user limits. */
+  async sendVerificationLink(
+    user: Pick<UserDocument, '_id' | 'email'>,
+    email: string,
+  ): Promise<TemplatedResult> {
+    const recent = {
+      user: user._id,
+      createdAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      source: { $ne: 'reminder' },
+    }
+    const [forAddress, forUser] = await Promise.all([
+      this.emailVerificationModel.countDocuments({
+        ...recent,
+        email: email === user.email ? { $in: [email, null] } : email,
+      }),
+      this.emailVerificationModel.countDocuments(recent),
+    ])
+
+    if (
+      forAddress >= MAX_VERIFICATION_EMAILS_PER_ADDRESS ||
+      forUser >= MAX_VERIFICATION_EMAILS_PER_USER
+    ) {
       throw new HttpException(
         {
           error:
@@ -420,32 +610,32 @@ export class AuthService {
       )
     }
 
-    const verificationUrl = await this.mintEmailVerificationLink(user)
+    const verificationUrl = await this.mintEmailVerificationLink(user, email)
 
-    await this.mailService.sendTemplated({
+    return this.mailService.sendTemplated({
       key: 'T1',
       userId: user._id,
-      to: user.email,
+      to: email,
       vars: { verificationUrl, linkTtl: '20 minutes' },
       redactVars: ['verificationUrl'],
     })
-
-    return { message: 'Email verification email sent' }
   }
 
-  /** Stores a new hashed verification code and returns its link. */
+  /** Stores a new hashed verification code for `email` and returns its link. */
   async mintEmailVerificationLink(
     user: Pick<UserDocument, '_id'>,
+    email: string,
     {
       lifetimeMs = 20 * 60 * 1000,
       source,
     }: { lifetimeMs?: number; source?: 'reminder' } = {},
   ): Promise<string> {
-    const verificationCode = uuidv4()
+    const verificationCode = randomUUID()
     const hashedVerificationCode = await bcrypt.hash(verificationCode, 10)
 
     await new this.emailVerificationModel({
       user: user._id,
+      email,
       verificationCode: hashedVerificationCode,
       expiresAt: new Date(Date.now() + lifetimeMs),
       ...(source && { source }),
@@ -459,14 +649,12 @@ export class AuthService {
     if (!user) {
       throw new HttpException({ error: 'User not found' }, HttpStatus.NOT_FOUND)
     }
-    const emailVerification = await this.emailVerificationModel.findOne(
-      {
+    const emailVerification = await this.emailVerificationModel
+      .findOne({
         user: user._id,
         expiresAt: { $gt: new Date() },
-      },
-      null,
-      { sort: { createdAt: -1 } },
-    )
+      })
+      .sort({ createdAt: -1 })
     if (
       !emailVerification ||
       !bcrypt.compareSync(verificationCode, emailVerification.verificationCode)
@@ -481,8 +669,31 @@ export class AuthService {
       return { message: 'Email already verified' }
     }
 
-    user.emailVerifiedAt = new Date()
-    await user.save()
+    const staleLink = new HttpException(
+      { error: 'This link is for a previous email address. Request a new link.' },
+      HttpStatus.BAD_REQUEST,
+    )
+
+    // Older rows carry no address: they hold only if the email has not changed since.
+    const linkEmail = emailVerification.email ?? user.email
+    const isStale = emailVerification.email
+      ? emailVerification.email !== user.email
+      : !!(await this.emailHistoryModel.exists({
+          user: user._id,
+          changedAt: { $gt: emailVerification.createdAt ?? new Date(0) },
+        }))
+    if (isStale) {
+      throw staleLink
+    }
+
+    // Conditional on the address, so a change landing after the read cannot be verified.
+    if (!(await this.usersService.markEmailVerified(user._id, linkEmail))) {
+      const current = await this.usersService.findOne({ _id: user._id })
+      if (current?.emailVerifiedAt) {
+        return { message: 'Email already verified' }
+      }
+      throw staleLink
+    }
 
     return { message: 'Email verified successfully' }
   }
@@ -505,6 +716,7 @@ export class AuthService {
 
     const newApiKey = new this.apiKeyModel({
       apiKey: apiKey.substr(0, 17) + '*'.repeat(18),
+      keyTail: keyTailOf(apiKey),
       hashedApiKey,
       hashedApiKeySha256: this.sha256(apiKey),
       user: currentUser._id,
@@ -524,9 +736,150 @@ export class AuthService {
   }
 
   /**
+   * Makes a key for one phone that signed in. It works only for its device
+   * (see key-scope.ts) and is not an account milestone.
+   */
+  async createSignInKey(
+    userId: Types.ObjectId,
+    deviceId: Types.ObjectId,
+    name: string,
+    deviceLinkId: Types.ObjectId,
+  ): Promise<{ apiKey: string; id: Types.ObjectId }> {
+    const apiKey = this.generateApiKeyString()
+    const created = await this.apiKeyModel.create({
+      apiKey: apiKey.substr(0, 17) + '*'.repeat(18),
+      keyTail: keyTailOf(apiKey),
+      name,
+      hashedApiKey: await bcrypt.hash(apiKey, 10),
+      hashedApiKeySha256: this.sha256(apiKey),
+      user: userId,
+      source: DEVICE_LINK_KEY_SOURCE,
+      linkedDevice: deviceId,
+      deviceLink: deviceLinkId,
+    })
+    return { apiKey, id: created._id as Types.ObjectId }
+  }
+
+  // Live keys made before the kept one; two keys made in the same
+  // millisecond are ordered by id. A newer key belongs to a later connect,
+  // which does its own cleanup, so it is never revoked here.
+  private async liveOlderThan(keepId: Types.ObjectId) {
+    const kept = await this.apiKeyModel.findById(keepId, 'createdAt').lean()
+    if (!kept?.createdAt) return null
+    return {
+      _id: { $ne: keepId },
+      $and: [
+        { $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }] },
+        {
+          $or: [
+            { createdAt: { $lt: kept.createdAt } },
+            { createdAt: kept.createdAt, _id: { $lt: keepId } },
+          ],
+        },
+      ],
+    }
+  }
+
+  /** Revokes the device's sign-in keys made before keepId. */
+  async revokeOtherSignInKeys(deviceId: Types.ObjectId, keepId: Types.ObjectId): Promise<void> {
+    const older = await this.liveOlderThan(keepId)
+    if (!older) return
+    await this.apiKeyModel.updateMany(
+      { source: DEVICE_LINK_KEY_SOURCE, linkedDevice: deviceId, ...older },
+      { $set: { revokedAt: new Date() } },
+    )
+  }
+
+  /** Revokes every sign-in key of the device. */
+  async revokeSignInKeysOfDevice(deviceId: Types.ObjectId): Promise<void> {
+    await this.apiKeyModel.updateMany(
+      {
+        source: DEVICE_LINK_KEY_SOURCE,
+        linkedDevice: deviceId,
+        $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+      },
+      { $set: { revokedAt: new Date() } },
+    )
+  }
+
+  /** Revokes the live keys of a sign-in request made before keepId. */
+  async revokeOtherLinkKeys(
+    deviceLinkId: Types.ObjectId,
+    keepId: Types.ObjectId,
+  ): Promise<void> {
+    const older = await this.liveOlderThan(keepId)
+    if (!older) return
+    await this.apiKeyModel.updateMany(
+      { deviceLink: deviceLinkId, ...older },
+      { $set: { revokedAt: new Date() } },
+    )
+  }
+
+  /** Revokes every live key of a sign-in request except keepId, whatever its age. */
+  async revokeAllOtherLinkKeys(
+    deviceLinkId: Types.ObjectId,
+    keepId: Types.ObjectId,
+  ): Promise<void> {
+    await this.apiKeyModel.updateMany(
+      {
+        deviceLink: deviceLinkId,
+        _id: { $ne: keepId },
+        $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+      },
+      { $set: { revokedAt: new Date() } },
+    )
+  }
+
+  /**
+   * After the account revoked a device's sign-in key, the phone id on the
+   * device no longer proves the phone: the next sign-in shows the device
+   * with a warning.
+   */
+  // onlyWithKey: lower it only while the device still names this key
+  async lowerPhoneIdSource(deviceId: unknown, onlyWithKey?: Types.ObjectId): Promise<void> {
+    if (!deviceId || !Types.ObjectId.isValid(String(deviceId))) return
+    await this.deviceModel.updateOne(
+      {
+        _id: new Types.ObjectId(String(deviceId)),
+        phoneIdSource: 'sign-in',
+        ...(onlyWithKey && { apiKey: onlyWithKey }),
+      },
+      { $set: { phoneIdSource: 'heartbeat' } },
+      { timestamps: false },
+    )
+  }
+
+  async isKeyLive(apiKeyId: Types.ObjectId): Promise<boolean> {
+    const live = await this.apiKeyModel.exists({
+      _id: apiKeyId,
+      $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+    })
+    return !!live
+  }
+
+  /** True when a live sign-in key other than exceptId is tied to the device. */
+  async hasOtherLiveSignInKey(deviceId: unknown, exceptId: Types.ObjectId): Promise<boolean> {
+    const other = await this.apiKeyModel.exists({
+      source: DEVICE_LINK_KEY_SOURCE,
+      linkedDevice: deviceId,
+      _id: { $ne: exceptId },
+      $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+    })
+    return !!other
+  }
+
+  async revokeApiKeyIfLive(apiKeyId: Types.ObjectId): Promise<void> {
+    await this.apiKeyModel.updateOne(
+      { _id: apiKeyId, $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }] },
+      { $set: { revokedAt: new Date() } },
+    )
+  }
+
+  /**
    * Resolves a presented key to its active ApiKey document, or null.
    * Fast path is a single indexed sha256 lookup. Keys issued before the
-   * migration fall back to bcrypt once, then backfill themselves.
+   * migration fall back to bcrypt once, then backfill themselves. The
+   * fallback runs only for a key that starts like a stored legacy key.
    */
   async verifyApiKey(apiKeyString: string): Promise<ApiKeyDocument | null> {
     if (!apiKeyString || typeof apiKeyString !== 'string') {
@@ -537,7 +890,14 @@ export class AuthService {
     const byHash = await this.apiKeyModel.findOne({ hashedApiKeySha256 })
     if (byHash) {
       // A hash match identifies the key outright, so a revoked hit is final.
-      return byHash.revokedAt ? null : byHash
+      if (byHash.revokedAt) return null
+      this.backfillKeyTail(byHash, apiKeyString)
+      return byHash
+    }
+
+    // Keys stored before the sha256 hash all start with one of these formats
+    if (!canUseLegacyKeyLookup(apiKeyString)) {
+      return null
     }
 
     const legacyApiKey = await this.findActiveApiKeyByClientKey(apiKeyString)
@@ -556,8 +916,32 @@ export class AuthService {
         console.log('Failed to backfill api key sha256 hash')
         console.log(e)
       })
+    this.backfillKeyTail(legacyApiKey, apiKeyString)
 
     return legacyApiKey
+  }
+
+  // A current-format key made before keyTail existed saves it on its first use.
+  // Fire and forget: it never delays or fails the request.
+  private backfillKeyTail(apiKey: ApiKeyDocument, apiKeyString: string): void {
+    const keyTail = keyTailOf(apiKeyString)
+    if (!keyTail || (typeof apiKey.keyTail === 'string' && apiKey.keyTail.length === 4)) return
+    try {
+      this.apiKeyModel
+        .updateOne(
+          // null also matches a missing field
+          { _id: apiKey._id, keyTail: { $in: [null, ''] } },
+          { $set: { keyTail } },
+        )
+        .exec()
+        .catch((e) => {
+          console.log('Failed to backfill api key tail')
+          console.log(e)
+        })
+    } catch (e) {
+      console.log('Failed to backfill api key tail')
+      console.log(e)
+    }
   }
 
   async getUserApiKeys(currentUser: User, statusParam?: string) {
@@ -586,10 +970,113 @@ export class AuthService {
       }
     }
 
-    // Never ship credential digests to the client.
-    return this.apiKeyModel.find(filter, '-hashedApiKey -hashedApiKeySha256', {
+    // Never ship credential digests, or the sign-in request a key came from, to the client.
+    return this.apiKeyModel.find(filter, '-hashedApiKey -hashedApiKeySha256 -deviceLink', {
       sort: { createdAt: -1 },
     })
+  }
+
+  // Each active key also lists the devices that use it and reported in the
+  // last 7 days. A phone sign-in key also names its own device.
+  async getUserApiKeysWithDevices(currentUser: User, statusParam?: string) {
+    const apiKeys = await this.getUserApiKeys(currentUser, statusParam)
+    const linked = await this.signInKeyDevices(currentUser, apiKeys)
+    const withLinked = (apiKey: ApiKeyDocument, json?: Record<string, unknown>) => {
+      if (apiKey.source !== DEVICE_LINK_KEY_SOURCE) return json ?? apiKey
+      const device = linked.get(String(apiKey.linkedDevice))
+      return {
+        ...(json ?? apiKey.toJSON()),
+        linkedDevice: device
+          ? {
+              _id: device._id,
+              name: device.name,
+              brand: device.brand,
+              model: device.model,
+              lastHeartbeat: device.lastHeartbeat,
+              enabled: device.enabled,
+            }
+          : null,
+      }
+    }
+    const activeKeyIds = apiKeys
+      .filter((apiKey) => !apiKey.revokedAt)
+      .map((apiKey) => apiKey._id)
+    if (activeKeyIds.length === 0) return apiKeys.map((apiKey) => withLinked(apiKey))
+
+    const devices = await this.deviceModel
+      .find(
+        {
+          user: currentUser._id,
+          apiKey: { $in: activeKeyIds },
+          lastHeartbeat: {
+            $gte: new Date(Date.now() - API_KEY_DEVICE_WINDOW_MS),
+          },
+        },
+        '_id name brand model lastHeartbeat apiKey',
+        { sort: { lastHeartbeat: -1 } },
+      )
+      .lean()
+
+    return apiKeys.map((apiKey) =>
+      apiKey.revokedAt
+        ? withLinked(apiKey)
+        : withLinked(apiKey, {
+            ...apiKey.toJSON(),
+            devices: devices
+              .filter((device) => String(device.apiKey) === String(apiKey._id))
+              .map((device) => ({
+                _id: device._id,
+                name: device.name,
+                brand: device.brand,
+                model: device.model,
+                lastHeartbeat: device.lastHeartbeat,
+              })),
+          }),
+    )
+  }
+
+  // The devices of the account's sign-in keys, by id
+  private async signInKeyDevices(currentUser: User, apiKeys: ApiKeyDocument[]) {
+    const ids = apiKeys
+      .filter((apiKey) => apiKey.source === DEVICE_LINK_KEY_SOURCE && apiKey.linkedDevice)
+      .map((apiKey) => apiKey.linkedDevice)
+    if (ids.length === 0) return new Map<string, any>()
+    const devices = await this.deviceModel
+      .find(
+        { _id: { $in: ids }, user: currentUser._id },
+        '_id name brand model lastHeartbeat enabled',
+      )
+      .lean()
+    return new Map(devices.map((device) => [String(device._id), device]))
+  }
+
+  /** The ids among apiKeyIds that are keys of this user and not revoked. */
+  async findActiveApiKeyIds(
+    userId: Types.ObjectId | string,
+    apiKeyIds: Array<Types.ObjectId | string>,
+  ): Promise<Set<string>> {
+    const active = await this.apiKeyModel
+      .find(
+        {
+          _id: { $in: apiKeyIds },
+          user: userId,
+          $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+        },
+        '_id',
+      )
+      .lean()
+    return new Set(active.map((apiKey) => String(apiKey._id)))
+  }
+
+  /** The ids among apiKeyIds that are phone sign-in keys of this user, revoked or not. */
+  async findSignInKeyIds(
+    userId: Types.ObjectId | string,
+    apiKeyIds: Array<Types.ObjectId | string>,
+  ): Promise<Set<string>> {
+    const keys = await this.apiKeyModel
+      .find({ _id: { $in: apiKeyIds }, user: userId, source: DEVICE_LINK_KEY_SOURCE }, '_id')
+      .lean()
+    return new Set(keys.map((apiKey) => String(apiKey._id)))
   }
 
   async findApiKey(params) {
@@ -681,10 +1168,14 @@ export class AuthService {
     }
     apiKey.revokedAt = new Date()
     await apiKey.save()
+    if (apiKey.source === DEVICE_LINK_KEY_SOURCE) {
+      await this.lowerPhoneIdSource(apiKey.linkedDevice)
+    }
 
     // Only revoking changes the live key count. Deleting one requires it to be
     // revoked already, so that path cannot move the number.
     this.userRollup.refreshQuietly(apiKey.user as any)
+    return apiKey
   }
 
   async renameApiKey(apiKeyId: string, name: string) {
@@ -713,7 +1204,7 @@ export class AuthService {
         .findByIdAndUpdate(
           apiKey._id,
           { $inc: { usageCount: 1 }, lastUsedAt: new Date() },
-          { new: true },
+          { returnDocument: 'after' },
         )
         .exec()
         .catch((e) => {

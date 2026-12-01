@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { AnyBulkWriteOperation, Model, Types } from 'mongoose'
-import { ApiKey } from '../auth/schemas/api-key.schema'
+import { ApiKey, DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
 import { Device } from '../gateway/schemas/device.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { Subscription } from '../billing/schemas/subscription.schema'
@@ -123,7 +123,8 @@ export class UserRollupService {
         },
       ]),
       this.apiKeyModel.aggregate([
-        { $match: { user: { $in: userIds } } },
+        // A phone's sign-in key is not a key for the user's own code
+        { $match: { user: { $in: userIds }, source: { $ne: DEVICE_LINK_KEY_SOURCE } } },
         {
           $group: {
             _id: '$user',
@@ -180,6 +181,7 @@ export class UserRollupService {
     const apiKeyCount = await this.apiKeyModel.countDocuments({
       user: userId,
       revokedAt: null,
+      source: { $ne: DEVICE_LINK_KEY_SOURCE },
     })
 
     let totalSentSms = 0
@@ -228,8 +230,7 @@ export class UserRollupService {
   }
 
   /**
-   * Recompute every account in batches. Used by the nightly job and by the
-   * one-off backfill. Returns how many accounts were written.
+   * Recompute every account in batches. Used by the nightly job. Returns how many accounts were written.
    */
   async recomputeAll(options?: {
     batchSize?: number
@@ -290,121 +291,5 @@ export class UserRollupService {
     }
 
     return processed
-  }
-
-  /**
-   * Fill in milestones for accounts that predate them. They were added in
-   * September 2026 and never backfilled, so every milestone attribute currently
-   * reads false for older accounts, which would quietly exclude exactly the
-   * established accounts a campaign most wants.
-   *
-   * Written with $min so a real earlier date is never replaced by a later
-   * derived one, and so re-running cannot move a date forward.
-   *
-   * Returns how many accounts actually changed, so a second run reports zero.
-   */
-  async backfillMilestones(options?: { batchSize?: number }): Promise<number> {
-    const batchSize = options?.batchSize ?? 500
-    let processed = 0
-    let lastId: Types.ObjectId | undefined
-
-    for (;;) {
-      const page = await this.userModel
-        .find(lastId ? { _id: { $gt: lastId } } : {})
-        .select('_id milestones')
-        .sort({ _id: 1 })
-        .limit(batchSize)
-        .lean()
-
-      if (!page.length) break
-
-      const ids = page.map((row) => row._id as Types.ObjectId)
-      const derivedByUser = await this.derivedMilestonesForMany(ids)
-
-      const operations: AnyBulkWriteOperation[] = []
-      for (const id of ids) {
-        const derived = derivedByUser.get(String(id)) ?? {}
-        const update: Record<string, unknown> = {}
-        for (const [field, value] of Object.entries(derived)) {
-          if (value) update[`milestones.${field}`] = value
-        }
-        if (!Object.keys(update).length) continue
-        operations.push({
-          updateOne: {
-            filter: { _id: id },
-            update: { $min: update },
-            // Also makes modifiedCount mean something: with timestamps on,
-            // updatedAt changes on every pass and every account counts as
-            // modified even when no milestone moved.
-            timestamps: false,
-          },
-        })
-      }
-
-      if (operations.length) {
-        // The modified count, not the attempted count. Every $min is issued
-        // whether or not it changes anything, so reporting attempts would tell a
-        // re-run it had written dates it merely re-confirmed.
-        const result = await this.userModel.bulkWrite(operations)
-        processed += result.modifiedCount ?? 0
-      }
-      lastId = page[page.length - 1]._id as Types.ObjectId
-    }
-
-    return processed
-  }
-
-  /**
-   * Milestone dates for many accounts in four aggregations.
-   *
-   * The message pass is the expensive one, so it groups over the
-   * {user, createdAt} index and returns one date per account rather than reading
-   * documents. Per account this was five round trips; over the whole base that
-   * was the difference between minutes and hours.
-   */
-  private async derivedMilestonesForMany(
-    userIds: Types.ObjectId[],
-  ): Promise<Map<string, Record<string, Date | undefined>>> {
-    const firstBy = async (
-      model: Model<any>,
-      match: Record<string, unknown>,
-      field: string,
-      expression: unknown = '$createdAt',
-    ) => {
-      const rows = await model.aggregate([
-        { $match: { user: { $in: userIds }, ...match } },
-        { $group: { _id: '$user', at: { $min: expression } } },
-      ])
-      return rows.map((row: any) => [String(row._id), { [field]: row.at }])
-    }
-
-    const [devices, apiKeys, sms, paid] = await Promise.all([
-      firstBy(this.deviceModel, {}, 'firstDeviceAt'),
-      firstBy(this.apiKeyModel, {}, 'firstApiKeyAt'),
-      firstBy(this.smsModel, {}, 'firstSmsAt'),
-      // The provider's start date where it reported one, else when we recorded
-      // the row, taken across every paid subscription rather than off whichever
-      // was recorded first: the two orderings can disagree.
-      firstBy(this.subscriptionModel, { amount: { $gt: 0 } }, 'firstPaidAt', {
-        $ifNull: ['$subscriptionStartDate', '$createdAt'],
-      }),
-    ])
-
-    const byId = new Map<string, Record<string, Date | undefined>>()
-    for (const group of [devices, apiKeys, sms, paid]) {
-      for (const [id, entry] of group as Array<
-        [string, Record<string, Date | undefined>]
-      >) {
-        byId.set(id, { ...(byId.get(id) ?? {}), ...entry })
-      }
-    }
-    return byId
-  }
-
-  /** How many accounts have never had a rollup computed. */
-  async countMissing(): Promise<number> {
-    return this.userModel.countDocuments({
-      'rollup.computedAt': { $exists: false },
-    })
   }
 }
