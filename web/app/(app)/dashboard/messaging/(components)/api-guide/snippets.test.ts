@@ -27,10 +27,16 @@ describe('API guide deployment URL', () => {
     expect(send.samples['python-sdk']).toContain("base_url='https://sms.example.test/api/v1'")
   })
 
-  it.each([undefined, ''])('keeps the hosted default when unset (%s)', async (value) => {
-    vi.stubEnv('NEXT_PUBLIC_API_BASE_URL', value)
-    vi.resetModules()
-    const { API_BASE_URL } = await import('./snippets')
-    expect(API_BASE_URL).toBe('https://api.textbee.dev/api/v1')
-  })
+  it.each([undefined, '', 'https://api.textbee.dev/api/v1/'])(
+    'keeps the hosted default and SDK setup when set to %s',
+    async (value) => {
+      vi.stubEnv('NEXT_PUBLIC_API_BASE_URL', value)
+      vi.resetModules()
+      const { API_BASE_URL, buildEndpoints } = await import('./snippets')
+      expect(API_BASE_URL).toBe('https://api.textbee.dev/api/v1')
+      const send = buildEndpoints('device-test-123')[0]
+      expect(send.samples.sdk).not.toContain('baseUrl')
+      expect(send.samples['python-sdk']).not.toContain('base_url')
+    },
+  )
 })
