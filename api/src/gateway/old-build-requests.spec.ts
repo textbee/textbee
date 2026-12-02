@@ -16,6 +16,7 @@ import { GatewayController } from './gateway.controller'
 import { GatewayService } from './gateway.service'
 import { SmsQueueService } from './queue/sms-queue.service'
 import { Device } from './schemas/device.schema'
+import { IdempotencyKey } from './schemas/idempotency-key.schema'
 import { DeviceTombstone } from './schemas/device-tombstone.schema'
 import { SMS } from './schemas/sms.schema'
 import { SMSBatch } from './schemas/sms-batch.schema'
@@ -165,6 +166,7 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
       providers: [
         GatewayService,
         { provide: getModelToken(Device.name), useValue: device },
+        { provide: getModelToken(IdempotencyKey.name), useValue: {} },
         {
           provide: getModelToken(DeviceTombstone.name),
           useValue: recordingModel('devicetombstones', writes, {

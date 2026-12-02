@@ -21,6 +21,11 @@ import { HeartbeatCheckTask } from './tasks/heartbeat-check.task'
 import { SmsBatchStatusService } from './sms-batch-status.service'
 import { SEND_JOB_TIMEOUT_MS } from './queue/send-timeout'
 import { AppConfig, AppConfigSchema } from './schemas/app-config.schema'
+import {
+  IdempotencyKey,
+  IdempotencyKeySchema,
+} from './schemas/idempotency-key.schema'
+import { IdempotencyInterceptor } from './idempotency.interceptor'
 import { appConfigProviderFactory } from './app-config.provider'
 import {
   DeviceLink,
@@ -56,6 +61,7 @@ import {
       },
       // Read and updated when a phone sign-in completes
       { name: DeviceLink.name, schema: DeviceLinkSchema },
+      { name: IdempotencyKey.name, schema: IdempotencyKeySchema },
     ]),
     BullModule.registerQueueAsync({
       name: 'sms',
@@ -88,6 +94,7 @@ import {
     HeartbeatCheckTask,
     SmsBatchStatusService,
     appConfigProviderFactory,
+    IdempotencyInterceptor,
   ],
   exports: [MongooseModule, GatewayService, SmsQueueService],
 })
