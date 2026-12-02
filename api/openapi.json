@@ -114,7 +114,19 @@
       "post": {
         "description": "Sends one message to one or more recipients from a phone on your account. deviceId is optional: without it textbee uses your default device, otherwise the enabled device with the most recent heartbeat. Every recipient counts as one message against your plan.",
         "operationId": "GatewayController_sendSMSDeviceless_v1",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, so a retry after a timeout or a lost response does not send the messages again. For 24 hours after the first request, a retry with the same key and the same request gets the first answer again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. While the server cannot keep keys safely, for example before its database index exists, a request with a key gets 503 and nothing is sent. Retry shortly with the same key. Send without the header only if you know the first request did not send. A request that stops without any answer, for example when the server restarts, keeps its key until the 24 hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -128,6 +140,15 @@
         "responses": {
           "200": {
             "description": "The send was accepted. Use smsBatchId to follow delivery. Acceptance is not delivery: the phone still has to be online.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present and set to true when this response is a stored answer to an earlier request with the same Idempotency-Key. Nothing was sent again.",
+                "schema": {
+                  "type": "string",
+                  "example": "true"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -137,7 +158,7 @@
             }
           },
           "400": {
-            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the message could not be pushed to the phone."
+            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, or the Idempotency-Key header is not valid."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -145,8 +166,17 @@
           "403": {
             "description": "This account cannot send or receive messages."
           },
+          "409": {
+            "description": "An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key."
+          },
+          "422": {
+            "description": "This Idempotency-Key was already used with a different request. Use a new key for a new send."
+          },
           "429": {
             "description": "Your daily, monthly, or per-batch plan limit is used up. The body says which one."
+          },
+          "503": {
+            "description": "The request has an Idempotency-Key, but keys are not available right now. Nothing was sent. Retry shortly with the same key. Send without the header only if you know the first request did not send."
           }
         },
         "security": [
@@ -164,7 +194,19 @@
       "post": {
         "description": "Sends a batch where every entry has its own text and recipients. deviceId is optional and resolves the same way as POST /gateway/send-sms.",
         "operationId": "GatewayController_sendBulkSMSDeviceless_v1",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, so a retry after a timeout or a lost response does not send the messages again. For 24 hours after the first request, a retry with the same key and the same request gets the first answer again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. While the server cannot keep keys safely, for example before its database index exists, a request with a key gets 503 and nothing is sent. Retry shortly with the same key. Send without the header only if you know the first request did not send. A request that stops without any answer, for example when the server restarts, keeps its key until the 24 hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -178,6 +220,15 @@
         "responses": {
           "200": {
             "description": "The batch was accepted.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present and set to true when this response is a stored answer to an earlier request with the same Idempotency-Key. Nothing was sent again.",
+                "schema": {
+                  "type": "string",
+                  "example": "true"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -187,7 +238,7 @@
             }
           },
           "400": {
-            "description": "No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the batch could not be pushed to the phone. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long."
+            "description": "No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -195,8 +246,17 @@
           "403": {
             "description": "This account cannot send or receive messages."
           },
+          "409": {
+            "description": "An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key."
+          },
+          "422": {
+            "description": "This Idempotency-Key was already used with a different request. Use a new key for a new send."
+          },
           "429": {
             "description": "Your daily, monthly, or per-batch plan limit is used up. The body says which one."
+          },
+          "503": {
+            "description": "The request has an Idempotency-Key, but keys are not available right now. Nothing was sent. Retry shortly with the same key. Send without the header only if you know the first request did not send."
           }
         },
         "security": [

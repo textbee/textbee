@@ -1,6 +1,7 @@
 import { INestApplication, RequestMethod } from '@nestjs/common'
 import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
 import { JwtService } from '@nestjs/jwt'
+import { getModelToken } from '@nestjs/mongoose'
 import { Test } from '@nestjs/testing'
 import { ThrottlerModule } from '@nestjs/throttler'
 import { Types } from 'mongoose'
@@ -9,6 +10,7 @@ import { BillingController } from '../billing/billing.controller'
 import { DeviceLinksController } from '../device-links/device-links.controller'
 import { GatewayController } from '../gateway/gateway.controller'
 import { GatewayService } from '../gateway/gateway.service'
+import { IdempotencyKey } from '../gateway/schemas/idempotency-key.schema'
 import { NotificationsController } from '../notifications/notifications.controller'
 import { applyApiConventions } from '../openapi/swagger-config'
 import { SupportController } from '../support/support.controller'
@@ -164,6 +166,7 @@ describe('sign-in key scope on every route', () => {
       providers: [
         ...[...providers].map(([provide, useValue]) => ({ provide: provide as any, useValue })),
         { provide: JwtService, useValue: { verify: jest.fn(() => { throw new Error('no') }) } },
+        { provide: getModelToken(IdempotencyKey.name), useValue: {} },
       ],
     })
       .overrideGuard(AuthGuard)

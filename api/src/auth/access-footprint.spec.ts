@@ -98,6 +98,11 @@ describe('classifyClient', () => {
     ['Go-http-client/2.0', 'go'],
     ['okhttp/4.12.0', 'java'],
     ['.NET/8.0', 'dotnet'],
+    ['Apprise', 'apprise'],
+    ['Apprise/1.9.0', 'apprise'],
+    ['HTTPie/3.2.2', 'httpie'],
+    ['HomeAssistant/2024.12.0 aiohttp/3.11.9 Python/3.13', 'home-assistant'],
+    ['aiohttp/3.11.9 Python/3.13', 'python'],
   ])('reads %s as %s', (agent, label) => {
     expect(classifyClient({ userAgent: agent })).toBe(label)
   })
