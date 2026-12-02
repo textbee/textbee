@@ -12,6 +12,7 @@ import { useSession } from 'next-auth/react'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { toast } from '@/hooks/use-toast'
 import { ApiEndpoints } from '@/config/api'
+import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import { queryKeys } from './query-keys'
 import type {
   ApiKey,
@@ -695,12 +696,18 @@ export function useDeviceMessages(
 
 // ---------- dashboard notifications ----------
 
+// A hung request becomes an error, so the dashboard falls back to the built-in
+// messages instead of leaving the slot empty.
+export const NOTIFICATION_FEED_TIMEOUT_MS = 8000
+
 export function useNotificationFeed(options?: QueryOpts<NotificationFeed>) {
   return useQuery({
     queryKey: queryKeys.notificationFeed,
     queryFn: () =>
       httpBrowserClient
-        .get(ApiEndpoints.notifications.feed())
+        .get(ApiEndpoints.notifications.feed(), {
+          timeout: NOTIFICATION_FEED_TIMEOUT_MS,
+        })
         .then(unwrapBody<NotificationFeed>),
     // The feed is cheap and the flag on it decides which implementation the
     // dashboard renders, so it should not be served from a long-stale cache.
@@ -728,23 +735,85 @@ export function useTrackNotificationEvents(
   })
 }
 
+type DismissVars = { id: string; snoozeHours?: number }
+/** The feed before the optimistic removal, so a failure can restore it. */
+type DismissContext = { previous?: NotificationFeed }
+
 export function useDismissNotification(
-  options?: MutationOpts<
-    { success: boolean },
-    { id: string; snoozeHours?: number }
+  options?: Omit<
+    UseMutationOptions<
+      { success: boolean },
+      Error,
+      DismissVars,
+      DismissContext
+    >,
+    'mutationFn'
   >,
 ) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, snoozeHours }) =>
+    mutationFn: ({ id, snoozeHours }: DismissVars) =>
       httpBrowserClient
         .post(ApiEndpoints.notifications.dismiss(id), { snoozeHours })
         .then(unwrapBody<{ success: boolean }>),
     ...options,
-    onSuccess: (...args) => {
+    // Remove it on the click rather than after the refetch.
+    onMutate: async (variables, mutationContext) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.notificationFeed })
+      const previous = queryClient.getQueryData<NotificationFeed>(
+        queryKeys.notificationFeed,
+      )
+      if (previous) {
+        queryClient.setQueryData<NotificationFeed>(queryKeys.notificationFeed, {
+          ...previous,
+          notifications: previous.notifications.filter(
+            (n) => n.id !== variables.id,
+          ),
+        })
+      }
+      await options?.onMutate?.(variables, mutationContext)
+      return { previous }
+    },
+    onError: (error, variables, context, mutationContext) => {
+      if (context?.previous) {
+        queryClient.setQueryData(queryKeys.notificationFeed, context.previous)
+      }
+      toast({
+        title: 'Error',
+        description:
+          apiErrorMessage(error) || 'Failed to dismiss this notification',
+        variant: 'destructive',
+      })
+      options?.onError?.(error, variables, context, mutationContext)
+    },
+    onSettled: (...args) => {
       // Refetch so whatever was held back by the cap can take the freed slot.
       void queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed })
-      options?.onSuccess?.(...args)
+      options?.onSettled?.(...args)
+    },
+  })
+}
+
+/**
+ * Carries dismissals the built-in messages stored in this browser over to the
+ * account. Resolves only when every post succeeded.
+ */
+export function useMigrateNotificationDismissals() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (items: Array<{ id: string; snoozeHours: number }>) =>
+      Promise.all(
+        items.map(({ id, snoozeHours }) =>
+          httpBrowserClient
+            .post(ApiEndpoints.notifications.dismiss(id), {
+              snoozeHours,
+              source: 'migration',
+            })
+            .then(unwrapBody<{ success: boolean }>),
+        ),
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed })
     },
   })
 }

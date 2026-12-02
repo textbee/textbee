@@ -68,16 +68,37 @@ const build = (settingsOver: Record<string, any> = {}, records: any[] = []) => {
     findOneAndUpdate: jest.fn().mockResolvedValue(settings),
   }
   const contextLoader: any = { build: jest.fn().mockResolvedValue({}) }
+  const metrics: any = {
+    recordFeed: jest.fn(),
+    recordFeedError: jest.fn(),
+    recordCandidateCache: jest.fn(),
+    recordEvent: jest.fn(),
+  }
 
   const service = new NotificationsService(
     notificationModel,
     stateModel,
     settingsModel,
     contextLoader,
+    metrics,
   )
 
-  return { service, notificationModel, stateModel, settingsModel, contextLoader, settings }
+  return {
+    service,
+    notificationModel,
+    stateModel,
+    settingsModel,
+    contextLoader,
+    metrics,
+    settings,
+  }
 }
+
+/** Calls to notificationModel.find for the active candidate list only. */
+const candidateQueries = (notificationModel: any) =>
+  notificationModel.find.mock.calls.filter(
+    ([filter]: any[]) => filter?.status === 'active',
+  )
 
 describe('NotificationsService feed and the engine flag', () => {
   it('does no work at all when the engine is off', async () => {
@@ -181,11 +202,12 @@ describe('NotificationsService feed and the engine flag', () => {
 
     await t.service.getFeed(user())
     await t.service.getFeed(user())
-    expect(t.notificationModel.find).toHaveBeenCalledTimes(1)
+    expect(candidateQueries(t.notificationModel)).toHaveLength(1)
+    expect(t.metrics.recordCandidateCache.mock.calls).toEqual([[false], [true]])
 
     t.service.clearCandidateCache()
     await t.service.getFeed(user())
-    expect(t.notificationModel.find).toHaveBeenCalledTimes(2)
+    expect(candidateQueries(t.notificationModel)).toHaveLength(2)
   })
 
   it('creates the settings document with the engine off when none exists', async () => {
@@ -198,6 +220,146 @@ describe('NotificationsService feed and the engine flag', () => {
       { scope: 'default' },
       { $setOnInsert: { scope: 'default', engineEnabled: false } },
       expect.objectContaining({ upsert: true }),
+    )
+  })
+})
+
+describe('NotificationsService feed dismissal migrations', () => {
+  const MIGRATED_ID = new Types.ObjectId('507f1f77bcf86cd7994390bb')
+
+  const withMigrations = (migrationRecords: any[]) => {
+    const t = build({ engineEnabled: true }, [activeRecord()])
+    t.notificationModel.find.mockImplementation((filter: any) =>
+      chain(filter?.status === 'active' ? [activeRecord()] : migrationRecords),
+    )
+    return t
+  }
+
+  it('lists every non-archived record that has a legacy key, served or not', async () => {
+    const t = withMigrations([
+      { _id: NOTIFICATION_ID, legacyDismissalKey: 'discord_banner_dismissed' },
+      { _id: MIGRATED_ID, legacyDismissalKey: 'survey_modal_has_submitted' },
+    ])
+
+    const feed = await t.service.getFeed(user())
+
+    expect(feed.dismissalMigrations).toEqual([
+      {
+        storageKey: 'discord_banner_dismissed',
+        notificationId: String(NOTIFICATION_ID),
+      },
+      {
+        storageKey: 'survey_modal_has_submitted',
+        notificationId: String(MIGRATED_ID),
+      },
+    ])
+    const migrationQuery = t.notificationModel.find.mock.calls.find(
+      ([filter]: any[]) => filter?.status !== 'active',
+    )[0]
+    // Drafts and paused records are included, archived ones are not.
+    expect(migrationQuery).toEqual({
+      status: { $ne: 'archived' },
+      legacyDismissalKey: { $exists: true, $nin: [null, ''] },
+    })
+  })
+
+  it('caches the migration list like the candidates', async () => {
+    const t = withMigrations([
+      { _id: MIGRATED_ID, legacyDismissalKey: 'discord_banner_dismissed' },
+    ])
+
+    await t.service.getFeed(user())
+    await t.service.getFeed(user())
+
+    expect(t.notificationModel.find).toHaveBeenCalledTimes(2)
+  })
+
+  it('omits the list when the engine is off', async () => {
+    const t = build({ engineEnabled: false }, [activeRecord()])
+
+    const feed = await t.service.getFeed(user())
+
+    expect(feed.dismissalMigrations).toBeUndefined()
+  })
+
+  it('still lists migrations when there is nothing active to serve', async () => {
+    const t = build({ engineEnabled: true }, [])
+    t.notificationModel.find.mockImplementation((filter: any) =>
+      chain(
+        filter?.status === 'active'
+          ? []
+          : [
+              {
+                _id: MIGRATED_ID,
+                legacyDismissalKey: 'discord_banner_dismissed',
+              },
+            ],
+      ),
+    )
+
+    const feed = await t.service.getFeed(user())
+
+    expect(feed.notifications).toEqual([])
+    expect(feed.dismissalMigrations).toEqual([
+      {
+        storageKey: 'discord_banner_dismissed',
+        notificationId: String(MIGRATED_ID),
+      },
+    ])
+  })
+})
+
+describe('NotificationsService feed metrics', () => {
+  it('records the engine-off outcome', async () => {
+    const t = build({ engineEnabled: false })
+
+    await t.service.getFeed(user())
+
+    expect(t.metrics.recordFeed).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'engine_off' }),
+    )
+  })
+
+  it('records served and filtered records for a served feed', async () => {
+    const t = build({ engineEnabled: true }, [activeRecord()])
+
+    await t.service.getFeed(user())
+
+    const input = t.metrics.recordFeed.mock.calls[0][0]
+    expect(input.outcome).toBe('served')
+    expect(input.userId).toBe(String(USER_ID))
+    expect(input.served.map((n: any) => n.id)).toEqual([
+      String(NOTIFICATION_ID),
+    ])
+    expect(Array.isArray(input.filtered)).toBe(true)
+    expect(typeof input.latencyMs).toBe('number')
+  })
+
+  it('records a zero-served outcome when the rules hold everything back', async () => {
+    const t = build({ engineEnabled: true }, [
+      activeRecord({ dismiss: { enabled: true, mode: 'permanent' } }),
+    ])
+    t.stateModel.find.mockImplementation(() =>
+      chain([{ notification: NOTIFICATION_ID, dismissedAt: new Date() }]),
+    )
+
+    await t.service.getFeed(user())
+
+    expect(t.metrics.recordFeed.mock.calls[0][0].outcome).toBe('zero_served')
+  })
+
+  it('counts and logs a failed feed, then rethrows', async () => {
+    const t = build({ engineEnabled: true }, [activeRecord()])
+    t.contextLoader.build.mockRejectedValue(new Error('boom'))
+    const logged = jest
+      .spyOn((t.service as any).logger, 'error')
+      .mockImplementation(() => undefined)
+
+    await expect(t.service.getFeed(user())).rejects.toThrow('boom')
+
+    expect(t.metrics.recordFeedError).toHaveBeenCalledTimes(1)
+    expect(logged).toHaveBeenCalledWith(
+      `Notification feed failed for ${USER_ID}: boom`,
     )
   })
 })
@@ -257,6 +419,12 @@ describe('NotificationsService.recordEvents', () => {
       'stats.impressions': 1,
       'stats.byVariant.v1.impressions': 1,
     })
+    expect(t.metrics.recordEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notificationId: String(NOTIFICATION_ID),
+        type: 'impression',
+      }),
+    )
   })
 
   it('collapses repeat events for one record into a single write', async () => {
@@ -437,5 +605,152 @@ describe('NotificationsService.dismiss', () => {
       (update.$set.snoozedUntil.getTime() - Date.now()) /
       (365 * 24 * 60 * 60 * 1000)
     expect(years).toBeLessThanOrEqual(1.01)
+  })
+
+  it('counts a normal dismissal in stats.dismisses and the daily metrics', async () => {
+    const t = build({}, [activeRecord()])
+
+    await t.service.dismiss(user(), String(NOTIFICATION_ID))
+
+    expect(t.metrics.recordEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notificationId: String(NOTIFICATION_ID),
+        type: 'dismiss',
+        migrated: false,
+      }),
+    )
+  })
+
+  it('keeps a client snooze on a permanent record permanent when not migrating', async () => {
+    const t = build({}, [
+      activeRecord({ dismiss: { enabled: true, mode: 'permanent' } }),
+    ])
+
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 48)
+
+    const update = t.stateModel.updateOne.mock.calls[0][1]
+    expect(update.$set.snoozedUntil).toBeUndefined()
+  })
+
+  it('ignores a client snooze on a session-mode record when not migrating', async () => {
+    const t = build({}, [
+      activeRecord({ dismiss: { enabled: true, mode: 'session' } }),
+    ])
+
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 48)
+
+    const update = t.stateModel.updateOne.mock.calls[0][1]
+    expect(update.$set.snoozedUntil).toBeUndefined()
+  })
+})
+
+describe('NotificationsService.dismiss for a migration', () => {
+  const HOUR = 60 * 60 * 1000
+
+  it('counts it in stats.migratedDismisses, not stats.dismisses', async () => {
+    const t = build({}, [activeRecord()])
+
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration')
+
+    expect(t.notificationModel.updateOne).toHaveBeenCalledWith(
+      { _id: String(NOTIFICATION_ID) },
+      { $inc: { 'stats.migratedDismisses': 1 } },
+    )
+    expect(t.metrics.recordEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notificationId: String(NOTIFICATION_ID),
+        type: 'dismiss',
+        migrated: true,
+      }),
+    )
+  })
+
+  it('keeps a permanent record permanent', async () => {
+    const t = build({}, [
+      activeRecord({ dismiss: { enabled: true, mode: 'permanent' } }),
+    ])
+
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration')
+
+    const update = t.stateModel.updateOne.mock.calls[0][1]
+    expect(update.$set.dismissedAt).toBeInstanceOf(Date)
+    expect(update.$set.snoozedUntil).toBeUndefined()
+  })
+
+  it('honours the client hours over a shorter record snooze', async () => {
+    const t = build({}, [
+      activeRecord({
+        dismiss: { enabled: true, mode: 'snooze', snoozeHours: 6 },
+      }),
+    ])
+
+    const before = Date.now()
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 72, 'migration')
+
+    const update = t.stateModel.updateOne.mock.calls[0][1]
+    const hours = (update.$set.snoozedUntil.getTime() - before) / HOUR
+    expect(hours).toBeGreaterThanOrEqual(72)
+    expect(hours).toBeLessThan(72.1)
+  })
+
+  it('snoozes a session-mode record for the client hours', async () => {
+    const t = build({}, [
+      activeRecord({ dismiss: { enabled: true, mode: 'session' } }),
+    ])
+
+    const before = Date.now()
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 5, 'migration')
+
+    const update = t.stateModel.updateOne.mock.calls[0][1]
+    const hours = (update.$set.snoozedUntil.getTime() - before) / HOUR
+    expect(hours).toBeGreaterThanOrEqual(5)
+    expect(hours).toBeLessThan(5.1)
+  })
+
+  it('still clamps the client hours to one hour and one year', async () => {
+    const t = build({}, [
+      activeRecord({ dismiss: { enabled: true, mode: 'snooze' } }),
+    ])
+
+    const before = Date.now()
+    await t.service.dismiss(
+      user(),
+      String(NOTIFICATION_ID),
+      10_000_000,
+      'migration',
+    )
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 0.01, 'migration')
+
+    const long = t.stateModel.updateOne.mock.calls[0][1].$set.snoozedUntil
+    const short = t.stateModel.updateOne.mock.calls[1][1].$set.snoozedUntil
+    expect((long.getTime() - before) / HOUR).toBeLessThan(24 * 365 + 0.1)
+    expect((short.getTime() - before) / HOUR).toBeGreaterThanOrEqual(1)
+    expect((short.getTime() - before) / HOUR).toBeLessThan(1.1)
+  })
+
+  it('accepts a draft or paused record', async () => {
+    for (const status of ['draft', 'paused']) {
+      const t = build({}, [activeRecord({ status })])
+      await expect(
+        t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration'),
+      ).resolves.toEqual({ success: true })
+    }
+  })
+
+  it('refuses an archived record', async () => {
+    const t = build({}, [activeRecord({ status: 'archived' })])
+
+    await expect(
+      t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration'),
+    ).rejects.toThrow(BadRequestException)
+    expect(t.stateModel.updateOne).not.toHaveBeenCalled()
+  })
+
+  it('refuses a record that is not dismissible', async () => {
+    const t = build({}, [activeRecord({ dismiss: { enabled: false } })])
+
+    await expect(
+      t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration'),
+    ).rejects.toThrow('cannot be dismissed')
   })
 })

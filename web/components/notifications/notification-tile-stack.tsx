@@ -9,7 +9,7 @@ import { rendererFor } from './renderers'
 // queries, so keeping them mounted but hidden would both pay for them and risk
 // the two stacks painting over each other.
 export function NotificationTileStack() {
-  const { mode, tiles, recordImpression, recordClick, dismiss } =
+  const { mode, tiles, isDismissing, recordImpression, recordClick, dismiss } =
     useNotifications()
 
   // Nothing while the feed is in flight. That is already how this slot behaves:
@@ -30,13 +30,15 @@ export function NotificationTileStack() {
   if (!tiles.length) return null
 
   return (
-    <div className='space-y-1.5 px-4 pt-3'>
+    // One polite live region for the slot, instead of role="alert" per tile.
+    <div aria-live='polite' className='space-y-1.5 px-4 pt-3'>
       {tiles.map((notification) => {
         const Renderer = rendererFor(notification)
         return (
           <Renderer
             key={notification.id}
             notification={notification}
+            isDismissing={isDismissing(notification.id)}
             onImpression={recordImpression}
             onClick={recordClick}
             onDismiss={dismiss}

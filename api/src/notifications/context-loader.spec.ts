@@ -20,6 +20,8 @@ const build = (
     waived?: boolean
     lastSent?: any
     device?: any
+    /** Phones currently reporting the SMS permission off. */
+    reporting?: any[]
   } = {},
 ) => {
   const subscriptionModel: any = {
@@ -45,6 +47,7 @@ const build = (
   }
   const deviceModel: any = {
     findById: jest.fn().mockImplementation(() => chain(over.device ?? null)),
+    find: jest.fn().mockImplementation(() => chain(over.reporting ?? [])),
   }
 
   const loader = new NotificationContextLoader(
@@ -449,6 +452,40 @@ describe('sending attributes', () => {
 
     expect(t.deviceModel.findById).not.toHaveBeenCalled()
     expect(context['sending.needsSmsPermission']).toBe(false)
+  })
+
+  it('flags a phone reporting the permission off, as the legacy banner does', async () => {
+    const t = build({
+      lastSent: { status: 'delivered' },
+      reporting: [
+        {
+          _id: 'device-1',
+          name: 'Pixel',
+          appStateInfo: {
+            hasSendSmsPermission: false,
+            lastUpdated: new Date('2026-09-27T11:30:00.000Z'),
+          },
+          lastHeartbeat: new Date('2026-09-27T11:30:00.000Z'),
+        },
+      ],
+    })
+
+    const context = await t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced: ['sending.needsSmsPermission'],
+    })
+
+    expect(t.deviceModel.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: USER_ID,
+        enabled: true,
+        'appStateInfo.hasSendSmsPermission': false,
+      }),
+    )
+    expect(context['sending.needsSmsPermission']).toBe(true)
+    expect(context['sending.hoursSinceLastPermissionFailure']).toBeUndefined()
   })
 
   it('leaves an account that never sent unjudgeable', async () => {
