@@ -56,7 +56,6 @@ import {
 import { GatewayService } from './gateway.service'
 import { batchRequestDetails } from './batch-request'
 import {
-  ABANDONED_AFTER_MS,
   IDEMPOTENCY_KEY_HEADER,
   IDEMPOTENT_REPLAYED_HEADER,
   IdempotencyInterceptor,
@@ -109,7 +108,7 @@ const IDEMPOTENCY_KEY_HEADER_DOC = {
     `For ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours after the first request, a retry with the same key and the same request gets the first answer again, with the ${IDEMPOTENT_REPLAYED_HEADER}: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. ` +
     `A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. ` +
     `When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. ` +
-    `A request that stops without any answer, for example when the server restarts, frees its key ${ABANDONED_AFTER_MS / 60000} minutes after it stops, and its messages may already have been sent.`,
+    `A request that stops without any answer, for example when the server restarts, keeps its key until the ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.`,
   schema: { type: 'string', minLength: 1, maxLength: 255 },
 } as const
 
@@ -131,7 +130,7 @@ const DEPRECATED_SEND_BAD_REQUEST_RESPONSE = {
 const IDEMPOTENCY_IN_PROGRESS_RESPONSE = {
   status: 409,
   description:
-    'An earlier request with this Idempotency-Key is still running. Retry shortly with the same key.',
+    'An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key.',
 } as const
 
 const IDEMPOTENCY_KEY_REUSED_RESPONSE = {

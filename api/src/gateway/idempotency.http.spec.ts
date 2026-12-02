@@ -11,6 +11,7 @@ import { CanModifyDevice } from './guards/can-modify-device.guard'
 import { DeviceRouteThrottleGuard } from './guards/device-route-throttle.guard'
 import { IdempotencyInterceptor } from './idempotency.interceptor'
 import { PartiallySentError } from './partially-sent.error'
+import { EnqueueFailedError } from './queue/sms-queue.service'
 import { IdempotencyKey } from './schemas/idempotency-key.schema'
 
 // The send routes through the real Nest pipeline, so the status and headers
@@ -193,18 +194,38 @@ describe('Idempotency-Key on the send routes', () => {
     expect(rows.size).toBe(0)
   })
 
-  it('replays a failure that came after messages were queued', async () => {
+  it('replays a failure after messages were queued, without their data', async () => {
+    // The shape the service throws when queued jobs could not be rolled back
+    const keptJob = {
+      data: {
+        fcmMessages: [
+          { token: 'fcm-token', data: { smsData: '{"message":"hi"}' } },
+        ],
+      },
+    }
     gatewayService.sendSMS.mockRejectedValueOnce(
       new PartiallySentError(
-        { success: false, error: 'Failed to add SMS to queue' },
+        {
+          success: false,
+          error: 'Failed to add SMS to queue',
+          additionalInfo: new EnqueueFailedError(new Error('redis down'), [
+            keptJob as any,
+          ]),
+        },
         HttpStatus.INTERNAL_SERVER_ERROR,
       ),
     )
     const first = await send('/api/v1/gateway/send-sms', sms, 'k1').expect(500)
     const retry = await send('/api/v1/gateway/send-sms', sms, 'k1').expect(500)
 
+    // The live answer is unchanged; the stored copy keeps no message data
+    expect(first.body.additionalInfo.keptJobs).toEqual([keptJob])
     expect(retry.headers['idempotent-replayed']).toBe('true')
-    expect(retry.body).toEqual(first.body)
+    expect(retry.body).toEqual({
+      success: false,
+      error: 'Failed to add SMS to queue',
+    })
+    expect(JSON.stringify([...rows.values()])).not.toContain('fcm-token')
     expect(gatewayService.sendSMS).toHaveBeenCalledTimes(1)
   })
 

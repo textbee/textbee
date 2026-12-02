@@ -3,8 +3,6 @@ import { Types } from 'mongoose'
 import { Subject, lastValueFrom, of, throwError } from 'rxjs'
 import { InMemoryModel } from '../../test/in-memory-model'
 import {
-  ABANDONED_AFTER_MS,
-  HEARTBEAT_INTERVAL_MS,
   IdempotencyInterceptor,
   MAX_STORED_BODY_BYTES,
   canonicalJson,
@@ -239,7 +237,6 @@ describe('IdempotencyInterceptor', () => {
         requestHash: requestFingerprint(makeRequest('k1')),
         state: 'in_progress',
         createdAt: expect.any(Date),
-        heartbeatAt: expect.any(Date),
       }),
     )
     expect(handler).toHaveBeenCalledTimes(1)
@@ -330,55 +327,35 @@ describe('IdempotencyInterceptor', () => {
     expect(error.getResponse()).toEqual({
       success: false,
       error:
-        'A request with this Idempotency-Key is still in progress. Retry shortly.',
+        'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key.',
     })
     expect(handler).not.toHaveBeenCalled()
     expect(model.deleteOne).not.toHaveBeenCalled()
   })
 
-  it('keeps a key whose request is old but still sends heartbeats', async () => {
-    model.create.mockRejectedValue(duplicateKey())
-    existing = storedRecord({
-      state: 'in_progress',
-      createdAt: new Date(Date.now() - 10 * ABANDONED_AFTER_MS),
-      heartbeatAt: new Date(Date.now() - HEARTBEAT_INTERVAL_MS),
-    })
+  it.each([
+    ['a second', 1000],
+    ['ten minutes', 10 * 60 * 1000],
+    ['23 hours', 23 * 60 * 60 * 1000],
+  ])(
+    'never takes over a request in progress for %s, since it may have sent',
+    async (_age, ageMs) => {
+      model.create.mockRejectedValue(duplicateKey())
+      existing = storedRecord({
+        state: 'in_progress',
+        createdAt: new Date(Date.now() - ageMs),
+        responseStatus: undefined,
+        responseBody: undefined,
+      })
 
-    const error = await rejection(run(makeRequest('k1')))
+      const error = await rejection(run(makeRequest('k1')))
 
-    expect(error.getStatus()).toBe(409)
-    expect(handler).not.toHaveBeenCalled()
-    expect(model.deleteOne).not.toHaveBeenCalled()
-  })
-
-  it('frees a key whose request was abandoned and processes the retry', async () => {
-    const stale = new Date(Date.now() - ABANDONED_AFTER_MS - 1000)
-    const abandoned = storedRecord({
-      state: 'in_progress',
-      createdAt: stale,
-      heartbeatAt: stale,
-    })
-    model.create
-      .mockRejectedValueOnce(duplicateKey())
-      .mockResolvedValueOnce({ _id: claimedId })
-    existing = abandoned
-
-    await expect(run(makeRequest('k1'))).resolves.toEqual(sentBody)
-
-    expect(model.deleteOne).toHaveBeenCalledWith({
-      _id: abandoned._id,
-      state: 'in_progress',
-      $or: [
-        { heartbeatAt: { $lt: expect.any(Date) } },
-        {
-          heartbeatAt: { $exists: false },
-          createdAt: { $lt: expect.any(Date) },
-        },
-      ],
-    })
-    expect(model.create).toHaveBeenCalledTimes(2)
-    expect(handler).toHaveBeenCalledTimes(1)
-  })
+      expect(error.getStatus()).toBe(409)
+      expect(handler).not.toHaveBeenCalled()
+      expect(model.deleteOne).not.toHaveBeenCalled()
+      expect(model.create).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('claims again when the record vanished after the conflict', async () => {
     model.create
@@ -518,7 +495,7 @@ describe('IdempotencyInterceptor', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
-  it('frees the key and stops the heartbeat when the handler throws at once', async () => {
+  it('frees the key and leaves no timer when the handler throws at once', async () => {
     jest.useFakeTimers()
     try {
       const failure = new Error('thrown before an observable')
@@ -602,8 +579,9 @@ describe('IdempotencyInterceptor with a slow send', () => {
     const first = lastValueFrom(
       await interceptor.intercept(context, { handle: handler }),
     )
-    // Well past the abandon window, with heartbeats along the way
-    await jest.advanceTimersByTimeAsync(3 * ABANDONED_AFTER_MS)
+    expect(jest.getTimerCount()).toBe(0)
+    // Hours later the first request has still not answered
+    await jest.advanceTimersByTimeAsync(5 * 60 * 60 * 1000)
 
     const retry = await interceptor
       .intercept(context, { handle: handler })
@@ -628,28 +606,36 @@ describe('IdempotencyInterceptor with a slow send', () => {
     ])
     expect(jest.getTimerCount()).toBe(0)
   })
+})
 
-  it('frees the key of a send whose heartbeat stopped', async () => {
-    jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') })
-    const model = collection()
-    model.seed({
-      user: user._id,
-      key: 'k1',
-      requestHash: requestFingerprint(request()),
-      state: 'in_progress',
-      createdAt: new Date('2026-12-01T09:57:00Z'),
-      heartbeatAt: new Date('2026-12-01T09:57:30Z'),
-    })
-    const interceptor = new IdempotencyInterceptor(model as any)
-    const handler = jest.fn(() => of({ data: { success: true } }))
+describe('IdempotencyInterceptor indexes', () => {
+  it('waits for the indexes before it takes requests', async () => {
+    let built = false
+    const model = {
+      init: jest.fn(async () => {
+        await Promise.resolve()
+        built = true
+      }),
+    }
 
-    await lastValueFrom(
-      await interceptor.intercept(context, { handle: handler }),
-    )
+    await new IdempotencyInterceptor(model as any).onModuleInit()
 
-    expect(handler).toHaveBeenCalledTimes(1)
-    expect(model.rows).toHaveLength(1)
-    expect(model.rows[0].state).toBe('completed')
+    expect(model.init).toHaveBeenCalledTimes(1)
+    expect(built).toBe(true)
+  })
+
+  it('starts with a model that has no init, as in tests', async () => {
+    await expect(
+      new IdempotencyInterceptor({} as any).onModuleInit(),
+    ).resolves.toBeUndefined()
+  })
+
+  it('logs a failed index build instead of stopping the server', async () => {
+    const model = { init: jest.fn().mockRejectedValue(new Error('no rights')) }
+
+    await expect(
+      new IdempotencyInterceptor(model as any).onModuleInit(),
+    ).resolves.toBeUndefined()
   })
 })
 

@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NestInterceptor,
+  OnModuleInit,
 } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { createHash } from 'crypto'
@@ -14,7 +15,6 @@ import {
   Observable,
   catchError,
   defer,
-  finalize,
   from,
   mergeMap,
   of,
@@ -28,13 +28,6 @@ import {
 
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key'
 export const IDEMPOTENT_REPLAYED_HEADER = 'Idempotent-Replayed'
-
-// A running request refreshes heartbeatAt this often. One whose heartbeat is
-// older than ABANDONED_AFTER_MS died with its process, so its key is freed
-// instead of answering 409 until the record expires. A slow request that is
-// still alive keeps its key however long it runs.
-export const HEARTBEAT_INTERVAL_MS = 30 * 1000
-export const ABANDONED_AFTER_MS = 2 * 60 * 1000
 
 // Larger responses are stored in compact form, see compactBody.
 export const MAX_STORED_BODY_BYTES = 64 * 1024
@@ -61,8 +54,10 @@ const INVALID_KEY_ERROR =
   'Idempotency-Key must be 1 to 255 printable ASCII characters with no spaces.'
 const KEY_REUSED_ERROR =
   'This Idempotency-Key was already used with a different request.'
+// An in-progress record is never taken over: a request that stopped before it
+// answered may still have sent, so its key stays held until the record expires.
 const IN_PROGRESS_ERROR =
-  'A request with this Idempotency-Key is still in progress. Retry shortly.'
+  'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key.'
 
 function fail(error: string, status: HttpStatus): never {
   throw new HttpException({ success: false, error }, status)
@@ -149,13 +144,26 @@ type Claim =
  * unless the failure came after messages went out.
  */
 @Injectable()
-export class IdempotencyInterceptor implements NestInterceptor {
+export class IdempotencyInterceptor implements NestInterceptor, OnModuleInit {
   private readonly logger = new Logger(IdempotencyInterceptor.name)
 
   constructor(
     @InjectModel(IdempotencyKey.name)
     private readonly idempotencyKeyModel: Model<IdempotencyKeyDocument>,
   ) {}
+
+  // The unique index is what stops two requests claiming one key, so the app
+  // waits for it before it takes traffic. A failed build is logged rather than
+  // stopping the server, as sends without the header do not need it.
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.idempotencyKeyModel.init?.()
+    } catch (error) {
+      this.logger.error(
+        `Could not build the idempotency key indexes: ${error?.message}`,
+      )
+    }
+  }
 
   async intercept(
     context: ExecutionContext,
@@ -181,14 +189,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
     }
 
     const id = claim.id
-    let heartbeat: ReturnType<typeof setInterval> | undefined
-    // The timer starts inside defer and stops in finalize, so it is cleared
-    // and the key freed even when the handler throws before it returns.
-    return defer(() => {
-      heartbeat = setInterval(() => this.beat(id), HEARTBEAT_INTERVAL_MS)
-      heartbeat.unref?.()
-      return next.handle()
-    }).pipe(
+    // defer, so a handler that throws before it returns still frees the key
+    return defer(() => next.handle()).pipe(
       mergeMap(async (body) => {
         if (reportsFailure(body)) await this.release(id)
         else await this.complete(id, response.statusCode, body)
@@ -206,7 +208,6 @@ export class IdempotencyInterceptor implements NestInterceptor {
             : this.release(id),
         ).pipe(mergeMap(() => throwError(() => error))),
       ),
-      finalize(() => clearInterval(heartbeat)),
     )
   }
 
@@ -216,15 +217,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
     requestHash: string,
   ): Promise<Claim> {
     for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
-      const now = new Date()
       try {
         const created = await this.idempotencyKeyModel.create({
           user,
           key,
           requestHash,
           state: 'in_progress',
-          createdAt: now,
-          heartbeatAt: now,
+          createdAt: new Date(),
         })
         return { kind: 'claimed', id: created._id as Types.ObjectId }
       } catch (error) {
@@ -236,24 +235,6 @@ export class IdempotencyInterceptor implements NestInterceptor {
         .lean()
       // Freed between the insert and the read: claim it again.
       if (!existing) continue
-
-      const lastBeat = existing.heartbeatAt ?? existing.createdAt
-      const cutoff = new Date(Date.now() - ABANDONED_AFTER_MS)
-      if (
-        existing.state === 'in_progress' &&
-        new Date(lastBeat).getTime() < cutoff.getTime()
-      ) {
-        // Conditional, so a heartbeat that lands meanwhile keeps the record.
-        await this.idempotencyKeyModel.deleteOne({
-          _id: existing._id,
-          state: 'in_progress',
-          $or: [
-            { heartbeatAt: { $lt: cutoff } },
-            { heartbeatAt: { $exists: false }, createdAt: { $lt: cutoff } },
-          ],
-        })
-        continue
-      }
 
       if (existing.requestHash !== requestHash) {
         fail(KEY_REUSED_ERROR, HttpStatus.UNPROCESSABLE_ENTITY)
@@ -268,19 +249,6 @@ export class IdempotencyInterceptor implements NestInterceptor {
       }
     }
     fail(IN_PROGRESS_ERROR, HttpStatus.CONFLICT)
-  }
-
-  private async beat(id: Types.ObjectId) {
-    try {
-      await this.idempotencyKeyModel.updateOne(
-        { _id: id, state: 'in_progress' },
-        { $set: { heartbeatAt: new Date() } },
-      )
-    } catch (error) {
-      this.logger.warn(
-        `Could not refresh an idempotency key: ${error?.message}`,
-      )
-    }
   }
 
   // The send already happened, so a failed write is logged, not thrown. A
@@ -305,7 +273,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
       }
       if (result?.matchedCount === 0) {
         this.logger.error(
-          'An idempotent request finished after its key was freed. A retry may have sent it again.',
+          'An idempotent request finished after its record was removed. A retry may have sent it again.',
         )
       }
     } catch (error) {

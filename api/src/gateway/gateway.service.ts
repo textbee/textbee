@@ -1033,6 +1033,16 @@ export class GatewayService {
     }
   }
 
+  // Bookkeeping after a send failed or a push went out. A failure here is
+  // logged, so it cannot replace the answer the send already earned.
+  private async quietly(step: string, work: () => unknown): Promise<void> {
+    try {
+      await work()
+    } catch (error) {
+      console.error(`failed to ${step}`, error)
+    }
+  }
+
   private async failUnsentMessages(
     filter: Record<string, unknown>,
     errorMessage: string,
@@ -1309,17 +1319,25 @@ export class GatewayService {
           ...(warning && { warning }),
         }
       } catch (e) {
-        await this.releaseDeviceDispatch(device._id, reservation, jobsKeptAfter(e))
-        await this.smsBatchModel.findByIdAndUpdate(smsBatch._id, {
-          $set: { error: e.message },
-        })
-
-        await this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message)
-        await this.batchStatus.refresh([smsBatch._id])
-
-        // Jobs that could not be rolled back still send
+        // Jobs that could not be rolled back still send. Decided before the
+        // cleanup, so a cleanup failure cannot change the answer.
         const Failure =
           jobsKeptAfter(e).length > 0 ? PartiallySentError : HttpException
+        await this.quietly('release the device backlog', () =>
+          this.releaseDeviceDispatch(device._id, reservation, jobsKeptAfter(e)),
+        )
+        await this.quietly('record the sms batch error', () =>
+          this.smsBatchModel.findByIdAndUpdate(smsBatch._id, {
+            $set: { error: e.message },
+          }),
+        )
+        await this.quietly('fail unsent messages', () =>
+          this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message),
+        )
+        await this.quietly('refresh the sms batch', () =>
+          this.batchStatus.refresh([smsBatch._id]),
+        )
+
         throw new Failure(
           {
             success: false,
@@ -1391,17 +1409,21 @@ export class GatewayService {
         ...(warning && { warning }),
       }
     } catch (e) {
+      // After a push went out, a retry would send it again
+      const Failure = pushed ? PartiallySentError : HttpException
       // Nothing reached the phone, so the messages still pending have failed
-      await this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message)
+      await this.quietly('fail unsent messages', () =>
+        this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message),
+      )
       await this.smsBatchModel
         .findByIdAndUpdate(smsBatch._id, { $set: { error: e.message } })
         .exec()
         .catch(() => {
           console.error('failed to record the sms batch error')
         })
-      await this.batchStatus.refresh([smsBatch._id])
-      // After a push went out, a retry would send it again
-      const Failure = pushed ? PartiallySentError : HttpException
+      await this.quietly('refresh the sms batch', () =>
+        this.batchStatus.refresh([smsBatch._id]),
+      )
       throw new Failure(
         {
           success: false,
@@ -1705,16 +1727,24 @@ export class GatewayService {
           }),
         }
       } catch (e) {
-        await this.releaseDeviceDispatch(device._id, reservation, keptJobs)
-        await this.smsBatchModel.findByIdAndUpdate(smsBatch._id, {
-          $set: { error: e.message },
-        })
-
-        await this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message)
-        await this.batchStatus.refresh([smsBatch._id])
-
-        // Jobs that could not be rolled back still send
+        // Jobs that could not be rolled back still send. Decided before the
+        // cleanup, so a cleanup failure cannot change the answer.
         const Failure = keptJobs.length > 0 ? PartiallySentError : HttpException
+        await this.quietly('release the device backlog', () =>
+          this.releaseDeviceDispatch(device._id, reservation, keptJobs),
+        )
+        await this.quietly('record the sms batch error', () =>
+          this.smsBatchModel.findByIdAndUpdate(smsBatch._id, {
+            $set: { error: e.message },
+          }),
+        )
+        await this.quietly('fail unsent messages', () =>
+          this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message),
+        )
+        await this.quietly('refresh the sms batch', () =>
+          this.batchStatus.refresh([smsBatch._id]),
+        )
+
         throw new Failure(
           {
             success: false,
@@ -1782,7 +1812,10 @@ export class GatewayService {
             }
           })
           .filter(Boolean)
-        await this.failUnsentMessages({ _id: { $in: smsIds } }, e.message)
+        // Earlier entries may have gone out, so this must not throw
+        await this.quietly('fail unsent messages', () =>
+          this.failUnsentMessages({ _id: { $in: smsIds } }, e.message),
+        )
         this.smsBatchModel
           .findByIdAndUpdate(smsBatch._id, { $set: { error: e.message } })
           .exec()
@@ -1792,7 +1825,9 @@ export class GatewayService {
       }
     }
 
-    await this.batchStatus.refresh([smsBatch._id])
+    await this.quietly('refresh the sms batch', () =>
+      this.batchStatus.refresh([smsBatch._id]),
+    )
 
     const successCount = fcmResponses.reduce(
       (acc, m) => acc + m.successCount,

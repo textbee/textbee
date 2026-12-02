@@ -1848,6 +1848,21 @@ describe('GatewayService', () => {
       })
     })
 
+    it('stays partly sent when the cleanup after the failure fails too', async () => {
+      mockBatchStatus.refresh.mockRejectedValue(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+        expect(error).toBeInstanceOf(PartiallySentError)
+        expect(error.getStatus()).toBe(400)
+      } finally {
+        mockBatchStatus.refresh.mockReset()
+        mockBatchStatus.refresh.mockResolvedValue(undefined)
+        consoleError.mockRestore()
+      }
+    })
+
     it('reports a failure before any push went out as a plain failure', async () => {
       jest
         .spyOn(firebaseAdmin.messaging(), 'sendEach')
@@ -2504,6 +2519,34 @@ describe('GatewayService', () => {
     })
 
 
+    it('answers normally when cleanup fails after an entry went out', async () => {
+      jest
+        .spyOn(firebaseAdmin.messaging(), 'sendEach')
+        .mockResolvedValueOnce(mockFcmResponse)
+        .mockRejectedValueOnce(new Error('fcm down'))
+      const failUnsent = jest
+        .spyOn(service as any, 'failUnsentMessages')
+        .mockRejectedValueOnce(new Error('write failed'))
+      mockBatchStatus.refresh.mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        const result = await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput)
+
+        expect(failUnsent).toHaveBeenCalledTimes(1)
+        expect(result).toEqual({
+          success: true,
+          successCount: 1,
+          failureCount: 0,
+          fcmResponses: [mockFcmResponse],
+        })
+      } finally {
+        failUnsent.mockRestore()
+        consoleError.mockRestore()
+        consoleLog.mockRestore()
+      }
+    })
+
     it('saves the request details on the batch', async () => {
       await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput, {
         source: 'dashboard',
@@ -3128,6 +3171,65 @@ describe('GatewayService', () => {
         success: false,
         error: 'Failed to add SMS to queue',
       })
+    })
+
+    it('stays partly sent when every cleanup step fails', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      const running = { data: { inDeviceBacklog: true, fcmMessages: [{}] } }
+      mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(
+        new EnqueueFailedError(new Error('redis down'), [running as any]),
+      )
+      mockSmsBatchModel.findByIdAndUpdate.mockImplementation(async (_id, update) => {
+        if (update?.$set?.error) throw new Error('write failed')
+        return true
+      })
+      mockDeviceModel.updateOne.mockRejectedValue(new Error('write failed'))
+      mockBatchStatus.refresh.mockRejectedValue(new Error('write failed'))
+      const failUnsent = jest
+        .spyOn(service as any, 'failUnsentMessages')
+        .mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const error = await send(3).catch((e) => e)
+
+        expect(error).toBeInstanceOf(PartiallySentError)
+        expect(error.getStatus()).toBe(500)
+        expect(failUnsent).toHaveBeenCalledTimes(1)
+      } finally {
+        failUnsent.mockRestore()
+        consoleError.mockRestore()
+        mockBatchStatus.refresh.mockReset()
+        mockBatchStatus.refresh.mockResolvedValue(undefined)
+        mockSmsBatchModel.findByIdAndUpdate.mockReset()
+      }
+    })
+
+    it('keeps a bulk send partly sent when its cleanup fails', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      const picked = { id: 'picked', data: { inDeviceBacklog: true, fcmMessages: [{}] } }
+      mockSmsQueueService.addSendSmsJob
+        .mockResolvedValueOnce([picked])
+        .mockRejectedValueOnce(new Error('redis down'))
+      mockSmsQueueService.removeJobs.mockResolvedValueOnce([])
+      mockBatchStatus.refresh.mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      const scheduledAt = new Date(Date.now() + 600_000).toISOString()
+      try {
+        const error = await service
+          .sendBulkSMS(deviceId, {
+            messageTemplate: 'Hi',
+            messages: [
+              { message: 'Now', recipients: recipients(2) },
+              { message: 'Later', recipients: ['+15555550199'], scheduledAt },
+            ],
+          } as SendBulkSMSInputDTO)
+          .catch((e) => e)
+
+        expect(error).toBeInstanceOf(PartiallySentError)
+        expect(error.getStatus()).toBe(500)
+      } finally {
+        consoleError.mockRestore()
+      }
     })
 
     it('reports a failed send with nothing queued as a plain failure', async () => {
