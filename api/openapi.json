@@ -118,7 +118,7 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, so a retry after a timeout or a lost response does not send the messages again. For 24 hours after the first request, a retry with the same key and the same request gets the first answer again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. While the server cannot keep keys safely, for example before its database index exists, a request with a key gets 503 and nothing is sent. Retry shortly, or send without the header. A request that stops without any answer, for example when the server restarts, keeps its key until the 24 hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.",
+            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, so a retry after a timeout or a lost response does not send the messages again. For 24 hours after the first request, a retry with the same key and the same request gets the first answer again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. While the server cannot keep keys safely, for example before its database index exists, a request with a key gets 503 and nothing is sent. Retry shortly with the same key. Send without the header only if you know the first request did not send. A request that stops without any answer, for example when the server restarts, keeps its key until the 24 hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.",
             "required": false,
             "schema": {
               "type": "string",
@@ -176,7 +176,7 @@
             "description": "Your daily, monthly, or per-batch plan limit is used up. The body says which one."
           },
           "503": {
-            "description": "The request has an Idempotency-Key, but keys are not available right now. Nothing was sent. Retry shortly, or send without the header."
+            "description": "The request has an Idempotency-Key, but keys are not available right now. Nothing was sent. Retry shortly with the same key. Send without the header only if you know the first request did not send."
           }
         },
         "security": [
@@ -198,7 +198,7 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, so a retry after a timeout or a lost response does not send the messages again. For 24 hours after the first request, a retry with the same key and the same request gets the first answer again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. While the server cannot keep keys safely, for example before its database index exists, a request with a key gets 503 and nothing is sent. Retry shortly, or send without the header. A request that stops without any answer, for example when the server restarts, keeps its key until the 24 hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.",
+            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, so a retry after a timeout or a lost response does not send the messages again. For 24 hours after the first request, a retry with the same key and the same request gets the first answer again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. While the server cannot keep keys safely, for example before its database index exists, a request with a key gets 503 and nothing is sent. Retry shortly with the same key. Send without the header only if you know the first request did not send. A request that stops without any answer, for example when the server restarts, keeps its key until the 24 hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.",
             "required": false,
             "schema": {
               "type": "string",
@@ -256,7 +256,7 @@
             "description": "Your daily, monthly, or per-batch plan limit is used up. The body says which one."
           },
           "503": {
-            "description": "The request has an Idempotency-Key, but keys are not available right now. Nothing was sent. Retry shortly, or send without the header."
+            "description": "The request has an Idempotency-Key, but keys are not available right now. Nothing was sent. Retry shortly with the same key. Send without the header only if you know the first request did not send."
           }
         },
         "security": [

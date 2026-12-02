@@ -61,7 +61,7 @@ const KEY_REUSED_ERROR =
 // An in-progress record is never taken over: a request that stopped before it
 // answered may still have sent, so its key stays held until the record expires.
 const UNAVAILABLE_ERROR =
-  'Idempotency-Key is not available right now. Retry shortly, or send without the header.'
+  'Idempotency-Key is not available right now. Retry shortly with the same key. Send without the header only if you know the first request did not send.'
 const IN_PROGRESS_ERROR =
   'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key.'
 

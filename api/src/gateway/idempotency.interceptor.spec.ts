@@ -671,7 +671,7 @@ describe('IdempotencyInterceptor indexes', () => {
     expect(error.getResponse()).toEqual({
       success: false,
       error:
-        'Idempotency-Key is not available right now. Retry shortly, or send without the header.',
+        'Idempotency-Key is not available right now. Retry shortly with the same key. Send without the header only if you know the first request did not send.',
     })
     expect(handler).not.toHaveBeenCalled()
     expect(model.create).not.toHaveBeenCalled()
