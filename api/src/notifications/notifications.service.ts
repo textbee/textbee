@@ -158,7 +158,8 @@ export class NotificationsService {
   }
 
   // Drafts and paused records count too: a dismissal made in the browser must
-  // not come back when one of them is switched on later.
+  // not come back when one of them is switched on later. Only dismissible
+  // records are listed.
   private async loadDismissalMigrations(): Promise<DismissalMigration[]> {
     const now = Date.now()
     if (
@@ -172,6 +173,9 @@ export class NotificationsService {
       .find({
         status: { $ne: 'archived' },
         legacyDismissalKey: { $exists: true, $nin: [null, ''] },
+        // A post for an undismissable record always fails, so the browser
+        // would never set its marker.
+        'dismiss.enabled': true,
       })
       .select('_id legacyDismissalKey')
       .lean()

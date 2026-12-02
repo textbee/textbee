@@ -260,7 +260,19 @@ describe('NotificationsService feed dismissal migrations', () => {
     expect(migrationQuery).toEqual({
       status: { $ne: 'archived' },
       legacyDismissalKey: { $exists: true, $nin: [null, ''] },
+      'dismiss.enabled': true,
     })
+  })
+
+  it('lists only dismissible records, so every carry-over post can succeed', async () => {
+    const t = withMigrations([])
+
+    await t.service.getFeed(user())
+
+    const migrationQuery = t.notificationModel.find.mock.calls.find(
+      ([filter]: any[]) => filter?.status !== 'active',
+    )[0]
+    expect(migrationQuery['dismiss.enabled']).toBe(true)
   })
 
   it('caches the migration list like the candidates', async () => {
