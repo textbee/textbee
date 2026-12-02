@@ -10,7 +10,9 @@ import {
   useState,
 } from 'react'
 import { useSession } from 'next-auth/react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
+  queryKeys,
   useDismissNotification,
   useMigrateNotificationDismissals,
   useNotificationFeed,
@@ -23,6 +25,10 @@ import {
   markMigrated,
   pendingDismissals,
 } from './dismissal-migration'
+
+// After the carry-over posts succeed, only the feed refetch is retried.
+const MIGRATION_REFETCH_ATTEMPTS = 3
+const MIGRATION_REFETCH_DELAY_MS = 1000
 
 // Which implementation should render. The dashboard has two: the engine, and the
 // built-in messages that predate it. Exactly one is mounted.
@@ -59,6 +65,7 @@ export function NotificationProvider({
 }) {
   const { data: session } = useSession()
   const userId = session?.user?.id
+  const queryClient = useQueryClient()
   const { data, isLoading, isError } = useNotificationFeed()
   const trackEvents = useTrackNotificationEvents()
   const dismissMutation = useDismissNotification()
@@ -93,9 +100,13 @@ export function NotificationProvider({
   const notifications = useMemo(
     () =>
       mode === 'engine'
-        ? (data?.notifications ?? []).filter((n) => !heldBack.has(n.id))
+        ? (data?.notifications ?? []).filter(
+            // A tile stays out while its own dismissal is in flight, even if a
+            // refetch returns it.
+            (n) => !heldBack.has(n.id) && !dismissingIds.includes(n.id),
+          )
         : [],
-    [data, heldBack, mode],
+    [data, dismissingIds, heldBack, mode],
   )
 
   const tiles = useMemo(
@@ -201,17 +212,33 @@ export function NotificationProvider({
       return
     }
 
-    // Marked only after every post succeeded, so a failure is retried on the
-    // next load instead of losing the dismissal. The hook resolves after the
-    // feed refetch, so server state takes over without a flash.
+    // Marked, and the hold released, only after every post succeeded and a
+    // feed refetch succeeded, so server state takes over without a flash. A
+    // failed post is retried on the next load. A failed refetch is retried
+    // here without posting again.
+    const finish = async () => {
+      for (let attempt = 1; attempt <= MIGRATION_REFETCH_ATTEMPTS; attempt++) {
+        try {
+          await queryClient.refetchQueries(
+            { queryKey: queryKeys.notificationFeed, exact: true },
+            { throwOnError: true },
+          )
+          markMigrated(userId)
+          setMigratedNow(true)
+          return
+        } catch {
+          if (attempt === MIGRATION_REFETCH_ATTEMPTS) return
+          await new Promise((resolve) =>
+            setTimeout(resolve, attempt * MIGRATION_REFETCH_DELAY_MS),
+          )
+        }
+      }
+    }
     void migrateDismissals
       .mutateAsync(pending)
-      .then(() => {
-        markMigrated(userId)
-        setMigratedNow(true)
-      })
+      .then(finish)
       .catch(() => undefined)
-  }, [data, migrateDismissals, mode, userId])
+  }, [data, migrateDismissals, mode, queryClient, userId])
 
   const value = useMemo(
     () => ({

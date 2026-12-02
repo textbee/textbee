@@ -23,6 +23,7 @@ import type {
   NotificationEvent,
   NotificationFeed,
   Plan,
+  ServedNotification,
   SimNumber,
   SmsPermissionStatus,
   Subscription,
@@ -736,8 +737,13 @@ export function useTrackNotificationEvents(
 }
 
 type DismissVars = { id: string; snoozeHours?: number }
-/** The feed before the optimistic removal, so a failure can restore it. */
-type DismissContext = { previous?: NotificationFeed }
+/** The removed notification and its place, so a failure can put back only it. */
+type DismissContext = { removed?: ServedNotification; index?: number }
+
+const withoutNotification = (id: string) => (feed?: NotificationFeed) =>
+  feed
+    ? { ...feed, notifications: feed.notifications.filter((n) => n.id !== id) }
+    : feed
 
 export function useDismissNotification(
   options?: Omit<
@@ -763,20 +769,36 @@ export function useDismissNotification(
       const previous = queryClient.getQueryData<NotificationFeed>(
         queryKeys.notificationFeed,
       )
-      if (previous) {
-        queryClient.setQueryData<NotificationFeed>(queryKeys.notificationFeed, {
-          ...previous,
-          notifications: previous.notifications.filter(
-            (n) => n.id !== variables.id,
-          ),
-        })
-      }
+      const index =
+        previous?.notifications.findIndex((n) => n.id === variables.id) ?? -1
+      queryClient.setQueryData<NotificationFeed>(
+        queryKeys.notificationFeed,
+        withoutNotification(variables.id),
+      )
       await options?.onMutate?.(variables, mutationContext)
-      return { previous }
+      return index >= 0
+        ? { removed: previous!.notifications[index], index }
+        : {}
     },
     onError: (error, variables, context, mutationContext) => {
-      if (context?.previous) {
-        queryClient.setQueryData(queryKeys.notificationFeed, context.previous)
+      // Put back only this notification, so other dismissals stay removed.
+      const removed = context?.removed
+      if (removed) {
+        queryClient.setQueryData<NotificationFeed>(
+          queryKeys.notificationFeed,
+          (feed) => {
+            if (!feed || feed.notifications.some((n) => n.id === removed.id)) {
+              return feed
+            }
+            const notifications = [...feed.notifications]
+            notifications.splice(
+              Math.min(context?.index ?? 0, notifications.length),
+              0,
+              removed,
+            )
+            return { ...feed, notifications }
+          },
+        )
       }
       toast({
         title: 'Error',
@@ -786,20 +808,28 @@ export function useDismissNotification(
       })
       options?.onError?.(error, variables, context, mutationContext)
     },
-    onSettled: (...args) => {
+    onSettled: (data, error, variables, ...rest) => {
+      // A refetch that ran while the post was in flight may have brought it
+      // back. Keep it removed until the refetch below reads the server state.
+      if (!error) {
+        queryClient.setQueryData<NotificationFeed>(
+          queryKeys.notificationFeed,
+          withoutNotification(variables.id),
+        )
+      }
       // Refetch so whatever was held back by the cap can take the freed slot.
       void queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed })
-      options?.onSettled?.(...args)
+      options?.onSettled?.(data, error, variables, ...rest)
     },
   })
 }
 
 /**
  * Carries dismissals the built-in messages stored in this browser over to the
- * account. Resolves only when every post succeeded.
+ * account. Resolves only when every post succeeded. The caller refetches the
+ * feed itself, so it can tell a failed refetch from a failed post.
  */
 export function useMigrateNotificationDismissals() {
-  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (items: Array<{ id: string; snoozeHours: number }>) =>
       Promise.all(
@@ -812,8 +842,5 @@ export function useMigrateNotificationDismissals() {
             .then(unwrapBody<{ success: boolean }>),
         ),
       ),
-    // Returned, so mutateAsync resolves only after the feed has refetched.
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed }),
   })
 }

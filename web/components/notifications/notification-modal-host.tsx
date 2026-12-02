@@ -63,18 +63,17 @@ export function NotificationModalHost() {
   // and not yet closed.
   const [revealedId, setRevealedId] = useState<string | null>(null)
   const [closedIds, setClosedIds] = useState<string[]>([])
-  // At most one dialog per page load. Without this, the refetch after a close
-  // reveals the next dialog straight away.
-  const [closedAny, setClosedAny] = useState(false)
   const impressionSent = useRef<string | null>(null)
 
+  // At most one dialog per page load. Once one is revealed, no other id is,
+  // even after it closes or leaves the feed.
   useEffect(() => {
-    if (mode !== 'engine' || !notificationId || closedAny) return
+    if (mode !== 'engine' || !notificationId || revealedId !== null) return
     if (readClosedIds(userId).includes(notificationId)) return
     // A short delay so a modal does not land on top of a page still painting.
     const timer = setTimeout(() => setRevealedId(notificationId), 900)
     return () => clearTimeout(timer)
-  }, [closedAny, mode, notificationId, userId])
+  }, [mode, notificationId, revealedId, userId])
 
   const open = Boolean(
     notification &&
@@ -95,7 +94,6 @@ export function NotificationModalHost() {
 
   const markClosed = (id: string) => {
     setClosedIds((ids) => (ids.includes(id) ? ids : [...ids, id]))
-    setClosedAny(true)
     // An undismissable dialog comes back on the next load by design.
     if (notification.dismissible) rememberClosedId(userId, id)
   }

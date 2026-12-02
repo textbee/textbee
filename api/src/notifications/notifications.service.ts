@@ -373,6 +373,10 @@ export class NotificationsService {
     )
 
     const stateOps: AnyBulkWriteOperation[] = []
+    const counted: Array<{
+      notificationId: string
+      type: NotificationEventType
+    }> = []
     const notificationOps: AnyBulkWriteOperation[] = []
     const now = new Date()
     let recorded = 0
@@ -428,11 +432,7 @@ export class NotificationsService {
             statsInc[path] = (statsInc[path] ?? 0) + 1
           }
         }
-        this.metrics.recordEvent({
-          notificationId: id,
-          type: event.type,
-          at: now,
-        })
+        counted.push({ notificationId: id, type: event.type })
         recorded += 1
       }
 
@@ -465,6 +465,10 @@ export class NotificationsService {
     }
 
     if (stateOps.length) await this.stateModel.bulkWrite(stateOps)
+    // Counted only once the account state is saved.
+    for (const event of counted) {
+      this.metrics.recordEvent({ ...event, at: now })
+    }
     if (notificationOps.length) {
       await this.notificationModel.bulkWrite(notificationOps)
     }
@@ -537,12 +541,15 @@ export class NotificationsService {
       now,
       snoozeHours,
     )
-    if (snoozedUntil) update.snoozedUntil = snoozedUntil
+    // A carry-over never shortens a snooze the account already has.
+    const keepLater = migration && Boolean(snoozedUntil)
+    if (snoozedUntil && !keepLater) update.snoozedUntil = snoozedUntil
 
     await this.stateModel.updateOne(
       { user: user._id, notification: new Types.ObjectId(notificationId) },
       {
         $set: update,
+        ...(keepLater ? { $max: { snoozedUntil } } : {}),
         $setOnInsert: {
           user: user._id,
           notification: new Types.ObjectId(notificationId),

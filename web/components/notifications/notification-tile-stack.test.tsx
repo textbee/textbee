@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { QueryClient } from '@tanstack/react-query'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
@@ -41,11 +42,22 @@ vi.mock('@/hooks/use-toast', () => ({
 const eventsUrl = `${API}${ApiEndpoints.notifications.events()}`
 const dismissPattern = `${API}/notifications/:id/dismiss`
 
-const renderStack = () =>
+// Queries retry by default here, so a test passes only if the feed hook's own
+// retry setting overrides the client default.
+const retryingQueryClient = () =>
+  new QueryClient({
+    defaultOptions: {
+      queries: { retry: 2, retryDelay: 10, gcTime: 0 },
+      mutations: { retry: false },
+    },
+  })
+
+const renderStack = (queryClient = retryingQueryClient()) =>
   renderWithProviders(
     <NotificationProvider>
       <NotificationTileStack />
     </NotificationProvider>,
+    { queryClient },
   )
 
 beforeEach(() => {
@@ -403,9 +415,19 @@ describe('impressions', () => {
       </NotificationProvider>
     )
 
-    const { rerender } = renderWithProviders(<Harness show />)
+    const queryClient = makeTestQueryClient()
+    const { rerender } = renderWithProviders(<Harness show />, { queryClient })
     await screen.findByText('Upgrade to Pro')
     await waitFor(() => expect(attempts).toHaveLength(1))
+    // The request may still be in flight; wait for the mutation to fail.
+    await waitFor(() =>
+      expect(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .some((m) => m.state.status === 'error'),
+      ).toBe(true),
+    )
 
     failing = false
     rerender(<Harness show={false} />)
@@ -914,5 +936,208 @@ describe('holding back what this browser already cleared', () => {
     expect(await screen.findByText('Upgrade to Pro')).toBeInTheDocument()
     expect(feedCalls).toBeGreaterThan(1)
     expect(window.localStorage.getItem(MARKER)).toBe('1')
+  })
+})
+
+describe('review follow-ups', () => {
+  const tile = mockNotificationFeed.notifications[0]
+  const other = {
+    ...tile,
+    id: '6700000000000000000000f2',
+    key: 'other-tile',
+    title: 'Other tile',
+  }
+  const dismissUrl = (id: string) =>
+    `${API}${ApiEndpoints.notifications.dismiss(id)}`
+  const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it('mounts the live region while loading and keeps it for the first tiles', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.use(
+      http.get(feedUrl, async () => {
+        await gate
+        return HttpResponse.json(mockNotificationFeed)
+      }),
+    )
+
+    const { container } = renderStack()
+    const region = container.querySelector('[aria-live="polite"]')
+    expect(region).not.toBeNull()
+    expect(region!.getAttribute('class')).toBeNull()
+    expect(container.textContent).toBe('')
+
+    release?.()
+    const title = await screen.findByText('Upgrade to Pro')
+    expect(title.closest('[aria-live="polite"]')).toBe(region)
+  })
+
+  it('keeps a tile out while its dismissal is in flight, even if a refetch returns it', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let dismissed = false
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({
+          ...mockNotificationFeed,
+          notifications: dismissed ? [other] : [tile, other],
+        }),
+      ),
+      http.post(dismissUrl(tile.id), async () => {
+        await gate
+        dismissed = true
+        return HttpResponse.json({ success: true })
+      }),
+    )
+    const queryClient = retryingQueryClient()
+
+    renderStack(queryClient)
+    await screen.findByText('Upgrade to Pro')
+    await userEvent.click(
+      screen.getByRole('button', { name: /Dismiss: Upgrade to Pro/ }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument(),
+    )
+
+    // The server still serves it while the post is in flight.
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    expect(
+      queryClient
+        .getQueryData<any>(queryKeys.notificationFeed)
+        .notifications.some((n: any) => n.id === tile.id),
+    ).toBe(true)
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+
+    release?.()
+    await settle(100)
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+    expect(screen.getByText('Other tile')).toBeInTheDocument()
+  })
+
+  it('puts back only the failed dismissal when dismissals overlap', async () => {
+    let releaseOther: (() => void) | undefined
+    const otherGate = new Promise<void>((resolve) => {
+      releaseOther = resolve
+    })
+    let feedCalls = 0
+    server.use(
+      // Refetches are held open, so only the cache decides what shows.
+      http.get(feedUrl, async () => {
+        feedCalls += 1
+        if (feedCalls > 1) await new Promise(() => undefined)
+        return HttpResponse.json({
+          ...mockNotificationFeed,
+          notifications: [tile, other],
+        })
+      }),
+      http.post(dismissUrl(other.id), async () => {
+        await otherGate
+        return HttpResponse.error()
+      }),
+      http.post(dismissUrl(tile.id), () => HttpResponse.json({ success: true })),
+    )
+
+    renderStack()
+    await screen.findByText('Other tile')
+
+    // The failing one starts first, so its snapshot still held the other.
+    await userEvent.click(
+      screen.getByRole('button', { name: /Dismiss: Other tile/ }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: /Dismiss: Upgrade to Pro/ }),
+    )
+    await settle(100)
+    releaseOther?.()
+
+    expect(await screen.findByText('Other tile')).toBeInTheDocument()
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled())
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+  })
+
+  it('finishes the carry-over only after a refetch succeeds, without posting again', async () => {
+    const MARKER = migrationMarkerKey(mockUser.id)
+    window.localStorage.setItem('discord_banner_dismissed', '1')
+    let feedCalls = 0
+    let posts = 0
+    server.use(
+      http.get(feedUrl, () => {
+        feedCalls += 1
+        if (feedCalls === 2) return HttpResponse.error()
+        return HttpResponse.json({
+          ...mockNotificationFeed,
+          notifications: feedCalls === 1 ? [tile, other] : [other],
+          dismissalMigrations: [
+            { storageKey: 'discord_banner_dismissed', notificationId: tile.id },
+          ],
+        })
+      }),
+      http.post(dismissPattern, () => {
+        posts += 1
+        return HttpResponse.json({ success: true })
+      }),
+    )
+
+    renderStack()
+    await screen.findByText('Other tile')
+    await waitFor(() => expect(feedCalls).toBe(2))
+    // The refetch failed: still held back and not marked.
+    expect(window.localStorage.getItem(MARKER)).toBeNull()
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+
+    await waitFor(() => expect(window.localStorage.getItem(MARKER)).toBe('1'), {
+      timeout: 4000,
+    })
+    expect(feedCalls).toBe(3)
+    expect(posts).toBe(1)
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+  })
+})
+
+describe('one dialog per page load', () => {
+  const modal = (id: string, title: string) => ({
+    ...mockNotificationFeed.notifications[0],
+    id,
+    key: `modal-${id}`,
+    placement: 'modal',
+    title,
+    body: undefined,
+    actions: [],
+  })
+
+  it('reveals no replacement when the first dialog leaves the feed', async () => {
+    const first = modal('6700000000000000000000f5', 'First dialog')
+    const second = modal('6700000000000000000000f6', 'Second dialog')
+    let feedCalls = 0
+    server.use(
+      http.get(feedUrl, () => {
+        feedCalls += 1
+        return HttpResponse.json({
+          ...mockNotificationFeed,
+          notifications: [feedCalls === 1 ? first : second],
+        })
+      }),
+    )
+    const queryClient = makeTestQueryClient()
+
+    renderWithProviders(
+      <NotificationProvider>
+        <NotificationModalHost />
+      </NotificationProvider>,
+      { queryClient },
+    )
+    expect(
+      await screen.findByRole('dialog', {}, { timeout: 3000 }),
+    ).toHaveTextContent('First dialog')
+
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    await new Promise((resolve) => setTimeout(resolve, 1300))
+
+    expect(screen.queryByText('Second dialog')).not.toBeInTheDocument()
   })
 })

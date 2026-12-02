@@ -12,10 +12,10 @@ export function NotificationTileStack() {
   const { mode, tiles, isDismissing, recordImpression, recordClick, dismiss } =
     useNotifications()
 
-  // Nothing while the feed is in flight. That is already how this slot behaves:
-  // every built-in alert returns null until its own query resolves, so there is
-  // no new gap and no flash of one implementation before the other.
-  if (mode === 'loading') return null
+  // Nothing visible while the feed is in flight, so there is no flash of one
+  // implementation before the other. The empty live region is mounted already,
+  // so tiles that arrive with the first answer are announced.
+  if (mode === 'loading') return <div aria-live='polite' />
 
   // The slot owns its own spacing so that an account with nothing to see gets no
   // element at all, rather than an empty band of padding above the page.

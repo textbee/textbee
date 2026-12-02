@@ -408,6 +408,20 @@ describe('NotificationsService.recordEvents', () => {
     )
   })
 
+  it('counts metrics only after the account state is saved', async () => {
+    const t = withKnown()
+    t.stateModel.bulkWrite.mockRejectedValueOnce(new Error('write failed'))
+
+    await expect(
+      t.service.recordEvents(user(), [
+        { notificationId: String(NOTIFICATION_ID), type: 'impression' },
+        { notificationId: String(NOTIFICATION_ID), type: 'click' },
+      ]),
+    ).rejects.toThrow('write failed')
+
+    expect(t.metrics.recordEvent).not.toHaveBeenCalled()
+  })
+
   it('records an impression against the account and the record', async () => {
     const t = withKnown()
 
@@ -604,6 +618,8 @@ describe('NotificationsService.dismiss', () => {
     const update = t.stateModel.updateOne.mock.calls[0][1]
     expect(update.$set.snoozedUntil).toBeInstanceOf(Date)
     expect(update.$set.snoozedUntil.getTime()).toBeGreaterThan(Date.now())
+    // A normal dismissal replaces the snooze; only a carry-over keeps the later.
+    expect(update.$max).toBeUndefined()
   })
 
   it('clamps an absurd caller-supplied snooze', async () => {
@@ -691,6 +707,7 @@ describe('NotificationsService.dismiss for a migration', () => {
     const update = t.stateModel.updateOne.mock.calls[0][1]
     expect(update.$set.dismissedAt).toBeInstanceOf(Date)
     expect(update.$set.snoozedUntil).toBeUndefined()
+    expect(update.$max).toBeUndefined()
   })
 
   it('honours the client hours over a shorter record snooze', async () => {
@@ -704,7 +721,7 @@ describe('NotificationsService.dismiss for a migration', () => {
     await t.service.dismiss(user(), String(NOTIFICATION_ID), 72, 'migration')
 
     const update = t.stateModel.updateOne.mock.calls[0][1]
-    const hours = (update.$set.snoozedUntil.getTime() - before) / HOUR
+    const hours = (update.$max.snoozedUntil.getTime() - before) / HOUR
     expect(hours).toBeGreaterThanOrEqual(72)
     expect(hours).toBeLessThan(72.1)
   })
@@ -718,7 +735,7 @@ describe('NotificationsService.dismiss for a migration', () => {
     await t.service.dismiss(user(), String(NOTIFICATION_ID), 5, 'migration')
 
     const update = t.stateModel.updateOne.mock.calls[0][1]
-    const hours = (update.$set.snoozedUntil.getTime() - before) / HOUR
+    const hours = (update.$max.snoozedUntil.getTime() - before) / HOUR
     expect(hours).toBeGreaterThanOrEqual(5)
     expect(hours).toBeLessThan(5.1)
   })
@@ -737,8 +754,8 @@ describe('NotificationsService.dismiss for a migration', () => {
     )
     await t.service.dismiss(user(), String(NOTIFICATION_ID), 0.01, 'migration')
 
-    const long = t.stateModel.updateOne.mock.calls[0][1].$set.snoozedUntil
-    const short = t.stateModel.updateOne.mock.calls[1][1].$set.snoozedUntil
+    const long = t.stateModel.updateOne.mock.calls[0][1].$max.snoozedUntil
+    const short = t.stateModel.updateOne.mock.calls[1][1].$max.snoozedUntil
     expect((long.getTime() - before) / HOUR).toBeLessThan(24 * 365 + 0.1)
     expect((short.getTime() - before) / HOUR).toBeGreaterThanOrEqual(1)
     expect((short.getTime() - before) / HOUR).toBeLessThan(1.1)
@@ -786,6 +803,20 @@ describe('NotificationsService.dismiss for a migration', () => {
     await expect(
       t.service.dismiss(user(), String(NOTIFICATION_ID)),
     ).resolves.toEqual({ success: true })
+  })
+
+  it('keeps the later of the stored and the carried-over snooze', async () => {
+    const t = build({}, [
+      legacyRecord({ dismiss: { enabled: true, mode: 'snooze' } }),
+    ])
+
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), 5, 'migration')
+
+    const update = t.stateModel.updateOne.mock.calls[0][1]
+    // $max leaves a longer existing snooze alone and sets one when absent.
+    expect(update.$max.snoozedUntil).toBeInstanceOf(Date)
+    expect(update.$set.snoozedUntil).toBeUndefined()
+    expect(update.$set.dismissedAt).toBeInstanceOf(Date)
   })
 })
 

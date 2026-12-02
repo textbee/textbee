@@ -82,7 +82,9 @@ export class NotificationDailyStats {
   @Prop({ type: Number, default: 0 })
   feedsErrored: number
 
-  /** Divide by feeds for the mean. Buckets carry the shape. */
+  // Recorded only for feeds where the engine evaluated candidates. For the
+  // mean, divide by the sum of the latencyBuckets counts, not by feeds. A zero
+  // sum means there are no samples for the day.
   @Prop({ type: Number, default: 0 })
   latencyMsTotal: number
 
