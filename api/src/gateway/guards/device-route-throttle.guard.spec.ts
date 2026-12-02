@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common'
 import { APP_GUARD } from '@nestjs/core'
 import { JwtService } from '@nestjs/jwt'
+import { getModelToken } from '@nestjs/mongoose'
 import { Test } from '@nestjs/testing'
 import {
   ThrottlerModule,
@@ -9,6 +10,7 @@ import {
 } from '@nestjs/throttler'
 import { Types } from 'mongoose'
 import request from 'supertest'
+import { IdempotencyKey } from '../schemas/idempotency-key.schema'
 import { AuthService } from '../../auth/auth.service'
 import {
   IP_THROTTLE_LIMIT,
@@ -157,6 +159,7 @@ describe('device route request limits', () => {
       controllers: [GatewayController],
       providers: [
         { provide: APP_GUARD, useClass: ThrottlerByIpGuard },
+        { provide: getModelToken(IdempotencyKey.name), useValue: {} },
         {
           provide: GatewayService,
           useValue: {
