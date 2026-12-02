@@ -11,10 +11,12 @@ import {
   Delete,
   HttpCode,
   HttpStatus,
+  UseInterceptors,
 } from '@nestjs/common'
 import {
   ApiBearerAuth,
   ApiExtraModels,
+  ApiHeader,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -53,6 +55,13 @@ import {
 } from './gateway.dto'
 import { GatewayService } from './gateway.service'
 import { batchRequestDetails } from './batch-request'
+import {
+  ABANDONED_AFTER_MS,
+  IDEMPOTENCY_KEY_HEADER,
+  IDEMPOTENT_REPLAYED_HEADER,
+  IdempotencyInterceptor,
+} from './idempotency.interceptor'
+import { IDEMPOTENCY_KEY_TTL_SECONDS } from './schemas/idempotency-key.schema'
 import { CanModifyDevice } from './guards/can-modify-device.guard'
 import {
   DeviceRouteThrottleGuard,
@@ -89,6 +98,38 @@ const ACCOUNT_BLOCKED_RESPONSE = {
 const INVALID_DEVICE_ID_RESPONSE = {
   status: 400,
   description: 'The device id is not a valid id.',
+} as const
+
+const IDEMPOTENCY_KEY_HEADER_DOC = {
+  name: IDEMPOTENCY_KEY_HEADER,
+  required: false,
+  description:
+    `Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. ` +
+    `Send the same key when you retry the same request, and textbee sends the messages only once. ` +
+    `For ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours after the first request, a retry with the same key and the same request gets the first response again, with the ${IDEMPOTENT_REPLAYED_HEADER}: true header, and nothing is sent or counted again. ` +
+    `A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. ` +
+    `When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer frees its key after ${ABANDONED_AFTER_MS / 60000} minutes.`,
+  schema: { type: 'string', minLength: 1, maxLength: 255 },
+} as const
+
+const IDEMPOTENT_REPLAYED_RESPONSE_HEADER = {
+  [IDEMPOTENT_REPLAYED_HEADER]: {
+    description:
+      'Present and set to true when this response is a stored answer to an earlier request with the same Idempotency-Key. Nothing was sent again.',
+    schema: { type: 'string', example: 'true' },
+  },
+} as const
+
+const IDEMPOTENCY_IN_PROGRESS_RESPONSE = {
+  status: 409,
+  description:
+    'An earlier request with this Idempotency-Key is still running. Retry shortly with the same key.',
+} as const
+
+const IDEMPOTENCY_KEY_REUSED_RESPONSE = {
+  status: 422,
+  description:
+    'This Idempotency-Key was already used with a different request. Use a new key for a new send.',
 } as const
 
 // Query params arrive as strings; non-integer or out-of-range values resolve
@@ -360,11 +401,12 @@ export class GatewayController {
     description:
       'The send was accepted. Use smsBatchId to follow delivery. Acceptance is not delivery: the phone still has to be online.',
     type: SendSMSResponseDTO,
+    headers: IDEMPOTENT_REPLAYED_RESPONSE_HEADER,
   })
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the message could not be pushed to the phone.',
+      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, or the Idempotency-Key header is not valid.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
@@ -373,7 +415,11 @@ export class GatewayController {
     description:
       'Your daily, monthly, or per-batch plan limit is used up. The body says which one.',
   })
+  @ApiResponse(IDEMPOTENCY_IN_PROGRESS_RESPONSE)
+  @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
+  @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
   @UseGuards(AuthGuard)
+  @UseInterceptors(IdempotencyInterceptor)
   @Post('/send-sms')
   @HttpCode(HttpStatus.OK)
   async sendSMSDeviceless(@Request() req, @Body() body: SendSMSRequestDTO) {
@@ -398,11 +444,12 @@ export class GatewayController {
     status: 200,
     description: 'The batch was accepted.',
     type: SendSMSResponseDTO,
+    headers: IDEMPOTENT_REPLAYED_RESPONSE_HEADER,
   })
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, or the batch could not be pushed to the phone. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
+      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
@@ -411,7 +458,11 @@ export class GatewayController {
     description:
       'Your daily, monthly, or per-batch plan limit is used up. The body says which one.',
   })
+  @ApiResponse(IDEMPOTENCY_IN_PROGRESS_RESPONSE)
+  @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
+  @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
   @UseGuards(AuthGuard)
+  @UseInterceptors(IdempotencyInterceptor)
   @Post('/send-bulk-sms')
   @HttpCode(HttpStatus.OK)
   async sendBulkSMSDeviceless(
@@ -441,8 +492,13 @@ export class GatewayController {
     status: 201,
     description: 'The send was accepted.',
     type: SendSMSResponseDTO,
+    headers: IDEMPOTENT_REPLAYED_RESPONSE_HEADER,
   })
+  @ApiResponse(IDEMPOTENCY_IN_PROGRESS_RESPONSE)
+  @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
+  @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
   @UseGuards(AuthGuard, CanModifyDevice)
+  @UseInterceptors(IdempotencyInterceptor)
   // deprecate sendSMS route in favor of send-sms, but allow both to prevent breaking changes
   @Post(['/devices/:id/sendSMS', '/devices/:id/send-sms'])
   async sendSMS(
@@ -469,8 +525,13 @@ export class GatewayController {
     status: 201,
     description: 'The batch was accepted.',
     type: SendSMSResponseDTO,
+    headers: IDEMPOTENT_REPLAYED_RESPONSE_HEADER,
   })
+  @ApiResponse(IDEMPOTENCY_IN_PROGRESS_RESPONSE)
+  @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
+  @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
   @UseGuards(AuthGuard, CanModifyDevice)
+  @UseInterceptors(IdempotencyInterceptor)
   @Post(['/devices/:id/send-bulk-sms'])
   async sendBulkSMS(
     @Param('id') deviceId: string,
