@@ -3,6 +3,7 @@ import { Types } from 'mongoose'
 import { Subject, lastValueFrom, of, throwError } from 'rxjs'
 import { InMemoryModel } from '../../test/in-memory-model'
 import {
+  INDEX_RETRY_MS,
   IdempotencyInterceptor,
   MAX_STORED_BODY_BYTES,
   canonicalJson,
@@ -198,7 +199,7 @@ describe('IdempotencyInterceptor', () => {
     ...overrides,
   })
 
-  beforeEach(() => {
+  beforeEach(async () => {
     existing = null
     model = {
       create: jest.fn().mockResolvedValue({ _id: claimedId }),
@@ -207,6 +208,7 @@ describe('IdempotencyInterceptor', () => {
       deleteOne: jest.fn().mockResolvedValue({}),
     }
     interceptor = new IdempotencyInterceptor(model as any)
+    await interceptor.onModuleInit()
     response = { statusCode: 200, setHeader: jest.fn() }
     handler = jest.fn(() => of(sentBody))
   })
@@ -573,6 +575,7 @@ describe('IdempotencyInterceptor with a slow send', () => {
     jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') })
     const model = collection()
     const interceptor = new IdempotencyInterceptor(model as any)
+    await interceptor.onModuleInit()
     const slowSend = new Subject<unknown>()
     const handler = jest.fn(() => slowSend)
 
@@ -609,33 +612,113 @@ describe('IdempotencyInterceptor with a slow send', () => {
 })
 
 describe('IdempotencyInterceptor indexes', () => {
-  it('waits for the indexes before it takes requests', async () => {
-    let built = false
-    const model = {
-      init: jest.fn(async () => {
-        await Promise.resolve()
-        built = true
+  const sent = { data: { success: true, smsBatchId: 'b1' } }
+  const keyed = (key?: string) =>
+    ({
+      switchToHttp: () => ({
+        getRequest: () => ({
+          method: 'POST',
+          route: { path: '/api/v:version/gateway/send-sms' },
+          params: {},
+          body: { message: 'hi' },
+          headers: key === undefined ? {} : { 'idempotency-key': key },
+          user: { _id: new Types.ObjectId() },
+        }),
+        getResponse: () => ({ statusCode: 200, setHeader: jest.fn() }),
       }),
+    }) as any
+
+  let model: {
+    createIndexes: jest.Mock
+    create: jest.Mock
+    updateOne: jest.Mock
+  }
+  let handler: jest.Mock
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') })
+    model = {
+      createIndexes: jest.fn().mockRejectedValue(new Error('no primary')),
+      create: jest.fn().mockResolvedValue({ _id: new Types.ObjectId() }),
+      updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }),
     }
-
-    await new IdempotencyInterceptor(model as any).onModuleInit()
-
-    expect(model.init).toHaveBeenCalledTimes(1)
-    expect(built).toBe(true)
+    handler = jest.fn(() => of(sent))
   })
 
-  it('starts with a model that has no init, as in tests', async () => {
-    await expect(
-      new IdempotencyInterceptor({} as any).onModuleInit(),
-    ).resolves.toBeUndefined()
+  afterEach(() => {
+    jest.useRealTimers()
   })
 
-  it('logs a failed index build instead of stopping the server', async () => {
-    const model = { init: jest.fn().mockRejectedValue(new Error('no rights')) }
+  const run = async (interceptor: IdempotencyInterceptor, key?: string) =>
+    lastValueFrom(await interceptor.intercept(keyed(key), { handle: handler }))
 
-    await expect(
-      new IdempotencyInterceptor(model as any).onModuleInit(),
-    ).resolves.toBeUndefined()
+  it('builds the indexes before it takes requests', async () => {
+    model.createIndexes.mockResolvedValue(undefined)
+    const interceptor = new IdempotencyInterceptor(model as any)
+    await interceptor.onModuleInit()
+
+    await expect(run(interceptor, 'k1')).resolves.toEqual(sent)
+    expect(model.createIndexes).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a request with a key with 503 while the index is missing', async () => {
+    const interceptor = new IdempotencyInterceptor(model as any)
+    await expect(interceptor.onModuleInit()).resolves.toBeUndefined()
+
+    const error = await rejection(run(interceptor, 'k1'))
+
+    expect(error.getStatus()).toBe(503)
+    expect(error.getResponse()).toEqual({
+      success: false,
+      error:
+        'Idempotency-Key is not available right now. Retry shortly, or send without the header.',
+    })
+    expect(handler).not.toHaveBeenCalled()
+    expect(model.create).not.toHaveBeenCalled()
+  })
+
+  it('lets a request without a key through while the index is missing', async () => {
+    const interceptor = new IdempotencyInterceptor(model as any)
+    await interceptor.onModuleInit()
+
+    await expect(run(interceptor)).resolves.toEqual(sent)
+    expect(model.create).not.toHaveBeenCalled()
+  })
+
+  it('builds the index on the first keyed request when startup did not', async () => {
+    const interceptor = new IdempotencyInterceptor(model as any)
+    model.createIndexes.mockResolvedValue(undefined)
+
+    // No onModuleInit yet: the first keyed request builds the index itself
+    await expect(run(interceptor, 'k1')).resolves.toEqual(sent)
+    expect(model.createIndexes).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a failed build at most once a minute, then accepts keys', async () => {
+    const interceptor = new IdempotencyInterceptor(model as any)
+    await interceptor.onModuleInit()
+
+    await jest.advanceTimersByTimeAsync(INDEX_RETRY_MS - 1)
+    expect((await rejection(run(interceptor, 'k1'))).getStatus()).toBe(503)
+    expect(model.createIndexes).toHaveBeenCalledTimes(1)
+
+    model.createIndexes.mockResolvedValue(undefined)
+    await jest.advanceTimersByTimeAsync(1)
+    await expect(run(interceptor, 'k1')).resolves.toEqual(sent)
+    expect(model.createIndexes).toHaveBeenCalledTimes(2)
+
+    await run(interceptor, 'k2')
+    expect(model.createIndexes).toHaveBeenCalledTimes(2)
+  })
+
+  it('treats a model without createIndexes as ready, as in tests', async () => {
+    const interceptor = new IdempotencyInterceptor({
+      create: model.create,
+      updateOne: model.updateOne,
+    } as any)
+    await interceptor.onModuleInit()
+
+    await expect(run(interceptor, 'k1')).resolves.toEqual(sent)
   })
 })
 

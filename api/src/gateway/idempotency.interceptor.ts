@@ -50,12 +50,18 @@ const VALID_KEY = /^[\x21-\x7e]{1,255}$/
 const DUPLICATE_KEY = 11000
 const MAX_CLAIM_ATTEMPTS = 3
 
+// After a failed index build, a request with a key tries again at most this
+// often, so a passing database error does not disable keys until a restart.
+export const INDEX_RETRY_MS = 60 * 1000
+
 const INVALID_KEY_ERROR =
   'Idempotency-Key must be 1 to 255 printable ASCII characters with no spaces.'
 const KEY_REUSED_ERROR =
   'This Idempotency-Key was already used with a different request.'
 // An in-progress record is never taken over: a request that stopped before it
 // answered may still have sent, so its key stays held until the record expires.
+const UNAVAILABLE_ERROR =
+  'Idempotency-Key is not available right now. Retry shortly, or send without the header.'
 const IN_PROGRESS_ERROR =
   'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key.'
 
@@ -152,17 +158,36 @@ export class IdempotencyInterceptor implements NestInterceptor, OnModuleInit {
     private readonly idempotencyKeyModel: Model<IdempotencyKeyDocument>,
   ) {}
 
-  // The unique index is what stops two requests claiming one key, so the app
-  // waits for it before it takes traffic. A failed build is logged rather than
-  // stopping the server, as sends without the header do not need it.
+  private indexesReady = false
+  private lastIndexAttempt = 0
+
+  // The unique index is what stops two requests claiming one key. The app
+  // builds it before it takes traffic, and until it exists every request with
+  // a key gets 503 and sends nothing. Requests without the header never wait
+  // for it, so a failed build is logged rather than stopping the server.
   async onModuleInit(): Promise<void> {
+    await this.buildIndexes()
+  }
+
+  private async buildIndexes(): Promise<boolean> {
+    this.lastIndexAttempt = Date.now()
     try {
-      await this.idempotencyKeyModel.init?.()
+      // createIndexes, not init: init caches its first result and skips the
+      // build when autoIndex is off.
+      await this.idempotencyKeyModel.createIndexes?.()
+      this.indexesReady = true
     } catch (error) {
       this.logger.error(
         `Could not build the idempotency key indexes: ${error?.message}`,
       )
     }
+    return this.indexesReady
+  }
+
+  private async indexesAvailable(): Promise<boolean> {
+    if (this.indexesReady) return true
+    if (Date.now() - this.lastIndexAttempt < INDEX_RETRY_MS) return false
+    return this.buildIndexes()
   }
 
   async intercept(
@@ -176,6 +201,9 @@ export class IdempotencyInterceptor implements NestInterceptor, OnModuleInit {
     const key = readIdempotencyKey(request.headers?.['idempotency-key'])
     const user = request.user?._id
     if (key === undefined || !user) return next.handle()
+    if (!(await this.indexesAvailable())) {
+      fail(UNAVAILABLE_ERROR, HttpStatus.SERVICE_UNAVAILABLE)
+    }
 
     const claim = await this.claim(user, key, requestFingerprint(request))
     if (claim.kind === 'replay') {
