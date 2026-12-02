@@ -105,10 +105,11 @@ const IDEMPOTENCY_KEY_HEADER_DOC = {
   required: false,
   description:
     `Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. ` +
-    `Send the same key when you retry the same request, and textbee sends the messages only once. ` +
-    `For ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours after the first request, a retry with the same key and the same request gets the first response again, with the ${IDEMPOTENT_REPLAYED_HEADER}: true header, and nothing is sent or counted again. ` +
+    `Send the same key when you retry the same request, so a retry after a timeout or a lost response does not send the messages again. ` +
+    `For ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours after the first request, a retry with the same key and the same request gets the first answer again, with the ${IDEMPOTENT_REPLAYED_HEADER}: true header, and nothing is sent or counted again. A very large answer is replayed with its summary fields only. ` +
     `A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. ` +
-    `When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer, for example when the server restarts, frees its key ${ABANDONED_AFTER_MS / 60000} minutes after it stops.`,
+    `When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. ` +
+    `A request that stops without any answer, for example when the server restarts, frees its key ${ABANDONED_AFTER_MS / 60000} minutes after it stops, and its messages may already have been sent.`,
   schema: { type: 'string', minLength: 1, maxLength: 255 },
 } as const
 

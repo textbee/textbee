@@ -1331,6 +1331,7 @@ export class GatewayService {
       }
     }
 
+    let pushed = false
     try {
       const skipped = shouldSkipFcmSend(device.user, deviceId)
       const response = skipped
@@ -1356,6 +1357,7 @@ export class GatewayService {
           HttpStatus.BAD_REQUEST,
         )
       }
+      pushed = true
 
       await this.markPushedMessagesDispatched(smsIds, response)
 
@@ -1398,7 +1400,9 @@ export class GatewayService {
           console.error('failed to record the sms batch error')
         })
       await this.batchStatus.refresh([smsBatch._id])
-      throw new HttpException(
+      // After a push went out, a retry would send it again
+      const Failure = pushed ? PartiallySentError : HttpException
+      throw new Failure(
         {
           success: false,
           error: 'Failed to send SMS',

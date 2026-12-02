@@ -473,7 +473,11 @@ describe('IdempotencyInterceptor', () => {
 
   it('keeps the answer of a send that failed after messages went out', async () => {
     const failure = new PartiallySentError(
-      { success: false, error: 'Failed to add SMS to queue' },
+      {
+        success: false,
+        error: 'Failed to add SMS to queue',
+        additionalInfo: { keptJobs: [{ data: { fcmMessages: ['token'] } }] },
+      },
       HttpStatus.INTERNAL_SERVER_ERROR,
     )
     handler.mockReturnValue(throwError(() => failure))
@@ -512,6 +516,23 @@ describe('IdempotencyInterceptor', () => {
       'true',
     )
     expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('frees the key and stops the heartbeat when the handler throws at once', async () => {
+    jest.useFakeTimers()
+    try {
+      const failure = new Error('thrown before an observable')
+      handler.mockImplementation(() => {
+        throw failure
+      })
+
+      await expect(run(makeRequest('k1'))).rejects.toBe(failure)
+
+      expect(model.deleteOne).toHaveBeenCalledWith({ _id: claimedId })
+      expect(jest.getTimerCount()).toBe(0)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('does not hide an unexpected insert error', async () => {

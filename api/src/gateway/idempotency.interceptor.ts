@@ -181,25 +181,33 @@ export class IdempotencyInterceptor implements NestInterceptor {
     }
 
     const id = claim.id
+    let heartbeat: ReturnType<typeof setInterval> | undefined
+    // The timer starts inside defer and stops in finalize, so it is cleared
+    // and the key freed even when the handler throws before it returns.
     return defer(() => {
-      const heartbeat = setInterval(() => this.beat(id), HEARTBEAT_INTERVAL_MS)
+      heartbeat = setInterval(() => this.beat(id), HEARTBEAT_INTERVAL_MS)
       heartbeat.unref?.()
-      return next.handle().pipe(
-        mergeMap(async (body) => {
-          if (reportsFailure(body)) await this.release(id)
-          else await this.complete(id, response.statusCode, body)
-          return body
-        }),
-        catchError((error) =>
-          from(
-            error instanceof PartiallySentError
-              ? this.complete(id, error.getStatus(), error.getResponse())
-              : this.release(id),
-          ).pipe(mergeMap(() => throwError(() => error))),
-        ),
-        finalize(() => clearInterval(heartbeat)),
-      )
-    })
+      return next.handle()
+    }).pipe(
+      mergeMap(async (body) => {
+        if (reportsFailure(body)) await this.release(id)
+        else await this.complete(id, response.statusCode, body)
+        return body
+      }),
+      catchError((error) =>
+        from(
+          error instanceof PartiallySentError
+            ? // Compact, so the stored copy holds no message data
+              this.complete(
+                id,
+                error.getStatus(),
+                compactBody(error.getResponse()),
+              )
+            : this.release(id),
+        ).pipe(mergeMap(() => throwError(() => error))),
+      ),
+      finalize(() => clearInterval(heartbeat)),
+    )
   }
 
   private async claim(

@@ -1835,6 +1835,44 @@ describe('GatewayService', () => {
       consoleError.mockRestore()
     })
 
+    it('reports a failure after the push went out as partly sent', async () => {
+      mockBatchStatus.refresh.mockRejectedValueOnce(new Error('write failed'))
+
+      const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+      expect(error).toBeInstanceOf(PartiallySentError)
+      expect(error.getStatus()).toBe(400)
+      expect(error.getResponse()).toMatchObject({
+        success: false,
+        error: 'Failed to send SMS',
+      })
+    })
+
+    it('reports a failure before any push went out as a plain failure', async () => {
+      jest
+        .spyOn(firebaseAdmin.messaging(), 'sendEach')
+        .mockRejectedValueOnce(new Error('fcm down'))
+
+      const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error).not.toBeInstanceOf(PartiallySentError)
+      expect(error.getStatus()).toBe(400)
+    })
+
+    it('reports a send where every push failed as a plain failure', async () => {
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValueOnce({
+        successCount: 0,
+        failureCount: 1,
+        responses: [{ success: false } as any],
+      })
+
+      const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error).not.toBeInstanceOf(PartiallySentError)
+    })
+
     it('saves the request details on the batch', async () => {
       const apiKey = new Types.ObjectId()
       await service.sendSMS(mockDeviceId, mockSmsInput, {
