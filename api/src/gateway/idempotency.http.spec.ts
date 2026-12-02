@@ -10,6 +10,7 @@ import { GatewayService } from './gateway.service'
 import { CanModifyDevice } from './guards/can-modify-device.guard'
 import { DeviceRouteThrottleGuard } from './guards/device-route-throttle.guard'
 import { IdempotencyInterceptor } from './idempotency.interceptor'
+import { PartiallySentError } from './partially-sent.error'
 import { IdempotencyKey } from './schemas/idempotency-key.schema'
 
 // The send routes through the real Nest pipeline, so the status and headers
@@ -182,5 +183,47 @@ describe('Idempotency-Key on the send routes', () => {
 
     expect(retry.headers['idempotent-replayed']).toBeUndefined()
     expect(gatewayService.sendSMS).toHaveBeenCalledTimes(2)
+  })
+
+  it('treats an empty header as no header', async () => {
+    await send('/api/v1/gateway/send-sms', sms, '').expect(200)
+    await send('/api/v1/gateway/send-sms', sms, '').expect(200)
+
+    expect(gatewayService.sendSMS).toHaveBeenCalledTimes(2)
+    expect(rows.size).toBe(0)
+  })
+
+  it('replays a failure that came after messages were queued', async () => {
+    gatewayService.sendSMS.mockRejectedValueOnce(
+      new PartiallySentError(
+        { success: false, error: 'Failed to add SMS to queue' },
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      ),
+    )
+    const first = await send('/api/v1/gateway/send-sms', sms, 'k1').expect(500)
+    const retry = await send('/api/v1/gateway/send-sms', sms, 'k1').expect(500)
+
+    expect(retry.headers['idempotent-replayed']).toBe('true')
+    expect(retry.body).toEqual(first.body)
+    expect(gatewayService.sendSMS).toHaveBeenCalledTimes(1)
+  })
+
+  it('processes a retry after a bulk send where no push went out', async () => {
+    gatewayService.sendBulkSMS.mockResolvedValueOnce({
+      success: false,
+      successCount: 0,
+      failureCount: 1,
+    })
+    const body = { messages: [sms] }
+    await send('/api/v1/gateway/send-bulk-sms', body, 'k1').expect(200)
+    const retry = await send(
+      '/api/v1/gateway/send-bulk-sms',
+      body,
+      'k1',
+    ).expect(200)
+
+    expect(retry.headers['idempotent-replayed']).toBeUndefined()
+    expect(retry.body.data.success).toBe(true)
+    expect(gatewayService.sendBulkSMS).toHaveBeenCalledTimes(2)
   })
 })

@@ -1,13 +1,19 @@
 import { HttpException, HttpStatus } from '@nestjs/common'
 import { Types } from 'mongoose'
-import { lastValueFrom, of, throwError } from 'rxjs'
+import { Subject, lastValueFrom, of, throwError } from 'rxjs'
+import { InMemoryModel } from '../../test/in-memory-model'
 import {
   ABANDONED_AFTER_MS,
+  HEARTBEAT_INTERVAL_MS,
   IdempotencyInterceptor,
+  MAX_STORED_BODY_BYTES,
   canonicalJson,
+  compactBody,
   readIdempotencyKey,
   requestFingerprint,
+  storableBody,
 } from './idempotency.interceptor'
+import { PartiallySentError } from './partially-sent.error'
 import {
   IDEMPOTENCY_KEY_TTL_SECONDS,
   IdempotencyKeySchema,
@@ -35,8 +41,9 @@ async function rejection(promise: Promise<unknown>): Promise<HttpException> {
 }
 
 describe('readIdempotencyKey', () => {
-  it('treats a missing header as no key', () => {
+  it('treats a missing or empty header as no key', () => {
     expect(readIdempotencyKey(undefined)).toBeUndefined()
+    expect(readIdempotencyKey('')).toBeUndefined()
   })
 
   it.each([
@@ -49,7 +56,6 @@ describe('readIdempotencyKey', () => {
   })
 
   it.each([
-    ['an empty value', ''],
     ['a space', 'two words'],
     ['a value over 255 characters', 'x'.repeat(256)],
     ['a character outside printable ASCII', 'café'],
@@ -233,11 +239,12 @@ describe('IdempotencyInterceptor', () => {
         requestHash: requestFingerprint(makeRequest('k1')),
         state: 'in_progress',
         createdAt: expect.any(Date),
+        heartbeatAt: expect.any(Date),
       }),
     )
     expect(handler).toHaveBeenCalledTimes(1)
     expect(model.updateOne).toHaveBeenCalledWith(
-      { _id: claimedId },
+      { _id: claimedId, state: 'in_progress' },
       {
         $set: {
           state: 'completed',
@@ -329,10 +336,27 @@ describe('IdempotencyInterceptor', () => {
     expect(model.deleteOne).not.toHaveBeenCalled()
   })
 
+  it('keeps a key whose request is old but still sends heartbeats', async () => {
+    model.create.mockRejectedValue(duplicateKey())
+    existing = storedRecord({
+      state: 'in_progress',
+      createdAt: new Date(Date.now() - 10 * ABANDONED_AFTER_MS),
+      heartbeatAt: new Date(Date.now() - HEARTBEAT_INTERVAL_MS),
+    })
+
+    const error = await rejection(run(makeRequest('k1')))
+
+    expect(error.getStatus()).toBe(409)
+    expect(handler).not.toHaveBeenCalled()
+    expect(model.deleteOne).not.toHaveBeenCalled()
+  })
+
   it('frees a key whose request was abandoned and processes the retry', async () => {
+    const stale = new Date(Date.now() - ABANDONED_AFTER_MS - 1000)
     const abandoned = storedRecord({
       state: 'in_progress',
-      createdAt: new Date(Date.now() - ABANDONED_AFTER_MS - 1000),
+      createdAt: stale,
+      heartbeatAt: stale,
     })
     model.create
       .mockRejectedValueOnce(duplicateKey())
@@ -344,6 +368,13 @@ describe('IdempotencyInterceptor', () => {
     expect(model.deleteOne).toHaveBeenCalledWith({
       _id: abandoned._id,
       state: 'in_progress',
+      $or: [
+        { heartbeatAt: { $lt: expect.any(Date) } },
+        {
+          heartbeatAt: { $exists: false },
+          createdAt: { $lt: expect.any(Date) },
+        },
+      ],
     })
     expect(model.create).toHaveBeenCalledTimes(2)
     expect(handler).toHaveBeenCalledTimes(1)
@@ -390,10 +421,247 @@ describe('IdempotencyInterceptor', () => {
     await expect(run(makeRequest('k1'))).resolves.toEqual(sentBody)
   })
 
+  it('stores the compact form when the full response cannot be written', async () => {
+    model.updateOne
+      .mockRejectedValueOnce(new Error('document too large'))
+      .mockResolvedValueOnce({ matchedCount: 1 })
+
+    await expect(run(makeRequest('k1'))).resolves.toEqual(sentBody)
+
+    expect(model.updateOne).toHaveBeenCalledTimes(2)
+    expect(model.updateOne.mock.calls[1][1].$set).toEqual({
+      state: 'completed',
+      responseStatus: 200,
+      responseBody: { data: { success: true, smsBatchId: 'b1' } },
+    })
+  })
+
+  it('stores a large response in compact form', async () => {
+    const fcmResponses = Array.from({ length: 2000 }, (_, i) => ({
+      successCount: 1,
+      responses: [{ success: true, messageId: `projects/x/messages/${i}` }],
+    }))
+    handler.mockReturnValue(
+      of({
+        data: {
+          success: true,
+          successCount: 2000,
+          failureCount: 0,
+          fcmResponses,
+        },
+      }),
+    )
+
+    await run(makeRequest('k1'))
+
+    expect(model.updateOne.mock.calls[0][1].$set.responseBody).toEqual({
+      data: { success: true, successCount: 2000, failureCount: 0 },
+    })
+  })
+
+  it('frees the key when the send answers that nothing went out', async () => {
+    const nothingSent = {
+      data: { success: false, successCount: 0, failureCount: 2 },
+    }
+    handler.mockReturnValue(of(nothingSent))
+
+    await expect(run(makeRequest('k1'))).resolves.toEqual(nothingSent)
+
+    expect(model.deleteOne).toHaveBeenCalledWith({ _id: claimedId })
+    expect(model.updateOne).not.toHaveBeenCalled()
+  })
+
+  it('keeps the answer of a send that failed after messages went out', async () => {
+    const failure = new PartiallySentError(
+      { success: false, error: 'Failed to add SMS to queue' },
+      HttpStatus.INTERNAL_SERVER_ERROR,
+    )
+    handler.mockReturnValue(throwError(() => failure))
+
+    await expect(run(makeRequest('k1'))).rejects.toBe(failure)
+
+    expect(model.deleteOne).not.toHaveBeenCalled()
+    expect(model.updateOne).toHaveBeenCalledWith(
+      { _id: claimedId, state: 'in_progress' },
+      {
+        $set: {
+          state: 'completed',
+          responseStatus: 500,
+          responseBody: { success: false, error: 'Failed to add SMS to queue' },
+        },
+      },
+    )
+  })
+
+  it('replays a stored error answer with its status', async () => {
+    model.create.mockRejectedValue(duplicateKey())
+    existing = storedRecord({
+      responseStatus: 500,
+      responseBody: { success: false, error: 'Failed to add SMS to queue' },
+    })
+
+    const error = await rejection(run(makeRequest('k1')))
+
+    expect(error.getStatus()).toBe(500)
+    expect(error.getResponse()).toEqual({
+      success: false,
+      error: 'Failed to add SMS to queue',
+    })
+    expect(response.setHeader).toHaveBeenCalledWith(
+      'Idempotent-Replayed',
+      'true',
+    )
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it('does not hide an unexpected insert error', async () => {
     model.create.mockRejectedValue(new Error('mongo down'))
 
     await expect(run(makeRequest('k1'))).rejects.toThrow('mongo down')
     expect(handler).not.toHaveBeenCalled()
+  })
+})
+
+describe('IdempotencyInterceptor with a slow send', () => {
+  const user = { _id: new Types.ObjectId() }
+  const request = () => ({
+    method: 'POST',
+    route: { path: '/api/v:version/gateway/send-bulk-sms' },
+    params: {},
+    body: { messages: [{ message: 'hi', recipients: ['+15555550100'] }] },
+    headers: { 'idempotency-key': 'k1' },
+    user,
+  })
+  const response = { statusCode: 200, setHeader: jest.fn() }
+  const context = {
+    switchToHttp: () => ({
+      getRequest: () => request(),
+      getResponse: () => response,
+    }),
+  } as any
+
+  // The in-memory collection knows single-field unique indexes only, so the
+  // (user, key) pair is checked here.
+  function collection() {
+    const rows = new InMemoryModel()
+    return Object.assign(rows, {
+      create: async (doc: Record<string, any>) => {
+        if (
+          rows.rows.some(
+            (row) =>
+              String(row.user) === String(doc.user) && row.key === doc.key,
+          )
+        ) {
+          throw Object.assign(new Error('E11000 duplicate key'), {
+            code: 11000,
+          })
+        }
+        return InMemoryModel.prototype.create.call(rows, doc)
+      },
+      deleteOne: async (filter: Record<string, any>) => {
+        const row = await rows.findOne(filter).lean()
+        rows.rows = rows.rows.filter(
+          (entry) => String(entry._id) !== String(row?._id),
+        )
+      },
+    })
+  }
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it('answers 409 to a retry while a long send still runs, and sends once', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') })
+    const model = collection()
+    const interceptor = new IdempotencyInterceptor(model as any)
+    const slowSend = new Subject<unknown>()
+    const handler = jest.fn(() => slowSend)
+
+    const first = lastValueFrom(
+      await interceptor.intercept(context, { handle: handler }),
+    )
+    // Well past the abandon window, with heartbeats along the way
+    await jest.advanceTimersByTimeAsync(3 * ABANDONED_AFTER_MS)
+
+    const retry = await interceptor
+      .intercept(context, { handle: handler })
+      .then(
+        () => null,
+        (error) => error,
+      )
+
+    expect(retry).toBeInstanceOf(HttpException)
+    expect(retry.getStatus()).toBe(409)
+    expect(handler).toHaveBeenCalledTimes(1)
+
+    slowSend.next({ data: { success: true, smsBatchId: 'b1' } })
+    slowSend.complete()
+    await first
+
+    expect(model.rows).toEqual([
+      expect.objectContaining({
+        state: 'completed',
+        responseBody: { data: { success: true, smsBatchId: 'b1' } },
+      }),
+    ])
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  it('frees the key of a send whose heartbeat stopped', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') })
+    const model = collection()
+    model.seed({
+      user: user._id,
+      key: 'k1',
+      requestHash: requestFingerprint(request()),
+      state: 'in_progress',
+      createdAt: new Date('2026-12-01T09:57:00Z'),
+      heartbeatAt: new Date('2026-12-01T09:57:30Z'),
+    })
+    const interceptor = new IdempotencyInterceptor(model as any)
+    const handler = jest.fn(() => of({ data: { success: true } }))
+
+    await lastValueFrom(
+      await interceptor.intercept(context, { handle: handler }),
+    )
+
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(model.rows).toHaveLength(1)
+    expect(model.rows[0].state).toBe('completed')
+  })
+})
+
+describe('storableBody', () => {
+  it('keeps a small response whole, as plain JSON', () => {
+    const id = new Types.ObjectId()
+    expect(storableBody({ data: { smsBatchId: id, extra: [1] } })).toEqual({
+      data: { smsBatchId: id.toString(), extra: [1] },
+    })
+    expect(storableBody(undefined)).toBeNull()
+  })
+
+  it('keeps the follow-up fields of a response over the size cap', () => {
+    const body = {
+      data: {
+        success: true,
+        smsBatchId: 'b1',
+        recipientCount: 3,
+        fcmResponses: ['x'.repeat(MAX_STORED_BODY_BYTES)],
+      },
+    }
+    expect(storableBody(body)).toEqual({
+      data: { success: true, smsBatchId: 'b1', recipientCount: 3 },
+    })
+  })
+
+  it('compacts an error answer by its top-level fields', () => {
+    expect(
+      compactBody({
+        success: false,
+        error: 'Failed',
+        additionalInfo: { big: 1 },
+      }),
+    ).toEqual({ success: false, error: 'Failed' })
   })
 })

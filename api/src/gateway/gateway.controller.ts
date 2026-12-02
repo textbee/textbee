@@ -108,7 +108,7 @@ const IDEMPOTENCY_KEY_HEADER_DOC = {
     `Send the same key when you retry the same request, and textbee sends the messages only once. ` +
     `For ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours after the first request, a retry with the same key and the same request gets the first response again, with the ${IDEMPOTENT_REPLAYED_HEADER}: true header, and nothing is sent or counted again. ` +
     `A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. ` +
-    `When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer frees its key after ${ABANDONED_AFTER_MS / 60000} minutes.`,
+    `When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer, for example when the server restarts, frees its key ${ABANDONED_AFTER_MS / 60000} minutes after it stops.`,
   schema: { type: 'string', minLength: 1, maxLength: 255 },
 } as const
 
@@ -118,6 +118,13 @@ const IDEMPOTENT_REPLAYED_RESPONSE_HEADER = {
       'Present and set to true when this response is a stored answer to an earlier request with the same Idempotency-Key. Nothing was sent again.',
     schema: { type: 'string', example: 'true' },
   },
+} as const
+
+// The deprecated device routes refuse the same requests as the current ones.
+const DEPRECATED_SEND_BAD_REQUEST_RESPONSE = {
+  status: 400,
+  description:
+    'The device id is not valid, the device is disabled, your email is not verified, the message or recipients are invalid, the message could not be pushed to the phone, or the Idempotency-Key header is not valid.',
 } as const
 
 const IDEMPOTENCY_IN_PROGRESS_RESPONSE = {
@@ -494,6 +501,7 @@ export class GatewayController {
     type: SendSMSResponseDTO,
     headers: IDEMPOTENT_REPLAYED_RESPONSE_HEADER,
   })
+  @ApiResponse(DEPRECATED_SEND_BAD_REQUEST_RESPONSE)
   @ApiResponse(IDEMPOTENCY_IN_PROGRESS_RESPONSE)
   @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
   @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
@@ -527,6 +535,7 @@ export class GatewayController {
     type: SendSMSResponseDTO,
     headers: IDEMPOTENT_REPLAYED_RESPONSE_HEADER,
   })
+  @ApiResponse(DEPRECATED_SEND_BAD_REQUEST_RESPONSE)
   @ApiResponse(IDEMPOTENCY_IN_PROGRESS_RESPONSE)
   @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
   @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)

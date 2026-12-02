@@ -8,6 +8,7 @@ import { SwaggerModule } from '@nestjs/swagger'
 import * as express from 'express'
 import { NestExpressApplication } from '@nestjs/platform-express'
 import { applyApiConventions, buildSwaggerConfig } from './openapi/swagger-config'
+import { IDEMPOTENT_REPLAYED_HEADER } from './gateway/idempotency.interceptor'
 
 // Ensure crypto is available globally for @nestjs/schedule
 if (typeof globalThis.crypto === 'undefined') {
@@ -90,7 +91,8 @@ async function bootstrap() {
   // loopback address for every request. That makes rate limiting see one client
   // and gives conversion reporting a single useless IP for everyone.
   app.set('trust proxy', 1)
-  app.enableCors()
+  // Browser clients can only read response headers that are listed here.
+  app.enableCors({ exposedHeaders: [IDEMPOTENT_REPLAYED_HEADER] })
   await app.listen(PORT)
 }
 bootstrap()

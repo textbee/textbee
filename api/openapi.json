@@ -118,7 +118,7 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, and textbee sends the messages only once. For 24 hours after the first request, a retry with the same key and the same request gets the first response again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer frees its key after 2 minutes.",
+            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, and textbee sends the messages only once. For 24 hours after the first request, a retry with the same key and the same request gets the first response again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer, for example when the server restarts, frees its key 2 minutes after it stops.",
             "required": false,
             "schema": {
               "type": "string",
@@ -195,7 +195,7 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, and textbee sends the messages only once. For 24 hours after the first request, a retry with the same key and the same request gets the first response again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer frees its key after 2 minutes.",
+            "description": "Optional. A unique value you choose for this send, 1 to 255 printable ASCII characters with no spaces, for example a UUID. Send the same key when you retry the same request, and textbee sends the messages only once. For 24 hours after the first request, a retry with the same key and the same request gets the first response again, with the Idempotent-Replayed: true header, and nothing is sent or counted again. A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. When the first request fails, the key is freed and a retry is processed as new. A request that stops without an answer, for example when the server restarts, frees its key 2 minutes after it stops.",
             "required": false,
             "schema": {
               "type": "string",

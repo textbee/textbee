@@ -38,6 +38,11 @@ export class IdempotencyKey {
 
   @Prop({ type: Date, required: true })
   createdAt: Date
+
+  // Refreshed while the request runs, so a slow request is not taken for one
+  // that died.
+  @Prop({ type: Date })
+  heartbeatAt?: Date
 }
 
 export const IdempotencyKeySchema = SchemaFactory.createForClass(IdempotencyKey)

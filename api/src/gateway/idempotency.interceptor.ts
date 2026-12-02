@@ -10,7 +10,17 @@ import {
 import { InjectModel } from '@nestjs/mongoose'
 import { createHash } from 'crypto'
 import { Model, Types } from 'mongoose'
-import { Observable, catchError, from, mergeMap, of, throwError } from 'rxjs'
+import {
+  Observable,
+  catchError,
+  defer,
+  finalize,
+  from,
+  mergeMap,
+  of,
+  throwError,
+} from 'rxjs'
+import { PartiallySentError } from './partially-sent.error'
 import {
   IdempotencyKey,
   IdempotencyKeyDocument,
@@ -19,9 +29,29 @@ import {
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key'
 export const IDEMPOTENT_REPLAYED_HEADER = 'Idempotent-Replayed'
 
-// A request still in progress after this long died with its process, so its
-// key is freed instead of answering 409 until the record expires.
+// A running request refreshes heartbeatAt this often. One whose heartbeat is
+// older than ABANDONED_AFTER_MS died with its process, so its key is freed
+// instead of answering 409 until the record expires. A slow request that is
+// still alive keeps its key however long it runs.
+export const HEARTBEAT_INTERVAL_MS = 30 * 1000
 export const ABANDONED_AFTER_MS = 2 * 60 * 1000
+
+// Larger responses are stored in compact form, see compactBody.
+export const MAX_STORED_BODY_BYTES = 64 * 1024
+
+// The fields a client needs to follow a send, kept when the full response is
+// too large to store.
+const COMPACT_FIELDS = [
+  'success',
+  'error',
+  'message',
+  'smsBatchId',
+  'recipientCount',
+  'successCount',
+  'failureCount',
+  'estimatedCompletionAt',
+  'warning',
+]
 
 const VALID_KEY = /^[\x21-\x7e]{1,255}$/
 const DUPLICATE_KEY = 11000
@@ -40,7 +70,7 @@ function fail(error: string, status: HttpStatus): never {
 
 /** The key a request carries, or undefined when it carries none. */
 export function readIdempotencyKey(value: unknown): string | undefined {
-  if (value === undefined) return undefined
+  if (value === undefined || value === '') return undefined
   if (typeof value !== 'string' || !VALID_KEY.test(value)) {
     fail(INVALID_KEY_ERROR, HttpStatus.BAD_REQUEST)
   }
@@ -73,13 +103,50 @@ export function requestFingerprint(request: any): string {
   return createHash('sha256').update(canonicalJson(identity)).digest('hex')
 }
 
+function pick(source: unknown): Record<string, unknown> {
+  const picked: Record<string, unknown> = {}
+  if (source === null || typeof source !== 'object') return picked
+  for (const field of COMPACT_FIELDS) {
+    if (source[field] !== undefined) picked[field] = source[field]
+  }
+  return picked
+}
+
+/** A response reduced to the fields in COMPACT_FIELDS, as plain JSON. */
+export function compactBody(body: unknown): unknown {
+  const data = (body as { data?: unknown })?.data
+  const compact = data === undefined ? pick(body) : { data: pick(data) }
+  return JSON.parse(JSON.stringify(compact))
+}
+
+/** The response as plain JSON, or its compact form when that is too large. */
+export function storableBody(body: unknown): unknown {
+  if (body === undefined) return null
+  try {
+    const json = JSON.stringify(body)
+    if (Buffer.byteLength(json) <= MAX_STORED_BODY_BYTES)
+      return JSON.parse(json)
+  } catch {
+    // Not serialisable as is: fall through to the compact form.
+  }
+  return compactBody(body)
+}
+
+// A send can answer 200 and still report that nothing went out. Keeping that
+// answer would replay the failure for a day, so its key is freed instead.
+function reportsFailure(body: unknown): boolean {
+  return (body as { data?: { success?: unknown } })?.data?.success === false
+}
+
 type Claim =
-  { kind: 'claimed'; id: Types.ObjectId } | { kind: 'replay'; body: unknown }
+  | { kind: 'claimed'; id: Types.ObjectId }
+  | { kind: 'replay'; status: number; body: unknown }
 
 /**
  * Makes a send safe to retry. The first request with a key claims it and runs;
  * a retry of a finished request gets the stored response without sending again.
- * A failed request frees its key, so a retry after an error is processed anew.
+ * A failed request frees its key, so a retry after an error is processed anew,
+ * unless the failure came after messages went out.
  */
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
@@ -104,23 +171,35 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
     const claim = await this.claim(user, key, requestFingerprint(request))
     if (claim.kind === 'replay') {
-      // Only successes are stored, and a route answers every success with its
-      // one fixed status, so the stored status is the one Nest sends.
       response.setHeader(IDEMPOTENT_REPLAYED_HEADER, 'true')
+      if (claim.status >= 400) {
+        throw new HttpException(claim.body as object, claim.status)
+      }
+      // A route answers every success with its one fixed status, so the
+      // stored status is the one Nest sends.
       return of(claim.body)
     }
 
-    return next.handle().pipe(
-      mergeMap(async (body) => {
-        await this.complete(claim.id, response.statusCode, body)
-        return body
-      }),
-      catchError((error) =>
-        from(this.release(claim.id)).pipe(
-          mergeMap(() => throwError(() => error)),
+    const id = claim.id
+    return defer(() => {
+      const heartbeat = setInterval(() => this.beat(id), HEARTBEAT_INTERVAL_MS)
+      heartbeat.unref?.()
+      return next.handle().pipe(
+        mergeMap(async (body) => {
+          if (reportsFailure(body)) await this.release(id)
+          else await this.complete(id, response.statusCode, body)
+          return body
+        }),
+        catchError((error) =>
+          from(
+            error instanceof PartiallySentError
+              ? this.complete(id, error.getStatus(), error.getResponse())
+              : this.release(id),
+          ).pipe(mergeMap(() => throwError(() => error))),
         ),
-      ),
-    )
+        finalize(() => clearInterval(heartbeat)),
+      )
+    })
   }
 
   private async claim(
@@ -129,13 +208,15 @@ export class IdempotencyInterceptor implements NestInterceptor {
     requestHash: string,
   ): Promise<Claim> {
     for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+      const now = new Date()
       try {
         const created = await this.idempotencyKeyModel.create({
           user,
           key,
           requestHash,
           state: 'in_progress',
-          createdAt: new Date(),
+          createdAt: now,
+          heartbeatAt: now,
         })
         return { kind: 'claimed', id: created._id as Types.ObjectId }
       } catch (error) {
@@ -148,11 +229,20 @@ export class IdempotencyInterceptor implements NestInterceptor {
       // Freed between the insert and the read: claim it again.
       if (!existing) continue
 
-      const age = Date.now() - new Date(existing.createdAt).getTime()
-      if (existing.state === 'in_progress' && age > ABANDONED_AFTER_MS) {
+      const lastBeat = existing.heartbeatAt ?? existing.createdAt
+      const cutoff = new Date(Date.now() - ABANDONED_AFTER_MS)
+      if (
+        existing.state === 'in_progress' &&
+        new Date(lastBeat).getTime() < cutoff.getTime()
+      ) {
+        // Conditional, so a heartbeat that lands meanwhile keeps the record.
         await this.idempotencyKeyModel.deleteOne({
           _id: existing._id,
           state: 'in_progress',
+          $or: [
+            { heartbeatAt: { $lt: cutoff } },
+            { heartbeatAt: { $exists: false }, createdAt: { $lt: cutoff } },
+          ],
         })
         continue
       }
@@ -163,27 +253,53 @@ export class IdempotencyInterceptor implements NestInterceptor {
       if (existing.state !== 'completed') {
         fail(IN_PROGRESS_ERROR, HttpStatus.CONFLICT)
       }
-      return { kind: 'replay', body: existing.responseBody }
+      return {
+        kind: 'replay',
+        status: existing.responseStatus,
+        body: existing.responseBody,
+      }
     }
     fail(IN_PROGRESS_ERROR, HttpStatus.CONFLICT)
   }
 
-  // The send already happened, so a failed write is logged, not thrown. The
-  // record then counts as abandoned after ABANDONED_AFTER_MS.
-  private async complete(id: Types.ObjectId, status: number, body: unknown) {
+  private async beat(id: Types.ObjectId) {
     try {
       await this.idempotencyKeyModel.updateOne(
-        { _id: id },
+        { _id: id, state: 'in_progress' },
+        { $set: { heartbeatAt: new Date() } },
+      )
+    } catch (error) {
+      this.logger.warn(
+        `Could not refresh an idempotency key: ${error?.message}`,
+      )
+    }
+  }
+
+  // The send already happened, so a failed write is logged, not thrown. A
+  // second attempt stores the compact form, in case size was the problem.
+  private async complete(id: Types.ObjectId, status: number, body: unknown) {
+    const store = (responseBody: unknown) =>
+      this.idempotencyKeyModel.updateOne(
+        { _id: id, state: 'in_progress' },
         {
-          $set: {
-            state: 'completed',
-            responseStatus: status,
-            // Plain JSON, the form the client received, not live documents.
-            responseBody:
-              body === undefined ? null : JSON.parse(JSON.stringify(body)),
-          },
+          $set: { state: 'completed', responseStatus: status, responseBody },
         },
       )
+    try {
+      let result: { matchedCount?: number }
+      try {
+        result = await store(storableBody(body))
+      } catch (error) {
+        this.logger.warn(
+          `Storing an idempotent response failed, storing it compact: ${error?.message}`,
+        )
+        result = await store(compactBody(body))
+      }
+      if (result?.matchedCount === 0) {
+        this.logger.error(
+          'An idempotent request finished after its key was freed. A retry may have sent it again.',
+        )
+      }
     } catch (error) {
       this.logger.error(
         `Could not store an idempotent response: ${error?.message}`,

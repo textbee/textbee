@@ -30,6 +30,7 @@ import { BillingService } from '../billing/billing.service'
 import { UsersService } from '../users/users.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { SmsQueueService, jobsKeptAfter } from './queue/sms-queue.service'
+import { PartiallySentError } from './partially-sent.error'
 import { escapeRegExp } from '../common/escape-regexp'
 import { normalizeOsFields } from './os-version'
 import { InstallSource, installSourceFor } from './install-source'
@@ -1316,7 +1317,10 @@ export class GatewayService {
         await this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message)
         await this.batchStatus.refresh([smsBatch._id])
 
-        throw new HttpException(
+        // Jobs that could not be rolled back still send
+        const Failure =
+          jobsKeptAfter(e).length > 0 ? PartiallySentError : HttpException
+        throw new Failure(
           {
             success: false,
             error: 'Failed to add SMS to queue',
@@ -1705,7 +1709,9 @@ export class GatewayService {
         await this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message)
         await this.batchStatus.refresh([smsBatch._id])
 
-        throw new HttpException(
+        // Jobs that could not be rolled back still send
+        const Failure = keptJobs.length > 0 ? PartiallySentError : HttpException
+        throw new Failure(
           {
             success: false,
             error: 'Failed to add bulk SMS to queue',

@@ -17,6 +17,7 @@ import { AuthService } from '../auth/auth.service'
 import { WebhookService } from '../webhook/webhook.service'
 import { BillingService } from '../billing/billing.service'
 import { EnqueueFailedError, SmsQueueService } from './queue/sms-queue.service'
+import { PartiallySentError } from './partially-sent.error'
 import { UsersService } from '../users/users.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { SmsBatchStatusService } from './sms-batch-status.service'
@@ -3074,6 +3075,33 @@ describe('GatewayService', () => {
       })
     })
 
+    it('reports a failed send whose waves still run as partly sent', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      const running = { data: { inDeviceBacklog: true, fcmMessages: [{}] } }
+      mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(
+        new EnqueueFailedError(new Error('redis down'), [running as any]),
+      )
+
+      const error = await send(3).catch((e) => e)
+
+      expect(error).toBeInstanceOf(PartiallySentError)
+      expect(error.getStatus()).toBe(500)
+      expect(error.getResponse()).toMatchObject({
+        success: false,
+        error: 'Failed to add SMS to queue',
+      })
+    })
+
+    it('reports a failed send with nothing queued as a plain failure', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(new Error('redis down'))
+
+      const error = await send(2).catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error).not.toBeInstanceOf(PartiallySentError)
+    })
+
     it('leaves the device alone while pacing is switched off', async () => {
       process.env.DEVICE_DISPATCH_PACING_ENABLED = 'false'
 
@@ -3148,7 +3176,7 @@ describe('GatewayService', () => {
             { message: 'Later', recipients: ['+15555550199'], scheduledAt },
           ],
         } as SendBulkSMSInputDTO),
-      ).rejects.toThrow(HttpException)
+      ).rejects.toThrow(PartiallySentError)
 
       // 4 reserved, 2 still queued in the job a worker holds
       const [, update] = mockDeviceModel.updateOne.mock.calls[0]
@@ -3161,12 +3189,15 @@ describe('GatewayService', () => {
       mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
       mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(new Error('redis down'))
 
-      await expect(
-        service.sendBulkSMS(deviceId, {
+      const error = await service
+        .sendBulkSMS(deviceId, {
           messageTemplate: 'Hi',
           messages: [{ message: 'Now', recipients: recipients(4) }],
-        } as SendBulkSMSInputDTO),
-      ).rejects.toThrow(HttpException)
+        } as SendBulkSMSInputDTO)
+        .catch((e) => e)
+      expect(error).toBeInstanceOf(HttpException)
+      // Nothing was left queued, so a retry may send it
+      expect(error).not.toBeInstanceOf(PartiallySentError)
 
       const [, update] = mockDeviceModel.updateOne.mock.calls[0]
       expect(update[0].$set.dispatchBusyUntil.$max[1]).toEqual({
