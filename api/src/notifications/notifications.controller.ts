@@ -35,6 +35,8 @@ const UNAUTHORIZED_RESPONSE = {
 
 const EVENT_TYPES = ['impression', 'click', 'dismiss']
 
+const DISMISS_SOURCES: string[] = ['migration']
+
 // Dashboard-only, and documented in the internal Swagger the way the other
 // dashboard endpoints are. They stay out of the published spec by being absent
 // from the public-operations allowlist, not by being hidden here: they describe
@@ -147,6 +149,12 @@ export class NotificationsController {
     if (snoozeHours !== undefined && typeof snoozeHours !== 'number') {
       throw new BadRequestException('snoozeHours must be a number.')
     }
-    return this.notificationsService.dismiss(req.user, id, snoozeHours)
+    const source = body?.source
+    if (source !== undefined && !DISMISS_SOURCES.includes(source)) {
+      throw new BadRequestException(
+        `source must be one of ${DISMISS_SOURCES.join(', ')}.`,
+      )
+    }
+    return this.notificationsService.dismiss(req.user, id, snoozeHours, source)
   }
 }

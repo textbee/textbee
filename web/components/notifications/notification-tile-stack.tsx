@@ -9,13 +9,13 @@ import { rendererFor } from './renderers'
 // queries, so keeping them mounted but hidden would both pay for them and risk
 // the two stacks painting over each other.
 export function NotificationTileStack() {
-  const { mode, tiles, recordImpression, recordClick, dismiss } =
+  const { mode, tiles, isDismissing, recordImpression, recordClick, dismiss } =
     useNotifications()
 
-  // Nothing while the feed is in flight. That is already how this slot behaves:
-  // every built-in alert returns null until its own query resolves, so there is
-  // no new gap and no flash of one implementation before the other.
-  if (mode === 'loading') return null
+  // Nothing visible while the feed is in flight, so there is no flash of one
+  // implementation before the other. The empty live region is mounted already,
+  // so tiles that arrive with the first answer are announced.
+  if (mode === 'loading') return <div aria-live='polite' />
 
   // The slot owns its own spacing so that an account with nothing to see gets no
   // element at all, rather than an empty band of padding above the page.
@@ -27,16 +27,21 @@ export function NotificationTileStack() {
     )
   }
 
-  if (!tiles.length) return null
-
   return (
-    <div className='space-y-1.5 px-4 pt-3'>
+    // One polite live region for the slot, instead of role="alert" per tile.
+    // Mounted even when empty, so the first tiles are announced. No spacing
+    // while empty, so there is no blank band above the page.
+    <div
+      aria-live='polite'
+      className={tiles.length ? 'space-y-1.5 px-4 pt-3' : undefined}
+    >
       {tiles.map((notification) => {
         const Renderer = rendererFor(notification)
         return (
           <Renderer
             key={notification.id}
             notification={notification}
+            isDismissing={isDismissing(notification.id)}
             onImpression={recordImpression}
             onClick={recordClick}
             onDismiss={dismiss}

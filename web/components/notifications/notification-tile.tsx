@@ -50,11 +50,13 @@ function ActionButton({
 
 export function NotificationTile({
   notification,
+  isDismissing = false,
   onImpression,
   onClick,
   onDismiss,
 }: {
   notification: ServedNotification
+  isDismissing?: boolean
   onImpression: (notification: ServedNotification) => void
   onClick: (notification: ServedNotification) => void
   onDismiss: (notification: ServedNotification) => void
@@ -80,7 +82,8 @@ export function NotificationTile({
     // One line on a desktop width. The message and its detail sit together on the
     // left rather than in separate columns, which is what made these tall and
     // left a gap down the middle of the bar.
-    <Alert variant={notification.tone} className='px-3 py-2'>
+    // The stack owns one polite live region, so no role="alert" per tile.
+    <Alert variant={notification.tone} role={undefined} className='px-3 py-2'>
       <AlertDescription className='flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3'>
         <div className='flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2'>
           <span className='text-sm font-medium leading-snug'>
@@ -106,8 +109,9 @@ export function NotificationTile({
             <button
               type='button'
               aria-label={`Dismiss: ${notification.title}`}
+              disabled={isDismissing}
               onClick={() => onDismiss(notification)}
-              className='rounded-md p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring/60'
+              className='rounded-md p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring/60 disabled:pointer-events-none disabled:opacity-50'
             >
               <X className='h-3.5 w-3.5' />
             </button>

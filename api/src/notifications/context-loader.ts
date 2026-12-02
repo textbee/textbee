@@ -300,11 +300,14 @@ export class NotificationContextLoader {
     userId: Types.ObjectId,
     now: Date,
   ): Promise<EvaluationContext> {
+    // Same options as GatewayService.getSmsPermissionStatus, so the engine and
+    // the legacy banner agree for the same account.
     const status = await loadSmsPermissionStatus(
       this.smsModel,
       this.deviceModel,
       userId,
       now,
+      { includeHeartbeat: true },
     )
     return {
       'sending.needsSmsPermission': status.needsSmsPermission ?? undefined,

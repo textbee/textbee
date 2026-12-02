@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useSession } from 'next-auth/react'
 import {
   Dialog,
   DialogContent,
@@ -17,34 +18,67 @@ import { withNoticeSource } from '@/lib/analytics/checkout-source'
 
 const isExternal = (href: string) => /^https?:\/\//i.test(href)
 
+const closedKey = (userId: string) =>
+  `textbee.notifications.modalClosed.${userId}`
+
+// Closed dismissible dialogs are kept per user in sessionStorage, so they stay
+// closed across full reloads in this tab, even before the dismissal lands.
+const readClosedIds = (userId: string | undefined): string[] => {
+  if (typeof window === 'undefined' || !userId) return []
+  try {
+    const raw = window.sessionStorage.getItem(closedKey(userId))
+    const parsed = raw ? JSON.parse(raw) : null
+    return Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
+
+const rememberClosedId = (userId: string | undefined, id: string): void => {
+  if (!userId) return
+  try {
+    const next = Array.from(new Set([...readClosedIds(userId), id]))
+    window.sessionStorage.setItem(closedKey(userId), JSON.stringify(next))
+  } catch {
+    // Private windows and blocked site data throw.
+  }
+}
+
 // At most one modal, and only the highest ranked one the feed returned. The cap
 // is applied server side, but this also refuses to stack: two dialogs at once is
 // never the right answer.
 export function NotificationModalHost() {
   const { mode, modals, recordImpression, recordClick, dismiss } =
     useNotifications()
+  const { data: session } = useSession()
+  const userId = session?.user?.id
 
   const notification: ServedNotification | undefined = modals[0]
+  const notificationId = notification?.id
 
   // Tracked by id rather than as a plain boolean, so nothing has to be reset
   // when the served message changes: a different id is simply not yet revealed
   // and not yet closed.
   const [revealedId, setRevealedId] = useState<string | null>(null)
-  const [closedId, setClosedId] = useState<string | null>(null)
+  const [closedIds, setClosedIds] = useState<string[]>([])
   const impressionSent = useRef<string | null>(null)
 
+  // At most one dialog per page load. Once one is revealed, no other id is,
+  // even after it closes or leaves the feed.
   useEffect(() => {
-    if (mode !== 'engine' || !notification) return
-    const { id } = notification
+    if (mode !== 'engine' || !notificationId || revealedId !== null) return
+    if (readClosedIds(userId).includes(notificationId)) return
     // A short delay so a modal does not land on top of a page still painting.
-    const timer = setTimeout(() => setRevealedId(id), 900)
+    const timer = setTimeout(() => setRevealedId(notificationId), 900)
     return () => clearTimeout(timer)
-  }, [mode, notification])
+  }, [mode, notificationId, revealedId, userId])
 
   const open = Boolean(
     notification &&
       revealedId === notification.id &&
-      closedId !== notification.id,
+      !closedIds.includes(notification.id),
   )
 
   useEffect(() => {
@@ -58,8 +92,14 @@ export function NotificationModalHost() {
   if (mode === 'legacy') return <LegacyModalHost />
   if (!notification) return null
 
+  const markClosed = (id: string) => {
+    setClosedIds((ids) => (ids.includes(id) ? ids : [...ids, id]))
+    // An undismissable dialog comes back on the next load by design.
+    if (notification.dismissible) rememberClosedId(userId, id)
+  }
+
   const close = () => {
-    setClosedId(notification.id)
+    markClosed(notification.id)
     // Closing a modal is a dismissal. Without this it would reappear on the
     // next navigation, which is the behaviour these replace.
     if (notification.dismissible) dismiss(notification)
@@ -89,7 +129,7 @@ export function NotificationModalHost() {
                 asChild
                 onClick={() => {
                   recordClick(notification)
-                  setClosedId(notification.id)
+                  markClosed(notification.id)
                   // Acting on it is a stronger signal than closing it, so it
                   // must not come back on the next load either.
                   if (notification.dismissible) dismiss(notification)
