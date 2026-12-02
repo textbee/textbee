@@ -812,8 +812,8 @@ export function useMigrateNotificationDismissals() {
             .then(unwrapBody<{ success: boolean }>),
         ),
       ),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed })
-    },
+    // Returned, so mutateAsync resolves only after the feed has refetched.
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed }),
   })
 }

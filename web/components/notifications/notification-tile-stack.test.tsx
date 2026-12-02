@@ -627,3 +627,188 @@ describe('dialogs', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
+
+describe('holding back what this browser already cleared', () => {
+  const MARKER = migrationMarkerKey(mockUser.id)
+  const tile = mockNotificationFeed.notifications[0]
+  const dialog = {
+    ...tile,
+    id: '6700000000000000000000e1',
+    key: 'modal-held',
+    placement: 'modal',
+    title: 'Held dialog',
+    body: undefined,
+    actions: [],
+  }
+  const other = {
+    ...tile,
+    id: '6700000000000000000000e2',
+    key: 'other-tile',
+    title: 'Other tile',
+  }
+  const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it('never shows a dismissed tile while its carry-over is in flight', async () => {
+    window.localStorage.setItem('discord_banner_dismissed', '1')
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let posted = 0
+    let feedCalls = 0
+    server.use(
+      http.get(feedUrl, () => {
+        feedCalls += 1
+        return HttpResponse.json({
+          ...mockNotificationFeed,
+          // After the carry-over the server no longer serves it.
+          notifications: feedCalls === 1 ? [tile, other] : [other],
+          dismissalMigrations: [
+            { storageKey: 'discord_banner_dismissed', notificationId: tile.id },
+          ],
+        })
+      }),
+      http.post(dismissPattern, async () => {
+        posted += 1
+        await gate
+        return HttpResponse.json({ success: true })
+      }),
+    )
+
+    renderStack()
+    await screen.findByText('Other tile')
+    await waitFor(() => expect(posted).toBe(1))
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+
+    release?.()
+    await waitFor(() => expect(window.localStorage.getItem(MARKER)).toBe('1'))
+    expect(feedCalls).toBeGreaterThan(1)
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+    expect(screen.getByText('Other tile')).toBeInTheDocument()
+  })
+
+  it('holds back a tile snoozed until a future time', async () => {
+    window.localStorage.setItem(
+      'update_app_prompt_snooze_until',
+      String(Date.now() + 2 * 60 * 60 * 1000),
+    )
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({
+          ...mockNotificationFeed,
+          notifications: [tile, other],
+          dismissalMigrations: [
+            {
+              storageKey: 'update_app_prompt_snooze_until',
+              notificationId: tile.id,
+            },
+          ],
+        }),
+      ),
+      // Held open: only the hold can keep the tile away.
+      http.post(dismissPattern, () => new Promise<never>(() => undefined)),
+    )
+
+    renderStack()
+    await screen.findByText('Other tile')
+    await settle()
+
+    expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
+  })
+
+  it('shows a tile whose stored snooze has passed', async () => {
+    window.localStorage.setItem(
+      'update_app_prompt_snooze_until',
+      String(Date.now() - 1000),
+    )
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({
+          ...mockNotificationFeed,
+          dismissalMigrations: [
+            {
+              storageKey: 'update_app_prompt_snooze_until',
+              notificationId: tile.id,
+            },
+          ],
+        }),
+      ),
+    )
+
+    renderStack()
+
+    expect(await screen.findByText('Upgrade to Pro')).toBeInTheDocument()
+  })
+
+  it('never reveals a dismissed dialog while its carry-over is in flight', async () => {
+    window.localStorage.setItem('survey_modal_has_submitted', 'true')
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({
+          ...mockNotificationFeed,
+          notifications: [dialog],
+          dismissalMigrations: [
+            {
+              storageKey: 'survey_modal_has_submitted',
+              notificationId: dialog.id,
+            },
+          ],
+        }),
+      ),
+      http.post(dismissPattern, () => new Promise<never>(() => undefined)),
+    )
+
+    renderWithProviders(
+      <NotificationProvider>
+        <NotificationModalHost />
+      </NotificationProvider>,
+    )
+
+    // Longer than the reveal delay.
+    await settle(1300)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('lets server state decide once the marker is set', async () => {
+    window.localStorage.setItem(MARKER, '1')
+    window.localStorage.setItem('discord_banner_dismissed', '1')
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({
+          ...mockNotificationFeed,
+          dismissalMigrations: [
+            { storageKey: 'discord_banner_dismissed', notificationId: tile.id },
+          ],
+        }),
+      ),
+    )
+
+    renderStack()
+
+    expect(await screen.findByText('Upgrade to Pro')).toBeInTheDocument()
+  })
+
+  it('lets server state decide after the carry-over lands', async () => {
+    window.localStorage.setItem('discord_banner_dismissed', '1')
+    let feedCalls = 0
+    server.use(
+      http.get(feedUrl, () => {
+        feedCalls += 1
+        return HttpResponse.json({
+          ...mockNotificationFeed,
+          dismissalMigrations: [
+            { storageKey: 'discord_banner_dismissed', notificationId: tile.id },
+          ],
+        })
+      }),
+      http.post(dismissPattern, () => HttpResponse.json({ success: true })),
+    )
+
+    renderStack()
+
+    // The server still serves it after the refetch, so it is shown.
+    expect(await screen.findByText('Upgrade to Pro')).toBeInTheDocument()
+    expect(feedCalls).toBeGreaterThan(1)
+    expect(window.localStorage.getItem(MARKER)).toBe('1')
+  })
+})

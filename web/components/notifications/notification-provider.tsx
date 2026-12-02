@@ -78,9 +78,24 @@ export function NotificationProvider({
     return data.engineEnabled ? 'engine' : 'legacy'
   }, [data, isError, isLoading])
 
+  // Set once this page load's carry-over has landed and the feed refetched.
+  const [migratedNow, setMigratedNow] = useState(false)
+
+  // Until this user's carry-over has landed, hold back anything this browser
+  // already dismissed or snoozed, so it does not flash before the server knows.
+  const heldBack = useMemo(() => {
+    if (mode !== 'engine' || migratedNow) return new Set<string>()
+    if (userId && alreadyMigrated(userId)) return new Set<string>()
+    const pending = pendingDismissals(data?.dismissalMigrations ?? [])
+    return new Set(pending.map((p) => p.id))
+  }, [data, migratedNow, mode, userId])
+
   const notifications = useMemo(
-    () => (mode === 'engine' ? (data?.notifications ?? []) : []),
-    [data, mode],
+    () =>
+      mode === 'engine'
+        ? (data?.notifications ?? []).filter((n) => !heldBack.has(n.id))
+        : [],
+    [data, heldBack, mode],
   )
 
   const tiles = useMemo(
@@ -182,14 +197,19 @@ export function NotificationProvider({
     const pending = pendingDismissals(migrations)
     if (!pending.length) {
       markMigrated(userId)
+      setMigratedNow(true)
       return
     }
 
     // Marked only after every post succeeded, so a failure is retried on the
-    // next load instead of losing the dismissal.
+    // next load instead of losing the dismissal. The hook resolves after the
+    // feed refetch, so server state takes over without a flash.
     void migrateDismissals
       .mutateAsync(pending)
-      .then(() => markMigrated(userId))
+      .then(() => {
+        markMigrated(userId)
+        setMigratedNow(true)
+      })
       .catch(() => undefined)
   }, [data, migrateDismissals, mode, userId])
 
