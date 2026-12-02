@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useSession } from 'next-auth/react'
 import {
   Dialog,
   DialogContent,
@@ -17,14 +18,15 @@ import { withNoticeSource } from '@/lib/analytics/checkout-source'
 
 const isExternal = (href: string) => /^https?:\/\//i.test(href)
 
-const CLOSED_KEY = 'textbee.notifications.modalClosed'
+const closedKey = (userId: string) =>
+  `textbee.notifications.modalClosed.${userId}`
 
-// Kept in sessionStorage so a closed dialog stays closed across full reloads in
-// this tab, even before the dismissal reaches the server.
-const readClosedIds = (): string[] => {
-  if (typeof window === 'undefined') return []
+// Closed dismissible dialogs are kept per user in sessionStorage, so they stay
+// closed across full reloads in this tab, even before the dismissal lands.
+const readClosedIds = (userId: string | undefined): string[] => {
+  if (typeof window === 'undefined' || !userId) return []
   try {
-    const raw = window.sessionStorage.getItem(CLOSED_KEY)
+    const raw = window.sessionStorage.getItem(closedKey(userId))
     const parsed = raw ? JSON.parse(raw) : null
     return Array.isArray(parsed)
       ? parsed.filter((v): v is string => typeof v === 'string')
@@ -34,10 +36,11 @@ const readClosedIds = (): string[] => {
   }
 }
 
-const rememberClosedId = (id: string): void => {
+const rememberClosedId = (userId: string | undefined, id: string): void => {
+  if (!userId) return
   try {
-    const next = Array.from(new Set([...readClosedIds(), id]))
-    window.sessionStorage.setItem(CLOSED_KEY, JSON.stringify(next))
+    const next = Array.from(new Set([...readClosedIds(userId), id]))
+    window.sessionStorage.setItem(closedKey(userId), JSON.stringify(next))
   } catch {
     // Private windows and blocked site data throw.
   }
@@ -49,6 +52,8 @@ const rememberClosedId = (id: string): void => {
 export function NotificationModalHost() {
   const { mode, modals, recordImpression, recordClick, dismiss } =
     useNotifications()
+  const { data: session } = useSession()
+  const userId = session?.user?.id
 
   const notification: ServedNotification | undefined = modals[0]
   const notificationId = notification?.id
@@ -57,7 +62,7 @@ export function NotificationModalHost() {
   // when the served message changes: a different id is simply not yet revealed
   // and not yet closed.
   const [revealedId, setRevealedId] = useState<string | null>(null)
-  const [closedIds, setClosedIds] = useState<string[]>(() => readClosedIds())
+  const [closedIds, setClosedIds] = useState<string[]>([])
   // At most one dialog per page load. Without this, the refetch after a close
   // reveals the next dialog straight away.
   const [closedAny, setClosedAny] = useState(false)
@@ -65,11 +70,11 @@ export function NotificationModalHost() {
 
   useEffect(() => {
     if (mode !== 'engine' || !notificationId || closedAny) return
-    if (readClosedIds().includes(notificationId)) return
+    if (readClosedIds(userId).includes(notificationId)) return
     // A short delay so a modal does not land on top of a page still painting.
     const timer = setTimeout(() => setRevealedId(notificationId), 900)
     return () => clearTimeout(timer)
-  }, [closedAny, mode, notificationId])
+  }, [closedAny, mode, notificationId, userId])
 
   const open = Boolean(
     notification &&
@@ -91,7 +96,8 @@ export function NotificationModalHost() {
   const markClosed = (id: string) => {
     setClosedIds((ids) => (ids.includes(id) ? ids : [...ids, id]))
     setClosedAny(true)
-    rememberClosedId(id)
+    // An undismissable dialog comes back on the next load by design.
+    if (notification.dismissible) rememberClosedId(userId, id)
   }
 
   const close = () => {

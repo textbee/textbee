@@ -493,9 +493,10 @@ export class NotificationsService {
 
   /**
    * A 'migration' source carries over a dismissal the legacy banner stored in
-   * the browser. It may target any non-archived record, including one that was
-   * never served, and the caller's snoozeHours wins over the record's own period
-   * unless the record is permanent.
+   * the browser. It may target any non-archived record with a
+   * legacyDismissalKey, including one that was never served, and the caller's
+   * snoozeHours wins over the record's own period unless the record is
+   * permanent.
    */
   async dismiss(
     user: UserDocument,
@@ -511,11 +512,16 @@ export class NotificationsService {
 
     const notification = await this.notificationModel
       .findById(notificationId)
-      .select('dismiss status')
+      .select('dismiss status legacyDismissalKey')
       .lean()
     if (!notification) throw new BadRequestException('Unknown notification.')
     if (migration && (notification as any).status === 'archived') {
       throw new BadRequestException('Unknown notification.')
+    }
+    if (migration && !(notification as any).legacyDismissalKey) {
+      throw new BadRequestException(
+        'That notification replaces no stored dismissal.',
+      )
     }
 
     const rule = (notification as any).dismiss

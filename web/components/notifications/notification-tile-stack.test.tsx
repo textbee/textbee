@@ -75,21 +75,22 @@ describe('which implementation mounts', () => {
     expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
   })
 
-  it('falls back to the legacy stack when the feed errors', async () => {
-    server.use(http.get(feedUrl, () => HttpResponse.error()))
+  it('falls back to the legacy stack when the feed errors, without a retry', async () => {
+    let calls = 0
+    server.use(
+      http.get(feedUrl, () => {
+        calls += 1
+        return HttpResponse.error()
+      }),
+    )
 
     renderStack()
 
     // The case that matters: an API problem must degrade to the older messages,
     // not silently remove every past-due and verification warning.
-    //
-    // Allowed longer than the default: the feed retries once before giving up,
-    // so the slot stays empty for about a second first. That is deliberate, and
-    // it is the same empty slot the built-in alerts already show while their own
-    // queries resolve.
-    expect(
-      await screen.findByTestId('legacy-stack', {}, { timeout: 5000 }),
-    ).toBeInTheDocument()
+    expect(await screen.findByTestId('legacy-stack')).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    expect(calls).toBe(1)
   })
 
   it('stays on the engine when a refetch fails but data is already there', async () => {
@@ -169,10 +170,46 @@ describe('which implementation mounts', () => {
 
     const { container } = renderStack()
 
-    await waitFor(() => {
-      expect(screen.queryByTestId('legacy-stack')).not.toBeInTheDocument()
-    })
+    // The empty live region stays mounted with no spacing, so the first tiles
+    // that arrive are announced.
+    await waitFor(() =>
+      expect(container.querySelector('[aria-live="polite"]')).not.toBeNull(),
+    )
+    const region = container.querySelector('[aria-live="polite"]')!
+    expect(region.getAttribute('class')).toBeNull()
+    expect(screen.queryByTestId('legacy-stack')).not.toBeInTheDocument()
     expect(container.textContent).toBe('')
+  })
+
+  it('announces the first tiles through the region that was already there', async () => {
+    let calls = 0
+    server.use(
+      http.get(feedUrl, () => {
+        calls += 1
+        return HttpResponse.json(
+          calls === 1
+            ? { ...mockNotificationFeed, notifications: [] }
+            : mockNotificationFeed,
+        )
+      }),
+    )
+    const queryClient = makeTestQueryClient()
+
+    const { container } = renderWithProviders(
+      <NotificationProvider>
+        <NotificationTileStack />
+      </NotificationProvider>,
+      { queryClient },
+    )
+    await waitFor(() =>
+      expect(container.querySelector('[aria-live="polite"]')).not.toBeNull(),
+    )
+    const region = container.querySelector('[aria-live="polite"]')
+
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+
+    const title = await screen.findByText('Upgrade to Pro')
+    expect(title.closest('[aria-live="polite"]')).toBe(region)
   })
 })
 
@@ -608,7 +645,7 @@ describe('dialogs', () => {
 
   it('keeps a closed dialog closed after a reload in the same tab', async () => {
     window.sessionStorage.setItem(
-      'textbee.notifications.modalClosed',
+      `textbee.notifications.modalClosed.${mockUser.id}`,
       JSON.stringify([first.id]),
     )
     server.use(
@@ -625,6 +662,73 @@ describe('dialogs', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 1300))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('ignores dialogs another user closed in this tab', async () => {
+    window.sessionStorage.setItem(
+      'textbee.notifications.modalClosed.someone-else',
+      JSON.stringify([first.id]),
+    )
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({ ...mockNotificationFeed, notifications: [first] }),
+      ),
+    )
+
+    renderWithProviders(
+      <NotificationProvider>
+        <NotificationModalHost />
+      </NotificationProvider>,
+    )
+
+    expect(
+      await screen.findByRole('dialog', {}, { timeout: 3000 }),
+    ).toHaveTextContent('First dialog')
+  })
+
+  it('remembers a closed dialog per user only when it is dismissible', async () => {
+    const fixed = { ...second, dismissible: false }
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({ ...mockNotificationFeed, notifications: [fixed] }),
+      ),
+    )
+    const key = `textbee.notifications.modalClosed.${mockUser.id}`
+
+    renderWithProviders(
+      <NotificationProvider>
+        <NotificationModalHost />
+      </NotificationProvider>,
+    )
+    await screen.findByRole('dialog', {}, { timeout: 3000 })
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
+
+    expect(window.sessionStorage.getItem(key)).toBeNull()
+  })
+
+  it('stores a closed dismissible dialog under the user key', async () => {
+    server.use(
+      http.get(feedUrl, () =>
+        HttpResponse.json({ ...mockNotificationFeed, notifications: [first] }),
+      ),
+      http.post(dismissPattern, () => HttpResponse.json({ success: true })),
+    )
+
+    renderWithProviders(
+      <NotificationProvider>
+        <NotificationModalHost />
+      </NotificationProvider>,
+    )
+    await screen.findByRole('dialog', {}, { timeout: 3000 })
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
+
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem(
+          `textbee.notifications.modalClosed.${mockUser.id}`,
+        ) ?? '[]',
+      ),
+    ).toEqual([first.id])
   })
 })
 

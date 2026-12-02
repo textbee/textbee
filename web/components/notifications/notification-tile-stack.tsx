@@ -27,11 +27,14 @@ export function NotificationTileStack() {
     )
   }
 
-  if (!tiles.length) return null
-
   return (
     // One polite live region for the slot, instead of role="alert" per tile.
-    <div aria-live='polite' className='space-y-1.5 px-4 pt-3'>
+    // Mounted even when empty, so the first tiles are announced. No spacing
+    // while empty, so there is no blank band above the page.
+    <div
+      aria-live='polite'
+      className={tiles.length ? 'space-y-1.5 px-4 pt-3' : undefined}
+    >
       {tiles.map((notification) => {
         const Renderer = rendererFor(notification)
         return (

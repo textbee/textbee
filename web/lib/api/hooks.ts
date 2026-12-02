@@ -712,9 +712,9 @@ export function useNotificationFeed(options?: QueryOpts<NotificationFeed>) {
     // The feed is cheap and the flag on it decides which implementation the
     // dashboard renders, so it should not be served from a long-stale cache.
     staleTime: 30_000,
-    // One retry is enough. On failure the caller keeps showing the built-in
-    // messages, so failing fast is better than sitting on an empty slot.
-    retry: 1,
+    // No retry. On failure the caller shows the built-in messages, so failing
+    // fast is better than sitting on an empty slot.
+    retry: 0,
     ...options,
   })
 }

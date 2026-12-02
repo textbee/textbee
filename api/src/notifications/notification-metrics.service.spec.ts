@@ -29,11 +29,30 @@ describe('NotificationMetricsService', () => {
     expect(filter).toEqual({ day: DAY })
     expect(options).toEqual({ upsert: true })
     expect(update.$setOnInsert).toEqual({ day: DAY })
+    // No latency for feeds where the engine did not evaluate candidates.
     expect(update.$inc).toEqual({
       feeds: 2,
       feedsEngineOff: 2,
-      latencyMsTotal: 52,
-      'latencyBuckets.lt50': 2,
+    })
+  })
+
+  it('records latency only for feeds where the engine evaluated candidates', async () => {
+    const t = build()
+
+    t.metrics.recordFeed({ outcome: 'global_off', latencyMs: 5, at: AT })
+    t.metrics.recordFeed({ outcome: 'no_candidates', latencyMs: 7, at: AT })
+    t.metrics.recordFeed({ outcome: 'served', latencyMs: 40, at: AT })
+    t.metrics.recordFeed({ outcome: 'zero_served', latencyMs: 600, at: AT })
+    await t.metrics.flush()
+
+    expect(t.statsModel.updateOne.mock.calls[0][1].$inc).toEqual({
+      feeds: 4,
+      feedsGlobalOff: 1,
+      feedsNoCandidates: 1,
+      feedsZeroServed: 1,
+      latencyMsTotal: 640,
+      'latencyBuckets.lt50': 1,
+      'latencyBuckets.lt1500': 1,
     })
   })
 
@@ -162,5 +181,47 @@ describe('NotificationMetricsService', () => {
       expect.objectContaining({ $inc: { feeds: 1, feedsErrored: 1 } }),
       { upsert: true },
     )
+  })
+
+  it('never throws from a public method, and warns at most once a minute', async () => {
+    const t = build()
+    jest.spyOn(t.metrics as any, 'bucket').mockImplementation(() => {
+      throw new Error('broken counter')
+    })
+    const warn = jest
+      .spyOn((t.metrics as any).logger, 'warn')
+      .mockImplementation(() => undefined)
+
+    expect(() =>
+      t.metrics.recordFeed({ outcome: 'served', latencyMs: 1, at: AT }),
+    ).not.toThrow()
+    expect(() =>
+      t.metrics.recordFeed({ outcome: 'served', latencyMs: 1, at: AT }),
+    ).not.toThrow()
+    expect(() => t.metrics.recordFeedError(AT)).not.toThrow()
+    expect(() => t.metrics.recordCandidateCache(true, AT)).not.toThrow()
+    expect(() =>
+      t.metrics.recordEvent({ notificationId: 'a1', type: 'click', at: AT }),
+    ).not.toThrow()
+
+    // One warning per method within the minute.
+    expect(warn).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not throw when the coverage write fails', async () => {
+    const t = build()
+    t.statsModel.updateOne.mockRejectedValueOnce(new Error('connection lost'))
+    jest
+      .spyOn((t.metrics as any).logger, 'warn')
+      .mockImplementation(() => undefined)
+
+    await expect(
+      t.metrics.recordCoverage({
+        accounts: 1,
+        rollupComputed: 1,
+        milestoneFirstSms: 1,
+        stateRows: 1,
+      }),
+    ).resolves.toBeUndefined()
   })
 })

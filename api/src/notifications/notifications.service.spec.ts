@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common'
 import { Types } from 'mongoose'
+import { NotificationMetricsService } from './notification-metrics.service'
 import { NotificationsService } from './notifications.service'
 
 const USER_ID = new Types.ObjectId('507f1f77bcf86cd799439011')
@@ -659,8 +660,11 @@ describe('NotificationsService.dismiss', () => {
 describe('NotificationsService.dismiss for a migration', () => {
   const HOUR = 60 * 60 * 1000
 
+  const legacyRecord = (over: Record<string, any> = {}) =>
+    activeRecord({ legacyDismissalKey: 'discord_banner_dismissed', ...over })
+
   it('counts it in stats.migratedDismisses, not stats.dismisses', async () => {
-    const t = build({}, [activeRecord()])
+    const t = build({}, [legacyRecord()])
 
     await t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration')
 
@@ -679,7 +683,7 @@ describe('NotificationsService.dismiss for a migration', () => {
 
   it('keeps a permanent record permanent', async () => {
     const t = build({}, [
-      activeRecord({ dismiss: { enabled: true, mode: 'permanent' } }),
+      legacyRecord({ dismiss: { enabled: true, mode: 'permanent' } }),
     ])
 
     await t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration')
@@ -691,7 +695,7 @@ describe('NotificationsService.dismiss for a migration', () => {
 
   it('honours the client hours over a shorter record snooze', async () => {
     const t = build({}, [
-      activeRecord({
+      legacyRecord({
         dismiss: { enabled: true, mode: 'snooze', snoozeHours: 6 },
       }),
     ])
@@ -707,7 +711,7 @@ describe('NotificationsService.dismiss for a migration', () => {
 
   it('snoozes a session-mode record for the client hours', async () => {
     const t = build({}, [
-      activeRecord({ dismiss: { enabled: true, mode: 'session' } }),
+      legacyRecord({ dismiss: { enabled: true, mode: 'session' } }),
     ])
 
     const before = Date.now()
@@ -721,7 +725,7 @@ describe('NotificationsService.dismiss for a migration', () => {
 
   it('still clamps the client hours to one hour and one year', async () => {
     const t = build({}, [
-      activeRecord({ dismiss: { enabled: true, mode: 'snooze' } }),
+      legacyRecord({ dismiss: { enabled: true, mode: 'snooze' } }),
     ])
 
     const before = Date.now()
@@ -742,7 +746,7 @@ describe('NotificationsService.dismiss for a migration', () => {
 
   it('accepts a draft or paused record', async () => {
     for (const status of ['draft', 'paused']) {
-      const t = build({}, [activeRecord({ status })])
+      const t = build({}, [legacyRecord({ status })])
       await expect(
         t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration'),
       ).resolves.toEqual({ success: true })
@@ -750,7 +754,7 @@ describe('NotificationsService.dismiss for a migration', () => {
   })
 
   it('refuses an archived record', async () => {
-    const t = build({}, [activeRecord({ status: 'archived' })])
+    const t = build({}, [legacyRecord({ status: 'archived' })])
 
     await expect(
       t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration'),
@@ -759,10 +763,68 @@ describe('NotificationsService.dismiss for a migration', () => {
   })
 
   it('refuses a record that is not dismissible', async () => {
-    const t = build({}, [activeRecord({ dismiss: { enabled: false } })])
+    const t = build({}, [legacyRecord({ dismiss: { enabled: false } })])
 
     await expect(
       t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration'),
     ).rejects.toThrow('cannot be dismissed')
+  })
+
+  it('refuses a record that replaces no stored dismissal', async () => {
+    const t = build({}, [activeRecord()])
+
+    await expect(
+      t.service.dismiss(user(), String(NOTIFICATION_ID), 8760, 'migration'),
+    ).rejects.toThrow(BadRequestException)
+    expect(t.stateModel.updateOne).not.toHaveBeenCalled()
+    expect(t.notificationModel.updateOne).not.toHaveBeenCalled()
+  })
+
+  it('still allows a normal dismissal of a record with no legacy key', async () => {
+    const t = build({}, [activeRecord()])
+
+    await expect(
+      t.service.dismiss(user(), String(NOTIFICATION_ID)),
+    ).resolves.toEqual({ success: true })
+  })
+})
+
+describe('NotificationsService with a failing metrics writer', () => {
+  const withBrokenMetrics = (records: any[]) => {
+    const t = build({ engineEnabled: true }, records)
+    const statsModel: any = { updateOne: jest.fn() }
+    const metrics = new NotificationMetricsService(statsModel)
+    jest.spyOn(metrics as any, 'bucket').mockImplementation(() => {
+      throw new Error('broken counter')
+    })
+    const warn = jest
+      .spyOn((metrics as any).logger, 'warn')
+      .mockImplementation(() => undefined)
+    const service = new NotificationsService(
+      t.notificationModel,
+      t.stateModel,
+      t.settingsModel,
+      t.contextLoader,
+      metrics,
+    )
+    return { ...t, service, warn }
+  }
+
+  it('still serves the feed', async () => {
+    const t = withBrokenMetrics([activeRecord()])
+
+    const feed = await t.service.getFeed(user())
+
+    expect(feed.notifications.map((n) => n.key)).toEqual(['upgrade-to-pro'])
+    expect(t.warn).toHaveBeenCalled()
+  })
+
+  it('still records a dismissal', async () => {
+    const t = withBrokenMetrics([activeRecord()])
+
+    await expect(
+      t.service.dismiss(user(), String(NOTIFICATION_ID)),
+    ).resolves.toEqual({ success: true })
+    expect(t.stateModel.updateOne).toHaveBeenCalledTimes(1)
   })
 })
