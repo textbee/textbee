@@ -137,6 +137,10 @@ export class NotificationStats {
   @Prop({ type: Number, default: 0 })
   dismisses?: number
 
+  /** Carried over from browser-stored legacy flags, so no impression behind them. */
+  @Prop({ type: Number, default: 0 })
+  migratedDismisses?: number
+
   /** Per variant, keyed by variant id, for comparing copy. */
   @Prop({ type: SchemaTypes.Mixed, default: () => ({}) })
   byVariant?: Record<string, { impressions?: number; clicks?: number; dismisses?: number }>
@@ -215,6 +219,10 @@ export class DashboardNotification {
   /** At most one record per group is served in a feed. */
   @Prop({ type: String, default: null })
   group?: string | null
+
+  /** The browser localStorage key of the legacy banner this record replaces. */
+  @Prop({ type: String })
+  legacyDismissalKey?: string
 
   @Prop({ type: NotificationDismissSchema, default: () => ({}) })
   dismiss?: NotificationDismiss

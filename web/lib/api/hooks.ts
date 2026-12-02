@@ -12,6 +12,7 @@ import { useSession } from 'next-auth/react'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { toast } from '@/hooks/use-toast'
 import { ApiEndpoints } from '@/config/api'
+import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import { queryKeys } from './query-keys'
 import type {
   ApiKey,
@@ -22,6 +23,7 @@ import type {
   NotificationEvent,
   NotificationFeed,
   Plan,
+  ServedNotification,
   SimNumber,
   SmsPermissionStatus,
   Subscription,
@@ -695,19 +697,25 @@ export function useDeviceMessages(
 
 // ---------- dashboard notifications ----------
 
+// A hung request becomes an error, so the dashboard falls back to the built-in
+// messages instead of leaving the slot empty.
+export const NOTIFICATION_FEED_TIMEOUT_MS = 8000
+
 export function useNotificationFeed(options?: QueryOpts<NotificationFeed>) {
   return useQuery({
     queryKey: queryKeys.notificationFeed,
     queryFn: () =>
       httpBrowserClient
-        .get(ApiEndpoints.notifications.feed())
+        .get(ApiEndpoints.notifications.feed(), {
+          timeout: NOTIFICATION_FEED_TIMEOUT_MS,
+        })
         .then(unwrapBody<NotificationFeed>),
     // The feed is cheap and the flag on it decides which implementation the
     // dashboard renders, so it should not be served from a long-stale cache.
     staleTime: 30_000,
-    // One retry is enough. On failure the caller keeps showing the built-in
-    // messages, so failing fast is better than sitting on an empty slot.
-    retry: 1,
+    // No retry. On failure the caller shows the built-in messages, so failing
+    // fast is better than sitting on an empty slot.
+    retry: 0,
     ...options,
   })
 }
@@ -728,23 +736,111 @@ export function useTrackNotificationEvents(
   })
 }
 
+type DismissVars = { id: string; snoozeHours?: number }
+/** The removed notification and its place, so a failure can put back only it. */
+type DismissContext = { removed?: ServedNotification; index?: number }
+
+const withoutNotification = (id: string) => (feed?: NotificationFeed) =>
+  feed
+    ? { ...feed, notifications: feed.notifications.filter((n) => n.id !== id) }
+    : feed
+
 export function useDismissNotification(
-  options?: MutationOpts<
-    { success: boolean },
-    { id: string; snoozeHours?: number }
+  options?: Omit<
+    UseMutationOptions<
+      { success: boolean },
+      Error,
+      DismissVars,
+      DismissContext
+    >,
+    'mutationFn'
   >,
 ) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, snoozeHours }) =>
+    mutationFn: ({ id, snoozeHours }: DismissVars) =>
       httpBrowserClient
         .post(ApiEndpoints.notifications.dismiss(id), { snoozeHours })
         .then(unwrapBody<{ success: boolean }>),
     ...options,
-    onSuccess: (...args) => {
+    // Remove it on the click rather than after the refetch.
+    onMutate: async (variables, mutationContext) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.notificationFeed })
+      const previous = queryClient.getQueryData<NotificationFeed>(
+        queryKeys.notificationFeed,
+      )
+      const index =
+        previous?.notifications.findIndex((n) => n.id === variables.id) ?? -1
+      queryClient.setQueryData<NotificationFeed>(
+        queryKeys.notificationFeed,
+        withoutNotification(variables.id),
+      )
+      await options?.onMutate?.(variables, mutationContext)
+      return index >= 0
+        ? { removed: previous!.notifications[index], index }
+        : {}
+    },
+    onError: (error, variables, context, mutationContext) => {
+      // Put back only this notification, so other dismissals stay removed.
+      const removed = context?.removed
+      if (removed) {
+        queryClient.setQueryData<NotificationFeed>(
+          queryKeys.notificationFeed,
+          (feed) => {
+            if (!feed || feed.notifications.some((n) => n.id === removed.id)) {
+              return feed
+            }
+            const notifications = [...feed.notifications]
+            notifications.splice(
+              Math.min(context?.index ?? 0, notifications.length),
+              0,
+              removed,
+            )
+            return { ...feed, notifications }
+          },
+        )
+      }
+      toast({
+        title: 'Error',
+        description:
+          apiErrorMessage(error) || 'Failed to dismiss this notification',
+        variant: 'destructive',
+      })
+      options?.onError?.(error, variables, context, mutationContext)
+    },
+    onSettled: (data, error, variables, ...rest) => {
+      // A refetch that ran while the post was in flight may have brought it
+      // back. Keep it removed until the refetch below reads the server state.
+      if (!error) {
+        queryClient.setQueryData<NotificationFeed>(
+          queryKeys.notificationFeed,
+          withoutNotification(variables.id),
+        )
+      }
       // Refetch so whatever was held back by the cap can take the freed slot.
       void queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed })
-      options?.onSuccess?.(...args)
+      options?.onSettled?.(data, error, variables, ...rest)
     },
+  })
+}
+
+/**
+ * Carries dismissals the built-in messages stored in this browser over to the
+ * account. Resolves only when every post succeeded. The caller refetches the
+ * feed itself, so it can tell a failed refetch from a failed post.
+ */
+export function useMigrateNotificationDismissals() {
+  return useMutation({
+    mutationFn: (items: Array<{ id: string; snoozeHours: number }>) =>
+      Promise.all(
+        items.map(({ id, snoozeHours }) =>
+          httpBrowserClient
+            .post(ApiEndpoints.notifications.dismiss(id), {
+              snoozeHours,
+              source: 'migration',
+            })
+            .then(unwrapBody<{ success: boolean }>),
+        ),
+      ),
   })
 }

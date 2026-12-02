@@ -73,6 +73,14 @@ export class NotificationFeedSettingsDTO {
   maxModalsPerLoad: number
 }
 
+export class DismissalMigrationDTO {
+  @ApiProperty({ example: 'discord_banner_dismissed' })
+  storageKey: string
+
+  @ApiProperty({ description: 'The notification id to dismiss.' })
+  notificationId: string
+}
+
 export class NotificationFeedResponseDTO {
   @ApiProperty({
     description:
@@ -85,6 +93,14 @@ export class NotificationFeedResponseDTO {
 
   @ApiProperty({ type: [ServedNotificationDTO] })
   notifications: ServedNotificationDTO[]
+
+  @ApiProperty({
+    type: [DismissalMigrationDTO],
+    required: false,
+    description:
+      'Browser storage keys of older built-in messages, each paired with the notification that replaces it. Present only when engineEnabled is true.',
+  })
+  dismissalMigrations?: DismissalMigrationDTO[]
 }
 
 export class NotificationEventDTO {
@@ -115,6 +131,14 @@ export class DismissNotificationInputDTO {
       'Hide it for this many hours instead of permanently, when the notification allows snoozing.',
   })
   snoozeHours?: number
+
+  @ApiProperty({
+    required: false,
+    enum: ['migration'],
+    description:
+      'Set to migration when carrying over a dismissal the browser stored for an older built-in message. The notification may then be one the feed did not serve.',
+  })
+  source?: 'migration'
 }
 
 export class DismissNotificationResponseDTO {

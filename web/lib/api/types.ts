@@ -280,6 +280,11 @@ export interface NotificationFeed {
   engineEnabled: boolean
   settings: { maxTilesAtOnce: number; maxModalsPerLoad: number } | null
   notifications: ServedNotification[]
+  /**
+   * Browser storage keys of the built-in messages, each paired with the
+   * notification that replaces it. Sent only while the engine is on.
+   */
+  dismissalMigrations?: Array<{ storageKey: string; notificationId: string }>
 }
 
 export type NotificationEventType = 'impression' | 'click' | 'dismiss'

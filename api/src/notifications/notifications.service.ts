@@ -3,6 +3,10 @@ import { InjectModel } from '@nestjs/mongoose'
 import { AnyBulkWriteOperation, Model, Types } from 'mongoose'
 import { UserDocument } from '../users/schemas/user.schema'
 import { NotificationContextLoader } from './context-loader'
+import {
+  FeedOutcome,
+  NotificationMetricsService,
+} from './notification-metrics.service'
 import { referencedAttributes } from './rules/condition-evaluator'
 import {
   Candidate,
@@ -30,6 +34,13 @@ export interface NotificationEventInput {
   type: NotificationEventType
 }
 
+export type DismissSource = 'migration'
+
+export interface DismissalMigration {
+  storageKey: string
+  notificationId: string
+}
+
 export interface FeedResponse {
   engineEnabled: boolean
   settings: {
@@ -37,6 +48,11 @@ export interface FeedResponse {
     maxModalsPerLoad: number
   } | null
   notifications: ServedNotification[]
+  /**
+   * Every non-archived record that replaces a legacy browser-stored dismissal,
+   * served or not, so the dashboard can carry those dismissals over.
+   */
+  dismissalMigrations?: DismissalMigration[]
 }
 
 // Active records change rarely and every dashboard load would otherwise read
@@ -61,6 +77,11 @@ export class NotificationsService {
     candidates: Candidate[]
   } | null = null
 
+  private migrationCache: {
+    loadedAt: number
+    migrations: DismissalMigration[]
+  } | null = null
+
   constructor(
     @InjectModel(DashboardNotification.name)
     private readonly notificationModel: Model<DashboardNotificationDocument>,
@@ -69,6 +90,7 @@ export class NotificationsService {
     @InjectModel(NotificationSettings.name)
     private readonly settingsModel: Model<NotificationSettingsDocument>,
     private readonly contextLoader: NotificationContextLoader,
+    private readonly metrics: NotificationMetricsService,
   ) {}
 
   /** Read every time, never cached. See CANDIDATE_CACHE_MS. */
@@ -101,8 +123,10 @@ export class NotificationsService {
       this.candidateCache &&
       now - this.candidateCache.loadedAt < CANDIDATE_CACHE_MS
     ) {
+      this.metrics.recordCandidateCache(true)
       return this.candidateCache.candidates
     }
+    this.metrics.recordCandidateCache(false)
 
     // Schedule is applied per request by the ranker rather than here, so one
     // cached list serves every account regardless of when it is read.
@@ -133,21 +157,91 @@ export class NotificationsService {
     return candidates
   }
 
+  // Drafts and paused records count too: a dismissal made in the browser must
+  // not come back when one of them is switched on later. Only dismissible
+  // records are listed.
+  private async loadDismissalMigrations(): Promise<DismissalMigration[]> {
+    const now = Date.now()
+    if (
+      this.migrationCache &&
+      now - this.migrationCache.loadedAt < CANDIDATE_CACHE_MS
+    ) {
+      return this.migrationCache.migrations
+    }
+
+    const records = await this.notificationModel
+      .find({
+        status: { $ne: 'archived' },
+        legacyDismissalKey: { $exists: true, $nin: [null, ''] },
+        // A post for an undismissable record always fails, so the browser
+        // would never set its marker.
+        'dismiss.enabled': true,
+      })
+      .select('_id legacyDismissalKey')
+      .lean()
+
+    const migrations: DismissalMigration[] = records
+      .filter(
+        (record: any) =>
+          typeof record.legacyDismissalKey === 'string' &&
+          record.legacyDismissalKey.length > 0,
+      )
+      .map((record: any) => ({
+        storageKey: record.legacyDismissalKey,
+        notificationId: String(record._id),
+      }))
+
+    this.migrationCache = { loadedAt: now, migrations }
+    return migrations
+  }
+
   /** Drops the cache so an edit shows up at once in a dev loop. */
   clearCandidateCache(): void {
     this.candidateCache = null
+    this.migrationCache = null
   }
 
   async getFeed(user: UserDocument, now = new Date()): Promise<FeedResponse> {
+    const startedAt = Date.now()
+    try {
+      return await this.buildFeed(user, now, startedAt)
+    } catch (error) {
+      this.metrics.recordFeedError(now)
+      this.logger.error(
+        `Notification feed failed for ${user?._id}: ${error?.message ?? error}`,
+      )
+      throw error
+    }
+  }
+
+  private recordOutcome(
+    outcome: FeedOutcome,
+    startedAt: number,
+    now: Date,
+  ): void {
+    this.metrics.recordFeed({
+      outcome,
+      latencyMs: Date.now() - startedAt,
+      at: now,
+    })
+  }
+
+  private async buildFeed(
+    user: UserDocument,
+    now: Date,
+    startedAt: number,
+  ): Promise<FeedResponse> {
     const settings = await this.getSettings()
 
     if (!this.engineEnabledFor(settings, user._id)) {
       // The dashboard reads this and renders the original banners instead. No
       // other work is done, so the flag being off costs one document read.
+      this.recordOutcome('engine_off', startedAt, now)
       return { engineEnabled: false, settings: null, notifications: [] }
     }
 
     if (!settings.globalEnabled) {
+      this.recordOutcome('global_off', startedAt, now)
       return {
         engineEnabled: true,
         settings: {
@@ -158,8 +252,12 @@ export class NotificationsService {
       }
     }
 
-    const candidates = await this.loadCandidates()
+    const [candidates, dismissalMigrations] = await Promise.all([
+      this.loadCandidates(),
+      this.loadDismissalMigrations(),
+    ])
     if (!candidates.length) {
+      this.recordOutcome('no_candidates', startedAt, now)
       return {
         engineEnabled: true,
         settings: {
@@ -167,6 +265,7 @@ export class NotificationsService {
           maxModalsPerLoad: settings.maxModalsPerLoad,
         },
         notifications: [],
+        dismissalMigrations,
       }
     }
 
@@ -187,7 +286,7 @@ export class NotificationsService {
         .lean(),
     ])
 
-    const { served } = selectNotifications({
+    const { served, filtered } = selectNotifications({
       candidates,
       states: states.map((state: any) => ({
         notificationId: String(state.notification),
@@ -216,6 +315,15 @@ export class NotificationsService {
       },
     })
 
+    this.metrics.recordFeed({
+      outcome: served.length ? 'served' : 'zero_served',
+      latencyMs: Date.now() - startedAt,
+      userId: String(user._id),
+      served,
+      filtered,
+      at: now,
+    })
+
     return {
       engineEnabled: true,
       settings: {
@@ -223,6 +331,7 @@ export class NotificationsService {
         maxModalsPerLoad: settings.maxModalsPerLoad,
       },
       notifications: served,
+      dismissalMigrations,
     }
   }
 
@@ -264,6 +373,10 @@ export class NotificationsService {
     )
 
     const stateOps: AnyBulkWriteOperation[] = []
+    const counted: Array<{
+      notificationId: string
+      type: NotificationEventType
+    }> = []
     const notificationOps: AnyBulkWriteOperation[] = []
     const now = new Date()
     let recorded = 0
@@ -319,6 +432,7 @@ export class NotificationsService {
             statsInc[path] = (statsInc[path] ?? 0) + 1
           }
         }
+        counted.push({ notificationId: id, type: event.type })
         recorded += 1
       }
 
@@ -351,6 +465,10 @@ export class NotificationsService {
     }
 
     if (stateOps.length) await this.stateModel.bulkWrite(stateOps)
+    // Counted only once the account state is saved.
+    for (const event of counted) {
+      this.metrics.recordEvent({ ...event, at: now })
+    }
     if (notificationOps.length) {
       await this.notificationModel.bulkWrite(notificationOps)
     }
@@ -377,38 +495,61 @@ export class NotificationsService {
     return new Date(now.getTime() + hours * 60 * 60 * 1000)
   }
 
+  /**
+   * A 'migration' source carries over a dismissal the legacy banner stored in
+   * the browser. It may target any non-archived record with a
+   * legacyDismissalKey, including one that was never served, and the caller's
+   * snoozeHours wins over the record's own period unless the record is
+   * permanent.
+   */
   async dismiss(
     user: UserDocument,
     notificationId: string,
     snoozeHours?: number,
+    source?: DismissSource,
   ): Promise<{ success: true }> {
     if (!Types.ObjectId.isValid(notificationId)) {
       throw new BadRequestException('Unknown notification.')
     }
 
+    const migration = source === 'migration'
+
     const notification = await this.notificationModel
       .findById(notificationId)
-      .select('dismiss')
+      .select('dismiss status legacyDismissalKey')
       .lean()
     if (!notification) throw new BadRequestException('Unknown notification.')
+    if (migration && (notification as any).status === 'archived') {
+      throw new BadRequestException('Unknown notification.')
+    }
+    if (migration && !(notification as any).legacyDismissalKey) {
+      throw new BadRequestException(
+        'That notification replaces no stored dismissal.',
+      )
+    }
 
-    if ((notification as any).dismiss?.enabled !== true) {
+    const rule = (notification as any).dismiss
+    if (rule?.enabled !== true) {
       throw new BadRequestException('That notification cannot be dismissed.')
     }
 
     const now = new Date()
     const update: Record<string, unknown> = { dismissedAt: now }
+    const mode = rule?.mode ?? 'permanent'
     const snoozedUntil = this.snoozeUntil(
-      (notification as any).dismiss,
+      migration && mode !== 'permanent' ? { ...rule, mode: 'snooze' } : rule,
       now,
       snoozeHours,
     )
-    if (snoozedUntil) update.snoozedUntil = snoozedUntil
+    // A carry-over never shortens a snooze the account already has.
+    const keepLater = migration && Boolean(snoozedUntil)
+    if (snoozedUntil && !keepLater) update.snoozedUntil = snoozedUntil
 
     await this.stateModel.updateOne(
       { user: user._id, notification: new Types.ObjectId(notificationId) },
       {
         $set: update,
+        ...(keepLater ? { $max: { snoozedUntil } } : {}),
         $setOnInsert: {
           user: user._id,
           notification: new Types.ObjectId(notificationId),
@@ -420,8 +561,18 @@ export class NotificationsService {
 
     await this.notificationModel.updateOne(
       { _id: notificationId },
-      { $inc: { 'stats.dismisses': 1 } },
+      {
+        $inc: {
+          [migration ? 'stats.migratedDismisses' : 'stats.dismisses']: 1,
+        },
+      },
     )
+    this.metrics.recordEvent({
+      notificationId,
+      type: 'dismiss',
+      migrated: migration,
+      at: now,
+    })
 
     return { success: true }
   }

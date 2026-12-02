@@ -7,9 +7,14 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react'
+import { useSession } from 'next-auth/react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
+  queryKeys,
   useDismissNotification,
+  useMigrateNotificationDismissals,
   useNotificationFeed,
   useTrackNotificationEvents,
   type NotificationEvent,
@@ -18,8 +23,12 @@ import {
 import {
   alreadyMigrated,
   markMigrated,
-  pendingDismissalEvents,
+  pendingDismissals,
 } from './dismissal-migration'
+
+// After the carry-over posts succeed, only the feed refetch is retried.
+const MIGRATION_REFETCH_ATTEMPTS = 3
+const MIGRATION_REFETCH_DELAY_MS = 1000
 
 // Which implementation should render. The dashboard has two: the engine, and the
 // built-in messages that predate it. Exactly one is mounted.
@@ -29,6 +38,7 @@ interface NotificationContextValue {
   mode: NotificationMode
   tiles: ServedNotification[]
   modals: ServedNotification[]
+  isDismissing: (id: string) => boolean
   recordImpression: (notification: ServedNotification) => void
   recordClick: (notification: ServedNotification) => void
   dismiss: (notification: ServedNotification, snoozeHours?: number) => void
@@ -38,6 +48,7 @@ const NotificationContext = createContext<NotificationContextValue>({
   mode: 'loading',
   tiles: [],
   modals: [],
+  isDismissing: () => false,
   recordImpression: () => undefined,
   recordClick: () => undefined,
   dismiss: () => undefined,
@@ -52,26 +63,50 @@ export function NotificationProvider({
 }: {
   children: React.ReactNode
 }) {
+  const { data: session } = useSession()
+  const userId = session?.user?.id
+  const queryClient = useQueryClient()
   const { data, isLoading, isError } = useNotificationFeed()
   const trackEvents = useTrackNotificationEvents()
   const dismissMutation = useDismissNotification()
+  const migrateDismissals = useMigrateNotificationDismissals()
 
   // One impression per notification per page session. Without this, every
   // refetch and every remount would count as another view.
   const reportedImpressions = useRef(new Set<string>())
+  const impressionsInFlight = useRef(new Set<string>())
+  const [dismissingIds, setDismissingIds] = useState<string[]>([])
 
   const mode: NotificationMode = useMemo(() => {
-    // An error falls back to the built-in messages rather than to an empty
-    // slot. Losing the past-due and verify-email warnings because the feed
-    // request failed would be worse than showing the older versions of them.
-    if (isError) return 'legacy'
+    // An error with no data falls back to the built-in messages rather than to
+    // an empty slot. A failed refetch keeps the feed it already has.
+    if (isError && !data) return 'legacy'
     if (isLoading || !data) return 'loading'
     return data.engineEnabled ? 'engine' : 'legacy'
   }, [data, isError, isLoading])
 
+  // Set once this page load's carry-over has landed and the feed refetched.
+  const [migratedNow, setMigratedNow] = useState(false)
+
+  // Until this user's carry-over has landed, hold back anything this browser
+  // already dismissed or snoozed, so it does not flash before the server knows.
+  const heldBack = useMemo(() => {
+    if (mode !== 'engine' || migratedNow) return new Set<string>()
+    if (userId && alreadyMigrated(userId)) return new Set<string>()
+    const pending = pendingDismissals(data?.dismissalMigrations ?? [])
+    return new Set(pending.map((p) => p.id))
+  }, [data, migratedNow, mode, userId])
+
   const notifications = useMemo(
-    () => (mode === 'engine' ? (data?.notifications ?? []) : []),
-    [data, mode],
+    () =>
+      mode === 'engine'
+        ? (data?.notifications ?? []).filter(
+            // A tile stays out while its own dismissal is in flight, even if a
+            // refetch returns it.
+            (n) => !heldBack.has(n.id) && !dismissingIds.includes(n.id),
+          )
+        : [],
+    [data, dismissingIds, heldBack, mode],
   )
 
   const tiles = useMemo(
@@ -84,28 +119,43 @@ export function NotificationProvider({
   )
 
   const send = useCallback(
-    (events: NotificationEvent[], onDelivered?: () => void) => {
+    (
+      events: NotificationEvent[],
+      onDelivered?: () => void,
+      onFailed?: () => void,
+    ) => {
       if (!events.length) return
+      // mutateAsync, because mutate() fires callbacks only for the latest call.
       // Measurement must never break the page, so a failed post is dropped.
-      trackEvents.mutate(events, {
-        onSuccess: () => onDelivered?.(),
-        onError: () => undefined,
-      })
+      void trackEvents
+        .mutateAsync(events)
+        .then(() => onDelivered?.())
+        .catch(() => onFailed?.())
     },
     [trackEvents],
   )
 
   const recordImpression = useCallback(
     (notification: ServedNotification) => {
-      if (reportedImpressions.current.has(notification.id)) return
-      reportedImpressions.current.add(notification.id)
-      send([
-        {
-          notificationId: notification.id,
-          type: 'impression',
-          variantId: notification.variantId,
+      const { id } = notification
+      if (reportedImpressions.current.has(id)) return
+      if (impressionsInFlight.current.has(id)) return
+      impressionsInFlight.current.add(id)
+      send(
+        [
+          {
+            notificationId: id,
+            type: 'impression',
+            variantId: notification.variantId,
+          },
+        ],
+        // Marked reported only on success, so a failed post is retried.
+        () => {
+          impressionsInFlight.current.delete(id)
+          reportedImpressions.current.add(id)
         },
-      ])
+        () => impressionsInFlight.current.delete(id),
+      )
     },
     [send],
   )
@@ -125,41 +175,82 @@ export function NotificationProvider({
 
   const dismiss = useCallback(
     (notification: ServedNotification, snoozeHours?: number) => {
-      dismissMutation.mutate({ id: notification.id, snoozeHours })
+      const { id } = notification
+      setDismissingIds((ids) => (ids.includes(id) ? ids : [...ids, id]))
+      // mutateAsync, so overlapping dismissals each keep their own completion.
+      void dismissMutation
+        .mutateAsync({ id, snoozeHours })
+        // The hook's onError restores the tile and raises the toast.
+        .catch(() => undefined)
+        .finally(() =>
+          setDismissingIds((ids) => ids.filter((each) => each !== id)),
+        )
     },
     [dismissMutation],
   )
 
-  // Carry this browser's existing dismissals up to the account, once, the first
-  // time the engine serves anything. Runs on notifications rather than on mount
-  // because it needs the feed's ids to know what to dismiss.
+  const isDismissing = useCallback(
+    (id: string) => dismissingIds.includes(id),
+    [dismissingIds],
+  )
+
+  // Carry this browser's legacy dismissals over to the account, once per user.
+  // The server lists which storage key each record replaces.
   const migrationAttempted = useRef(false)
   useEffect(() => {
-    if (mode !== 'engine' || migrationAttempted.current) return
-    if (!data?.notifications?.length) return
-    if (alreadyMigrated()) {
-      migrationAttempted.current = true
-      return
-    }
-
+    if (mode !== 'engine' || !userId || migrationAttempted.current) return
+    const migrations = data?.dismissalMigrations ?? []
+    // An empty list sets no marker, so a later list is still carried over.
+    if (!migrations.length) return
     migrationAttempted.current = true
-    const keyToId = new Map(data.notifications.map((n) => [n.key, n.id]))
-    const events = pendingDismissalEvents(keyToId)
+    if (alreadyMigrated(userId)) return
 
-    if (!events.length) {
-      markMigrated()
+    const pending = pendingDismissals(migrations)
+    if (!pending.length) {
+      markMigrated(userId)
+      setMigratedNow(true)
       return
     }
 
-    // Marked only once the server has the dismissals. Marking it before the post
-    // lands would mean a network error lost them permanently, and the engine
-    // would then show messages this reader had already cleared.
-    send(events, markMigrated)
-  }, [data, mode, send])
+    // Marked, and the hold released, only after every post succeeded and a
+    // feed refetch succeeded, so server state takes over without a flash. A
+    // failed post is retried on the next load. A failed refetch is retried
+    // here without posting again.
+    const finish = async () => {
+      for (let attempt = 1; attempt <= MIGRATION_REFETCH_ATTEMPTS; attempt++) {
+        try {
+          await queryClient.refetchQueries(
+            { queryKey: queryKeys.notificationFeed, exact: true },
+            { throwOnError: true },
+          )
+          markMigrated(userId)
+          setMigratedNow(true)
+          return
+        } catch {
+          if (attempt === MIGRATION_REFETCH_ATTEMPTS) return
+          await new Promise((resolve) =>
+            setTimeout(resolve, attempt * MIGRATION_REFETCH_DELAY_MS),
+          )
+        }
+      }
+    }
+    void migrateDismissals
+      .mutateAsync(pending)
+      .then(finish)
+      .catch(() => undefined)
+  }, [data, migrateDismissals, mode, queryClient, userId])
 
   const value = useMemo(
-    () => ({ mode, tiles, modals, recordImpression, recordClick, dismiss }),
-    [mode, tiles, modals, recordImpression, recordClick, dismiss],
+    () => ({
+      mode,
+      tiles,
+      modals,
+      isDismissing,
+      recordImpression,
+      recordClick,
+      dismiss,
+    }),
+    [mode, tiles, modals, isDismissing, recordImpression, recordClick, dismiss],
   )
 
   return (
