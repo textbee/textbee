@@ -68,7 +68,7 @@ export const MAX_REPEATS = 3
 export const POLL_MIN_GAP_MS = 1500
 export const POLL_INTERVAL_SECONDS = 3
 // A last safety net; the cap per network keeps the count well below it
-export const MAX_PENDING = 20000
+export const MAX_PENDING = 50000
 export const CREATE_LIMIT_PER_HOUR = 60
 // Unexpired pending requests per network: the IPv4 address, or the first 64
 // bits of an IPv6 address. A new start ends the older requests of its install.
@@ -79,8 +79,9 @@ export const WRONG_CODES_PER_HOUR = 20
 // Users the wrong-code count keeps at most; the oldest entries go first
 const WRONG_CODE_USERS_MAX = 10_000
 const CODE_TRIES = 5
-const NEVER_APPROVED_KEEP_MS = DAY_MS
-const KEEP_MS = 30 * DAY_MS
+// A request that was never approved is removed this long after it expires;
+// an approved request has no removal date
+const NEVER_APPROVED_KEEP_MS = 7 * DAY_MS
 // The first app build with sign-in
 export const SIGN_IN_MIN_VERSION_CODE = 23
 const RECENT_DEVICE_MS = 30 * DAY_MS
@@ -981,7 +982,6 @@ export class DeviceLinksService {
       approveMatch: match,
       codeTyped: input.typedCode !== undefined,
       approvedAt: decidedAt,
-      deleteAt: new Date((link.createdAt ?? now).getTime() + KEEP_MS),
     }
     if (chosen.action === 'new') {
       update.chosenName = input.action === 'new' && input.name ? input.name : choices.defaultName
@@ -992,7 +992,7 @@ export class DeviceLinksService {
     }
     const approved = await this.deviceLinkModel.findOneAndUpdate(
       { _id: link._id, status: 'pending', expiresAt: { $gt: decidedAt } },
-      { $set: update },
+      { $set: update, $unset: { deleteAt: 1 } },
     )
     if (!approved) throw fail(HttpStatus.NOT_FOUND, { error: ERRORS.codeNotFound })
     return { status: 'approved' }

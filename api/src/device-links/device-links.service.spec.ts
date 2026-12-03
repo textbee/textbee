@@ -497,7 +497,7 @@ describe('DeviceLinksService', () => {
         installId: 'i1',
         appVersionCode: 23,
       })
-      expect(row.deleteAt.getTime() - row.expiresAt.getTime()).toBe(24 * 60 * 60 * 1000)
+      expect(row.deleteAt.getTime() - row.expiresAt.getTime()).toBe(7 * 24 * 60 * 60 * 1000)
     })
 
     it('answers autoOpenBrowser false by default', async () => {
@@ -586,6 +586,20 @@ describe('DeviceLinksService', () => {
       await service.approve(alice as any, first.displayCode, { action: 'new' }, browser())
       await start()
       expect(linkOf(first.displayCode).status).toBe('approved')
+    })
+
+    it('clears the removal date at approval, so an approved request stays', async () => {
+      const created = await start()
+      expect(linkOf(created.displayCode).deleteAt).toBeInstanceOf(Date)
+      await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
+      expect(linkOf(created.displayCode).deleteAt).toBeUndefined()
+    })
+
+    it('keeps the removal date of a cancelled request', async () => {
+      const created = await start()
+      const deleteAt = linkOf(created.displayCode).deleteAt
+      await service.deny(alice as any, created.displayCode)
+      expect(linkOf(created.displayCode).deleteAt).toEqual(deleteAt)
     })
 
     it('counts only requests that are still pending and unexpired', async () => {
