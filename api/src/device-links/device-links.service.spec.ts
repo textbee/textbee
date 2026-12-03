@@ -868,6 +868,8 @@ describe('DeviceLinksService', () => {
       expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: m2Text(1) })
       expect(apiKeys.rows).toHaveLength(0)
       expect(devices.rows).toHaveLength(1)
+      // Denied after approval, so it stays like any approved request
+      expect(linkOf(created.displayCode).deleteAt).toBeUndefined()
     })
 
     // A copy of the fields delivery must never change on an existing device
