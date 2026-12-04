@@ -105,7 +105,7 @@ import {
 } from './status-report-input'
 import { toDirection, toStoredType } from './message-direction'
 import { ParsedMessageQuery } from './message-query'
-import { pushData, smsAndroidConfig } from './fcm-push-options'
+import { FCM_BATCH_SIZE, pushData, smsAndroidConfig } from './fcm-push-options'
 import {
   FCM_SEND_SKIPPED_ERROR_CODE,
   shouldSkipFcmSend,
@@ -1756,9 +1756,8 @@ export class GatewayService {
       }
     }
 
-    // For non-queue path, convert back to simple array
-    const fcmMessages = fcmMessagesWithDelays.map(({ message }) => message)
-    const fcmMessagesBatches = fcmMessages.map((m) => [m])
+    // Without the queue, the pushes go out in sendEach calls of up to
+    // FCM_BATCH_SIZE messages each
     const fcmResponses: BatchResponse[] = []
     const skipped = shouldSkipFcmSend(device.user, deviceId)
 
@@ -1769,18 +1768,24 @@ export class GatewayService {
       )
     }
 
-    // fcmMessagesBatches holds one message per entry, so anything inside this
-    // loop runs once per recipient. The milestone is tracked outside it.
+    // sentSMSCount is read before the increments below, so a zero here means
+    // this send is the account's first.
     let isFirstSmsForAccount = device.sentSMSCount === 0
 
-    for (const batch of fcmMessagesBatches) {
+    for (let i = 0; i < fcmMessagesWithDelays.length; i += FCM_BATCH_SIZE) {
+      const chunk = fcmMessagesWithDelays.slice(i, i + FCM_BATCH_SIZE)
+      const chunkMessages = chunk.map(({ message }) => message)
+      // chunkSmsIds[j] is the message pushed by chunkMessages[j]
+      const chunkSmsIds = chunk.map(({ smsId }) => smsId)
       try {
         const response = skipped
-          ? skippedBatchResponse(batch.length)
-          : await firebaseAdmin.messaging().sendEach(batch)
+          ? skippedBatchResponse(chunkMessages.length)
+          : await firebaseAdmin.messaging().sendEach(chunkMessages)
 
         console.log(response)
         fcmResponses.push(response)
+
+        await this.markPushedMessagesDispatched(chunkSmsIds, response)
 
         this.deviceModel
           .findByIdAndUpdate(deviceId, {
@@ -1803,18 +1808,9 @@ export class GatewayService {
         console.log('Failed to send SMS: FCM')
         console.log(e)
 
-        const smsIds = batch
-          .map((m) => {
-            try {
-              return JSON.parse(m.data.smsData).smsId
-            } catch {
-              return undefined
-            }
-          })
-          .filter(Boolean)
-        // Earlier entries may have gone out, so this must not throw
+        // Earlier chunks may have gone out, so this must not throw
         await this.quietly('fail unsent messages', () =>
-          this.failUnsentMessages({ _id: { $in: smsIds } }, e.message),
+          this.failUnsentMessages({ _id: { $in: chunkSmsIds } }, e.message),
         )
         this.smsBatchModel
           .findByIdAndUpdate(smsBatch._id, { $set: { error: e.message } })
