@@ -208,9 +208,9 @@ export class DeviceLink {
   @Prop({ type: Date, required: true })
   expiresAt: Date
 
-  // The TTL index removes the record at this time
-  @Prop({ type: Date, required: true })
-  deleteAt: Date
+  // The TTL index removes the record at this time; approval clears it
+  @Prop({ type: Date })
+  deleteAt?: Date
 
   createdAt?: Date
   updatedAt?: Date
