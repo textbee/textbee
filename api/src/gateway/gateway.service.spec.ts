@@ -2764,6 +2764,110 @@ describe('GatewayService', () => {
         }
       })
 
+      it('marks each accepted push as dispatched', async () => {
+        jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+          successCount: 2,
+          failureCount: 1,
+          responses: [
+            { success: true, messageId: 'projects/p/messages/1' },
+            {
+              success: false,
+              error: { code: 'messaging/internal-error' } as any,
+            },
+            { success: true, messageId: 'projects/p/messages/3' },
+          ],
+        })
+
+        await service.sendBulkSMS(mockDeviceId, bulkInput(3))
+
+        expect(mockSmsModel.bulkWrite).toHaveBeenCalledTimes(1)
+        const ops = mockSmsModel.bulkWrite.mock.calls[0][0]
+        expect(ops.map((op) => op.updateOne.filter._id)).toEqual([
+          createdSmsIds[0],
+          createdSmsIds[2],
+        ])
+        expect(ops[1].updateOne).toEqual({
+          filter: {
+            _id: createdSmsIds[2],
+            status: { $in: ['pending', 'dispatched', 'unknown'] },
+            // An interrupted send the phone reported first stays unknown
+            errorCode: { $ne: 'SEND_INTERRUPTED' },
+          },
+          update: {
+            $set: {
+              status: 'dispatched',
+              dispatchedAt: expect.any(Date),
+              'metadata.fcmMessageId': 'projects/p/messages/3',
+            },
+            $inc: { dispatchAttempts: 1 },
+          },
+        })
+      })
+
+      it('matches the results of each push call to the messages of that call', async () => {
+        jest
+          .spyOn(firebaseAdmin.messaging(), 'sendEach')
+          .mockImplementation(acceptAll)
+
+        await service.sendBulkSMS(mockDeviceId, bulkInput(FCM_BATCH_SIZE + 1))
+
+        const writes = mockSmsModel.bulkWrite.mock.calls.map(([ops]) => ops)
+        expect(writes).toHaveLength(2)
+        expect(writes[0].map((op) => op.updateOne.filter._id)).toEqual(
+          createdSmsIds.slice(0, FCM_BATCH_SIZE),
+        )
+        expect(writes[1]).toHaveLength(1)
+        expect(writes[1][0].updateOne.filter._id).toEqual(
+          createdSmsIds[FCM_BATCH_SIZE],
+        )
+        expect(
+          writes[1][0].updateOne.update.$set['metadata.fcmMessageId'],
+        ).toBe('projects/p/messages/0')
+      })
+
+      it('does not mark the messages of a push call that throws', async () => {
+        jest
+          .spyOn(firebaseAdmin.messaging(), 'sendEach')
+          .mockRejectedValueOnce(new Error('fcm down'))
+          .mockImplementationOnce(acceptAll)
+
+        await service.sendBulkSMS(mockDeviceId, bulkInput(FCM_BATCH_SIZE + 1))
+
+        const marked = mockSmsModel.bulkWrite.mock.calls.flatMap(([ops]) =>
+          ops.map((op) => op.updateOne.filter._id),
+        )
+        expect(marked).toEqual([createdSmsIds[FCM_BATCH_SIZE]])
+      })
+
+      it('keeps sending and answers normally when the dispatched write fails', async () => {
+        const sendEach = jest
+          .spyOn(firebaseAdmin.messaging(), 'sendEach')
+          .mockImplementation(acceptAll)
+        mockSmsModel.bulkWrite.mockRejectedValueOnce(new Error('write failed'))
+        const failUnsent = jest.spyOn(service as any, 'failUnsentMessages')
+        const consoleError = jest
+          .spyOn(console, 'error')
+          .mockImplementation(() => {})
+
+        try {
+          const result = await service.sendBulkSMS(
+            mockDeviceId,
+            bulkInput(FCM_BATCH_SIZE + 1),
+          )
+
+          expect(sendEach).toHaveBeenCalledTimes(2)
+          expect(failUnsent).not.toHaveBeenCalled()
+          expect(result).toMatchObject({
+            success: true,
+            successCount: FCM_BATCH_SIZE + 1,
+            failureCount: 0,
+          })
+        } finally {
+          failUnsent.mockRestore()
+          consoleError.mockRestore()
+        }
+      })
+
       it('withholds the pushes for a listed user, one answer per push call', async () => {
         process.env.FCM_SEND_SKIP_USER_IDS = String(mockDevice.user)
         try {
@@ -2781,6 +2885,13 @@ describe('GatewayService', () => {
             { smsBatch: mockSmsBatch._id },
             { $set: { errorCode: 'FCM_SEND_SKIPPED' } },
           )
+          // Marked dispatched as for a real push, without the sentinel as the
+          // message id
+          const ops = mockSmsModel.bulkWrite.mock.calls.flatMap(([ops]) => ops)
+          expect(ops).toHaveLength(FCM_BATCH_SIZE + 1)
+          expect(ops[0].updateOne.update.$set).not.toHaveProperty([
+            'metadata.fcmMessageId',
+          ])
         } finally {
           delete process.env.FCM_SEND_SKIP_USER_IDS
         }

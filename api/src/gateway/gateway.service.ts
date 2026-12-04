@@ -1785,6 +1785,8 @@ export class GatewayService {
         console.log(response)
         fcmResponses.push(response)
 
+        await this.markPushedMessagesDispatched(chunkSmsIds, response)
+
         this.deviceModel
           .findByIdAndUpdate(deviceId, {
             $inc: { sentSMSCount: response.successCount },
