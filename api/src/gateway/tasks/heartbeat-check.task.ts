@@ -6,14 +6,16 @@ import { Device, DeviceDocument } from '../schemas/device.schema'
 import { User, UserDocument } from '../../users/schemas/user.schema'
 import * as firebaseAdmin from 'firebase-admin'
 import { BatchResponse, Message } from 'firebase-admin/messaging'
-import { heartbeatAndroidConfig, pushData } from '../fcm-push-options'
+import {
+  FCM_BATCH_SIZE,
+  heartbeatAndroidConfig,
+  pushData,
+} from '../fcm-push-options'
 import { withSendTimeout } from '../queue/send-timeout'
 import { MonitoredJob, pingJob } from '../../common/job-monitor'
 import { resolveSetting } from '../app-settings'
 import { deviceVersionCode } from '../push-ownership'
 
-// FCM accepts at most 500 messages per sendEach call
-export const FCM_BATCH_SIZE = 500
 // A device is stale once it has not reported for this long
 export const STALE_AFTER_MS = 30 * 60 * 1000
 // From this build the device's own job period sets its limit

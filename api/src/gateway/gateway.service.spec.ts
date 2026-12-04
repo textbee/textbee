@@ -34,8 +34,9 @@ import { decodeCursor } from './cursor'
 import { APP_VERSION_HISTORY_PROJECTION } from './app-version-history'
 import { User } from '../users/schemas/user.schema'
 import { UserRole } from '../users/user-roles.enum'
-import { BatchResponse } from 'firebase-admin/messaging'
+import { BatchResponse, Message } from 'firebase-admin/messaging'
 import { planDispatchWaves } from './queue/dispatch-pacing'
+import { FCM_BATCH_SIZE } from './fcm-push-options'
 import { findSmsError, smsErrorFields } from './sms-errors'
 import { SEND_INTERRUPTED_MESSAGE } from './error-history'
 
@@ -2500,6 +2501,32 @@ describe('GatewayService', () => {
       failureCount: 0,
       responses: [],
     }
+    // One entry with count recipients
+    const bulkInput = (count: number): SendBulkSMSInputDTO => {
+      const recipients = Array.from(
+        { length: count },
+        (_, i) => `+1555${String(i).padStart(7, '0')}`,
+      )
+      return {
+        messageTemplate: 'Hello',
+        messages: [
+          {
+            message: 'Hello',
+            recipients,
+            smsBody: 'Hello',
+            receivers: recipients,
+          },
+        ],
+      }
+    }
+    const acceptAll = async (messages: Message[]): Promise<BatchResponse> => ({
+      successCount: messages.length,
+      failureCount: 0,
+      responses: messages.map((_, i) => ({
+        success: true,
+        messageId: `projects/p/messages/${i}`,
+      })),
+    })
 
     beforeEach(() => {
       mockDeviceModel.findById.mockResolvedValue(mockDevice)
@@ -2531,7 +2558,11 @@ describe('GatewayService', () => {
       const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
       const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {})
       try {
-        const result = await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput)
+        // One more than a push call takes, so the second call fails
+        const result = await service.sendBulkSMS(
+          mockDeviceId,
+          bulkInput(FCM_BATCH_SIZE + 1),
+        )
 
         expect(failUnsent).toHaveBeenCalledTimes(1)
         expect(result).toEqual({
@@ -2604,6 +2635,156 @@ describe('GatewayService', () => {
       expect(mockSmsModel.create).toHaveBeenCalled()
       expect(firebaseAdmin.messaging().sendEach).toHaveBeenCalled()
       expect(result).toHaveProperty('success', true)
+    })
+
+    describe('without the queue', () => {
+      let createdSmsIds: Types.ObjectId[]
+      let consoleLog: jest.SpyInstance
+      const pushedSmsIds = (messages: Message[]) =>
+        messages.map((m) => JSON.parse(m.data.smsData).smsId)
+      const sentCountIncrements = () =>
+        mockDeviceModel.findByIdAndUpdate.mock.calls
+          .map(([, update]) => update?.$inc?.sentSMSCount)
+          .filter((increment) => increment !== undefined)
+
+      beforeEach(() => {
+        createdSmsIds = []
+        mockSmsModel.create.mockImplementation(async (doc) => {
+          const _id = new Types.ObjectId()
+          createdSmsIds.push(_id)
+          return { ...doc, _id }
+        })
+        // Each push call logs its whole response
+        consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {})
+      })
+
+      afterEach(() => {
+        consoleLog.mockRestore()
+      })
+
+      it('pushes up to FCM_BATCH_SIZE messages per FCM call, in request order', async () => {
+        const sendEach = jest
+          .spyOn(firebaseAdmin.messaging(), 'sendEach')
+          .mockImplementation(acceptAll)
+        const count = FCM_BATCH_SIZE * 2 + 1
+
+        const result = await service.sendBulkSMS(mockDeviceId, bulkInput(count))
+
+        expect(
+          sendEach.mock.calls.map(([messages]) => messages.length),
+        ).toEqual([FCM_BATCH_SIZE, FCM_BATCH_SIZE, 1])
+        expect(
+          sendEach.mock.calls.flatMap(([messages]) => pushedSmsIds(messages)),
+        ).toEqual(createdSmsIds.map(String))
+        expect(result).toMatchObject({
+          success: true,
+          successCount: count,
+          failureCount: 0,
+        })
+        expect(result.fcmResponses).toHaveLength(3)
+      })
+
+      it('sends entries that fit in one push call in a single call', async () => {
+        const sendEach = jest
+          .spyOn(firebaseAdmin.messaging(), 'sendEach')
+          .mockImplementation(acceptAll)
+
+        await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput)
+
+        expect(sendEach).toHaveBeenCalledTimes(1)
+        expect(pushedSmsIds(sendEach.mock.calls[0][0])).toEqual(
+          createdSmsIds.map(String),
+        )
+      })
+
+      it('counts the sent messages once per push call and marks the first SMS once', async () => {
+        mockDeviceModel.findById.mockResolvedValue({
+          ...mockDevice,
+          sentSMSCount: 0,
+        })
+        jest
+          .spyOn(firebaseAdmin.messaging(), 'sendEach')
+          .mockImplementationOnce(acceptAll)
+          .mockResolvedValueOnce({
+            successCount: 1,
+            failureCount: 1,
+            responses: [
+              { success: true, messageId: 'projects/p/messages/0' },
+              {
+                success: false,
+                error: { code: 'messaging/internal-error' } as any,
+              },
+            ],
+          })
+
+        await service.sendBulkSMS(mockDeviceId, bulkInput(FCM_BATCH_SIZE + 2))
+
+        expect(sentCountIncrements()).toEqual([FCM_BATCH_SIZE, 1])
+        expect(mockUsersService.markMilestone).toHaveBeenCalledTimes(1)
+        expect(mockUsersService.markMilestone).toHaveBeenCalledWith(
+          mockDevice.user,
+          'firstSmsAt',
+        )
+      })
+
+      it('fails only the messages of a push call that throws, and keeps going', async () => {
+        const sendEach = jest
+          .spyOn(firebaseAdmin.messaging(), 'sendEach')
+          .mockRejectedValueOnce(new Error('fcm down'))
+          .mockImplementationOnce(acceptAll)
+        const failUnsent = jest.spyOn(service as any, 'failUnsentMessages')
+
+        try {
+          const result = await service.sendBulkSMS(
+            mockDeviceId,
+            bulkInput(FCM_BATCH_SIZE + 1),
+          )
+
+          expect(sendEach).toHaveBeenCalledTimes(2)
+          expect(failUnsent).toHaveBeenCalledTimes(1)
+          expect(failUnsent).toHaveBeenCalledWith(
+            { _id: { $in: createdSmsIds.slice(0, FCM_BATCH_SIZE) } },
+            'fcm down',
+          )
+          expect(mockSmsBatchModel.findByIdAndUpdate).toHaveBeenCalledWith(
+            mockSmsBatch._id,
+            { $set: { error: 'fcm down' } },
+          )
+          expect(sentCountIncrements()).toEqual([1])
+          expect(result).toMatchObject({
+            success: true,
+            successCount: 1,
+            failureCount: 0,
+          })
+          expect(mockBatchStatus.refresh).toHaveBeenCalledWith([
+            mockSmsBatch._id,
+          ])
+        } finally {
+          failUnsent.mockRestore()
+        }
+      })
+
+      it('withholds the pushes for a listed user, one answer per push call', async () => {
+        process.env.FCM_SEND_SKIP_USER_IDS = String(mockDevice.user)
+        try {
+          const result = await service.sendBulkSMS(
+            mockDeviceId,
+            bulkInput(FCM_BATCH_SIZE + 1),
+          )
+
+          expect(firebaseAdmin.messaging().sendEach).not.toHaveBeenCalled()
+          expect(
+            result.fcmResponses.map((response) => response.responses.length),
+          ).toEqual([FCM_BATCH_SIZE, 1])
+          expect(result.successCount).toBe(FCM_BATCH_SIZE + 1)
+          expect(mockSmsModel.updateMany).toHaveBeenCalledWith(
+            { smsBatch: mockSmsBatch._id },
+            { $set: { errorCode: 'FCM_SEND_SKIPPED' } },
+          )
+        } finally {
+          delete process.env.FCM_SEND_SKIP_USER_IDS
+        }
+      })
     })
 
     it('should queue bulk SMS if queue is enabled', async () => {

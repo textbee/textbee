@@ -3,7 +3,6 @@ import * as firebaseAdmin from 'firebase-admin'
 import * as jobMonitor from '../../common/job-monitor'
 import {
   BATCH_RETRY_DELAY_MS,
-  FCM_BATCH_SIZE,
   HeartbeatCheckTask,
   isPermanentFcmTokenError,
   PUSH_SPREAD_MS,
@@ -12,6 +11,7 @@ import {
   staleAfterMs,
 } from './heartbeat-check.task'
 import { setPlatformValues } from '../app-settings'
+import { FCM_BATCH_SIZE } from '../fcm-push-options'
 
 jest.mock('firebase-admin', () => {
   const sendEach = jest.fn()
