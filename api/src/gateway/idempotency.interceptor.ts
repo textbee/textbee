@@ -63,7 +63,7 @@ const KEY_REUSED_ERROR =
 const UNAVAILABLE_ERROR =
   'Idempotency-Key is not available right now. Retry shortly with the same key. Send without the header only if you know the first request did not send.'
 const IN_PROGRESS_ERROR =
-  'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait for it, or send with a new key.'
+  'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key. If it still answers 409, check whether its messages went out, and send with a new key only if they did not.'
 
 function fail(error: string, status: HttpStatus): never {
   throw new HttpException({ success: false, error }, status)
