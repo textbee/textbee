@@ -109,7 +109,7 @@ const IDEMPOTENCY_KEY_HEADER_DOC = {
     `A retry while the first request is still running gets 409. The same key with a different request body or route gets 422. ` +
     `When the first request fails before any message went out, the key is freed and a retry is processed as new. When it fails after some messages went out, that error answer is kept and replayed. ` +
     `When keys are temporarily unavailable, a request with a key gets 503 and nothing is sent. Retry shortly with the same key. Send without the header only if you know the first request did not send. ` +
-    `A request that stops without any answer, for example when the server restarts, keeps its key until the ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours end, because its messages may already have been sent. A retry with that key gets 409. Send with a new key only after you checked that its messages did not go out.`,
+    `A request that stops without any answer, for example when the server restarts, keeps its key until the ${IDEMPOTENCY_KEY_TTL_SECONDS / 3600} hours end, because its messages may already have been sent. A retry with that key gets 409. A send with a new key can send the messages twice.`,
   schema: { type: 'string', minLength: 1, maxLength: 255 },
 } as const
 
@@ -131,7 +131,7 @@ const DEPRECATED_SEND_BAD_REQUEST_RESPONSE = {
 const IDEMPOTENCY_IN_PROGRESS_RESPONSE = {
   status: 409,
   description:
-    'An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key. If it still answers 409, check whether its messages went out, and send with a new key only if they did not.',
+    'An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key. A send with a new key can send the messages twice.',
 } as const
 
 const IDEMPOTENCY_UNAVAILABLE_RESPONSE = {
