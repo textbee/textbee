@@ -167,7 +167,7 @@
             "description": "This account cannot send or receive messages."
           },
           "409": {
-            "description": "An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key. A send with a new key can send the messages twice."
+            "description": "An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key within 24 hours of the first request. A retry after that, or a send with a new key, can send the messages twice."
           },
           "422": {
             "description": "This Idempotency-Key was already used with a different request. Use a new key for a new send."
@@ -247,7 +247,7 @@
             "description": "This account cannot send or receive messages."
           },
           "409": {
-            "description": "An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key. A send with a new key can send the messages twice."
+            "description": "An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key within 24 hours of the first request. A retry after that, or a send with a new key, can send the messages twice."
           },
           "422": {
             "description": "This Idempotency-Key was already used with a different request. Use a new key for a new send."

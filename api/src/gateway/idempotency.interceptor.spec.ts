@@ -329,7 +329,7 @@ describe('IdempotencyInterceptor', () => {
     expect(error.getResponse()).toEqual({
       success: false,
       error:
-        'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key. A send with a new key can send the messages twice.',
+        'A request with this Idempotency-Key is still in progress, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key within 24 hours of the first request. A retry after that, or a send with a new key, can send the messages twice.',
     })
     expect(handler).not.toHaveBeenCalled()
     expect(model.deleteOne).not.toHaveBeenCalled()

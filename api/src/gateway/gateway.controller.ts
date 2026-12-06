@@ -131,7 +131,7 @@ const DEPRECATED_SEND_BAD_REQUEST_RESPONSE = {
 const IDEMPOTENCY_IN_PROGRESS_RESPONSE = {
   status: 409,
   description:
-    'An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key. A send with a new key can send the messages twice.',
+    'An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key within 24 hours of the first request. A retry after that, or a send with a new key, can send the messages twice.',
 } as const
 
 const IDEMPOTENCY_UNAVAILABLE_RESPONSE = {
