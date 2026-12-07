@@ -113,6 +113,22 @@ export class WebhookNoteDTO {
   text: string
 }
 
+export class WebhookCreatorDTO {
+  @ApiProperty({
+    type: String,
+    enum: ['app'],
+    description: 'Who created the subscription. app is an AI app you connected.',
+  })
+  kind: 'app'
+
+  @ApiProperty({
+    type: String,
+    description: 'Name of the connected app, as shown under API Keys, Connected apps.',
+    example: 'Claude',
+  })
+  name: string
+}
+
 export class WebhookSubscriptionDTO {
   @ApiProperty({ type: String, description: 'Subscription id.' })
   _id: string
@@ -154,9 +170,19 @@ export class WebhookSubscriptionDTO {
 
   @ApiProperty({
     type: String,
-    description: 'Secret used to sign deliveries.',
+    required: false,
+    description:
+      'Secret used to sign deliveries. Not returned to keys of connected AI apps: such an app keeps the secret it sent when it created the webhook.',
   })
-  signingSecret: string
+  signingSecret?: string
+
+  @ApiProperty({
+    type: WebhookCreatorDTO,
+    required: false,
+    description:
+      'Present when a connected AI app created the subscription. Absent for subscriptions made in the dashboard or with your own API keys.',
+  })
+  createdBy?: WebhookCreatorDTO
 
   @ApiProperty({ type: Number, description: 'Deliveries that succeeded.' })
   successfulDeliveryCount: number

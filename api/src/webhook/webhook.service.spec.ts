@@ -580,6 +580,18 @@ describe('WebhookService', () => {
       expect(webhookSubscriptionModel.create).toHaveBeenCalledTimes(1)
     })
 
+    it('stores the API key that created the webhook, and nothing without one', async () => {
+      const { service, webhookSubscriptionModel } = setup({ webhookLimit: 10 }, 0)
+      const keyId = new Types.ObjectId()
+
+      await service.create({ user, createWebhookDto: createDto, createdByApiKey: keyId })
+      await service.create({ user, createWebhookDto: createDto })
+
+      const [[withKey], [withoutKey]] = webhookSubscriptionModel.create.mock.calls
+      expect(withKey.createdByApiKey).toBe(keyId)
+      expect(withoutKey).not.toHaveProperty('createdByApiKey')
+    })
+
     it('does not cap the limit at 25', async () => {
       const { service, webhookSubscriptionModel } = setup({ webhookLimit: 100 }, 60)
 

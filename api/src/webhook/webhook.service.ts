@@ -391,7 +391,15 @@ export class WebhookService {
       },
     }
   }
-  async create({ user, createWebhookDto }) {
+  async create({
+    user,
+    createWebhookDto,
+    createdByApiKey,
+  }: {
+    user: any
+    createWebhookDto: any
+    createdByApiKey?: Types.ObjectId
+  }) {
     const { name, events, deliveryUrl, signingSecret, deviceIds } =
       createWebhookDto
 
@@ -445,6 +453,7 @@ export class WebhookService {
       deliveryUrl,
       signingSecret,
       deviceIds: subscriptionDeviceIds,
+      ...(createdByApiKey && { createdByApiKey }),
     })
 
     return webhookSubscription

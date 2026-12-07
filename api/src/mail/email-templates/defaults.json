@@ -134,6 +134,46 @@
       "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. It can send SMS, read messages, see your devices and plan usage, and manage webhooks.\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
     },
     {
+      "key": "T6",
+      "stream": "account",
+      "name": "Webhook added",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "appName": "Claude",
+        "deliveryUrl": "https://example.com/textbee/webhook",
+        "events": "MESSAGE_RECEIVED",
+        "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
+      },
+      "subject": "A webhook was added to your textbee account",
+      "preheader": "{{appName}} added a webhook to your account.",
+      "body": "# A webhook was added\n\nHi {{firstName}},\n\n{{appName}} added a webhook to your textbee account. textbee sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, open Webhooks in your dashboard ({{webhooksUrl}}), turn the webhook off, and disconnect the app under API Keys, Connected apps."
+    },
+    {
+      "key": "T7",
+      "stream": "account",
+      "name": "Webhook address changed",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "appName": "Claude",
+        "deliveryUrl": "https://example.com/textbee/webhook",
+        "events": "MESSAGE_RECEIVED",
+        "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
+      },
+      "subject": "A webhook address was changed in your textbee account",
+      "preheader": "{{appName}} changed where a webhook sends your SMS events.",
+      "body": "# A webhook address was changed\n\nHi {{firstName}},\n\n{{appName}} changed the address of a webhook in your textbee account. textbee now sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, open Webhooks in your dashboard ({{webhooksUrl}}), turn the webhook off, and disconnect the app under API Keys, Connected apps."
+    },
+    {
       "key": "U1",
       "stream": "usage",
       "name": "Close to the monthly limit",

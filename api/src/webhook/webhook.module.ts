@@ -18,6 +18,8 @@ import { MailModule } from '../mail/mail.module'
 import { BillingModule } from '../billing/billing.module'
 import { WebhookQueueService } from './queue/webhook-queue.service'
 import { WebhookQueueProcessor } from './queue/webhook-queue.processor'
+import { WebhookAppConnectionService } from './webhook-app-connection.service'
+import { ApiKey, ApiKeySchema } from '../auth/schemas/api-key.schema'
 
 @Module({
   imports: [
@@ -34,6 +36,7 @@ import { WebhookQueueProcessor } from './queue/webhook-queue.processor'
         name: Device.name,
         schema: DeviceSchema,
       },
+      { name: ApiKey.name, schema: ApiKeySchema },
     ]),
     BullModule.registerQueue({
       name: 'webhook-delivery',
@@ -49,7 +52,12 @@ import { WebhookQueueProcessor } from './queue/webhook-queue.processor'
     forwardRef(() => BillingModule),
   ],
   controllers: [WebhookController],
-  providers: [WebhookService, WebhookQueueService, WebhookQueueProcessor],
+  providers: [
+    WebhookService,
+    WebhookQueueService,
+    WebhookQueueProcessor,
+    WebhookAppConnectionService,
+  ],
   exports: [MongooseModule, WebhookService],
 })
 export class WebhookModule {}
