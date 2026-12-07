@@ -519,11 +519,9 @@ describe('WebhookService', () => {
       ],
       [
         'a version miss',
-        new mongoose.Error.VersionError(
-          { _doc: { _id: 'wh_1' } } as any,
-          0,
-          ['events'],
-        ),
+        new mongoose.Error.VersionError({ _doc: { _id: 'wh_1' } } as any, 0, [
+          'events',
+        ]),
       ],
     ])('answers 409 on %s at the save', async (_label, saveError) => {
       const { service, webhookSubscriptionModel } = build()
