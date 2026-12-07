@@ -111,8 +111,8 @@ export function deviceCountries(devices: DeviceLike[]): string[] {
   return [...countries]
 }
 
-// A local number read with one SIM country, only when it is a valid number
-// there, so a country that does not fit adds no stray match
+// A local number read with one SIM country, by the same rule as the stored
+// value: a valid or possible number there
 function validNational(raw: string, countryIso: string): string | undefined {
   const trimmed = raw.trim()
   if (LETTER.test(trimmed)) return undefined
@@ -131,7 +131,9 @@ function validNational(raw: string, countryIso: string): string | undefined {
       compact.replace(/\D/g, ''),
       country,
     )
-    return number?.isValid() ? number.number : undefined
+    return number && (number.isValid() || number.isPossible())
+      ? number.number
+      : undefined
   } catch {
     return undefined
   }

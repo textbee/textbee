@@ -129,10 +129,17 @@ describe('contactQueryValues', () => {
     expect(values).toContain('0912345678')
   })
 
-  it('adds only valid numbers per SIM country', () => {
+  it('reads a local number with each SIM country by the stored rule', () => {
     const values = contactQueryValues('0912345678', ['ET', 'US'])
-    expect(values.sort()).toEqual(['+251912345678', '0912345678'])
-    expect(values.some((value) => value.startsWith('+1'))).toBe(false)
+    expect(values).toContain('+251912345678')
+    expect(values).toContain('0912345678')
+  })
+
+  it('matches a possible US number the way it was stored', () => {
+    const stored = toContactNumber('5555550123', 'US')
+    expect(stored).toBe('+15555550123')
+    expect(contactQueryValues('5555550123', ['US'])).toContain(stored)
+    expect(contactQueryValues('(555) 555-0123', ['ET', 'US'])).toContain(stored)
   })
 
   it('reads a US number with a US SIM and finds an Ethiopian one written in full', () => {
