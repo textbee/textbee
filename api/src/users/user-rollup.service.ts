@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { AnyBulkWriteOperation, Model, Types } from 'mongoose'
-import { ApiKey, DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
+import { ApiKey, SERVER_MADE_KEY_SOURCES } from '../auth/schemas/api-key.schema'
 import { Device } from '../gateway/schemas/device.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { Subscription } from '../billing/schemas/subscription.schema'
@@ -123,8 +123,8 @@ export class UserRollupService {
         },
       ]),
       this.apiKeyModel.aggregate([
-        // A phone's sign-in key is not a key for the user's own code
-        { $match: { user: { $in: userIds }, source: { $ne: DEVICE_LINK_KEY_SOURCE } } },
+        // A phone's sign-in key or an app's key is not a key for the user's own code
+        { $match: { user: { $in: userIds }, source: { $nin: SERVER_MADE_KEY_SOURCES } } },
         {
           $group: {
             _id: '$user',
@@ -181,7 +181,7 @@ export class UserRollupService {
     const apiKeyCount = await this.apiKeyModel.countDocuments({
       user: userId,
       revokedAt: null,
-      source: { $ne: DEVICE_LINK_KEY_SOURCE },
+      source: { $nin: SERVER_MADE_KEY_SOURCES },
     })
 
     let totalSentSms = 0
