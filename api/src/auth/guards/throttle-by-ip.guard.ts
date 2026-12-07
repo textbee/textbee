@@ -15,18 +15,18 @@ import { SERVICE_SECRET_HEADER, serviceSecretMatches } from '../service-secret'
 export const IP_THROTTLE_LIMIT = 500
 export const IP_THROTTLE_TTL_MS = 60_000
 // All calls of the hosted MCP server together, a minute, counted per route.
-// The per-key count keys on any API key value the server passes on, so this
-// cap also bounds how many per-key counters its calls can make.
+// It comes first: a call over this cap stops before the per-key count, so the
+// cap also bounds how many per-key counters the server's calls can make.
 export const SERVICE_THROTTLER = 'service'
 export const SERVICE_THROTTLE_LIMIT = 20_000
 
 export const THROTTLERS: ThrottlerOptions[] = [
-  { ttl: IP_THROTTLE_TTL_MS, limit: IP_THROTTLE_LIMIT },
   {
     name: SERVICE_THROTTLER,
     ttl: IP_THROTTLE_TTL_MS,
     limit: SERVICE_THROTTLE_LIMIT,
   },
+  { ttl: IP_THROTTLE_TTL_MS, limit: IP_THROTTLE_LIMIT },
 ]
 
 @Injectable()

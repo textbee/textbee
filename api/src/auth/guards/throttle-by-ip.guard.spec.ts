@@ -1,7 +1,7 @@
 import { Controller, Get, INestApplication } from '@nestjs/common'
 import { APP_GUARD } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
-import { ThrottlerModule } from '@nestjs/throttler'
+import { ThrottlerModule, ThrottlerStorage } from '@nestjs/throttler'
 import { createHash } from 'crypto'
 import request from 'supertest'
 import { SERVICE_THROTTLER, THROTTLERS, ThrottlerByIpGuard } from './throttle-by-ip.guard'
@@ -137,8 +137,8 @@ describe('ThrottlerByIpGuard tracker for the hosted MCP server', () => {
 describe('throttlers of the app', () => {
   it('has the per-address count and the server cap', () => {
     expect(THROTTLERS).toEqual([
-      { ttl: 60_000, limit: 500 },
       { name: 'service', ttl: 60_000, limit: 20_000 },
+      { ttl: 60_000, limit: 500 },
     ])
   })
 })
@@ -160,9 +160,10 @@ describe('ThrottlerByIpGuard counts through the router', () => {
   const build = async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
+        // Same order as THROTTLERS: the server cap first
         ThrottlerModule.forRoot([
-          { ttl: 60_000, limit: 2 },
           { name: SERVICE_THROTTLER, ttl: 60_000, limit: 4 },
+          { ttl: 60_000, limit: 2 },
         ]),
       ],
       controllers: [ProbeController],
@@ -190,6 +191,9 @@ describe('ThrottlerByIpGuard counts through the router', () => {
     const statuses: number[] = []
     for (let i = 0; i < 6; i++) statuses.push((await server(`txb_random_${i}`)).status)
     expect(statuses).toEqual([200, 200, 200, 200, 429, 429])
+    // One server counter and four per-key counters: refused calls add none
+    const storage = app.get(ThrottlerStorage) as unknown as { storage: Map<string, unknown> }
+    expect(storage.storage.size).toBe(5)
   })
 
   it('keeps the per-key count for server calls', async () => {
