@@ -949,6 +949,76 @@ describe('app connections', () => {
       updateMany.mockRestore()
     })
 
+    it('revokes live app keys older than a day whose request was never stored as collected', async () => {
+      const row = (status: string) =>
+        connections.seed({ publicId: `p${Math.random()}`, status })
+      const collectedRow = row('collected')
+      const collectingRow = row('collecting')
+      const approvedRow = row('approved')
+      const kept = appKey({
+        createdAt: daysAgo(2),
+        appConnection: collectedRow._id,
+        lastUsedAt: new Date(),
+      })
+      const stuck = appKey({
+        createdAt: daysAgo(2),
+        appConnection: collectingRow._id,
+        lastUsedAt: new Date(),
+      })
+      const notCollected = appKey({
+        createdAt: daysAgo(3),
+        appConnection: approvedRow._id,
+      })
+      const rowGone = appKey({
+        createdAt: daysAgo(2),
+        appConnection: new Types.ObjectId(),
+      })
+      const noRow = appKey({ createdAt: daysAgo(2) })
+      const young = appKey({ createdAt: new Date(Date.now() - 60 * 60 * 1000) })
+      const oldRevoke = daysAgo(5)
+      const revokedOrphan = appKey({
+        createdAt: daysAgo(10),
+        revokedAt: oldRevoke,
+      })
+      const dashboardKey = apiKeys.seed({
+        user: userA._id,
+        createdAt: daysAgo(10),
+      })
+      const phoneKey = apiKeys.seed({
+        source: 'device-link',
+        user: userA._id,
+        createdAt: daysAgo(10),
+      })
+
+      const now = new Date()
+      await expect(service.revokeOrphanKeys(now)).resolves.toBe(4)
+
+      for (const key of [stuck, notCollected, rowGone, noRow])
+        expect(key.revokedAt).toBe(now)
+      for (const key of [kept, young, dashboardKey, phoneKey])
+        expect(key.revokedAt).toBeUndefined()
+      expect(revokedOrphan.revokedAt).toBe(oldRevoke)
+    })
+
+    it('walks every live app key in batches, past batches with nothing to revoke', async () => {
+      const collectedRow = connections.seed({
+        publicId: 'kept',
+        status: 'collected',
+      })
+      for (let i = 0; i < CLEANUP_BATCH_SIZE + 10; i++) {
+        appKey({ createdAt: daysAgo(2), appConnection: collectedRow._id })
+      }
+      for (let i = 0; i < 3; i++) appKey({ createdAt: daysAgo(2) })
+      const find = jest.spyOn(apiKeys, 'find')
+      await expect(service.revokeOrphanKeys()).resolves.toBe(3)
+      expect(find).toHaveBeenCalledTimes(2)
+      for (const call of find.mock.calls) {
+        expect(call[2]).toEqual({ sort: { _id: 1 }, limit: CLEANUP_BATCH_SIZE })
+      }
+      find.mockRestore()
+      expect(apiKeys.rows.filter((key) => key.revokedAt)).toHaveLength(3)
+    })
+
     it('logs the count from the daily task and never throws', async () => {
       appKey({ createdAt: daysAgo(100) })
       const log = jest
@@ -956,9 +1026,12 @@ describe('app connections', () => {
         .mockImplementation(() => undefined)
       const task = new AppConnectionCleanupTask(service)
       await task.revokeIdleKeys()
-      expect(log).toHaveBeenCalledWith('Revoked 1 idle app connection keys')
+      expect(log).toHaveBeenCalledWith(
+        'Revoked 1 idle and 0 orphaned app connection keys',
+      )
       const failing = new AppConnectionCleanupTask({
         revokeIdleKeys: jest.fn().mockRejectedValue(new Error('down')),
+        revokeOrphanKeys: jest.fn().mockResolvedValue(0),
       } as any)
       await expect(failing.revokeIdleKeys()).resolves.toBeUndefined()
       log.mockRestore()

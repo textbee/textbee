@@ -47,6 +47,8 @@ export const CONNECT_WINDOW_MS = 30 * MINUTE_MS
 // A request that was never collected is removed after this
 export const UNCOLLECTED_KEEP_MS = DAY_MS
 export const CLEANUP_BATCH_SIZE = 500
+// A key this old without a collected request was never handed out
+export const ORPHAN_KEY_AGE_MS = DAY_MS
 // Stops one run of the clean-up job from going on without end
 const CLEANUP_MAX_BATCHES = 200
 export const EMAIL_TEMPLATE_KEY = 'T5'
@@ -415,6 +417,60 @@ export class AppConnectionsService implements OnModuleInit {
       )
       revoked += result.modifiedCount ?? 0
       if (ids.length < CLEANUP_BATCH_SIZE) break
+    }
+    return revoked
+  }
+
+  /**
+   * Revokes live app connection keys older than a day whose request is
+   * missing or was never stored as collected. Collect stores the request
+   * right after it makes the key, so such a key was never handed out.
+   */
+  async revokeOrphanKeys(now = new Date()): Promise<number> {
+    const live: Record<string, unknown> = {
+      source: APP_CONNECTION_KEY_SOURCE,
+      revokedAt: null,
+      createdAt: { $lt: new Date(now.getTime() - ORPHAN_KEY_AGE_MS) },
+    }
+    let revoked = 0
+    let after: Types.ObjectId | undefined
+    for (let batch = 0; batch < CLEANUP_MAX_BATCHES; batch++) {
+      const keys = await this.apiKeyModel
+        .find(
+          { ...live, ...(after && { _id: { $gt: after } }) },
+          '_id appConnection',
+          {
+            sort: { _id: 1 },
+            limit: CLEANUP_BATCH_SIZE,
+          },
+        )
+        .lean()
+      if (keys.length === 0) break
+      after = keys[keys.length - 1]._id as Types.ObjectId
+      const connectionIds = keys
+        .map((key) => key.appConnection)
+        .filter((id): id is Types.ObjectId => !!id)
+      const collected = new Set(
+        (
+          await this.appConnectionModel
+            .find({ _id: { $in: connectionIds }, status: 'collected' }, '_id')
+            .lean()
+        ).map((row) => String(row._id)),
+      )
+      const orphans = keys
+        .filter(
+          (key) =>
+            !key.appConnection || !collected.has(String(key.appConnection)),
+        )
+        .map((key) => key._id)
+      if (orphans.length > 0) {
+        const result = await this.apiKeyModel.updateMany(
+          { _id: { $in: orphans }, revokedAt: null },
+          { $set: { revokedAt: now } },
+        )
+        revoked += result.modifiedCount ?? 0
+      }
+      if (keys.length < CLEANUP_BATCH_SIZE) break
     }
     return revoked
   }

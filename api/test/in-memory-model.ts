@@ -111,9 +111,20 @@ export class InMemoryModel {
     return this.findOne({ _id: id })
   }
 
-  find(filter: Row, _projection?: unknown, options: { limit?: number } = {}) {
+  find(
+    filter: Row,
+    _projection?: unknown,
+    options: { limit?: number; sort?: Record<string, 1 | -1> } = {},
+  ) {
     return new Query(() => {
       const found = this.rows.filter((row) => matches(row, filter)).map((row) => ({ ...row }))
+      // One sort field; ObjectIds and dates compare by their string and time
+      const [field, order] = Object.entries(options.sort ?? {})[0] ?? []
+      if (field) {
+        const value = (row: Row) =>
+          row[field] instanceof Date ? row[field].getTime() : String(row[field])
+        found.sort((a, b) => (value(a) < value(b) ? -order : value(a) > value(b) ? order : 0))
+      }
       return options.limit ? found.slice(0, options.limit) : found
     })
   }
