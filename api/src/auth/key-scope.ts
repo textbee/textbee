@@ -18,6 +18,12 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'GET /gateway/messages',
   'GET /gateway/devices',
   'GET /billing/usage',
+  // The secret is hidden from these keys and the owner gets an email when
+  // one adds a webhook or changes its address. DELETE stays out.
+  'GET /webhooks',
+  'GET /webhooks/:webhookId',
+  'POST /webhooks',
+  'PATCH /webhooks/:webhookId',
 ])
 
 // Routes a phone sign-in key may call, besides the routes of its own device
