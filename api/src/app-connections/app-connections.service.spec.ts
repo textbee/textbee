@@ -97,6 +97,14 @@ describe('app connections', () => {
       apiKeys as any,
       auth,
       { sendTemplated } as any,
+      {
+        findOne: jest.fn(async ({ _id }) => {
+          const user = Object.values(users).find(
+            (entry) => String(entry._id) === String(_id),
+          )
+          return user ? { ...user } : null
+        }),
+      } as any,
     )
     const moduleRef = await Test.createTestingModule({
       controllers: [AppConnectionsController],
@@ -207,11 +215,15 @@ describe('app connections', () => {
     })
 
     it('counts a secret shorter than 32 characters as off, and warns once at boot', async () => {
-      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined)
       process.env.APP_CONNECTIONS_SERVICE_SECRET = 'a'.repeat(31)
       service.onModuleInit()
       expect(warn).toHaveBeenCalledTimes(1)
-      expect(String(warn.mock.calls[0][0])).toContain('shorter than 32 characters')
+      expect(String(warn.mock.calls[0][0])).toContain(
+        'shorter than 32 characters',
+      )
       expect(String(warn.mock.calls[0][0])).not.toContain('a'.repeat(31))
       const res = await create(validBody(), 'a'.repeat(31))
       expect(res.status).toBe(503)
@@ -652,6 +664,31 @@ describe('app connections', () => {
       expect(res.status).toBe(200)
       expect(res.body.status).toBe('approved')
     })
+
+    it.each([
+      ['was removed', { removed: true }],
+      ['was banned', { isBanned: true }],
+      ['asked for deletion', { accountDeletionRequestedAt: new Date() }],
+    ])(
+      'answers 410 used and makes no key when the account %s after Allow',
+      async (_case, change) => {
+        const user = { _id: new Types.ObjectId(), email: 'late@example.com' }
+        users.late = user
+        const { id, collectToken, approval } = await allowed(
+          validBody(),
+          'late',
+        )
+        if ('removed' in change) delete users.late
+        else Object.assign(users.late, change)
+        const res = await collect(id, collectToken, approval)
+        delete users.late
+        expect(res.status).toBe(410)
+        expect(res.body).toEqual({ error: 'used' })
+        expect(apiKeys.rows).toHaveLength(0)
+        expect(rowOf(id).status).toBe('approved')
+        expect(sendTemplated).not.toHaveBeenCalled()
+      },
+    )
 
     it('answers 410 used to a repeat and keeps the first key live', async () => {
       const { id, collectToken, approval } = await allowed()

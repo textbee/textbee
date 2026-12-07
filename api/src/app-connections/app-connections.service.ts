@@ -21,6 +21,7 @@ import { resolveClientAddress } from '../common/client-address'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { appPublicUrl } from '../mail/email-links'
 import { MailService } from '../mail/mail.service'
+import { UsersService } from '../users/users.service'
 import {
   connectionKeyName,
   idleDays,
@@ -104,6 +105,7 @@ export class AppConnectionsService implements OnModuleInit {
     private readonly apiKeyModel: Model<ApiKeyDocument>,
     private readonly authService: AuthService,
     private readonly mailService: MailService,
+    private readonly usersService: UsersService,
   ) {}
 
   onModuleInit() {
@@ -303,6 +305,12 @@ export class AppConnectionsService implements OnModuleInit {
       return { status: 'denied' as const }
     }
     if (connection.status !== 'approved') throw used()
+
+    // The account may have been removed or blocked since it allowed the app
+    const user = (await this.usersService.findOne({
+      _id: connection.user,
+    })) as AccountUser | null
+    if (!user || user.isBanned || user.accountDeletionRequestedAt) throw used()
 
     // One collect wins; the secret in the filter refuses a secret replaced meanwhile
     const claimed = await this.appConnectionModel.findOneAndUpdate(
