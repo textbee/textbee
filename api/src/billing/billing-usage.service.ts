@@ -66,7 +66,7 @@ export function presentUsage(
   const endsAt = isFree
     ? null
     : cancelling
-      ? periodEnd
+      ? (periodEnd ?? toIso(record.subscriptionEndDate))
       : periodEnd
         ? null
         : toIso(record.subscriptionEndDate)

@@ -198,6 +198,19 @@ describe('presentUsage', () => {
     })
   })
 
+  it('shows the end date of a cancelling plan without a billing period', () => {
+    const body = presentUsage(
+      paid({
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: undefined,
+        subscriptionEndDate: new Date('2027-01-15T00:00:00.000Z'),
+      }) as any,
+      counts,
+    )
+    expect(body.renewsAt).toBeNull()
+    expect(body.endsAt).toBe('2027-01-15T00:00:00.000Z')
+  })
+
   it('shows the end date of a plan granted without a billing period', () => {
     const body = presentUsage(
       paid({
