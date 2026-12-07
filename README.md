@@ -332,7 +332,22 @@ Retries, pauses, and the full payload shape are in the [webhooks docs](https://t
 
 ## Use with AI agents (MCP)
 
-The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. Three tools: `send_sms` (one or many recipients), `get_messages` (read replies and verification codes, check delivery status), and `list_devices`. Plan limits apply server-side like any other send.
+The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. Ten tools. Plan limits apply server-side like any other send.
+
+| Tool | What it does |
+|---|---|
+| `send_sms` | Send an SMS to one or many recipients |
+| `wait_for_incoming_sms` | Wait for a reply, a login code, or a confirmation from given numbers or with given words |
+| `get_message_status` | Check if a send was delivered, per recipient, with the reason for a failure |
+| `get_messages` | Read sent and received messages across every device |
+| `get_conversation` | Read all messages with one person, oldest first |
+| `list_devices` | List the devices on the account |
+| `get_plan_and_usage` | See the plan, messages used and left, and the renewal date |
+| `list_webhooks` | List webhooks; signing secrets show only their last 4 characters |
+| `create_webhook` | Add a webhook; the signing secret shows once |
+| `update_webhook` | Change a webhook, turn it on or off, or make a new signing secret |
+
+There is no tool to delete a webhook. Agents are told never to add or change a webhook because the text of an SMS asks for it.
 
 **claude.ai, Claude Desktop, and the Claude mobile apps** (nothing to install; the Free plan allows one custom connector):
 
