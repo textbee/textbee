@@ -136,7 +136,7 @@
     {
       "key": "T6",
       "stream": "account",
-      "name": "Webhook added",
+      "name": "Webhook added by an app",
       "enabled": true,
       "sender": "notifications",
       "footer": "notice",
@@ -145,8 +145,8 @@
       "variables": {
         "firstName": "Sam",
         "appName": "Claude",
-        "deliveryUrl": "https://example.com/textbee/webhook",
-        "events": "MESSAGE_RECEIVED",
+        "deliveryUrl": "https://hooks.example.com/textbee",
+        "events": "MESSAGE_RECEIVED, MESSAGE_SENT",
         "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
       },
       "subject": "A webhook was added to your textbee account",
@@ -156,7 +156,7 @@
     {
       "key": "T7",
       "stream": "account",
-      "name": "Webhook address changed",
+      "name": "Webhook address changed by an app",
       "enabled": true,
       "sender": "notifications",
       "footer": "notice",
@@ -165,12 +165,12 @@
       "variables": {
         "firstName": "Sam",
         "appName": "Claude",
-        "deliveryUrl": "https://example.com/textbee/webhook",
-        "events": "MESSAGE_RECEIVED",
+        "deliveryUrl": "https://hooks.example.com/textbee",
+        "events": "MESSAGE_RECEIVED, MESSAGE_SENT",
         "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
       },
       "subject": "A webhook address was changed in your textbee account",
-      "preheader": "{{appName}} changed where a webhook sends your SMS events.",
+      "preheader": "{{appName}} changed a webhook address in your account.",
       "body": "# A webhook address was changed\n\nHi {{firstName}},\n\n{{appName}} changed the address of a webhook in your textbee account. textbee now sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, open Webhooks in your dashboard ({{webhooksUrl}}), turn the webhook off, and disconnect the app under API Keys, Connected apps."
     },
     {
