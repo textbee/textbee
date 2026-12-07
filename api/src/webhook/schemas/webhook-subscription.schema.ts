@@ -67,6 +67,11 @@ export class WebhookSubscription {
 
   @Prop({ type: Date })
   deletedAt?: Date
+
+  // The API key that created it, when one did. Absent on webhooks made in a
+  // dashboard session and on webhooks made before this field existed.
+  @Prop({ type: SchemaTypes.ObjectId })
+  createdByApiKey?: Types.ObjectId
 }
 
 export const WebhookSubscriptionSchema =

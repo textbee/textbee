@@ -96,6 +96,10 @@ describe('appConnectionKeyAllows', () => {
         'GET /gateway/messages',
         'GET /gateway/devices',
         'GET /billing/usage',
+        'GET /webhooks',
+        'GET /webhooks/:webhookId',
+        'POST /webhooks',
+        'PATCH /webhooks/:webhookId',
       ].sort(),
     )
   })
@@ -105,6 +109,10 @@ describe('appConnectionKeyAllows', () => {
     ['GET', '/gateway/messages'],
     ['GET', '/gateway/devices'],
     ['GET', '/billing/usage'],
+    ['GET', '/webhooks'],
+    ['GET', '/webhooks/:webhookId'],
+    ['POST', '/webhooks'],
+    ['PATCH', '/webhooks/:webhookId'],
   ])('lets %s %s through', (method, path) => {
     expect(appConnectionKeyAllows(req(method, path))).toBe(true)
     expect(appConnectionKeyAllows(req(method.toLowerCase(), path))).toBe(true)
@@ -117,10 +125,6 @@ describe('appConnectionKeyAllows', () => {
     ['POST', '/auth/api-keys/:id/revoke'],
     ['GET', '/billing/current-subscription'],
     ['GET', '/auth/who-am-i'],
-    ['GET', '/webhooks'],
-    ['GET', '/webhooks/:webhookId'],
-    ['POST', '/webhooks'],
-    ['PATCH', '/webhooks/:webhookId'],
     ['DELETE', '/webhooks/:webhookId'],
     ['GET', '/webhooks/notifications'],
     ['GET', '/gateway/devices/:id'],
@@ -359,12 +363,28 @@ describe('sign-in key scope on every route', () => {
       if (outcome === 'pass') passed++
     }
     expect(results).toEqual([])
-    // Every route of the list that exists today answered
+    // Every route of the list exists and answered
     const existing = [...APP_CONNECTION_ROUTES].filter((key) =>
       routes.some((route) => `${route.method} ${route.path}` === key),
     )
-    expect(existing.length).toBeGreaterThanOrEqual(3)
+    expect(existing).toEqual([...APP_CONNECTION_ROUTES])
     expect(passed).toBe(existing.length)
+  })
+
+  it.each([
+    ['GET', '/webhooks'],
+    ['GET', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
+    ['POST', '/webhooks'],
+    ['PATCH', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
+  ])('lets an app connection key call %s %s', async (method, path) => {
+    const res = await call(method, path, 'txb_app')
+    expect(res.status).toBeLessThan(400)
+    expect(res.body?.code).not.toBe('KEY_SCOPE')
+  })
+
+  it('refuses an app connection key on DELETE /webhooks/:webhookId', async () => {
+    const res = await call('DELETE', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff', 'txb_app')
+    expect([res.status, res.body]).toEqual([403, APP_CONNECTION_SCOPE_ERROR])
   })
 
   it('refuses an app connection key on the account, key, billing and device routes', async () => {
@@ -372,10 +392,8 @@ describe('sign-in key scope on every route', () => {
       ['POST', '/auth/api-keys'],
       ['GET', '/billing/current-subscription'],
       ['GET', '/auth/who-am-i'],
-      ['GET', '/webhooks'],
-      ['POST', '/webhooks'],
-      ['PATCH', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
       ['DELETE', `/webhooks/665f1c2ab3d4e5f6a7b8c9ff`],
+      ['GET', '/webhooks/notifications'],
       ['GET', `/gateway/devices/${LINKED}`],
       ['POST', `/gateway/devices/${LINKED}/send-sms`],
     ]) {

@@ -2265,6 +2265,7 @@ describe('GatewayService', () => {
           message: 'Hello there',
           type: SMSType.SENT,
           recipient: '+123456789',
+          contactNumber: '123456789',
           requestedAt: expect.any(Date),
           status: 'pending',
           simSubscriptionId: 2,
@@ -2771,6 +2772,7 @@ describe('GatewayService', () => {
           message: 'Hello John',
           type: SMSType.SENT,
           recipient: '+123456789',
+          contactNumber: '123456789',
           requestedAt: expect.any(Date),
           status: 'pending',
           simSubscriptionId: 4,
@@ -3343,6 +3345,116 @@ describe('GatewayService', () => {
       expect(update[0].$set.dispatchBusyUntil.$max[1]).toEqual({
         $subtract: ['$dispatchBusyUntil', 20_000],
       })
+    })
+  })
+
+  describe('contactNumber at every write point', () => {
+    const deviceId = 'device123'
+    const device = {
+      _id: deviceId,
+      enabled: true,
+      fcmToken: 'fcm-token',
+      user: 'user123',
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      simInfo: {
+        sims: [
+          { subscriptionId: 7, simSlotIndex: 0, countryIso: 'us' },
+          { subscriptionId: 8, simSlotIndex: 1, countryIso: 'et' },
+        ],
+      },
+    }
+
+    beforeEach(() => {
+      mockDeviceModel.findById.mockResolvedValue(device)
+      mockSmsBatchModel.create.mockResolvedValue({ _id: 'batch123' })
+      mockSmsModel.create.mockImplementation(async (doc: any) => ({
+        _id: new Types.ObjectId(),
+        ...doc,
+      }))
+      mockSmsModel.findOne.mockResolvedValue(null)
+      mockDeviceModel.findByIdAndUpdate.mockImplementation(() => ({
+        exec: jest.fn().mockResolvedValue(true),
+      }))
+      mockSmsBatchModel.findByIdAndUpdate.mockImplementation(() => ({
+        exec: jest.fn().mockResolvedValue(true),
+      }))
+      mockBillingService.canPerformAction.mockResolvedValue({ overLimit: false })
+      mockSmsQueueService.isQueueEnabled.mockReturnValue(false)
+      mockWebhookService.deliverNotification.mockResolvedValue(true)
+      jest
+        .spyOn(firebaseAdmin.messaging(), 'sendEach')
+        .mockResolvedValue({ successCount: 1, failureCount: 0, responses: [] })
+    })
+
+    const created = () => mockSmsModel.create.mock.calls.map(([doc]) => doc)
+
+    it('stores the recipient of a send in standard form, read with the chosen SIM', async () => {
+      await service.sendSMS(deviceId, {
+        message: 'Hi',
+        recipients: ['0912 345 678', '+1 201 555 0123', '00251912345678', '8080'],
+        simSubscriptionId: 8,
+      } as any)
+
+      expect(created().map((doc) => [doc.recipient, doc.contactNumber])).toEqual([
+        ['0912345678', '+251912345678'],
+        ['+12015550123', '+12015550123'],
+        ['00251912345678', '+251912345678'],
+        ['8080', '8080'],
+      ])
+    })
+
+    it('reads a send without a chosen SIM with the first SIM country', async () => {
+      await service.sendSMS(deviceId, { message: 'Hi', recipients: ['2015550123'] } as any)
+
+      expect(created()[0].contactNumber).toBe('+12015550123')
+    })
+
+    it('stores the recipients of a bulk send in standard form', async () => {
+      await service.sendBulkSMS(deviceId, {
+        messageTemplate: 'Hi',
+        messages: [
+          { message: 'Hi A', recipients: ['0912345678'], simSubscriptionId: 8 },
+          { message: 'Hi B', recipients: ['2015550123'] },
+        ],
+      } as any)
+
+      expect(created().map((doc) => doc.contactNumber)).toEqual([
+        '+251912345678',
+        '+12015550123',
+      ])
+    })
+
+    it('stores the sender of a received message, read with the SIM that got it', async () => {
+      await service.receiveSMS(deviceId, {
+        message: 'Hello',
+        sender: '0912345678',
+        receivedAt: new Date(),
+        simUsed: { subscriptionId: 8, slotIndex: 1 },
+      } as any)
+
+      expect(created()[0]).toMatchObject({ sender: '0912345678', contactNumber: '+251912345678' })
+    })
+
+    it('stores a sender name in lower case', async () => {
+      await service.receiveSMS(deviceId, {
+        message: 'Your code is 1234',
+        sender: 'MyBank',
+        receivedAt: new Date(),
+      } as any)
+
+      expect(created()[0].contactNumber).toBe('mybank')
+    })
+
+    it('stores the digits of a number no SIM country can read', async () => {
+      mockDeviceModel.findById.mockResolvedValue({ ...device, simInfo: undefined })
+
+      await service.receiveSMS(deviceId, {
+        message: 'Hello',
+        sender: '0912345678',
+        receivedAt: new Date(),
+      } as any)
+
+      expect(created()[0].contactNumber).toBe('0912345678')
     })
   })
 
@@ -5102,6 +5214,75 @@ describe('GatewayService', () => {
         })
       }
     }
+
+    describe('contact filter', () => {
+      const at = new Date('2026-08-01T00:00:00Z')
+      const row = (device: Types.ObjectId, type: SMSType, contactNumber: string | undefined, i: number) => ({
+        _id: new Types.ObjectId(),
+        user: userId,
+        device,
+        type,
+        status: type === SMSType.SENT ? 'sent' : 'received',
+        message: `msg ${i}`,
+        ...(contactNumber !== undefined && { contactNumber }),
+        createdAt: new Date(at.getTime() + i * 1000),
+      })
+
+      beforeEach(() => {
+        mockDeviceModel.find.mockResolvedValue([
+          { _id: deviceA, simInfo: { sims: [{ countryIso: 'et' }] } },
+          { _id: deviceB, simInfo: { sims: [{ countryIso: 'us' }] } },
+        ])
+        store.push(
+          row(deviceA, SMSType.SENT, '+251912345678', 0),
+          row(deviceA, SMSType.RECEIVED, '+251912345678', 1),
+          row(deviceB, SMSType.RECEIVED, '+12015550123', 2),
+          row(deviceB, SMSType.SENT, '0912345678', 3),
+          row(deviceA, SMSType.RECEIVED, 'mpesa', 4),
+          row(deviceA, SMSType.RECEIVED, undefined, 5),
+        )
+      })
+
+      const messages = async (contact: string) =>
+        (await service.getMessagesForUser(user, { order: 'asc', contact } as any, 1, 50)).data.map(
+          (sms: any) => sms.message,
+        )
+
+      it('matches both directions across the SIM countries of the account', async () => {
+        expect(await messages('0912345678')).toEqual(['msg 0', 'msg 1', 'msg 3'])
+        expect(await messages('+251 91 234 5678')).toEqual(['msg 0', 'msg 1'])
+        expect(await messages('00251912345678')).toEqual(['msg 0', 'msg 1'])
+      })
+
+      it('reads a local number with a US SIM too', async () => {
+        expect(await messages('(201) 555-0123')).toEqual(['msg 2'])
+      })
+
+      it('matches a sender name whatever its case', async () => {
+        expect(await messages('MPESA')).toEqual(['msg 4'])
+      })
+
+      it('reads the SIM countries of the account devices only when the filter is used', async () => {
+        await messages('MPESA')
+        expect(mockDeviceModel.find).toHaveBeenLastCalledWith(
+          { user: userId },
+          '_id simInfo.sims.countryIso',
+        )
+        await service.getMessagesForUser(user, { order: 'asc' } as any, 1, 50)
+        expect(mockDeviceModel.find).toHaveBeenLastCalledWith({ user: userId }, '_id')
+      })
+
+      it('leaves the query unchanged without the filter', async () => {
+        const result = await service.getMessagesForUser(user, { order: 'asc' } as any, 1, 50)
+        expect(result.data).toHaveLength(6)
+        expect(mockSmsModel.find.mock.calls.at(-1)[0]).not.toHaveProperty('contactNumber')
+      })
+
+      it('returns contactNumber on each message', async () => {
+        const result = await service.getMessagesForUser(user, { order: 'asc', contact: 'mpesa' } as any, 1, 50)
+        expect(result.data[0].contactNumber).toBe('mpesa')
+      })
+    })
 
     it('always constrains device to live devices, so deleted-device rows never surface', async () => {
       seed(deviceA, 2, new Date('2026-08-01T00:00:00Z'))
