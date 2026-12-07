@@ -89,17 +89,13 @@ describe('appConnectionKeyAllows', () => {
     return null
   }
 
-  it('holds the final route list of the hosted MCP tools', () => {
+  it('holds the route list of the hosted MCP tools', () => {
     expect([...APP_CONNECTION_ROUTES].sort()).toEqual(
       [
         'POST /gateway/send-sms',
         'GET /gateway/messages',
         'GET /gateway/devices',
         'GET /billing/usage',
-        'GET /webhooks',
-        'GET /webhooks/:webhookId',
-        'POST /webhooks',
-        'PATCH /webhooks/:webhookId',
       ].sort(),
     )
   })
@@ -109,10 +105,6 @@ describe('appConnectionKeyAllows', () => {
     ['GET', '/gateway/messages'],
     ['GET', '/gateway/devices'],
     ['GET', '/billing/usage'],
-    ['GET', '/webhooks'],
-    ['GET', '/webhooks/:webhookId'],
-    ['POST', '/webhooks'],
-    ['PATCH', '/webhooks/:webhookId'],
   ])('lets %s %s through', (method, path) => {
     expect(appConnectionKeyAllows(req(method, path))).toBe(true)
     expect(appConnectionKeyAllows(req(method.toLowerCase(), path))).toBe(true)
@@ -125,6 +117,10 @@ describe('appConnectionKeyAllows', () => {
     ['POST', '/auth/api-keys/:id/revoke'],
     ['GET', '/billing/current-subscription'],
     ['GET', '/auth/who-am-i'],
+    ['GET', '/webhooks'],
+    ['GET', '/webhooks/:webhookId'],
+    ['POST', '/webhooks'],
+    ['PATCH', '/webhooks/:webhookId'],
     ['DELETE', '/webhooks/:webhookId'],
     ['GET', '/webhooks/notifications'],
     ['GET', '/gateway/devices/:id'],
@@ -367,7 +363,7 @@ describe('sign-in key scope on every route', () => {
     const existing = [...APP_CONNECTION_ROUTES].filter((key) =>
       routes.some((route) => `${route.method} ${route.path}` === key),
     )
-    expect(existing.length).toBeGreaterThanOrEqual(7)
+    expect(existing.length).toBeGreaterThanOrEqual(3)
     expect(passed).toBe(existing.length)
   })
 
@@ -376,6 +372,9 @@ describe('sign-in key scope on every route', () => {
       ['POST', '/auth/api-keys'],
       ['GET', '/billing/current-subscription'],
       ['GET', '/auth/who-am-i'],
+      ['GET', '/webhooks'],
+      ['POST', '/webhooks'],
+      ['PATCH', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
       ['DELETE', `/webhooks/665f1c2ab3d4e5f6a7b8c9ff`],
       ['GET', `/gateway/devices/${LINKED}`],
       ['POST', `/gateway/devices/${LINKED}/send-sms`],
