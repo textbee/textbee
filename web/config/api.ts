@@ -35,6 +35,13 @@ export const ApiEndpoints = {
       `/auth/device-links/${encodeURIComponent(code)}/approve`,
     denyDeviceLink: (code: string) =>
       `/auth/device-links/${encodeURIComponent(code)}/deny`,
+
+    // Connect an AI app by sign-in: the page reads the request, then allows or cancels it
+    appConnection: (id: string) => `/auth/app-connections/${encodeURIComponent(id)}`,
+    approveAppConnection: (id: string) =>
+      `/auth/app-connections/${encodeURIComponent(id)}/approve`,
+    denyAppConnection: (id: string) =>
+      `/auth/app-connections/${encodeURIComponent(id)}/deny`,
   },
   gateway: {
     listDevices: () => '/gateway/devices',

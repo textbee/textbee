@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ApiKeys from './api-keys'
 import type { ApiKey } from '@/lib/api/types'
+import { shortDate } from '@/lib/device-link'
 
 const HOUR_MS = 60 * 60 * 1000
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR_MS).toISOString()
@@ -269,5 +270,101 @@ describe('ApiKeys key format', () => {
     expect(toast).toHaveBeenCalledWith({
       title: 'API key "tb_live_••••Zr4m" has been revoked',
     })
+  })
+})
+
+describe('ApiKeys connected apps', () => {
+  const CONNECTED_AT = ago(24 * 3)
+  const claude = key({
+    _id: 'app_1',
+    name: 'Claude',
+    source: 'app-connection',
+    createdAt: CONNECTED_AT,
+    usageCount: 4,
+    lastUsedAt: ago(2),
+    app: { name: 'Claude', confirmed: true, kind: 'known', returnHost: 'claude.ai' },
+  })
+  const cline = key({
+    _id: 'app_2',
+    name: 'Cline (unconfirmed)',
+    source: 'app-connection',
+    app: { name: 'Cline', confirmed: false, kind: 'local', returnHost: 'localhost' },
+  })
+  const own = key({ _id: 'own_1', name: 'Server key' })
+
+  it('groups apps under their own heading with the help line', () => {
+    apiKeys = [own, claude, cline]
+    render(<ApiKeys />)
+
+    const group = screen.getByRole('group', { name: 'Connected apps' })
+    expect(within(group).getByText('AI apps you allowed to send SMS for you.')).toBeInTheDocument()
+    expect(within(group).getByText('Claude')).toBeInTheDocument()
+    expect(within(group).getByText('Verified')).toBeInTheDocument()
+    expect(within(group).getByText(/Last used/)).toHaveTextContent('Last used 2 hours ago')
+    expect(
+      within(group).getByText(`Connected ${shortDate(CONNECTED_AT)}`)
+    ).toBeInTheDocument()
+    expect(within(group).getByText('Cline (unconfirmed)')).toBeInTheDocument()
+    expect(within(group).getByText(/Not used yet/)).toBeInTheDocument()
+    expect(within(group).getAllByText('Verified')).toHaveLength(1)
+    expect(
+      within(screen.getByRole('group', { name: /^Your API keys/ })).getByText('Server key')
+    ).toBeInTheDocument()
+    // Without a device key there is no device group
+    expect(screen.queryByRole('group', { name: /^Device connections/ })).not.toBeInTheDocument()
+  })
+
+  it('shows the apps heading, and no own-keys heading, when apps are the only keys', () => {
+    apiKeys = [claude]
+    render(<ApiKeys />)
+    const group = screen.getByRole('group', { name: 'Connected apps' })
+    expect(within(group).getByRole('button', { name: 'Disconnect' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: /^Your API keys/ })).not.toBeInTheDocument()
+    // The header counts own keys only
+    expect(screen.getByText('API Keys').querySelector('span')).toHaveTextContent('0')
+  })
+
+  it('counts own keys only in the header', () => {
+    apiKeys = [own, claude, cline]
+    render(<ApiKeys />)
+    expect(screen.getByText('API Keys').querySelector('span')).toHaveTextContent('1')
+  })
+
+  it('keeps the plain list without groups when there are only own keys', () => {
+    apiKeys = [own]
+    render(<ApiKeys />)
+    expect(screen.queryByRole('group')).not.toBeInTheDocument()
+    expect(screen.getByText('Server key')).toBeInTheDocument()
+  })
+
+  it('disconnects an app through the revoke route after a confirm', async () => {
+    apiKeys = [own, claude]
+    revokeApiKey.mockImplementation((_id, options) => options?.onSuccess?.())
+    const user = userEvent.setup()
+    render(<ApiKeys />)
+
+    await user.click(screen.getByRole('button', { name: 'Disconnect' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect Claude?' })
+    expect(dialog).toHaveTextContent(
+      'Claude can no longer send SMS or read your messages. Webhooks it added keep running. You can delete them under Webhooks.'
+    )
+    expect(within(dialog).getByRole('link', { name: 'Webhooks' })).toHaveAttribute(
+      'href',
+      '/dashboard/webhooks'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
+    expect(revokeApiKey).toHaveBeenCalledWith('app_1', expect.any(Object))
+    expect(toast).toHaveBeenCalledWith({ title: 'Claude disconnected' })
+  })
+
+  it('quotes a name textbee cannot vouch for in the dialog', async () => {
+    apiKeys = [own, cline]
+    const user = userEvent.setup()
+    render(<ApiKeys />)
+    await user.click(screen.getByRole('button', { name: 'Disconnect' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Cline"?' })
+    expect(dialog).toHaveTextContent(
+      '"Cline" can no longer send SMS or read your messages. Webhooks it added keep running.'
+    )
   })
 })

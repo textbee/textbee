@@ -4,10 +4,21 @@ import { renderToString } from 'react-dom/server'
 import { hydrateRoot } from 'react-dom/client'
 import SignedOutPanel from './signed-out-panel'
 
+const TITLE = 'Log in or create a free account to connect this device'
+const FRAMED = 'Open this page in its own browser tab to connect a device.'
+const panelFor = (returnTo: string, clearTypedCode = true) => (
+  <SignedOutPanel
+    title={TITLE}
+    returnTo={returnTo}
+    framedText={FRAMED}
+    clearTypedCode={clearTypedCode}
+  />
+)
+
 describe('link page while signed out', () => {
   it('offers login and sign-up, both returning to the page', () => {
     window.sessionStorage.setItem('textbee.linkDevice.typedCode', 'K7QX2M9P')
-    render(<SignedOutPanel returnTo='/link-device?code=K7QX-2M9P' />)
+    render(panelFor('/link-device?code=K7QX-2M9P'))
 
     expect(
       screen.getByRole('heading', {
@@ -26,10 +37,21 @@ describe('link page while signed out', () => {
     expect(window.sessionStorage.getItem('textbee.linkDevice.typedCode')).toBeNull()
   })
 
+  it('keeps a stored code when the page does not clear it', () => {
+    window.sessionStorage.setItem('textbee.linkDevice.typedCode', 'K7QX2M9P')
+    render(panelFor('/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw', false))
+    expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute(
+      'href',
+      '/login?redirect=%2Fconnect-app%3Fid%3Dq3Jx0sV8n2LwYbE5aT7cKw'
+    )
+    expect(window.sessionStorage.getItem('textbee.linkDevice.typedCode')).toBe('K7QX2M9P')
+    window.sessionStorage.clear()
+  })
+
   it('shows only a short text inside a frame', async () => {
     const top = vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window)
     try {
-      render(<SignedOutPanel returnTo='/link-device' />)
+      render(panelFor('/link-device'))
       expect(
         await screen.findByText(
           'Open this page in its own browser tab to connect a device.'
@@ -42,7 +64,7 @@ describe('link page while signed out', () => {
   })
 
   it('renders the buttons on the server, so the page works before scripts run, and removes them in a frame', async () => {
-    const panel = <SignedOutPanel returnTo='/link-device' />
+    const panel = panelFor('/link-device')
     const html = renderToString(panel)
     expect(html).toContain('Log in or create a free account to connect this device')
     expect(html).toContain('href="/login?redirect=%2Flink-device"')

@@ -126,6 +126,20 @@ export interface ApiKey {
   source?: string
   // The phone a sign-in key works for; null when that device was deleted
   linkedDevice?: LinkedDevice | null
+  // The AI app an app connection key was made for; null when its request is gone
+  app?: ConnectedApp | null
+}
+
+export type AppConnectionKind = 'known' | 'web' | 'local' | 'app'
+
+// The app of an app connection key, as GET /auth/api-keys shows it
+export interface ConnectedApp {
+  name: string
+  // True only when textbee knows who the app is
+  confirmed: boolean
+  kind: AppConnectionKind | string
+  // The host or address scheme the app returns to
+  returnHost: string
 }
 
 export interface LinkedDevice {
@@ -138,6 +152,7 @@ export interface LinkedDevice {
 }
 
 export const SIGN_IN_KEY_SOURCE = 'device-link'
+export const APP_CONNECTION_KEY_SOURCE = 'app-connection'
 
 export interface Plan {
   name?: string

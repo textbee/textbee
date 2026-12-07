@@ -56,12 +56,20 @@ describe('signed-in visit to login or register', () => {
     ).toBe(`${ORIGIN}/link-device?code=K7QX-2M9P&from=app`)
   })
 
+  it.each(['/login', '/register'])('returns %s to the app connect page it came from, id kept', async (page) => {
+    expect(
+      await target(`${page}?redirect=${encodeURIComponent('/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw')}`)
+    ).toBe(`${ORIGIN}/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw`)
+  })
+
   it.each([
     ['no redirect', '/login'],
     ['another page of the site', `/login?redirect=${encodeURIComponent('/dashboard/account')}`],
     ['another site', `/login?redirect=${encodeURIComponent('https://example.com/link-device')}`],
     ['a path that leaves the site', `/login?redirect=${encodeURIComponent('//example.com/link-device')}`],
     ['a look-alike path', `/register?redirect=${encodeURIComponent('/link-devices')}`],
+    ['a look-alike connect path', `/login?redirect=${encodeURIComponent('/connect-apps?id=x')}`],
+    ['another site with the connect path', `/login?redirect=${encodeURIComponent('https://example.com/connect-app?id=x')}`],
   ])('goes to the dashboard for %s', async (_name, path) => {
     expect(await target(path)).toBe(`${ORIGIN}/dashboard`)
   })

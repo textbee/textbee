@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { Routes } from './config/routes'
 import { safeRedirect } from './lib/auth-redirect'
-import { isLinkDevicePath } from './lib/device-link-params'
+import { isSignInReturnPath } from './lib/device-link-params'
 
 // Next 16 renamed the "middleware" convention to "proxy". This guards the
 // dashboard: authenticated routing based on the NextAuth session token.
@@ -35,13 +35,13 @@ export async function proxy(request: NextRequest) {
   }
 
   // A signed-in visit to login or register goes to the dashboard, or back
-  // to the link page when the redirect names it
+  // to a sign-in return page when the redirect names one
   if (token && (pathname === Routes.login || pathname === Routes.register)) {
     const back = safeRedirect(
       request.nextUrl.searchParams.get('redirect'),
       request.nextUrl.origin
     )
-    const target = back && isLinkDevicePath(back) ? back : Routes.dashboard
+    const target = back && isSignInReturnPath(back) ? back : Routes.dashboard
     return NextResponse.redirect(new URL(target, request.url))
   }
 

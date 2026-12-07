@@ -75,6 +75,24 @@ describe('WebhookCard devices', () => {
   })
 })
 
+describe('WebhookCard added by', () => {
+  it('names the app that added the webhook', () => {
+    renderWithProviders(
+      <WebhookCard
+        webhook={{ ...webhook, name: 'Orders', createdBy: { kind: 'app', name: 'Claude' } }}
+        onEdit={() => {}}
+      />,
+    )
+    expect(screen.getByText('Orders')).toBeInTheDocument()
+    expect(screen.getByText('Added by Claude')).toBeInTheDocument()
+  })
+
+  it('shows no label for a webhook without createdBy', () => {
+    renderWithProviders(<WebhookCard webhook={webhook} onEdit={() => {}} />)
+    expect(screen.queryByText(/Added by/)).not.toBeInTheDocument()
+  })
+})
+
 describe('deviceSelectionLabel', () => {
   it('reads empty as every device', () => {
     expect(deviceSelectionLabel([], [PIXEL])).toBe('All devices')

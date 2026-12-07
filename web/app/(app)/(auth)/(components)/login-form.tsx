@@ -24,7 +24,7 @@ import {
 import { Routes } from '@/config/routes'
 import { useTurnstile } from '@/lib/turnstile'
 import { redirectFromLocation } from '@/lib/auth-redirect'
-import { isLinkDevicePath, loadPage } from '@/lib/device-link'
+import { isSignInReturnPath, loadPage } from '@/lib/device-link'
 import { saveLastLoginMethod, useLastLoginMethod } from '@/lib/last-login-method'
 import LastUsedLabel from './last-used-label'
 
@@ -112,8 +112,8 @@ export default function LoginForm() {
 
       saveLastLoginMethod('password')
       const destination = redirectFromLocation() ?? Routes.dashboard
-      // The link page arrives as its own document, with its own headers
-      if (isLinkDevicePath(destination)) {
+      // A sign-in return page arrives as its own document, with its own headers
+      if (isSignInReturnPath(destination)) {
         loadPage(destination)
         return
       }
