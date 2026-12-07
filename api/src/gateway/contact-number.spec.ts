@@ -129,6 +129,12 @@ describe('contactQueryValues', () => {
     expect(values).toContain('0912345678')
   })
 
+  it('adds only valid numbers per SIM country', () => {
+    const values = contactQueryValues('0912345678', ['ET', 'US'])
+    expect(values.sort()).toEqual(['+251912345678', '0912345678'])
+    expect(values.some((value) => value.startsWith('+1'))).toBe(false)
+  })
+
   it('reads a US number with a US SIM and finds an Ethiopian one written in full', () => {
     expect(contactQueryValues('2015550123', ['ET', 'US'])).toContain(
       '+12015550123',

@@ -111,6 +111,32 @@ export function deviceCountries(devices: DeviceLike[]): string[] {
   return [...countries]
 }
 
+// A local number read with one SIM country, only when it is a valid number
+// there, so a country that does not fit adds no stray match
+function validNational(raw: string, countryIso: string): string | undefined {
+  const trimmed = raw.trim()
+  if (LETTER.test(trimmed)) return undefined
+  const compact = trimmed.replace(SEPARATORS, '')
+  if (
+    SHORT_CODE.test(compact) ||
+    compact.startsWith('+') ||
+    compact.startsWith('00')
+  ) {
+    return undefined
+  }
+  const country = countryCode(countryIso)
+  if (!country) return undefined
+  try {
+    const number = parsePhoneNumberFromString(
+      compact.replace(/\D/g, ''),
+      country,
+    )
+    return number?.isValid() ? number.number : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The stored forms a contact filter can match: the input read with each SIM
  * country of the account, without a country, and as an international number
@@ -120,7 +146,7 @@ export function contactQueryValues(raw: string, countries: string[]): string[] {
   const values = new Set<string>()
   const add = (value?: string) => value && values.add(value)
   add(toContactNumber(raw))
-  for (const country of countries) add(toContactNumber(raw, country))
+  for (const country of countries) add(validNational(raw, country))
   if (!LETTER.test(raw)) {
     const digits = raw.replace(/\D/g, '')
     if (digits.length > 6) {
