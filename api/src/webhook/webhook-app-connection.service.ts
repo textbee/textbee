@@ -9,6 +9,11 @@ import {
 import { MailService } from '../mail/mail.service'
 import { appPublicUrl } from '../mail/email-links'
 import { redactDeliveryUrl } from './webhook.service'
+import {
+  AppConnection,
+  AppConnectionDocument,
+} from '../app-connections/schemas/app-connection.schema'
+import { emailKeyName } from '../app-connections/app-connection-input'
 
 // Version 2 adds the timestamped X-Textbee-Signature header to deliveries.
 export const WEBHOOK_SIGNATURE_VERSION = 2
@@ -17,7 +22,16 @@ export const WEBHOOK_ADDED_EMAIL = 'T6'
 export const WEBHOOK_ADDRESS_CHANGED_EMAIL = 'T7'
 
 type RequestKey =
-  { _id?: unknown; source?: string; name?: string } | null | undefined
+  | {
+      _id?: unknown
+      source?: string
+      name?: string
+      appConnection?: unknown
+    }
+  | null
+  | undefined
+
+const NAME_FOR_EMAIL_FALLBACK = 'A connected app'
 
 /** Whether the request came with the key of an app the user connected. */
 export const isAppConnectionKey = (apiKey: RequestKey): boolean =>
@@ -40,6 +54,8 @@ export class WebhookAppConnectionService {
 
   constructor(
     @InjectModel(ApiKey.name) private apiKeyModel: Model<ApiKeyDocument>,
+    @InjectModel(AppConnection.name)
+    private appConnectionModel: Model<AppConnectionDocument>,
     private readonly mailService: MailService,
   ) {}
 
@@ -100,7 +116,7 @@ export class WebhookAppConnectionService {
         key,
         userId: new Types.ObjectId(String(userId)),
         vars: {
-          appName: apiKey?.name || 'A connected app',
+          appName: await this.emailAppName(apiKey),
           // Origin and path only: a token in the query must not land in an inbox
           deliveryUrl: redactDeliveryUrl(item.deliveryUrl),
           events: (item.events ?? []).join(', '),
@@ -116,6 +132,26 @@ export class WebhookAppConnectionService {
         `webhook ${key} email failed: ${error?.message ?? error}`,
       )
     }
+  }
+
+  // The app name as the app connected email (T5) shows it: a name textbee
+  // does not know gets spaces in place of dots and slashes
+  private async emailAppName(apiKey: RequestKey): Promise<string> {
+    const connection = await this.appConnectionModel
+      .findOne(
+        apiKey?.appConnection
+          ? { _id: apiKey.appConnection }
+          : { apiKey: apiKey?._id },
+        'appName nameConfirmed claimedName kind',
+      )
+      .lean()
+    if (connection) return emailKeyName(connection) || NAME_FOR_EMAIL_FALLBACK
+    return (
+      (apiKey?.name ?? '')
+        .replace(/[./\\]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || NAME_FOR_EMAIL_FALLBACK
+    )
   }
 
   // Names of the connected apps among these creator keys, by key id

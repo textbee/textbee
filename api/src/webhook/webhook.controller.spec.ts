@@ -46,6 +46,8 @@ describe('WebhookController', () => {
   let webhookService: any
   let apiKeyModel: any
   let mailService: any
+  let appConnectionModel: any
+  let connection: Record<string, unknown> | null
   let controller: WebhookController
 
   beforeEach(() => {
@@ -73,9 +75,17 @@ describe('WebhookController', () => {
       })),
     }
     mailService = { sendTemplated: jest.fn().mockResolvedValue('sent') }
+    connection = { appName: 'Claude', nameConfirmed: true, kind: 'known' }
+    appConnectionModel = {
+      findOne: jest.fn(() => ({ lean: async () => connection })),
+    }
     controller = new WebhookController(
       webhookService,
-      new WebhookAppConnectionService(apiKeyModel, mailService),
+      new WebhookAppConnectionService(
+        apiKeyModel,
+        appConnectionModel,
+        mailService,
+      ),
     )
   })
 
@@ -234,6 +244,47 @@ describe('WebhookController', () => {
       expect(mailService.sendTemplated).not.toHaveBeenCalled()
       // Only a connected app's update reads the webhook first
       expect(webhookService.findOne).not.toHaveBeenCalled()
+    })
+
+    it('names the app like the app connected email does', async () => {
+      connection = {
+        appName: 'evil.example.com/login',
+        nameConfirmed: false,
+        claimedName: 'evil.example.com/login',
+        kind: 'web',
+      }
+      await controller.createWebhook(
+        req({ ...appKey, appConnection: new Types.ObjectId() }),
+        {} as any,
+      )
+      await flush()
+      expect(mailService.sendTemplated.mock.calls[0][0].vars.appName).toBe(
+        'evil example com login (unconfirmed)',
+      )
+    })
+
+    it('keeps the name of an app textbee knows as it is', async () => {
+      connection = { appName: 'claude.ai', nameConfirmed: true, kind: 'known' }
+      await controller.createWebhook(req(appKey), {} as any)
+      await flush()
+      expect(mailService.sendTemplated.mock.calls[0][0].vars.appName).toBe(
+        'claude.ai',
+      )
+      expect(appConnectionModel.findOne.mock.calls[0][0]).toEqual({
+        apiKey: appKey._id,
+      })
+    })
+
+    it('cleans the key name when the connection record is gone', async () => {
+      connection = null
+      await controller.createWebhook(
+        req({ ...appKey, name: 'my.app/x (unconfirmed)' }),
+        {} as any,
+      )
+      await flush()
+      expect(mailService.sendTemplated.mock.calls[0][0].vars.appName).toBe(
+        'my app x (unconfirmed)',
+      )
     })
 
     it('never fails the request when the email fails', async () => {

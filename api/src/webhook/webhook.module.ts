@@ -20,6 +20,10 @@ import { WebhookQueueService } from './queue/webhook-queue.service'
 import { WebhookQueueProcessor } from './queue/webhook-queue.processor'
 import { WebhookAppConnectionService } from './webhook-app-connection.service'
 import { ApiKey, ApiKeySchema } from '../auth/schemas/api-key.schema'
+import {
+  AppConnection,
+  AppConnectionSchema,
+} from '../app-connections/schemas/app-connection.schema'
 
 @Module({
   imports: [
@@ -37,6 +41,7 @@ import { ApiKey, ApiKeySchema } from '../auth/schemas/api-key.schema'
         schema: DeviceSchema,
       },
       { name: ApiKey.name, schema: ApiKeySchema },
+      { name: AppConnection.name, schema: AppConnectionSchema },
     ]),
     BullModule.registerQueue({
       name: 'webhook-delivery',
