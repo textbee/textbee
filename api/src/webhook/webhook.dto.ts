@@ -165,8 +165,20 @@ export class WebhookSubscriptionDTO {
   })
   deviceIds?: string[]
 
-  @ApiProperty({ type: String, description: 'URL events are POSTed to.' })
+  @ApiProperty({
+    type: String,
+    description:
+      'URL events are POSTed to. A connected AI app gets only the origin (scheme, host and port) of a webhook it did not add, with deliveryUrlHidden set.',
+  })
   deliveryUrl: string
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when deliveryUrl shows only the origin, because the caller is a connected AI app and did not add this webhook. Absent otherwise.',
+  })
+  deliveryUrlHidden?: boolean
 
   @ApiProperty({
     type: String,

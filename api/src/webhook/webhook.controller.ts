@@ -79,7 +79,9 @@ export class WebhookController {
     const data = await this.webhookService.findWebhooksForUser({
       user: req.user,
     })
-    return { data: await this.appConnections.present(data, req.apiKey) }
+    return {
+      data: await this.appConnections.present(data, req.apiKey, req.user._id),
+    }
   }
 
   @ApiOperation({
@@ -195,7 +197,13 @@ export class WebhookController {
       user: req.user,
       webhookId,
     })
-    return { data: await this.appConnections.presentOne(data, req.apiKey) }
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({
@@ -226,7 +234,13 @@ export class WebhookController {
       createdByApiKey: req.apiKey?._id,
     })
     this.appConnections.notifyAdded(req.user._id, req.apiKey, data)
-    return { data: await this.appConnections.presentOne(data, req.apiKey) }
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({
@@ -246,6 +260,11 @@ export class WebhookController {
       'The delivery URL is unusable, the signing secret is shorter than 20 characters, or the event list is empty or unknown.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description:
+      'A connected AI app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE.',
+  })
   @ApiResponse(WEBHOOK_NOT_FOUND_RESPONSE)
   @Patch(':webhookId')
   @UseGuards(AuthGuard)
@@ -254,23 +273,38 @@ export class WebhookController {
     @Param('webhookId') webhookId: string,
     @Body() updateWebhookDto: UpdateWebhookDto,
   ) {
-    // A connected app that moves a webhook elsewhere is reported to the owner
-    const reportsUrl =
-      isAppConnectionKey(req.apiKey) &&
-      updateWebhookDto?.deliveryUrl !== undefined
-    const previousUrl = reportsUrl
-      ? (await this.webhookService.findOne({ user: req.user, webhookId }))
-          .deliveryUrl
+    // A connected app is checked against the webhook as it is now, and the
+    // owner is told when it moves a webhook elsewhere
+    const before = isAppConnectionKey(req.apiKey)
+      ? await this.webhookService.findOne({ user: req.user, webhookId })
       : undefined
+    if (before) {
+      await this.appConnections.assertMayUpdate(
+        req.apiKey,
+        req.user._id,
+        before,
+        updateWebhookDto,
+      )
+    }
     const data = await this.webhookService.update({
       user: req.user,
       webhookId,
       updateWebhookDto,
     })
-    if (previousUrl !== undefined && data.deliveryUrl !== previousUrl) {
+    if (
+      before &&
+      updateWebhookDto?.deliveryUrl !== undefined &&
+      data.deliveryUrl !== before.deliveryUrl
+    ) {
       this.appConnections.notifyAddressChanged(req.user._id, req.apiKey, data)
     }
-    return { data: await this.appConnections.presentOne(data, req.apiKey) }
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({

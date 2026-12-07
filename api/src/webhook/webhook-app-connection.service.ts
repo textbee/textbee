@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model, Types } from 'mongoose'
 import {
@@ -33,6 +33,43 @@ type RequestKey =
 
 const NAME_FOR_EMAIL_FALLBACK = 'A connected app'
 
+export const SECRET_CHANGE_REFUSED =
+  'Connected apps can change the signing secret only on webhooks they added.'
+export const TURN_ON_REFUSED =
+  'Connected apps can turn on only webhooks they added.'
+
+type CreatorKey = { name: string; appConnection?: unknown }
+
+const keyScope = (error: string) =>
+  new HttpException({ error, code: 'KEY_SCOPE' }, HttpStatus.FORBIDDEN)
+
+// The same app connection made the webhook. A reconnect makes a new key for
+// the same connection, so the connection id decides, not the key id.
+function sameApp(
+  apiKey: RequestKey,
+  createdByApiKey: unknown,
+  creator?: CreatorKey,
+): boolean {
+  if (!createdByApiKey) return false
+  if (apiKey?._id != null && String(apiKey._id) === String(createdByApiKey)) {
+    return true
+  }
+  return (
+    apiKey?.appConnection != null &&
+    creator?.appConnection != null &&
+    String(apiKey.appConnection) === String(creator.appConnection)
+  )
+}
+
+// Scheme, host and port only
+function originOf(deliveryUrl: unknown): string {
+  try {
+    return new URL(String(deliveryUrl)).origin
+  } catch {
+    return ''
+  }
+}
+
 /** Whether the request came with the key of an app the user connected. */
 export const isAppConnectionKey = (apiKey: RequestKey): boolean =>
   apiKey?.source === APP_CONNECTION_KEY_SOURCE
@@ -59,22 +96,35 @@ export class WebhookAppConnectionService {
     private readonly mailService: MailService,
   ) {}
 
-  /** The subscriptions as the API returns them to this caller. */
+  /**
+   * The subscriptions as the API returns them to this caller. A connected
+   * app gets no signing secret, and only the origin of the address of a
+   * webhook another app or the user added.
+   */
   async present(
     subscriptions: any[],
     apiKey: RequestKey,
+    userId: unknown,
   ): Promise<Record<string, any>[]> {
     const items = subscriptions.map(plain)
-    const apps = await this.appNames(items.map((item) => item.createdByApiKey))
-    const hideSecret = isAppConnectionKey(apiKey)
+    const creators = await this.creatorKeys(
+      userId,
+      items.map((item) => item.createdByApiKey),
+    )
+    const appCaller = isAppConnectionKey(apiKey)
     return items.map(({ createdByApiKey, signingSecret, ...item }) => {
-      const app = createdByApiKey
-        ? apps.get(String(createdByApiKey))
+      const creator = createdByApiKey
+        ? creators.get(String(createdByApiKey))
         : undefined
+      const hideUrl = appCaller && !sameApp(apiKey, createdByApiKey, creator)
       return {
         ...item,
-        ...(!hideSecret && signingSecret !== undefined && { signingSecret }),
-        ...(app !== undefined && { createdBy: { kind: 'app', name: app } }),
+        ...(hideUrl && {
+          deliveryUrl: originOf(item.deliveryUrl),
+          deliveryUrlHidden: true,
+        }),
+        ...(!appCaller && signingSecret !== undefined && { signingSecret }),
+        ...(creator && { createdBy: { kind: 'app', name: creator.name } }),
         signatureVersion: WEBHOOK_SIGNATURE_VERSION,
       }
     })
@@ -83,9 +133,43 @@ export class WebhookAppConnectionService {
   async presentOne(
     subscription: any,
     apiKey: RequestKey,
+    userId: unknown,
   ): Promise<Record<string, any>> {
-    const [item] = await this.present([subscription], apiKey)
+    const [item] = await this.present([subscription], apiKey, userId)
     return item
+  }
+
+  /**
+   * Refuses the changes a connected app may make only on webhooks it added:
+   * a new signing secret, and turning a webhook on. Other callers pass.
+   */
+  async assertMayUpdate(
+    apiKey: RequestKey,
+    userId: unknown,
+    subscription: any,
+    update: Record<string, any>,
+  ): Promise<void> {
+    if (!isAppConnectionKey(apiKey)) return
+    const item = plain(subscription)
+    const creators = await this.creatorKeys(userId, [item.createdByApiKey])
+    const own = sameApp(
+      apiKey,
+      item.createdByApiKey,
+      item.createdByApiKey
+        ? creators.get(String(item.createdByApiKey))
+        : undefined,
+    )
+    if (own) return
+    const has = (field: string) =>
+      Object.prototype.hasOwnProperty.call(update ?? {}, field)
+    if (has('signingSecret')) throw keyScope(SECRET_CHANGE_REFUSED)
+    if (
+      has('isActive') &&
+      update.isActive === true &&
+      item.isActive === false
+    ) {
+      throw keyScope(TURN_ON_REFUSED)
+    }
   }
 
   /** Tells the owner that a connected app added a webhook. Never throws. */
@@ -154,21 +238,28 @@ export class WebhookAppConnectionService {
     )
   }
 
-  // Names of the connected apps among these creator keys, by key id
-  private async appNames(keyIds: unknown[]): Promise<Map<string, string>> {
+  // The connected app keys among these creator keys, by key id
+  private async creatorKeys(
+    userId: unknown,
+    keyIds: unknown[],
+  ): Promise<Map<string, CreatorKey>> {
     const ids = [...new Set(keyIds.filter((id) => id != null).map(String))]
     if (ids.length === 0) return new Map()
     const keys = await this.apiKeyModel
       .find(
         {
           _id: { $in: ids.map((id) => new Types.ObjectId(id)) },
+          user: userId,
           source: APP_CONNECTION_KEY_SOURCE,
         },
-        '_id name',
+        '_id name appConnection',
       )
       .lean()
     return new Map(
-      keys.map((key: any) => [String(key._id), key.name ?? 'Connected app']),
+      keys.map((key: any) => [
+        String(key._id),
+        { name: key.name ?? 'Connected app', appConnection: key.appConnection },
+      ]),
     )
   }
 }

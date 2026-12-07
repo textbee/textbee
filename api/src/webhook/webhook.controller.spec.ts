@@ -1,21 +1,44 @@
 import { Types } from 'mongoose'
 import { WebhookController } from './webhook.controller'
 import {
+  SECRET_CHANGE_REFUSED,
+  TURN_ON_REFUSED,
   WEBHOOK_ADDED_EMAIL,
   WEBHOOK_ADDRESS_CHANGED_EMAIL,
   WebhookAppConnectionService,
 } from './webhook-app-connection.service'
 
 const userId = new Types.ObjectId()
+const claudeConnection = new Types.ObjectId()
 const appKey = {
   _id: new Types.ObjectId(),
+  user: userId,
   source: 'app-connection',
   name: 'Claude',
+  appConnection: claudeConnection,
+}
+// The same app after a reconnect: a new key for the same connection
+const reconnectedKey = {
+  _id: new Types.ObjectId(),
+  user: userId,
+  source: 'app-connection',
+  name: 'Claude',
+  appConnection: claudeConnection,
 }
 const otherAppKey = {
   _id: new Types.ObjectId(),
+  user: userId,
   source: 'app-connection',
   name: 'Cursor',
+  appConnection: new Types.ObjectId(),
+}
+// Same app name on another account
+const foreignAppKey = {
+  _id: new Types.ObjectId(),
+  user: new Types.ObjectId(),
+  source: 'app-connection',
+  name: 'Claude',
+  appConnection: claudeConnection,
 }
 const ownKey = { _id: new Types.ObjectId(), name: 'my server' }
 const phoneKey = {
@@ -23,12 +46,13 @@ const phoneKey = {
   source: 'device-link',
   name: 'Pixel 8',
 }
-const keys: Array<{ _id: Types.ObjectId; source?: string; name: string }> = [
-  appKey,
-  otherAppKey,
-  ownKey,
-  phoneKey,
-]
+const keys: Array<{
+  _id: Types.ObjectId
+  user?: Types.ObjectId
+  source?: string
+  name: string
+  appConnection?: Types.ObjectId
+}> = [appKey, reconnectedKey, otherAppKey, foreignAppKey, ownKey, phoneKey]
 
 const doc = (fields: Record<string, unknown>) => {
   const json = {
@@ -68,6 +92,7 @@ describe('WebhookController', () => {
           keys.filter(
             (key) =>
               key.source === filter.source &&
+              String(key.user) === String(filter.user) &&
               filter._id.$in.some(
                 (id: Types.ObjectId) => String(id) === String(key._id),
               ),
@@ -122,7 +147,6 @@ describe('WebhookController', () => {
       } as any)
       for (const item of [...list.data, one.data, created.data, updated.data]) {
         expect(item).not.toHaveProperty('signingSecret')
-        expect(item.deliveryUrl).toBe('https://example.com/hook?token=abc')
       }
     })
 
@@ -161,6 +185,7 @@ describe('WebhookController', () => {
         doc({ _id: 'w2', createdByApiKey: ownKey._id }),
         doc({ _id: 'w3' }),
         doc({ _id: 'w4', createdByApiKey: otherAppKey._id }),
+        doc({ _id: 'w5', createdByApiKey: foreignAppKey._id }),
       ])
       for (const apiKey of [undefined, ownKey, appKey]) {
         const { data } = await controller.getWebhooks(req(apiKey))
@@ -169,10 +194,23 @@ describe('WebhookController', () => {
           undefined,
           undefined,
           { kind: 'app', name: 'Cursor' },
+          // A key of another account never names an app here
+          undefined,
         ])
         for (const item of data)
           expect(item).not.toHaveProperty('createdByApiKey')
       }
+    })
+
+    it('looks up creator keys of this account only', async () => {
+      webhookService.findWebhooksForUser.mockResolvedValue([
+        doc({ _id: 'w1', createdByApiKey: appKey._id }),
+      ])
+      await controller.getWebhooks(req())
+      expect(apiKeyModel.find.mock.calls[0][0]).toMatchObject({
+        user: userId,
+        source: 'app-connection',
+      })
     })
 
     it('does not look up keys when no webhook has a creator', async () => {
@@ -183,6 +221,160 @@ describe('WebhookController', () => {
     it('names the app on the create response of a connected app', async () => {
       const { data } = await controller.createWebhook(req(appKey), {} as any)
       expect(data.createdBy).toEqual({ kind: 'app', name: 'Claude' })
+    })
+  })
+
+  describe('delivery address for connected apps', () => {
+    const fullUrl = 'https://example.com/hook?token=abc'
+    beforeEach(() => {
+      webhookService.findWebhooksForUser.mockResolvedValue([
+        doc({ _id: 'mine', createdByApiKey: appKey._id }),
+        doc({ _id: 'reconnect', createdByApiKey: reconnectedKey._id }),
+        doc({ _id: 'other-app', createdByApiKey: otherAppKey._id }),
+        doc({ _id: 'own-key', createdByApiKey: ownKey._id }),
+        doc({
+          _id: 'dashboard',
+          deliveryUrl: 'https://hooks.example.com:8443/in/abc?k=1',
+        }),
+      ])
+    })
+
+    it('shows the full address only on webhooks the same app added', async () => {
+      const { data } = await controller.getWebhooks(req(appKey))
+      expect(
+        data.map((item) => [
+          item._id,
+          item.deliveryUrl,
+          item.deliveryUrlHidden,
+        ]),
+      ).toEqual([
+        ['mine', fullUrl, undefined],
+        ['reconnect', fullUrl, undefined],
+        ['other-app', 'https://example.com', true],
+        ['own-key', 'https://example.com', true],
+        ['dashboard', 'https://hooks.example.com:8443', true],
+      ])
+    })
+
+    it('hides the address on get and update of a webhook the app did not add', async () => {
+      const one = await controller.getWebhook(req(appKey), 'w1')
+      const updated = await controller.updateWebhook(req(appKey), 'w1', {
+        name: 'x',
+      } as any)
+      for (const item of [one.data, updated.data]) {
+        expect(item.deliveryUrl).toBe('https://example.com')
+        expect(item.deliveryUrlHidden).toBe(true)
+      }
+    })
+
+    it('shows the full address of a webhook the app just created', async () => {
+      const { data } = await controller.createWebhook(req(appKey), {} as any)
+      expect(data.deliveryUrl).toBe(fullUrl)
+      expect(data).not.toHaveProperty('deliveryUrlHidden')
+    })
+
+    it.each([
+      ['a dashboard session', undefined],
+      ['an API key the user made', ownKey],
+      ['a phone sign-in key', phoneKey],
+    ])('shows every full address to %s', async (_name, apiKey) => {
+      const { data } = await controller.getWebhooks(req(apiKey))
+      for (const item of data) {
+        expect(item.deliveryUrl).toMatch(/\?/)
+        expect(item).not.toHaveProperty('deliveryUrlHidden')
+      }
+    })
+  })
+
+  describe('changes a connected app may make only on webhooks it added', () => {
+    const refusal = async (
+      apiKey: Record<string, unknown>,
+      webhook: Record<string, unknown>,
+      update: Record<string, unknown>,
+    ) => {
+      webhookService.findOne.mockResolvedValue(doc(webhook))
+      try {
+        await controller.updateWebhook(req(apiKey), 'w1', update as any)
+        return null
+      } catch (error) {
+        return { status: error.getStatus(), body: error.getResponse() }
+      }
+    }
+    const secret = { signingSecret: 'a-new-secret-that-is-long-enough' }
+
+    it('refuses a new signing secret on a webhook it did not add', async () => {
+      for (const webhook of [
+        {},
+        { createdByApiKey: otherAppKey._id },
+        { createdByApiKey: ownKey._id },
+        { createdByApiKey: foreignAppKey._id },
+      ]) {
+        expect(await refusal(appKey, webhook, secret)).toEqual({
+          status: 403,
+          body: { error: SECRET_CHANGE_REFUSED, code: 'KEY_SCOPE' },
+        })
+      }
+      expect(webhookService.update).not.toHaveBeenCalled()
+    })
+
+    it('allows a new signing secret on its own webhook, also after a reconnect', async () => {
+      expect(
+        await refusal(appKey, { createdByApiKey: appKey._id }, secret),
+      ).toBeNull()
+      expect(
+        await refusal(reconnectedKey, { createdByApiKey: appKey._id }, secret),
+      ).toBeNull()
+      expect(webhookService.update).toHaveBeenCalledTimes(2)
+    })
+
+    it('refuses turning on a webhook it did not add', async () => {
+      expect(
+        await refusal(
+          appKey,
+          { isActive: false, createdByApiKey: otherAppKey._id },
+          { isActive: true },
+        ),
+      ).toEqual({
+        status: 403,
+        body: { error: TURN_ON_REFUSED, code: 'KEY_SCOPE' },
+      })
+    })
+
+    it('allows turning on its own webhook, and turning off or editing any', async () => {
+      expect(
+        await refusal(
+          reconnectedKey,
+          { isActive: false, createdByApiKey: appKey._id },
+          { isActive: true },
+        ),
+      ).toBeNull()
+      expect(
+        await refusal(appKey, { isActive: true }, { isActive: false }),
+      ).toBeNull()
+      expect(
+        await refusal(appKey, { isActive: true }, { isActive: true }),
+      ).toBeNull()
+      expect(
+        await refusal(
+          appKey,
+          { isActive: false },
+          { events: ['MESSAGE_RECEIVED'], deviceIds: [], name: 'n' },
+        ),
+      ).toBeNull()
+    })
+
+    it.each([
+      ['a dashboard session', undefined],
+      ['an API key the user made', ownKey],
+    ])('leaves %s free to change any webhook', async (_name, apiKey) => {
+      expect(
+        await refusal(
+          apiKey,
+          { isActive: false },
+          { ...secret, isActive: true },
+        ),
+      ).toBeNull()
+      expect(webhookService.findOne).not.toHaveBeenCalled()
     })
   })
 
@@ -270,6 +462,16 @@ describe('WebhookController', () => {
       expect(mailService.sendTemplated.mock.calls[0][0].vars.appName).toBe(
         'claude.ai',
       )
+      expect(appConnectionModel.findOne.mock.calls[0][0]).toEqual({
+        _id: claudeConnection,
+      })
+    })
+
+    it('finds the connection by key when the key does not name it', async () => {
+      const { appConnection, ...keyWithoutConnection } = appKey
+      await controller.createWebhook(req(keyWithoutConnection), {} as any)
+      await flush()
+      expect(appConnection).toBe(claudeConnection)
       expect(appConnectionModel.findOne.mock.calls[0][0]).toEqual({
         apiKey: appKey._id,
       })
