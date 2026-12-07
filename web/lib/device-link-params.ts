@@ -69,7 +69,15 @@ export function isSignInReturnAddress(
   } catch {
     decoded = redirect
   }
-  return SIGN_IN_RETURN_PATHS.some((path) => decoded.includes(path.slice(1)))
+  let destination: string
+  try {
+    destination = new URL(decoded, 'http://localhost').pathname
+  } catch {
+    return false
+  }
+  return SIGN_IN_RETURN_PATHS.some(
+    (path) => destination === path || destination.startsWith(`${path}/`)
+  )
 }
 
 /** True when a same-origin path goes to a sign-in return page. */

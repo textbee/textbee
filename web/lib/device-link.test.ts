@@ -78,6 +78,12 @@ describe('isSignInReturnAddress', () => {
 
   it('leaves every other page alone', () => {
     expect(isSignInReturnAddress('/connect-apps', '')).toBe(false)
+    expect(
+      isSignInReturnAddress('/login', '?redirect=%2Fdashboard%3Ftab%3Dconnect-app')
+    ).toBe(false)
+    expect(
+      isSignInReturnAddress('/login', '?redirect=%2Fdashboard%3Fnext%3D%252Flink-device')
+    ).toBe(false)
     expect(isSignInReturnAddress('/dashboard', '')).toBe(false)
     expect(isSignInReturnAddress('/login', '?redirect=%2Fdashboard')).toBe(false)
     expect(isSignInReturnAddress('/login', null)).toBe(false)

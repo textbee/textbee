@@ -35,6 +35,8 @@ describe('connect page on the server', () => {
     const page = await renderPage({ id: [ID, 'other'] })
     expect(page.type).toBe(ConnectAppPanel)
     expect(page.props).toEqual({ id: ID, sessionEmail: 'sam@example.com' })
+    // Keyed by the id, so another request never reuses the shown one
+    expect(page.key).toBe(ID)
   })
 
   it.each([

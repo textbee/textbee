@@ -33,5 +33,6 @@ export default async function ConnectAppPage({
     )
   }
 
-  return <ConnectAppPanel id={id} sessionEmail={session.user.email ?? ''} />
+  // A new id mounts a new panel, so a decision always goes to the request shown
+  return <ConnectAppPanel key={id} id={id} sessionEmail={session.user.email ?? ''} />
 }
