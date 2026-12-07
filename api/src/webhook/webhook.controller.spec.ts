@@ -465,6 +465,42 @@ describe('WebhookController', () => {
       }
     })
 
+    it('finds the caller connection by key id only when the key has one', async () => {
+      const keyWithoutConnection = {
+        _id: newConnectKey._id,
+        user: userId,
+        source: 'app-connection',
+        name: 'Claude',
+      }
+      expect(
+        await refusal(
+          keyWithoutConnection,
+          { createdByApiKey: appKey._id },
+          secret,
+        ),
+      ).toBeNull()
+      expect(appConnectionModel.find.mock.calls.at(-1)[0].$or).toContainEqual({
+        apiKey: newConnectKey._id,
+      })
+
+      appConnectionModel.find.mockClear()
+      const keyWithoutIds = {
+        user: userId,
+        source: 'app-connection',
+        name: 'Claude',
+      }
+      expect(
+        await refusal(keyWithoutIds, { createdByApiKey: appKey._id }, secret),
+      ).toEqual({
+        status: 403,
+        body: { error: SECRET_CHANGE_REFUSED, code: 'KEY_SCOPE' },
+      })
+      for (const [filter] of appConnectionModel.find.mock.calls) {
+        expect(filter.$or).not.toContainEqual({ apiKey: undefined })
+        expect(filter.$or.some((clause: any) => 'apiKey' in clause)).toBe(false)
+      }
+    })
+
     it('never owns a webhook made by a key of another account', async () => {
       expect(
         await refusal(appKey, { createdByApiKey: foreignAppKey._id }, secret),

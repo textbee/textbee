@@ -242,10 +242,13 @@ export class WebhookAppConnectionService {
         .map(String),
     )
     if (callerConnection) connectionIds.add(callerConnection)
+    // Without a connection id on the key, find its connection by key id,
+    // and never by a missing one
+    const byKey = !callerConnection && apiKey?._id != null
 
     const clientKeys = new Map<string, string>()
     let callerClientKey: string | undefined
-    if (connectionIds.size > 0 || !callerConnection) {
+    if (connectionIds.size > 0 || byKey) {
       const connections = await this.appConnectionModel
         .find(
           {
@@ -256,7 +259,7 @@ export class WebhookAppConnectionService {
                   $in: [...connectionIds].map((id) => new Types.ObjectId(id)),
                 },
               },
-              ...(callerConnection ? [] : [{ apiKey: apiKey?._id }]),
+              ...(byKey ? [{ apiKey: apiKey._id }] : []),
             ],
           },
           '_id clientKey apiKey',
@@ -268,7 +271,7 @@ export class WebhookAppConnectionService {
         }
         const isCaller = callerConnection
           ? String(connection._id) === callerConnection
-          : String(connection.apiKey) === String(apiKey?._id)
+          : byKey && String(connection.apiKey) === String(apiKey._id)
         if (isCaller && connection.clientKey) {
           callerClientKey = connection.clientKey
         }
