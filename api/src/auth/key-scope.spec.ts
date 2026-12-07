@@ -359,11 +359,11 @@ describe('sign-in key scope on every route', () => {
       if (outcome === 'pass') passed++
     }
     expect(results).toEqual([])
-    // Every route of the list that exists today answered
+    // Every route of the list exists and answered
     const existing = [...APP_CONNECTION_ROUTES].filter((key) =>
       routes.some((route) => `${route.method} ${route.path}` === key),
     )
-    expect(existing.length).toBeGreaterThanOrEqual(3)
+    expect(existing).toEqual([...APP_CONNECTION_ROUTES])
     expect(passed).toBe(existing.length)
   })
 

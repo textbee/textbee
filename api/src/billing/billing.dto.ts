@@ -496,3 +496,179 @@ export class BillingNotificationDTO {
   @ApiProperty({ type: Date, description: 'When it was raised.' })
   createdAt: Date
 }
+
+export class UsagePlanPriceDTO {
+  @ApiProperty({
+    type: Number,
+    description: 'Price per billing interval in the smallest currency unit, such as cents.',
+    example: 999,
+  })
+  amount: number
+
+  @ApiProperty({
+    type: String,
+    description: 'Three-letter currency code, lower case.',
+    example: 'usd',
+  })
+  currency: string
+}
+
+export class UsagePlanDTO {
+  @ApiProperty({
+    type: String,
+    description:
+      'Plan name, such as free, pro or scale. A plan made for one account shows as custom.',
+    example: 'pro',
+  })
+  name: string
+
+  @ApiProperty({
+    type: String,
+    enum: ['monthly', 'yearly'],
+    nullable: true,
+    description: 'How often the plan is billed. Null on the free plan or when unknown.',
+    example: 'monthly',
+  })
+  interval: 'monthly' | 'yearly' | null
+
+  @ApiProperty({
+    type: UsagePlanPriceDTO,
+    nullable: true,
+    description: 'What each billing interval costs. Null on the free plan or when unknown.',
+  })
+  price: UsagePlanPriceDTO | null
+}
+
+export class UsageWindowDTO {
+  @ApiProperty({
+    type: Number,
+    description: 'Messages counted in this window, sent and received.',
+    example: 120,
+  })
+  used: number
+
+  @ApiProperty({
+    type: Number,
+    description: 'Messages allowed in this window. -1 means unlimited.',
+    example: 1000,
+  })
+  limit: number
+
+  @ApiProperty({
+    type: Number,
+    description: 'Messages left in this window, never below 0. -1 when the limit is unlimited.',
+    example: 880,
+  })
+  remaining: number
+}
+
+export class UsagePeriodDTO extends UsageWindowDTO {
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    description: 'Start of the current billing period, ISO 8601.',
+    example: '2026-11-28T00:00:00.000Z',
+  })
+  startedAt: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    description: 'When the period allowance resets, ISO 8601.',
+    example: '2026-12-28T00:00:00.000Z',
+  })
+  resetsAt: string
+}
+
+export class UsageMessagesDTO {
+  @ApiProperty({
+    type: UsageWindowDTO,
+    description: 'Messages in the current day (UTC).',
+  })
+  today: UsageWindowDTO
+
+  @ApiProperty({
+    type: UsagePeriodDTO,
+    description: 'Messages in the current billing period.',
+  })
+  period: UsagePeriodDTO
+}
+
+export class UsageCountDTO {
+  @ApiProperty({ type: Number, description: 'How many are in use.', example: 2 })
+  used: number
+
+  @ApiProperty({
+    type: Number,
+    description: 'How many the plan allows. -1 means unlimited.',
+    example: 5,
+  })
+  limit: number
+}
+
+export class BillingUsageResponseDTO {
+  @ApiProperty({ type: UsagePlanDTO, description: 'The plan in force.' })
+  plan: UsagePlanDTO
+
+  @ApiProperty({
+    type: String,
+    description:
+      'Subscription state, such as active, trialing or past_due. Always active on the free plan.',
+    example: 'active',
+  })
+  status: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When the plan renews, ISO 8601. Null on the free plan and when the plan is set to end instead.',
+    example: '2026-12-28T00:00:00.000Z',
+  })
+  renewsAt: string | null
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When the plan ends without renewing, ISO 8601. Null while the plan renews.',
+    example: null,
+  })
+  endsAt: string | null
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'True while the message limits are lowered to those of the free plan because a renewal payment is unpaid. They return when the payment goes through.',
+    example: false,
+  })
+  paymentHold: boolean
+
+  @ApiProperty({
+    type: UsageMessagesDTO,
+    description: 'Messages used and left, today and in the billing period.',
+  })
+  messages: UsageMessagesDTO
+
+  @ApiProperty({
+    type: Number,
+    description: 'Most recipients one bulk send request can have. -1 means unlimited.',
+    example: 500,
+  })
+  bulkSendLimit: number
+
+  @ApiProperty({
+    type: UsageCountDTO,
+    description:
+      'Active (enabled) devices and how many the plan allows. Only enabled devices count toward the limit.',
+  })
+  devices: UsageCountDTO
+
+  @ApiProperty({
+    type: UsageCountDTO,
+    description: 'Webhook subscriptions and how many the plan allows. Deleted ones do not count.',
+  })
+  webhooks: UsageCountDTO
+}
