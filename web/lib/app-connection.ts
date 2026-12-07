@@ -90,15 +90,20 @@ export function readView(data: unknown): AppConnectionView | null {
   }
 }
 
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1'])
+
 /**
  * The address the browser opens after a decision: the MCP server page from
- * the API. Only http and https; null for anything else.
+ * the API. https only, and http only on this computer for local testing;
+ * null for anything else.
  */
 export function safeReturnUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null
+    if (url.protocol === 'https:') return url.toString()
+    if (url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname)) return url.toString()
+    return null
   } catch {
     return null
   }

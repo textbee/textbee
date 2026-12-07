@@ -116,13 +116,17 @@ describe('readView', () => {
 })
 
 describe('safeReturnUrl', () => {
-  it('allows only http and https addresses', () => {
+  it('allows https, and http only on this computer', () => {
     expect(safeReturnUrl('https://mcp.textbee.dev/oauth/return?id=a&approval=b')).toBe(
       'https://mcp.textbee.dev/oauth/return?id=a&approval=b'
     )
     expect(safeReturnUrl('http://localhost:3005/oauth/return?id=a')).toBe(
       'http://localhost:3005/oauth/return?id=a'
     )
+    expect(safeReturnUrl('http://127.0.0.1:3005/oauth/return')).toBe(
+      'http://127.0.0.1:3005/oauth/return'
+    )
+    expect(safeReturnUrl('http://mcp.textbee.dev/oauth/return')).toBeNull()
     expect(safeReturnUrl('javascript:alert(1)')).toBeNull()
     expect(safeReturnUrl('/oauth/return')).toBeNull()
     expect(safeReturnUrl(undefined)).toBeNull()

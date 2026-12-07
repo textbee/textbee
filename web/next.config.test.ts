@@ -10,6 +10,35 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+describe('headers', () => {
+  type Rule = { source: string; headers: Array<{ key: string; value: string }> }
+  const rulesFor = async (source: string) => {
+    const config = (await loadConfig())(PHASE_PRODUCTION_BUILD) as Config & {
+      headers: () => Promise<Rule[]>
+    }
+    const rules = await config.headers()
+    return rules.find((rule) => rule.source === source)?.headers ?? []
+  }
+
+  it.each(['/link-device', '/connect-app'])(
+    'sends no referrer from %s and refuses frames',
+    async (source) => {
+      expect(await rulesFor(source)).toEqual([
+        { key: 'Referrer-Policy', value: 'no-referrer' },
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+      ])
+    }
+  )
+
+  it('refuses frames on every page', async () => {
+    expect(await rulesFor('/:path*')).toEqual([
+      { key: 'X-Frame-Options', value: 'DENY' },
+      { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+    ])
+  })
+})
+
 describe('build id', () => {
   it('is the Vercel deployment id when there is one', async () => {
     vi.stubEnv('NEXT_PUBLIC_BUILD_ID', undefined)

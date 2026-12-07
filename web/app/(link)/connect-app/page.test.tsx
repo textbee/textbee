@@ -24,7 +24,7 @@ describe('connect page on the server', () => {
     const page = await renderPage({ id: ID, utm: 'x' })
     expect(page.type).toBe(SignedOutPanel)
     expect(page.props).toEqual({
-      title: 'Sign in to connect your app',
+      title: 'Log in or create a free account to connect your app',
       returnTo: `/connect-app?id=${ID}`,
       framedText: 'Open this page in its own browser tab to connect your app.',
     })

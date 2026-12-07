@@ -11,7 +11,7 @@ import {
 export type Named = Pick<AppConnectionView, 'appName' | 'nameConfirmed' | 'claimedName'>
 
 export const TEXT = {
-  signedOutTitle: 'Sign in to connect your app',
+  signedOutTitle: 'Log in or create a free account to connect your app',
   framed: 'Open this page in its own browser tab to connect your app.',
   pendingTitle: (view: Named) => `Connect ${appLabel(view)} to textbee`,
   verified: 'Verified',
@@ -58,6 +58,7 @@ export const TEXT = {
   blockedText: 'Log in with another account to connect this app.',
   loadFailed: 'textbee could not load this request.',
   tryAgain: 'Try again',
+  goToDashboard: 'Go to dashboard',
   actionFailed: 'textbee could not save your choice. Check your connection and try again.',
   badAnswer: 'textbee could not continue. Try again.',
 }

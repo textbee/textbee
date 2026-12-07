@@ -66,6 +66,8 @@ export default function ConnectAppPanel({
     id ? { kind: 'loading' } : { kind: 'ended', reason: 'not_found', data: null }
   )
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null)
+  // Blocks a second decision before the first one renders as busy
+  const deciding = useRef(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)
   const [late, setLate] = useState(false)
@@ -121,7 +123,8 @@ export default function ConnectAppPanel({
 
   // Only a click sends a decision. A repeat click gives a fresh returnUrl.
   const decide = async (decision: 'approve' | 'deny', data: AppConnectionView) => {
-    if (!id || busy) return
+    if (!id || deciding.current) return
+    deciding.current = true
     setBusy(decision)
     setActionError(null)
     try {
@@ -152,6 +155,7 @@ export default function ConnectAppPanel({
       if (reason) setView({ kind: 'ended', reason, data })
       else setActionError(TEXT.actionFailed)
     } finally {
+      deciding.current = false
       setBusy(null)
     }
   }
@@ -204,6 +208,12 @@ export default function ConnectAppPanel({
     <p className='break-words text-[15px] leading-[22px] text-muted-foreground [overflow-wrap:anywhere] sm:text-sm'>
       {text}
     </p>
+  )
+
+  const dashboardLink = (
+    <Button asChild variant='outline' className={cn(authButtonClass, 'sm:flex-1')}>
+      <a href={Routes.dashboard}>{TEXT.goToDashboard}</a>
+    </Button>
   )
 
   const switchButton = (
@@ -261,15 +271,15 @@ export default function ConnectAppPanel({
       const data = view.data
       switch (view.reason) {
         case 'expired':
-          return endState(TEXT.expiredTitle, TEXT.expiredText(data))
+          return endState(TEXT.expiredTitle, TEXT.expiredText(data), dashboardLink)
         case 'used':
-          return endState(TEXT.usedTitle, TEXT.usedText(data))
+          return endState(TEXT.usedTitle, TEXT.usedText(data), dashboardLink)
         case 'other_account':
           return endState(TEXT.otherAccountTitle, TEXT.otherAccountText(data), switchButton)
         case 'account_blocked':
           return endState(TEXT.blockedTitle, TEXT.blockedText, switchButton)
         case 'not_found':
-          return endState(TEXT.notFoundTitle, TEXT.notFoundText)
+          return endState(TEXT.notFoundTitle, TEXT.notFoundText, dashboardLink)
       }
       return null
     }

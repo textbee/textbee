@@ -10,6 +10,7 @@ export const Routes = {
   verifyEmail: '/verify-email',
 
   dashboard: '/dashboard',
+  webhooks: '/dashboard/webhooks',
   linkDevice: '/link-device',
   connectApp: '/connect-app',
 

@@ -292,7 +292,72 @@ describe('connect page, decisions', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
   })
 
-  it('never opens a return address that is not http or https', async () => {
+  it('sends one decision for a double click', async () => {
+    let release: () => void = () => {}
+    const calls = mockApi({
+      approve: async () => {
+        await new Promise<void>((resolve) => (release = resolve))
+        return HttpResponse.json({ status: 'approved', returnUrl: RETURN_URL })
+      },
+    })
+    renderPanel()
+    const allow = await screen.findByRole('button', { name: 'Allow' })
+    // Two clicks before React renders the busy state
+    act(() => {
+      allow.click()
+      allow.click()
+    })
+    await waitFor(() => expect(calls.approvals).toHaveLength(1))
+    act(() => release())
+    await screen.findByRole('heading', { name: 'Claude is connected' })
+    expect(calls.approvals).toHaveLength(1)
+    expect(calls.denials).toBe(0)
+  })
+
+  it('shows no error when the session ended on Allow, and goes to log in', async () => {
+    mockApi({
+      approve: () =>
+        HttpResponse.json({ error: 'Unauthorized', code: 'AUTH_INVALID' }, { status: 401 }),
+    })
+    signOutMock.mockResolvedValue({ url: 'http://localhost/login' })
+    window.history.replaceState(null, '', `/connect-app?id=${ID}`)
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow' }))
+    await waitFor(() =>
+      expect(loadPage).toHaveBeenCalledWith(
+        `/login?redirect=${encodeURIComponent(`/connect-app?id=${ID}`)}`
+      )
+    )
+    expect(screen.queryByText(/could not/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /connected|Cancelled/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps the request when Cancel cannot be sent, so the user can try again', async () => {
+    mockApi({ deny: () => HttpResponse.error() })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(
+      await screen.findByText(
+        'textbee could not save your choice. Check your connection and try again.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [410, 'expired', 'This link expired'],
+    [409, 'other_account', 'This request was handled by another account'],
+    [404, 'not_found', 'This link is not valid'],
+  ])('ends on %s %s after Cancel', async (status, code, title) => {
+    mockApi({ deny: error(status, code) })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await screen.findByRole('heading', { name: title })
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('never opens a return address that is not https or local http', async () => {
     mockApi({
       approve: () =>
         HttpResponse.json({ status: 'approved', returnUrl: 'javascript:alert(1)' }),
@@ -373,7 +438,10 @@ describe('connect page, ended on load', () => {
     renderPanel()
     await screen.findByRole('heading', { name: title })
     expect(screen.getByText(text)).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to dashboard' })).toHaveAttribute(
+      'href',
+      '/dashboard'
+    )
   })
 
   it('offers another account when another account handled the request', async () => {
@@ -394,6 +462,7 @@ describe('connect page, ended on load', () => {
     expect(
       await screen.findByRole('heading', { name: 'This link is not valid' })
     ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to dashboard' })).toBeInTheDocument()
     expect(calls.gets).toBe(0)
   })
 
