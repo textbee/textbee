@@ -339,6 +339,16 @@
             }
           },
           {
+            "name": "contact",
+            "required": false,
+            "in": "query",
+            "description": "Only messages with this person, sent and received. A phone number in any common form (5555550123, +15555550123, 0015555550123) or a sender name. Local numbers are read with the country of each SIM on your devices. Matches the contactNumber field, so messages stored before contactNumber existed are not returned. Maximum 64 characters.",
+            "schema": {
+              "example": "+15555550123",
+              "type": "string"
+            }
+          },
+          {
             "name": "search",
             "required": false,
             "in": "query",
@@ -425,7 +435,7 @@
             }
           },
           "400": {
-            "description": "Invalid deviceIds, smsBatchId, direction, status, from, to, order, or cursor value. Unknown filter values fail rather than silently applying no filter."
+            "description": "Invalid deviceIds, smsBatchId, direction, status, contact, from, to, order, or cursor value. Unknown filter values fail rather than silently applying no filter."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -894,6 +904,37 @@
         "summary": "Delete a webhook subscription",
         "tags": [
           "webhooks"
+        ]
+      }
+    },
+    "/api/v1/billing/usage": {
+      "get": {
+        "description": "The plan in force, its message, device and webhook limits, what is used and left today and in the billing period, and the renewal or end date. -1 means unlimited. Message counts include sent and received messages. Accounts without a paid plan get the free one.",
+        "operationId": "BillingController_getUsage_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Plan and usage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingUsageResponseDTO"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "Get plan limits and usage",
+        "tags": [
+          "billing"
         ]
       }
     }
@@ -1988,6 +2029,11 @@
             "type": "string",
             "description": "Destination number. Set on sent messages."
           },
+          "contactNumber": {
+            "type": "string",
+            "description": "The other party in one standard form: the recipient for sent messages, the sender for received ones. A phone number in E.164 (+15555550123) when it can be read with the SIM country, a short code as digits (8080), a sender name in lower case (mybank), else the digits only. Absent on messages stored before this field existed.",
+            "example": "+15555550123"
+          },
           "smsBatch": {
             "type": "string",
             "description": "Id of the batch this message was sent in."
@@ -2212,6 +2258,11 @@
           "recipient": {
             "type": "string",
             "description": "Destination number. Set on sent messages."
+          },
+          "contactNumber": {
+            "type": "string",
+            "description": "The other party in one standard form: the recipient for sent messages, the sender for received ones. A phone number in E.164 (+15555550123) when it can be read with the SIM country, a short code as digits (8080), a sender name in lower case (mybank), else the digits only. Absent on messages stored before this field existed.",
+            "example": "+15555550123"
           },
           "smsBatch": {
             "type": "string",
@@ -2542,6 +2593,27 @@
           "data"
         ]
       },
+      "WebhookCreatorDTO": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "app"
+            ],
+            "description": "Who created the subscription. app is an AI app you connected."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the connected app, as shown under API Keys, Connected apps.",
+            "example": "Claude"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
       "WebhookNoteDTO": {
         "type": "object",
         "properties": {
@@ -2607,7 +2679,15 @@
           },
           "signingSecret": {
             "type": "string",
-            "description": "Secret used to sign deliveries."
+            "description": "Secret used to sign deliveries. Not returned to keys of connected AI apps: such an app keeps the secret it sent when it created the webhook."
+          },
+          "createdBy": {
+            "description": "Present when a connected AI app created the subscription. Absent for subscriptions made in the dashboard or with your own API keys.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookCreatorDTO"
+              }
+            ]
           },
           "successfulDeliveryCount": {
             "type": "number",
@@ -2665,7 +2745,6 @@
           "isActive",
           "events",
           "deliveryUrl",
-          "signingSecret",
           "successfulDeliveryCount",
           "deliveryFailureCount",
           "deliveryAttemptCount",
@@ -2980,6 +3059,245 @@
         },
         "required": [
           "data"
+        ]
+      },
+      "UsagePlanPriceDTO": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "Price per billing interval in the smallest currency unit, such as cents.",
+            "example": 999
+          },
+          "currency": {
+            "type": "string",
+            "description": "Three-letter currency code, lower case.",
+            "example": "usd"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ]
+      },
+      "UsagePlanDTO": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Plan name, such as free, pro or scale. A plan made for one account shows as custom.",
+            "example": "pro"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "monthly",
+              "yearly"
+            ],
+            "nullable": true,
+            "description": "How often the plan is billed. Null on the free plan or when unknown.",
+            "example": "monthly"
+          },
+          "price": {
+            "nullable": true,
+            "description": "What each billing interval costs. Null on the free plan or when unknown.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsagePlanPriceDTO"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "interval",
+          "price"
+        ]
+      },
+      "UsageWindowDTO": {
+        "type": "object",
+        "properties": {
+          "used": {
+            "type": "number",
+            "description": "Messages counted in this window, sent and received.",
+            "example": 120
+          },
+          "limit": {
+            "type": "number",
+            "description": "Messages allowed in this window. -1 means unlimited.",
+            "example": 1000
+          },
+          "remaining": {
+            "type": "number",
+            "description": "Messages left in this window, never below 0. -1 when the limit is unlimited.",
+            "example": 880
+          }
+        },
+        "required": [
+          "used",
+          "limit",
+          "remaining"
+        ]
+      },
+      "UsagePeriodDTO": {
+        "type": "object",
+        "properties": {
+          "used": {
+            "type": "number",
+            "description": "Messages counted in this window, sent and received.",
+            "example": 120
+          },
+          "limit": {
+            "type": "number",
+            "description": "Messages allowed in this window. -1 means unlimited.",
+            "example": 1000
+          },
+          "remaining": {
+            "type": "number",
+            "description": "Messages left in this window, never below 0. -1 when the limit is unlimited.",
+            "example": 880
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the current billing period, ISO 8601.",
+            "example": "2026-11-28T00:00:00.000Z"
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the period allowance resets, ISO 8601.",
+            "example": "2026-12-28T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "used",
+          "limit",
+          "remaining",
+          "startedAt",
+          "resetsAt"
+        ]
+      },
+      "UsageMessagesDTO": {
+        "type": "object",
+        "properties": {
+          "today": {
+            "description": "Messages in the current day (UTC).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsageWindowDTO"
+              }
+            ]
+          },
+          "period": {
+            "description": "Messages in the current billing period.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsagePeriodDTO"
+              }
+            ]
+          }
+        },
+        "required": [
+          "today",
+          "period"
+        ]
+      },
+      "UsageCountDTO": {
+        "type": "object",
+        "properties": {
+          "used": {
+            "type": "number",
+            "description": "How many are in use.",
+            "example": 2
+          },
+          "limit": {
+            "type": "number",
+            "description": "How many the plan allows. -1 means unlimited.",
+            "example": 5
+          }
+        },
+        "required": [
+          "used",
+          "limit"
+        ]
+      },
+      "BillingUsageResponseDTO": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "description": "The plan in force.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsagePlanDTO"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "Subscription state, such as active, trialing or past_due. Always active on the free plan.",
+            "example": "active"
+          },
+          "renewsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the plan renews, ISO 8601. Null on the free plan and when the plan is set to end instead.",
+            "example": "2026-12-28T00:00:00.000Z"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the plan ends without renewing, ISO 8601. Null while the plan renews.",
+            "example": null
+          },
+          "paymentHold": {
+            "type": "boolean",
+            "description": "True while the message limits are lowered to those of the free plan because a renewal payment is unpaid. They return when the payment goes through.",
+            "example": false
+          },
+          "messages": {
+            "description": "Messages used and left, today and in the billing period.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsageMessagesDTO"
+              }
+            ]
+          },
+          "bulkSendLimit": {
+            "type": "number",
+            "description": "Most recipients one bulk send request can have. -1 means unlimited.",
+            "example": 500
+          },
+          "devices": {
+            "description": "Active (enabled) devices and how many the plan allows. Only enabled devices count toward the limit.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsageCountDTO"
+              }
+            ]
+          },
+          "webhooks": {
+            "description": "Webhook subscriptions and how many the plan allows. Deleted ones do not count.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsageCountDTO"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan",
+          "status",
+          "renewsAt",
+          "endsAt",
+          "paymentHold",
+          "messages",
+          "bulkSendLimit",
+          "devices",
+          "webhooks"
         ]
       }
     }
