@@ -164,6 +164,22 @@ export class AppConnectionsService implements OnModuleInit {
     return connection as AppConnection
   }
 
+  // A collect that lost its claim: expired if the deadline passed, else used
+  private async lostClaim(connection: AppConnection): Promise<never> {
+    const current = (await this.appConnectionModel
+      .findOne({ _id: connection._id })
+      .lean()) as AppConnection | null
+    if (
+      current &&
+      !['collected', 'completed'].includes(current.status) &&
+      current.expiresAt.getTime() <= Date.now()
+    ) {
+      await this.markExpired(current)
+      throw expired()
+    }
+    throw used()
+  }
+
   // Only a request a click can still change becomes expired
   private async markExpired(connection: AppConnection): Promise<void> {
     await this.appConnectionModel.updateOne(
@@ -237,6 +253,10 @@ export class AppConnectionsService implements OnModuleInit {
     await this.assertOpenFor(user, connection, now)
 
     const approvalSecret = newSecret()
+    // Built before the write, so a bad URL cannot fail after the decision
+    const returnUrl = new URL(connection.returnUrl)
+    returnUrl.searchParams.set('id', connection.publicId)
+    returnUrl.searchParams.set('approval', approvalSecret)
     const country =
       decision === 'approved' ? resolveClientAddress(req).country : undefined
     const $set: Record<string, unknown> = {
@@ -262,9 +282,6 @@ export class AppConnectionsService implements OnModuleInit {
       throw used()
     }
 
-    const returnUrl = new URL(connection.returnUrl)
-    returnUrl.searchParams.set('id', connection.publicId)
-    returnUrl.searchParams.set('approval', approvalSecret)
     return { status: decision, returnUrl: returnUrl.toString() }
   }
 
@@ -301,10 +318,11 @@ export class AppConnectionsService implements OnModuleInit {
           _id: connection._id,
           status: 'denied',
           approvalSecretSha256: connection.approvalSecretSha256,
+          expiresAt: { $gt: new Date() },
         },
         { $set: { status: 'completed' } },
       )
-      if (done.matchedCount === 0) throw used()
+      if (done.matchedCount === 0) return this.lostClaim(connection)
       return { status: 'denied' as const }
     }
     if (connection.status !== 'approved') throw used()
@@ -321,10 +339,12 @@ export class AppConnectionsService implements OnModuleInit {
         _id: connection._id,
         status: 'approved',
         approvalSecretSha256: connection.approvalSecretSha256,
+        // The deadline at the time of the claim, not of the first read
+        expiresAt: { $gt: new Date() },
       },
       { $set: { status: 'collecting' } },
     )
-    if (!claimed) throw used()
+    if (!claimed) return this.lostClaim(connection)
 
     const keyName = connectionKeyName(connection)
     let key: { apiKey: string; id: Types.ObjectId }
@@ -335,23 +355,41 @@ export class AppConnectionsService implements OnModuleInit {
         keyName,
       )
     } catch (error) {
-      // No key exists, so a retry may collect again
-      await this.appConnectionModel
-        .updateOne(
+      // The insert may have been stored before the error. Revoke any key of
+      // this request first, and reopen it only when that worked.
+      try {
+        await this.apiKeyModel.updateMany(
+          { appConnection: connection._id, revokedAt: null },
+          { $set: { revokedAt: new Date() } },
+        )
+        await this.appConnectionModel.updateOne(
           { _id: connection._id, status: 'collecting' },
           { $set: { status: 'approved' } },
         )
-        .catch(() => undefined)
+      } catch {
+        // Left as collecting: the app starts a new connect
+      }
       throw error
     }
 
-    const stored = await this.appConnectionModel.updateOne(
-      { _id: connection._id, status: 'collecting' },
-      {
-        $set: { status: 'collected', collectedAt: new Date(), apiKey: key.id },
-        $unset: { deleteAt: 1 },
-      },
-    )
+    let stored: { matchedCount: number }
+    try {
+      stored = await this.appConnectionModel.updateOne(
+        { _id: connection._id, status: 'collecting' },
+        {
+          $set: {
+            status: 'collected',
+            collectedAt: new Date(),
+            apiKey: key.id,
+          },
+          $unset: { deleteAt: 1 },
+        },
+      )
+    } catch (error) {
+      // The key is never handed out, whether or not the write was stored
+      await this.authService.revokeApiKeyIfLive(key.id).catch(() => undefined)
+      throw error
+    }
     if (stored.matchedCount === 0) {
       // The request expired meanwhile; this key is never handed out
       await this.authService.revokeApiKeyIfLive(key.id)

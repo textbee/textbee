@@ -838,6 +838,84 @@ describe('app connections', () => {
       expect(apiKeys.rows).toHaveLength(1)
     })
 
+    it('makes no key when the window closes between the read and the claim', async () => {
+      const { id, collectToken, approval } = await allowed()
+      // The window closes while the account is read
+      const findOne = (service as any).usersService.findOne as jest.Mock
+      const real = findOne.getMockImplementation()
+      findOne.mockImplementationOnce(async (...args: unknown[]) => {
+        rowOf(id).expiresAt = new Date(Date.now() - 1)
+        return real(...args)
+      })
+      const res = await collect(id, collectToken, approval)
+      expect(res.status).toBe(410)
+      expect(res.body).toEqual({ error: 'expired' })
+      expect(rowOf(id).status).toBe('expired')
+      expect(apiKeys.rows).toHaveLength(0)
+    })
+
+    it('does not complete a denial after the window closed', async () => {
+      const { id, collectToken } = (await create()).body
+      const denied = await decide(id, 'deny')
+      const approval = approvalOf(denied.body.returnUrl)
+      const model = (service as any).appConnectionModel
+      const real = model.updateOne.bind(model)
+      const spy = jest
+        .spyOn(model, 'updateOne')
+        .mockImplementationOnce((...args: unknown[]) => {
+          rowOf(id).expiresAt = new Date(Date.now() - 1)
+          return real(...args)
+        })
+      const res = await collect(id, collectToken, approval)
+      spy.mockRestore()
+      expect(res.body).toEqual({ error: 'expired' })
+      expect(rowOf(id).status).toBe('expired')
+    })
+
+    it('revokes a key stored before key creation failed, and the retry gets the only live key', async () => {
+      const { id, collectToken, approval } = await allowed()
+      const auth = (service as any).authService as AuthService
+      const real = auth.createAppConnectionKey.bind(auth)
+      const spy = jest
+        .spyOn(auth, 'createAppConnectionKey')
+        .mockImplementationOnce(async (...args) => {
+          await real(...args)
+          throw new Error('connection lost after the write')
+        })
+      expect((await collect(id, collectToken, approval)).status).toBe(500)
+      expect(rowOf(id).status).toBe('approved')
+      spy.mockRestore()
+      const retry = await collect(id, collectToken, approval)
+      expect(retry.status).toBe(200)
+      expect(apiKeys.rows).toHaveLength(2)
+      const live = apiKeys.rows.filter((key) => !key.revokedAt)
+      expect(live).toHaveLength(1)
+      expect(String(live[0]._id)).toBe(retry.body.keyId)
+    })
+
+    it('revokes the new key when storing the collected request fails', async () => {
+      const { id, collectToken, approval } = await allowed()
+      const model = (service as any).appConnectionModel
+      const real = model.updateOne.bind(model)
+      const spy = jest
+        .spyOn(model, 'updateOne')
+        .mockImplementation((filter: Row, update: Row) => {
+          if ((update as any).$set?.status === 'collected') {
+            return Promise.reject(new Error('database down'))
+          }
+          return real(filter, update)
+        })
+      const res = await collect(id, collectToken, approval)
+      spy.mockRestore()
+      expect(res.status).toBe(500)
+      expect(apiKeys.rows).toHaveLength(1)
+      expect(apiKeys.rows[0].revokedAt).toBeInstanceOf(Date)
+      // Not reopened: a retry hands out no key
+      expect((await collect(id, collectToken, approval)).body).toEqual({
+        error: 'used',
+      })
+    })
+
     it('answers 401 and 503 by the service secret', async () => {
       const { id, collectToken, approval } = await allowed()
       expect((await collect(id, collectToken, approval, 'wrong')).body).toEqual(

@@ -48,8 +48,23 @@ export function allowedReturnUrls(): Set<string> {
   const raw = process.env.APP_CONNECTIONS_RETURN_URLS?.trim()
   const list = (raw ? raw.split(',') : [DEFAULT_RETURN_URL])
     .map((url) => url.trim())
-    .filter((url) => url !== '')
+    .filter(isReturnPage)
   return new Set(list)
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+// An absolute https URL, or http on this machine for local development
+function isReturnPage(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === 'https:' ||
+      (url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname))
+    )
+  } catch {
+    return false
+  }
 }
 
 /** Days without use after which the clean-up job revokes a connection key. */

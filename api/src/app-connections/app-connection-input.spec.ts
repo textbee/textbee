@@ -47,6 +47,21 @@ describe('app connection input', () => {
     ])
   })
 
+  it('keeps only absolute https return pages, and http on this machine', () => {
+    process.env.APP_CONNECTIONS_RETURN_URLS = [
+      'mcp.example/oauth/return',
+      '/oauth/return',
+      'http://mcp.example/oauth/return',
+      'javascript:alert(1)',
+      'https://mcp.example/oauth/return',
+      'http://localhost:3001/oauth/return',
+    ].join(',')
+    expect([...allowedReturnUrls()]).toEqual([
+      'https://mcp.example/oauth/return',
+      'http://localhost:3001/oauth/return',
+    ])
+  })
+
   it('reads the idle limit, and keeps the default for a bad value', () => {
     delete process.env.APP_CONNECTION_IDLE_DAYS
     expect(idleDays()).toBe(DEFAULT_IDLE_DAYS)
