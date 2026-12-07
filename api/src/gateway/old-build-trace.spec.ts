@@ -229,6 +229,7 @@ describe('full trace of older app builds with a hand-made key', () => {
       service('AnalyticsService') as any,
       recorder('emailhistories', trace) as any,
       devices as any,
+      recorder('appconnections', trace) as any,
     )
     const moduleRef = await Test.createTestingModule({
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10_000 }])],

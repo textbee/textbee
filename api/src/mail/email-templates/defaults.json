@@ -114,6 +114,26 @@
       "body": "# A device was connected\n\nHi {{firstName}},\n\nA device was connected to your textbee account.\n\nDevice: {{deviceModel}}{{#customName}} ({{customName}}){{/customName}}\n\nWhen: {{connectedAt}}\n\n{{#requestedFrom}}Where: {{requestedFrom}}\n\n{{/requestedFrom}}Action: {{action}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard and choose \"Disconnect device\" for this device. Then change your password: {{changePasswordUrl}}."
     },
     {
+      "key": "T5",
+      "stream": "account",
+      "name": "App connected",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "keyName": "Claude",
+        "connectedAt": "7 Dec 2026, 12:10 UTC",
+        "apiKeysUrl": "https://app.textbee.dev/dashboard",
+        "changePasswordUrl": "https://app.textbee.dev/dashboard/account/change-password"
+      },
+      "subject": "An app was connected to your textbee account",
+      "preheader": "{{keyName}} can now send SMS from your account.",
+      "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. It can send SMS, read messages and see your devices.\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
+    },
+    {
       "key": "U1",
       "stream": "usage",
       "name": "Close to the monthly limit",

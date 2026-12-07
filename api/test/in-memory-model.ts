@@ -34,6 +34,8 @@ export function matches(row: Row, filter: Row): boolean {
           return value === undefined || !sameValue(value, arg)
         case '$in':
           return (arg as unknown[]).some((entry) => sameValue(value, entry))
+        case '$nin':
+          return !(arg as unknown[]).some((entry) => sameValue(value, entry))
         case '$gt':
           return value !== undefined && value !== null && value > arg
         case '$gte':
@@ -68,6 +70,9 @@ class Query<T> implements PromiseLike<T> {
   }
   then<A, B>(ok?: (value: T) => A | PromiseLike<A>, ko?: (reason: any) => B | PromiseLike<B>) {
     return Promise.resolve(this.run()).then(ok, ko)
+  }
+  catch<B>(ko?: (reason: any) => B | PromiseLike<B>) {
+    return this.then(undefined, ko)
   }
 }
 
@@ -106,8 +111,11 @@ export class InMemoryModel {
     return this.findOne({ _id: id })
   }
 
-  find(filter: Row) {
-    return new Query(() => this.rows.filter((row) => matches(row, filter)).map((row) => ({ ...row })))
+  find(filter: Row, _projection?: unknown, options: { limit?: number } = {}) {
+    return new Query(() => {
+      const found = this.rows.filter((row) => matches(row, filter)).map((row) => ({ ...row }))
+      return options.limit ? found.slice(0, options.limit) : found
+    })
   }
 
   findOneAndUpdate(filter: Row, update: Row, options: Row = {}) {

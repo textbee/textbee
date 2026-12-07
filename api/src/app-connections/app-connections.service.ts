@@ -1,0 +1,395 @@
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
+import { InjectModel } from '@nestjs/mongoose'
+import { Model, Types } from 'mongoose'
+import { AuthService } from '../auth/auth.service'
+import {
+  APP_CONNECTION_KEY_SOURCE,
+  ApiKey,
+  ApiKeyDocument,
+} from '../auth/schemas/api-key.schema'
+import { resolveClientAddress } from '../common/client-address'
+import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
+import { appPublicUrl } from '../mail/email-links'
+import { MailService } from '../mail/mail.service'
+import {
+  connectionKeyName,
+  idleDays,
+  isPublicId,
+  newPublicId,
+  newSecret,
+  parseCollectBody,
+  parseCreateBody,
+  secretMatches,
+  sha256,
+} from './app-connection-input'
+import {
+  AppConnection,
+  AppConnectionDocument,
+  AppConnectionStatus,
+} from './schemas/app-connection.schema'
+
+const MINUTE_MS = 60 * 1000
+const DAY_MS = 24 * 60 * MINUTE_MS
+
+// Time to sign in, allow and collect
+export const CONNECT_WINDOW_MS = 30 * MINUTE_MS
+// A request that was never collected is removed after this
+export const UNCOLLECTED_KEEP_MS = DAY_MS
+export const CLEANUP_BATCH_SIZE = 500
+// Stops one run of the clean-up job from going on without end
+const CLEANUP_MAX_BATCHES = 200
+export const EMAIL_TEMPLATE_KEY = 'T5'
+
+// Statuses after the key was handed out or the cancel reached the MCP server
+const USED_STATUSES: AppConnectionStatus[] = [
+  'collecting',
+  'collected',
+  'completed',
+]
+// Statuses a user can still change with a click
+const OPEN_STATUSES: AppConnectionStatus[] = ['pending', 'approved', 'denied']
+
+type AccountUser = {
+  _id: Types.ObjectId
+  email?: string
+  emailVerifiedAt?: Date
+  isBanned?: boolean
+  accountDeletionRequestedAt?: Date
+}
+
+type RequestLike = { ip?: string; headers?: Record<string, any> }
+
+type Decision = 'approved' | 'denied'
+
+const fail = (status: HttpStatus, body: Record<string, string>) =>
+  new HttpException(body, status)
+const notFound = () => fail(HttpStatus.NOT_FOUND, { error: 'not_found' })
+const used = () => fail(HttpStatus.GONE, { error: 'used' })
+const expired = () => fail(HttpStatus.GONE, { error: 'expired' })
+const otherAccount = () => fail(HttpStatus.CONFLICT, { error: 'other_account' })
+
+const isDuplicateId = (error: any) =>
+  error?.code === 11000 &&
+  !!(error?.keyPattern?.publicId ?? /publicId_1/.test(String(error?.message)))
+
+const dateTimeFormat = new Intl.DateTimeFormat('en-GB', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'UTC',
+})
+
+// Connect an AI app by sign-in: the hosted MCP server starts a request, a
+// logged-in user allows or cancels it in the browser, and the MCP server
+// collects a key that works only for the app routes.
+@Injectable()
+export class AppConnectionsService {
+  private readonly logger = new Logger(AppConnectionsService.name)
+
+  constructor(
+    @InjectModel(AppConnection.name)
+    private readonly appConnectionModel: Model<AppConnectionDocument>,
+    @InjectModel(Device.name)
+    private readonly deviceModel: Model<DeviceDocument>,
+    @InjectModel(ApiKey.name)
+    private readonly apiKeyModel: Model<ApiKeyDocument>,
+    private readonly authService: AuthService,
+    private readonly mailService: MailService,
+  ) {}
+
+  async create(body: unknown) {
+    const parsed = parseCreateBody(body)
+    if (parsed.ok === false) {
+      throw fail(HttpStatus.BAD_REQUEST, {
+        error: 'invalid_request',
+        field: parsed.field,
+      })
+    }
+    const now = new Date()
+    const expiresAt = new Date(now.getTime() + CONNECT_WINDOW_MS)
+    const collectToken = newSecret()
+    // A clash of two random 128-bit ids is not expected; one retry covers it
+    for (let attempt = 0; ; attempt++) {
+      const publicId = newPublicId()
+      try {
+        await this.appConnectionModel.create({
+          ...parsed.value,
+          publicId,
+          collectTokenSha256: sha256(collectToken),
+          status: 'pending',
+          expiresAt,
+          deleteAt: new Date(now.getTime() + UNCOLLECTED_KEEP_MS),
+        })
+      } catch (error) {
+        if (attempt === 0 && isDuplicateId(error)) continue
+        throw error
+      }
+      return {
+        id: publicId,
+        collectToken,
+        approveUrl: `${appPublicUrl()}/connect-app?id=${publicId}`,
+        expiresAt: expiresAt.toISOString(),
+      }
+    }
+  }
+
+  private async find(id: unknown): Promise<AppConnection> {
+    if (!isPublicId(id)) throw notFound()
+    const connection = await this.appConnectionModel
+      .findOne({ publicId: id })
+      .lean()
+    if (!connection) throw notFound()
+    return connection as AppConnection
+  }
+
+  // Only a request a click can still change becomes expired
+  private async markExpired(connection: AppConnection): Promise<void> {
+    await this.appConnectionModel.updateOne(
+      {
+        _id: connection._id,
+        status: { $nin: ['collected', 'completed', 'expired'] },
+      },
+      { $set: { status: 'expired' } },
+    )
+  }
+
+  // The checks of the page routes, in order: used, expired, another account
+  private async assertOpenFor(
+    user: AccountUser,
+    connection: AppConnection,
+    now: Date,
+  ) {
+    if (USED_STATUSES.includes(connection.status)) throw used()
+    if (
+      connection.status === 'expired' ||
+      connection.expiresAt.getTime() <= now.getTime()
+    ) {
+      await this.markExpired(connection)
+      throw expired()
+    }
+    if (connection.user && String(connection.user) !== String(user._id))
+      throw otherAccount()
+  }
+
+  async view(user: AccountUser, id: unknown) {
+    const connection = await this.find(id)
+    await this.assertOpenFor(user, connection, new Date())
+    const deviceCount = await this.deviceModel.countDocuments({
+      user: user._id,
+    })
+    return {
+      status: connection.status,
+      appName: connection.appName,
+      nameConfirmed: connection.nameConfirmed,
+      claimedName: connection.claimedName ?? null,
+      kind: connection.kind,
+      identityHost: connection.identityHost ?? null,
+      returnHost: connection.returnHost,
+      expiresAt: connection.expiresAt.toISOString(),
+      account: {
+        email: user.email ?? '',
+        emailVerified: !!user.emailVerifiedAt,
+        deviceCount,
+      },
+    }
+  }
+
+  /**
+   * Allow or Cancel. A repeat click by the same user gives a new approval
+   * secret, and the earlier one stops working.
+   */
+  async decide(
+    user: AccountUser,
+    id: unknown,
+    decision: Decision,
+    req?: RequestLike,
+  ) {
+    if (
+      decision === 'approved' &&
+      (user.isBanned || user.accountDeletionRequestedAt)
+    ) {
+      throw fail(HttpStatus.FORBIDDEN, { error: 'account_blocked' })
+    }
+    const connection = await this.find(id)
+    const now = new Date()
+    await this.assertOpenFor(user, connection, now)
+
+    const approvalSecret = newSecret()
+    const country =
+      decision === 'approved' ? resolveClientAddress(req).country : undefined
+    const $set: Record<string, unknown> = {
+      status: decision,
+      user: user._id,
+      decidedAt: now,
+      approvalSecretSha256: sha256(approvalSecret),
+      ...(country && { approvedFromCountry: country }),
+    }
+    const updated = await this.appConnectionModel.findOneAndUpdate(
+      {
+        _id: connection._id,
+        status: { $in: OPEN_STATUSES },
+        expiresAt: { $gt: now },
+        // null also matches a request nobody decided yet
+        $or: [{ user: null }, { user: user._id }],
+      },
+      country ? { $set } : { $set, $unset: { approvedFromCountry: 1 } },
+    )
+    if (!updated) {
+      // Changed since the read: answer for its state now
+      await this.assertOpenFor(user, await this.find(id), new Date())
+      throw used()
+    }
+
+    const returnUrl = new URL(connection.returnUrl)
+    returnUrl.searchParams.set('id', connection.publicId)
+    returnUrl.searchParams.set('approval', approvalSecret)
+    return { status: decision, returnUrl: returnUrl.toString() }
+  }
+
+  /** The MCP server collects the key, or the cancel, once. Rules in order. */
+  async collect(id: unknown, body: unknown) {
+    const secrets = parseCollectBody(body)
+    if (!secrets) throw notFound()
+    const connection = await this.find(id)
+    // Before any decision there is no approval secret to compare, and the
+    // answer is only "pending"
+    if (
+      !secretMatches(secrets.collectToken, connection.collectTokenSha256) ||
+      (connection.approvalSecretSha256 !== undefined &&
+        !secretMatches(secrets.approvalSecret, connection.approvalSecretSha256))
+    ) {
+      throw notFound()
+    }
+
+    const now = new Date()
+    if (
+      !['collected', 'completed'].includes(connection.status) &&
+      (connection.status === 'expired' ||
+        connection.expiresAt.getTime() <= now.getTime())
+    ) {
+      await this.markExpired(connection)
+      throw expired()
+    }
+    if (connection.status === 'pending') {
+      throw fail(HttpStatus.CONFLICT, { error: 'pending' })
+    }
+    if (connection.status === 'denied') {
+      const done = await this.appConnectionModel.updateOne(
+        {
+          _id: connection._id,
+          status: 'denied',
+          approvalSecretSha256: connection.approvalSecretSha256,
+        },
+        { $set: { status: 'completed' } },
+      )
+      if (done.matchedCount === 0) throw used()
+      return { status: 'denied' as const }
+    }
+    if (connection.status !== 'approved') throw used()
+
+    // One collect wins; the secret in the filter refuses a secret replaced meanwhile
+    const claimed = await this.appConnectionModel.findOneAndUpdate(
+      {
+        _id: connection._id,
+        status: 'approved',
+        approvalSecretSha256: connection.approvalSecretSha256,
+      },
+      { $set: { status: 'collecting' } },
+    )
+    if (!claimed) throw used()
+
+    const keyName = connectionKeyName(connection)
+    let key: { apiKey: string; id: Types.ObjectId }
+    try {
+      key = await this.authService.createAppConnectionKey(
+        connection.user as Types.ObjectId,
+        connection._id,
+        keyName,
+      )
+    } catch (error) {
+      // No key exists, so a retry may collect again
+      await this.appConnectionModel
+        .updateOne(
+          { _id: connection._id, status: 'collecting' },
+          { $set: { status: 'approved' } },
+        )
+        .catch(() => undefined)
+      throw error
+    }
+
+    const stored = await this.appConnectionModel.updateOne(
+      { _id: connection._id, status: 'collecting' },
+      {
+        $set: { status: 'collected', collectedAt: new Date(), apiKey: key.id },
+        $unset: { deleteAt: 1 },
+      },
+    )
+    if (stored.matchedCount === 0) {
+      // The request expired meanwhile; this key is never handed out
+      await this.authService.revokeApiKeyIfLive(key.id)
+      throw used()
+    }
+
+    this.sendEmail(connection, keyName, now).catch((error) =>
+      this.logger.error(
+        `app connection email failed: ${error?.message ?? error}`,
+      ),
+    )
+    return {
+      status: 'approved' as const,
+      apiKey: key.apiKey,
+      keyId: String(key.id),
+    }
+  }
+
+  private async sendEmail(
+    connection: AppConnection,
+    keyName: string,
+    now: Date,
+  ) {
+    const base = appPublicUrl()
+    await this.mailService.sendTemplated({
+      key: EMAIL_TEMPLATE_KEY,
+      userId: connection.user as Types.ObjectId,
+      vars: {
+        keyName,
+        connectedAt: `${dateTimeFormat.format(now)} UTC`,
+        apiKeysUrl: `${base}/dashboard`,
+        changePasswordUrl: `${base}/dashboard/account/change-password`,
+      },
+      meta: { appConnectionId: String(connection._id) },
+    })
+  }
+
+  /**
+   * Revokes the live app connection keys not used for the idle limit. Only
+   * these keys: keys made in the dashboard are never touched.
+   */
+  async revokeIdleKeys(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - idleDays() * DAY_MS)
+    const idle: Record<string, unknown> = {
+      source: APP_CONNECTION_KEY_SOURCE,
+      revokedAt: null,
+      $or: [
+        { lastUsedAt: { $lt: cutoff } },
+        { lastUsedAt: null, createdAt: { $lt: cutoff } },
+      ],
+    }
+    let revoked = 0
+    for (let batch = 0; batch < CLEANUP_MAX_BATCHES; batch++) {
+      const ids = (
+        await this.apiKeyModel
+          .find(idle, '_id', { limit: CLEANUP_BATCH_SIZE })
+          .lean()
+      ).map((key) => key._id)
+      if (ids.length === 0) break
+      // The same filter again: a key used meanwhile stays live
+      const result = await this.apiKeyModel.updateMany(
+        { ...idle, _id: { $in: ids } },
+        { $set: { revokedAt: now } },
+      )
+      revoked += result.modifiedCount ?? 0
+      if (ids.length < CLEANUP_BATCH_SIZE) break
+    }
+    return revoked
+  }
+}

@@ -46,6 +46,7 @@ describe('connect completion races', () => {
       none,
       none,
       devices as any,
+      none,
     )
     gateway = new GatewayService(
       devices as any,

@@ -18,7 +18,7 @@ import {
 } from './gateway.dto'
 import { User } from '../users/schemas/user.schema'
 import { AuthService } from '../auth/auth.service'
-import { DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
+import { DEVICE_LINK_KEY_SOURCE, SERVER_MADE_KEY_SOURCES } from '../auth/schemas/api-key.schema'
 import { SMS } from './schemas/sms.schema'
 import { SMSType } from './sms-type.enum'
 import { SMSBatch } from './schemas/sms-batch.schema'
@@ -2563,9 +2563,9 @@ export class GatewayService {
     }, 0)
 
     const totalDeviceCount = devices.length
-    // Keys made for the user's own code; a phone's sign-in key is not one
+    // Keys made for the user's own code; a phone's sign-in key or an app's key is not one
     const totalApiKeyCount = apiKeys.filter(
-      (apiKey) => apiKey.source !== DEVICE_LINK_KEY_SOURCE,
+      (apiKey) => !SERVER_MADE_KEY_SOURCES.includes(apiKey.source),
     ).length
 
     return {

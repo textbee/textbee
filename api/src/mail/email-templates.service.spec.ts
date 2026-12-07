@@ -124,7 +124,7 @@ describe('EmailTemplatesService', () => {
     expect(r.document).toBeUndefined()
   })
 
-  it.each(['T1', 'T2', 'T3', 'T4'])('keeps %s on when a row disables it, with a warning', async (key) => {
+  it.each(['T1', 'T2', 'T3', 'T4', 'T5'])('keeps %s on when a row disables it, with a warning', async (key) => {
     const { service, warn } = build([{ key, enabled: false, version: 2 }])
     const vars = {
       ...T3_VARS,
