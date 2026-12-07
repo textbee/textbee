@@ -4,10 +4,14 @@
 import { useSyncExternalStore } from 'react'
 import { Routes } from '@/config/routes'
 import { safeRedirect } from '@/lib/auth-redirect'
-import { cleanDeviceId, isLinkDeviceAddress, isLinkDevicePath } from '@/lib/device-link-params'
+import {
+  cleanDeviceId,
+  isSignInReturnAddress,
+  isSignInReturnPath,
+} from '@/lib/device-link-params'
 
 // The proxy needs these without React, so they live in device-link-params
-export { isLinkDeviceAddress, isLinkDevicePath }
+export { isSignInReturnAddress, isSignInReturnPath }
 
 const LINK_DEVICE_PATH = Routes.linkDevice
 
@@ -106,24 +110,24 @@ export function takeTypedCode(): string | null {
   }
 }
 
-// Set once this document has shown such an address. Third-party scripts never
+// Set once this document has shown a sign-in return address. Third-party scripts never
 // leave a document, so after a soft navigation away they would still see the
 // address change; the gate stays shut for the rest of the document.
-let linkAddressSeen = false
+let signInAddressSeen = false
 
 /**
- * True when this document has shown a link page address, or a login or
- * sign-up address that returns to it. Sticky in the browser; on the server
- * only the current address counts.
+ * True when this document has shown a sign-in return page address (device
+ * link or app connect), or a login or sign-up address that returns to one.
+ * Sticky in the browser; on the server only the current address counts.
  */
-export function seenLinkDeviceAddress(
+export function seenSignInReturnAddress(
   pathname: string | null | undefined,
   search: string | null | undefined
 ): boolean {
-  const now = isLinkDeviceAddress(pathname, search)
+  const now = isSignInReturnAddress(pathname, search)
   if (typeof window === 'undefined') return now
-  if (now) linkAddressSeen = true
-  return linkAddressSeen
+  if (now) signInAddressSeen = true
+  return signInAddressSeen
 }
 
 /** A fresh page load in this tab, so the page arrives with its own headers. */
@@ -132,12 +136,13 @@ export function loadPage(path: string): void {
 }
 
 /**
- * The link page path to come back to, on this site: the given path when it is
- * a same-site path to the link page, otherwise the bare link page.
+ * The page to come back to after a sign-out, on this site: the given path
+ * when it is a same-site path to a sign-in return page (device link or app
+ * connect), otherwise the bare link page.
  */
 export function linkPageReturnPath(path: string, origin: string): string {
   const safe = safeRedirect(path, origin)
-  return safe && isLinkDevicePath(safe) ? safe : LINK_DEVICE_PATH
+  return safe && isSignInReturnPath(safe) ? safe : LINK_DEVICE_PATH
 }
 
 /**

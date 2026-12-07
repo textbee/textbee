@@ -82,6 +82,9 @@ const build = () => {
   const deviceModel: any = {
     find: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
   }
+  const appConnectionModel: any = {
+    find: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+  }
 
   const service = new AuthService(
     usersService as any,
@@ -97,11 +100,13 @@ const build = () => {
     analyticsService as any,
     emailHistoryModel as any,
     deviceModel,
+    appConnectionModel,
   )
 
   return {
     service,
     deviceModel,
+    appConnectionModel,
     apiKeyModel,
     apiKeyTombstoneModel,
     usersService,
@@ -624,6 +629,7 @@ describe('AuthService', () => {
       expect(projection).toContain('-hashedApiKey')
       expect(projection).toContain('-hashedApiKeySha256')
       expect(projection).toContain('-deviceLink')
+      expect(projection).toContain('-appConnection')
       expect(projection).not.toContain('keyTail')
     })
   })
@@ -863,6 +869,93 @@ describe('AuthService', () => {
       await service.getUserApiKeysWithDevices({ _id: userId } as any, 'revoked')
 
       expect(deviceModel.find).not.toHaveBeenCalled()
+    })
+
+    it('names the app of an app connection key, and hides the connection id', async () => {
+      const connectionId = new mongoose.Types.ObjectId()
+      const appKey = stored({
+        _id: otherKeyId,
+        name: 'Cursor',
+        apiKey: 'txb_def******',
+        source: 'app-connection',
+      })
+      const lostKey = stored({
+        _id: revokedKeyId,
+        name: 'Gone (unconfirmed)',
+        apiKey: 'txb_ghi******',
+        source: 'app-connection',
+      })
+      const { service, appConnectionModel, apiKeyModel } = setup(
+        [],
+        [stored({ _id: activeKeyId, apiKey: 'txb_abc******' }), appKey, lostKey],
+      )
+      appConnectionModel.find = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue([
+          {
+            _id: connectionId,
+            apiKey: otherKeyId,
+            appName: 'Cursor',
+            nameConfirmed: false,
+            kind: 'app',
+            returnHost: 'anysphere.cursor-mcp',
+          },
+        ]),
+      })
+
+      const [handMade, app, lost] = asJson(
+        await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all'),
+      )
+
+      expect(handMade).not.toHaveProperty('app')
+      expect(app.source).toBe('app-connection')
+      expect(app.app).toEqual({
+        name: 'Cursor',
+        confirmed: false,
+        kind: 'app',
+        returnHost: 'anysphere.cursor-mcp',
+      })
+      expect(lost.app).toBeNull()
+      const [filter, projection] = appConnectionModel.find.mock.calls[0]
+      expect(filter).toEqual({ user: userId, apiKey: { $in: [otherKeyId, revokedKeyId] } })
+      expect(projection).not.toContain('collectTokenSha256')
+      expect(apiKeyModel.find.mock.calls[0][1]).toContain('-appConnection')
+      for (const key of [handMade, app, lost]) expect(key).not.toHaveProperty('appConnection')
+    })
+
+    it('skips the app query when no key is an app connection key', async () => {
+      const { service, appConnectionModel } = setup([])
+
+      await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all')
+
+      expect(appConnectionModel.find).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('app connection keys', () => {
+    it('stores a key tied to its connection, with hashes only, and no milestone', async () => {
+      const { service, apiKeyModel, usersService } = build()
+      const id = new mongoose.Types.ObjectId()
+      apiKeyModel.create = jest.fn(async (doc: any) => ({ ...doc, _id: id }))
+      const userId = new mongoose.Types.ObjectId()
+      const connectionId = new mongoose.Types.ObjectId()
+
+      const key = await service.createAppConnectionKey(userId, connectionId, 'Claude')
+
+      expect(key.id).toBe(id)
+      expect(key.apiKey).toMatch(/^txb_[A-Za-z0-9]{32}$/)
+      const [doc] = apiKeyModel.create.mock.calls[0]
+      expect(doc).toMatchObject({
+        keyTail: key.apiKey.slice(-4),
+        name: 'Claude',
+        user: userId,
+        source: 'app-connection',
+        appConnection: connectionId,
+        hashedApiKeySha256: createHash('sha256').update(key.apiKey).digest('hex'),
+      })
+      expect(doc).not.toHaveProperty('linkedDevice')
+      expect(doc.apiKey).toBe(`${key.apiKey.slice(0, 17)}${'*'.repeat(18)}`)
+      expect(JSON.stringify(doc)).not.toContain(key.apiKey)
+      expect(usersService.markMilestone).not.toHaveBeenCalled()
     })
   })
 
@@ -2499,6 +2592,7 @@ describe('AuthService account emails', () => {
       {} as any,
       {} as any,
       {} as any, // deviceModel
+      {} as any, // appConnectionModel
     )
     return { service, emailVerificationModel, mailService, saved }
   }
@@ -2575,6 +2669,7 @@ describe('AuthService requestResetPassword', () => {
       {} as any,
       {} as any,
       {} as any, // deviceModel
+      {} as any, // appConnectionModel
     )
 
     await service.requestResetPassword({
@@ -2866,6 +2961,7 @@ describe('AuthService verification resend limits', () => {
       {} as any,
       {} as any,
       {} as any, // deviceModel
+      {} as any, // appConnectionModel
     )
     return { service, rows, mailService }
   }

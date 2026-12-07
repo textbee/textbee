@@ -60,6 +60,7 @@ import {
   authButtonClass,
   authFieldClass,
 } from '@/app/(app)/(auth)/(components)/auth-styles'
+import { FRAMED_TEXT } from './text'
 
 export const TEXT = {
   title: 'Connect a device',
@@ -81,7 +82,7 @@ export const TEXT = {
   notAvailable: 'Sign-in is not available right now. Use an API key instead.',
   unreachableTitle: 'Could not reach textbee',
   failed: 'Check your internet connection and try again.',
-  framed: 'Open this page in its own browser tab to connect a device.',
+  framed: FRAMED_TEXT,
   approveTitle: 'Connect this device?',
   safety:
     'Only continue if you started this on a phone you have with you. If someone sent you this link or code, cancel.',

@@ -80,8 +80,8 @@ httpBrowserClient.interceptors.response.use(
       error?.response?.data?.code === 'AUTH_INVALID'
     ) {
       const { pathname, search } = window.location
-      if (pathname === Routes.linkDevice) {
-        // The link page sends the user to log in and come back to it
+      if (pathname === Routes.linkDevice || pathname === Routes.connectApp) {
+        // A sign-in return page sends the user to log in and come back to it
         setSessionToken(null)
         const back = encodeURIComponent(`${pathname}${search}`)
         // A path on this site; the login library never picks the address

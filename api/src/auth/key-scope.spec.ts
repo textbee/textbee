@@ -21,7 +21,15 @@ import { AuthController } from './auth.controller'
 import { AuthService } from './auth.service'
 import { AuthGuard } from './guards/auth.guard'
 import { LoginSessionGuard } from './guards/login-session.guard'
-import { KEY_SCOPE_ERROR, assertKeyScope, signInKeyAllows } from './key-scope'
+import { AppConnectionsController } from '../app-connections/app-connections.controller'
+import {
+  APP_CONNECTION_ROUTES,
+  APP_CONNECTION_SCOPE_ERROR,
+  KEY_SCOPE_ERROR,
+  appConnectionKeyAllows,
+  assertKeyScope,
+  signInKeyAllows,
+} from './key-scope'
 
 const LINKED = '665f1c2ab3d4e5f6a7b8c9d0'
 const OTHER = '665f1c2ab3d4e5f6a7b8c9d1'
@@ -69,10 +77,88 @@ describe('signInKeyAllows', () => {
   })
 })
 
+describe('appConnectionKeyAllows', () => {
+  const req = (method: string, path: string) => ({ method, route: { path: `/api/v1${path}` } })
+  const appKey = { source: 'app-connection' }
+  const refusal = (method: string, path: string) => {
+    try {
+      assertKeyScope(req(method, path), appKey)
+    } catch (error) {
+      return { status: error.getStatus(), body: error.getResponse() }
+    }
+    return null
+  }
+
+  it('holds the route list of the hosted MCP tools', () => {
+    expect([...APP_CONNECTION_ROUTES].sort()).toEqual(
+      [
+        'POST /gateway/send-sms',
+        'GET /gateway/messages',
+        'GET /gateway/devices',
+        'GET /billing/usage',
+      ].sort(),
+    )
+  })
+
+  it.each([
+    ['POST', '/gateway/send-sms'],
+    ['GET', '/gateway/messages'],
+    ['GET', '/gateway/devices'],
+    ['GET', '/billing/usage'],
+  ])('lets %s %s through', (method, path) => {
+    expect(appConnectionKeyAllows(req(method, path))).toBe(true)
+    expect(appConnectionKeyAllows(req(method.toLowerCase(), path))).toBe(true)
+    expect(refusal(method, path)).toBeNull()
+  })
+
+  it.each([
+    ['POST', '/auth/api-keys'],
+    ['GET', '/auth/api-keys'],
+    ['POST', '/auth/api-keys/:id/revoke'],
+    ['GET', '/billing/current-subscription'],
+    ['GET', '/auth/who-am-i'],
+    ['GET', '/webhooks'],
+    ['GET', '/webhooks/:webhookId'],
+    ['POST', '/webhooks'],
+    ['PATCH', '/webhooks/:webhookId'],
+    ['DELETE', '/webhooks/:webhookId'],
+    ['GET', '/webhooks/notifications'],
+    ['GET', '/gateway/devices/:id'],
+    ['PATCH', '/gateway/devices/:id'],
+    ['DELETE', '/gateway/devices/:id'],
+    ['POST', '/gateway/devices/:id/send-sms'],
+    ['POST', '/gateway/devices'],
+    ['GET', '/gateway/stats'],
+    ['PUT', '/gateway/send-sms'],
+  ])('refuses %s %s with the app text', (method, path) => {
+    expect(appConnectionKeyAllows(req(method, path))).toBe(false)
+    expect(refusal(method, path)).toEqual({ status: 403, body: APP_CONNECTION_SCOPE_ERROR })
+  })
+
+  it('refuses a request whose matched route is unknown', () => {
+    expect(appConnectionKeyAllows({ method: 'POST' })).toBe(false)
+    expect(appConnectionKeyAllows({ route: { path: '/api/v1/gateway/send-sms' } })).toBe(false)
+  })
+
+  it('says what the key is for, not the phone text', () => {
+    expect(APP_CONNECTION_SCOPE_ERROR).toEqual({
+      error: 'This key works only for SMS, messages, devices, plan usage and webhooks.',
+      code: 'KEY_SCOPE',
+    })
+  })
+
+  it('keeps a phone key on its own list', () => {
+    expect(() =>
+      assertKeyScope(req('POST', '/gateway/send-sms'), { source: 'device-link', linkedDevice: LINKED }),
+    ).toThrow()
+  })
+})
+
 // Every route of every controller that takes an API key, called with a sign-in
 // key and with a hand-made key through the real router and the real AuthGuard.
 describe('sign-in key scope on every route', () => {
   const CONTROLLERS = [
+    AppConnectionsController,
     AuthController,
     BillingController,
     DeviceLinksController,
@@ -97,6 +183,7 @@ describe('sign-in key scope on every route', () => {
       linkedDevice: new Types.ObjectId(LINKED),
     },
     'txb_handmade': { _id: new Types.ObjectId(), user: userId },
+    'txb_app': { _id: new Types.ObjectId(), user: userId, source: 'app-connection' },
   }
   // Any service call answers with an empty object, so a handler runs past the guards
   const anyService = () =>
@@ -251,6 +338,49 @@ describe('sign-in key scope on every route', () => {
         .get(path)
         .set('x-api-key', 'txb_signin')
       expect(res.status === 404 || res.body?.code === 'KEY_SCOPE').toBe(true)
+    }
+  })
+
+  it('lets an app connection key through its list only', async () => {
+    const results: string[] = []
+    let passed = 0
+    for (const route of routes) {
+      const res = await call(route.method, fill(route.path, LINKED), 'txb_app')
+      const scoped = res.status === 403 && res.body?.code === 'KEY_SCOPE'
+      const outcome =
+        res.status === 401 ? 'session' : scoped ? 'scope' : res.status >= 500 ? 'error' : 'pass'
+      const expected = route.session
+        ? 'session'
+        : APP_CONNECTION_ROUTES.has(`${route.method} ${route.path}`)
+          ? 'pass'
+          : 'scope'
+      if (outcome !== expected) results.push(`${route.method} ${route.path}: ${res.status}`)
+      if (scoped) expect(res.body).toEqual(APP_CONNECTION_SCOPE_ERROR)
+      if (outcome === 'pass') passed++
+    }
+    expect(results).toEqual([])
+    // Every route of the list that exists today answered
+    const existing = [...APP_CONNECTION_ROUTES].filter((key) =>
+      routes.some((route) => `${route.method} ${route.path}` === key),
+    )
+    expect(existing.length).toBeGreaterThanOrEqual(3)
+    expect(passed).toBe(existing.length)
+  })
+
+  it('refuses an app connection key on the account, key, billing and device routes', async () => {
+    for (const [method, path] of [
+      ['POST', '/auth/api-keys'],
+      ['GET', '/billing/current-subscription'],
+      ['GET', '/auth/who-am-i'],
+      ['GET', '/webhooks'],
+      ['POST', '/webhooks'],
+      ['PATCH', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
+      ['DELETE', `/webhooks/665f1c2ab3d4e5f6a7b8c9ff`],
+      ['GET', `/gateway/devices/${LINKED}`],
+      ['POST', `/gateway/devices/${LINKED}/send-sms`],
+    ]) {
+      const res = await call(method, path, 'txb_app')
+      expect([method, path, res.status, res.body]).toEqual([method, path, 403, APP_CONNECTION_SCOPE_ERROR])
     }
   })
 

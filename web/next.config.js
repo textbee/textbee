@@ -30,8 +30,9 @@ const nextConfig = {
   output: 'standalone',
 
   // No other site may show a page inside a frame. The phone sign-in page
-  // shows a code, so no referrer leaves it either; its entry comes last, so
-  // its own values win where both entries set the same header.
+  // shows a code and the app connect page a request id, so no referrer
+  // leaves them either. Their entries come last, so their own values win
+  // where two entries set the same header.
   async headers() {
     return [
       {
@@ -43,6 +44,14 @@ const nextConfig = {
       },
       {
         source: '/link-device',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        ],
+      },
+      {
+        source: '/connect-app',
         headers: [
           { key: 'Referrer-Policy', value: 'no-referrer' },
           { key: 'X-Frame-Options', value: 'DENY' },

@@ -177,6 +177,27 @@ describe('httpBrowserClient session-expiry interceptor', () => {
     expect(navigateMock).not.toHaveBeenCalled()
   })
 
+  it('sends the app connect page to log in and come back to it', async () => {
+    const { default: client, setSessionToken, setNavigate } = await loadClient()
+    setSessionToken('abc')
+    setInitialPathname('/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw')
+    const navigateMock = vi.fn()
+    setNavigate(navigateMock)
+    respond401({ error: 'Unauthorized', code: 'AUTH_INVALID' })
+    signOutMock.mockResolvedValue({ url: 'https://textbee.dev/login' })
+
+    await expect(client.get('/ping')).rejects.toMatchObject({
+      response: { status: 401 },
+    })
+
+    await vi.waitFor(() =>
+      expect(loadPageMock).toHaveBeenCalledWith(
+        '/login?redirect=%2Fconnect-app%3Fid%3Dq3Jx0sV8n2LwYbE5aT7cKw'
+      )
+    )
+    expect(navigateMock).not.toHaveBeenCalled()
+  })
+
   it('still goes to login from the link page when signing out fails', async () => {
     const { default: client, setSessionToken, setNavigate } = await loadClient()
     setSessionToken('abc')
