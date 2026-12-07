@@ -150,7 +150,7 @@
         "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
       },
       "subject": "A webhook was added to your textbee account",
-      "preheader": "{{appName}} added a webhook to your account.",
+      "preheader": "A webhook was added to your account.",
       "body": "# A webhook was added\n\nHi {{firstName}},\n\n{{appName}} added a webhook to your textbee account. textbee sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, open Webhooks in your dashboard ({{webhooksUrl}}), turn the webhook off, and disconnect the app under API Keys, Connected apps."
     },
     {
@@ -170,7 +170,7 @@
         "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
       },
       "subject": "A webhook address was changed in your textbee account",
-      "preheader": "{{appName}} changed a webhook address in your account.",
+      "preheader": "A webhook address was changed in your account.",
       "body": "# A webhook address was changed\n\nHi {{firstName}},\n\n{{appName}} changed the address of a webhook in your textbee account. textbee now sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, open Webhooks in your dashboard ({{webhooksUrl}}), turn the webhook off, and disconnect the app under API Keys, Connected apps."
     },
     {
