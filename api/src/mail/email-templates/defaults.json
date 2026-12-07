@@ -131,7 +131,7 @@
       },
       "subject": "An app was connected to your textbee account",
       "preheader": "{{keyName}} can now send SMS from your account.",
-      "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. It can send SMS, read messages and see your devices.\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
+      "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. It can send SMS, read messages, see your devices and plan usage, and manage webhooks.\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
     },
     {
       "key": "U1",
