@@ -850,6 +850,9 @@
           "401": {
             "description": "Missing, invalid, or revoked API key."
           },
+          "403": {
+            "description": "A connected AI app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE."
+          },
           "404": {
             "description": "No webhook subscription with that id on your account."
           }
@@ -2675,7 +2678,11 @@
           },
           "deliveryUrl": {
             "type": "string",
-            "description": "URL events are POSTed to."
+            "description": "URL events are POSTed to. A connected AI app gets only the origin (scheme, host and port) of a webhook it did not add, with deliveryUrlHidden set."
+          },
+          "deliveryUrlHidden": {
+            "type": "boolean",
+            "description": "True when deliveryUrl shows only the origin, because the caller is a connected AI app and did not add this webhook. Absent otherwise."
           },
           "signingSecret": {
             "type": "string",
