@@ -314,11 +314,27 @@ describe('ApiKeys connected apps', () => {
     expect(screen.queryByRole('group', { name: /^Device connections/ })).not.toBeInTheDocument()
   })
 
-  it('shows no headings when apps are the only rows', () => {
+  it('shows the apps heading, and no own-keys heading, when apps are the only keys', () => {
     apiKeys = [claude]
     render(<ApiKeys />)
+    const group = screen.getByRole('group', { name: 'Connected apps' })
+    expect(within(group).getByRole('button', { name: 'Disconnect' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: /^Your API keys/ })).not.toBeInTheDocument()
+    // The header counts own keys only
+    expect(screen.getByText('API Keys').querySelector('span')).toHaveTextContent('0')
+  })
+
+  it('counts own keys only in the header', () => {
+    apiKeys = [own, claude, cline]
+    render(<ApiKeys />)
+    expect(screen.getByText('API Keys').querySelector('span')).toHaveTextContent('1')
+  })
+
+  it('keeps the plain list without groups when there are only own keys', () => {
+    apiKeys = [own]
+    render(<ApiKeys />)
     expect(screen.queryByRole('group')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeInTheDocument()
+    expect(screen.getByText('Server key')).toBeInTheDocument()
   })
 
   it('disconnects an app through the revoke route after a confirm', async () => {
@@ -330,7 +346,11 @@ describe('ApiKeys connected apps', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect Claude?' })
     expect(dialog).toHaveTextContent(
-      'Claude can no longer send SMS or read your messages. To use it again, connect from Claude.'
+      'Claude can no longer send SMS or read your messages. Webhooks it added keep running. You can delete them under Webhooks.'
+    )
+    expect(within(dialog).getByRole('link', { name: 'Webhooks' })).toHaveAttribute(
+      'href',
+      '/dashboard/webhooks'
     )
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
     expect(revokeApiKey).toHaveBeenCalledWith('app_1', expect.any(Object))
@@ -344,7 +364,7 @@ describe('ApiKeys connected apps', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Cline"?' })
     expect(dialog).toHaveTextContent(
-      '"Cline" can no longer send SMS or read your messages. To use it again, connect from "Cline".'
+      '"Cline" can no longer send SMS or read your messages. Webhooks it added keep running.'
     )
   })
 })

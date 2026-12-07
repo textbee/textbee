@@ -298,10 +298,8 @@ export default function ApiKeys() {
   const appKeys = apiKeys?.filter(isAppKey) ?? []
   const ownKeys =
     apiKeys?.filter((k: ApiKeyRow) => !isSignInKey(k) && !isAppKey(k)) ?? []
-  // Headings show when more than one group has rows; with one group the list
-  // stays as it always was. A device key keeps today's rule: it always groups.
-  const grouped =
-    phoneKeys.length > 0 || (appKeys.length > 0 && ownKeys.length > 0)
+  // Without a device or app key the list stays as it always was, with no groups
+  const grouped = phoneKeys.length > 0 || appKeys.length > 0
   const ownGroupId = useId()
   const phoneGroupId = useId()
   const appGroupId = useId()
@@ -563,14 +561,6 @@ export default function ApiKeys() {
     )
   }
 
-  // The rows of a group, each kind with its own row
-  const rowOf = (apiKey: ApiKeyRow) =>
-    isSignInKey(apiKey)
-      ? phoneRow(apiKey)
-      : isAppKey(apiKey)
-        ? appRow(apiKey)
-        : keyRow(apiKey)
-
   return (
     <>
       <GenerateApiKey ref={addApiKeyRef} showTrigger={false} />
@@ -582,7 +572,7 @@ export default function ApiKeys() {
             API Keys
             {!isPending && !error && (
               <span className='ml-2 text-sm font-normal text-muted-foreground max-md:ml-1.5 max-md:text-xs'>
-                {grouped ? ownKeys.length : (apiKeys?.length ?? 0)}
+                {ownKeys.length}
               </span>
             )}
           </CardTitle>
@@ -659,19 +649,21 @@ export default function ApiKeys() {
                 so the badge was on every row and distinguished nothing. */}
             {grouped ? (
               <>
-                <div
-                  role='group'
-                  aria-labelledby={ownGroupId}
-                  className='space-y-2 max-md:space-y-0 max-md:divide-y'
-                >
-                  <GroupHeading
-                    id={ownGroupId}
-                    title='Your API keys'
-                    phoneTitle='Your keys'
-                    line='For your own code, scripts and integrations.'
-                  />
-                  {ownKeys.map(keyRow)}
-                </div>
+                {ownKeys.length > 0 && (
+                  <div
+                    role='group'
+                    aria-labelledby={ownGroupId}
+                    className='space-y-2 max-md:space-y-0 max-md:divide-y'
+                  >
+                    <GroupHeading
+                      id={ownGroupId}
+                      title='Your API keys'
+                      phoneTitle='Your keys'
+                      line='For your own code, scripts and integrations.'
+                    />
+                    {ownKeys.map(keyRow)}
+                  </div>
+                )}
                 {phoneKeys.length > 0 && (
                   <div
                     role='group'
@@ -703,7 +695,7 @@ export default function ApiKeys() {
                 )}
               </>
             ) : (
-              apiKeys?.map(rowOf)
+              ownKeys.map(keyRow)
             )}
 
             <button
@@ -772,9 +764,20 @@ export default function ApiKeys() {
                 Disconnect {appTarget ? connectedAppLabel(appTarget) : ''}?
               </DialogTitle>
               <DialogDescription className='break-words [overflow-wrap:anywhere]'>
-                {appTarget
-                  ? `${connectedAppLabelStart(appTarget)} can no longer send SMS or read your messages. To use it again, connect from ${connectedAppLabel(appTarget)}.`
-                  : ''}
+                {appTarget && (
+                  <>
+                    {connectedAppLabelStart(appTarget)} can no longer send SMS or
+                    read your messages. Webhooks it added keep running. You can
+                    delete them under{' '}
+                    <a
+                      href={Routes.webhooks}
+                      className='font-medium text-primary underline-offset-4 hover:underline'
+                    >
+                      Webhooks
+                    </a>
+                    .
+                  </>
+                )}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
