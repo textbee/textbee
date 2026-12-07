@@ -26,7 +26,7 @@ import { AppConnectionCleanupTask } from './tasks/app-connection-cleanup.task'
 // in-memory collections with the real AuthService key methods. Only the
 // dashboard login is a stand-in: a Bearer token names the user.
 
-const SECRET = 'test-service-secret'
+const SECRET = 'test-service-secret-at-least-32-chars-long'
 const RETURN_URL = 'https://mcp.textbee.dev/oauth/return'
 const DAY_MS = 24 * 60 * 60 * 1000
 const sha256 = (value: string) =>
@@ -204,6 +204,26 @@ describe('app connections', () => {
       delete process.env.APP_CONNECTIONS_SERVICE_SECRET
       expect((await create()).status).toBe(503)
       expect(connections.rows).toHaveLength(0)
+    })
+
+    it('counts a secret shorter than 32 characters as off, and warns once at boot', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+      process.env.APP_CONNECTIONS_SERVICE_SECRET = 'a'.repeat(31)
+      service.onModuleInit()
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0][0])).toContain('shorter than 32 characters')
+      expect(String(warn.mock.calls[0][0])).not.toContain('a'.repeat(31))
+      const res = await create(validBody(), 'a'.repeat(31))
+      expect(res.status).toBe(503)
+      expect(res.body).toEqual({ error: 'app_connections_off' })
+
+      warn.mockClear()
+      process.env.APP_CONNECTIONS_SERVICE_SECRET = SECRET
+      service.onModuleInit()
+      process.env.APP_CONNECTIONS_SERVICE_SECRET = ''
+      service.onModuleInit()
+      expect(warn).not.toHaveBeenCalled()
+      warn.mockRestore()
     })
 
     it('answers 401 for a wrong or missing secret', async () => {

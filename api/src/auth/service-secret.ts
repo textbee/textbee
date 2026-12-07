@@ -3,9 +3,23 @@ import { createHash, timingSafeEqual } from 'crypto'
 // The header the hosted MCP server sends on its calls to this API
 export const SERVICE_SECRET_HEADER = 'x-textbee-service-secret'
 
-/** The shared secret of the hosted MCP server, or '' when app connections are off. */
-export const appConnectionsServiceSecret = (): string =>
+// A shorter secret is too easy to guess, so it counts as not set
+export const SERVICE_SECRET_MIN_LENGTH = 32
+
+const configuredSecret = (): string =>
   process.env.APP_CONNECTIONS_SERVICE_SECRET?.trim() ?? ''
+
+/** True when a secret is set but too short to turn app connections on. */
+export const serviceSecretTooShort = (): boolean => {
+  const secret = configuredSecret()
+  return secret !== '' && secret.length < SERVICE_SECRET_MIN_LENGTH
+}
+
+/** The shared secret of the hosted MCP server, or '' when app connections are off. */
+export const appConnectionsServiceSecret = (): string => {
+  const secret = configuredSecret()
+  return secret.length >= SERVICE_SECRET_MIN_LENGTH ? secret : ''
+}
 
 const digest = (value: string) =>
   createHash('sha256').update(value, 'utf8').digest()

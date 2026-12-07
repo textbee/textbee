@@ -1,4 +1,10 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model, Types } from 'mongoose'
 import { AuthService } from '../auth/auth.service'
@@ -7,6 +13,10 @@ import {
   ApiKey,
   ApiKeyDocument,
 } from '../auth/schemas/api-key.schema'
+import {
+  SERVICE_SECRET_MIN_LENGTH,
+  serviceSecretTooShort,
+} from '../auth/service-secret'
 import { resolveClientAddress } from '../common/client-address'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { appPublicUrl } from '../mail/email-links'
@@ -82,7 +92,7 @@ const dateTimeFormat = new Intl.DateTimeFormat('en-GB', {
 // logged-in user allows or cancels it in the browser, and the MCP server
 // collects a key that works only for the app routes.
 @Injectable()
-export class AppConnectionsService {
+export class AppConnectionsService implements OnModuleInit {
   private readonly logger = new Logger(AppConnectionsService.name)
 
   constructor(
@@ -95,6 +105,14 @@ export class AppConnectionsService {
     private readonly authService: AuthService,
     private readonly mailService: MailService,
   ) {}
+
+  onModuleInit() {
+    if (serviceSecretTooShort()) {
+      this.logger.warn(
+        `APP_CONNECTIONS_SERVICE_SECRET is shorter than ${SERVICE_SECRET_MIN_LENGTH} characters, so app connections stay off`,
+      )
+    }
+  }
 
   async create(body: unknown) {
     const parsed = parseCreateBody(body)

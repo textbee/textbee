@@ -77,7 +77,7 @@ describe('ThrottlerByIpGuard tracker for the hosted MCP server', () => {
 
   const ORIGINAL = process.env.APP_CONNECTIONS_SERVICE_SECRET
   beforeEach(() => {
-    process.env.APP_CONNECTIONS_SERVICE_SECRET = 'service-secret'
+    process.env.APP_CONNECTIONS_SERVICE_SECRET = 'service-secret-of-at-least-32-characters'
   })
   afterEach(() => {
     if (ORIGINAL === undefined) delete process.env.APP_CONNECTIONS_SERVICE_SECRET
@@ -86,16 +86,16 @@ describe('ThrottlerByIpGuard tracker for the hosted MCP server', () => {
 
   it('counts per API key when the right secret and a key come together', async () => {
     await expect(
-      tracker({ 'x-textbee-service-secret': 'service-secret', 'x-api-key': 'txb_one' }),
+      tracker({ 'x-textbee-service-secret': 'service-secret-of-at-least-32-characters', 'x-api-key': 'txb_one' }),
     ).resolves.toBe(keyTracker('txb_one'))
     await expect(
-      tracker({ 'x-textbee-service-secret': 'service-secret', 'x-api-key': 'txb_two' }),
+      tracker({ 'x-textbee-service-secret': 'service-secret-of-at-least-32-characters', 'x-api-key': 'txb_two' }),
     ).resolves.not.toBe(keyTracker('txb_one'))
   })
 
   it('never puts the key itself in the tracker', async () => {
     const value = await tracker({
-      'x-textbee-service-secret': 'service-secret',
+      'x-textbee-service-secret': 'service-secret-of-at-least-32-characters',
       'x-api-key': 'txb_one',
     })
     expect(value).not.toContain('txb_one')
@@ -108,7 +108,7 @@ describe('ThrottlerByIpGuard tracker for the hosted MCP server', () => {
   })
 
   it('counts per address without an API key', async () => {
-    await expect(tracker({ 'x-textbee-service-secret': 'service-secret' })).resolves.toBe(
+    await expect(tracker({ 'x-textbee-service-secret': 'service-secret-of-at-least-32-characters' })).resolves.toBe(
       '203.0.113.9',
     )
   })
