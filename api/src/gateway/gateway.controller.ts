@@ -642,7 +642,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'Invalid deviceIds, smsBatchId, direction, status, from, to, order, or cursor value. Unknown filter values fail rather than silently applying no filter.',
+      'Invalid deviceIds, smsBatchId, direction, status, contact, from, to, order, or cursor value. Unknown filter values fail rather than silently applying no filter.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse({
@@ -693,6 +693,14 @@ export class GatewayController {
     type: String,
     description:
       'Match against the message text and the other party number. Encrypted messages cannot be searched.',
+  })
+  @ApiQuery({
+    name: 'contact',
+    required: false,
+    type: String,
+    description:
+      'Only messages with this person, sent and received. A phone number in any common form (5555550123, +15555550123, 0015555550123) or a sender name. Local numbers are read with the country of each SIM on your devices. Matches the contactNumber field, so messages stored before contactNumber existed are not returned. Maximum 64 characters.',
+    example: '+15555550123',
   })
   @ApiQuery({
     name: 'from',

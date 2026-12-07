@@ -72,8 +72,9 @@ export const CACHE_TTL_MS = 60 * 1000
 const COPY_FIELDS = ['subject', 'preheader', 'body'] as const
 // Verification and password emails always send; an account cannot work without them.
 // The device and app connected notices always send too: they are how an owner
-// sees a device or an AI app they did not add.
-export const ALWAYS_ENABLED = new Set(['T1', 'T2', 'T3', 'T4', 'T5'])
+// sees a device or an AI app they did not add, and the webhook notices are how
+// they see where a connected app sends their SMS.
+export const ALWAYS_ENABLED = new Set(['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'])
 const USAGE_BAR_VARS = ['usageLabel', 'used', 'limit']
 
 export const EMAIL_DEFAULTS: EmailDefaults = JSON.parse(

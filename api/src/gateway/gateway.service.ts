@@ -20,6 +20,12 @@ import { User } from '../users/schemas/user.schema'
 import { AuthService } from '../auth/auth.service'
 import { DEVICE_LINK_KEY_SOURCE, SERVER_MADE_KEY_SOURCES } from '../auth/schemas/api-key.schema'
 import { SMS } from './schemas/sms.schema'
+import {
+  contactQueryValues,
+  deviceCountries,
+  simCountryIso,
+  toContactNumber,
+} from './contact-number'
 import { SMSType } from './sms-type.enum'
 import { SMSBatch } from './schemas/sms-batch.schema'
 import { SMSPartReport } from './schemas/sms-part-report.schema'
@@ -1234,8 +1240,10 @@ export class GatewayService {
     const fcmMessages: Message[] = []
     const smsIds: Types.ObjectId[] = []
 
+    const contactCountry = simCountryIso(device, sim.stored)
     for (let recipient of recipients) {
       recipient = recipient.replace(/\s+/g, "")
+      const contactNumber = toContactNumber(recipient, contactCountry)
       const sms = await this.smsModel.create({
         user: device.user,
         device: device._id,
@@ -1243,6 +1251,7 @@ export class GatewayService {
         message: message,
         type: SMSType.SENT,
         recipient,
+        ...(contactNumber && { contactNumber }),
         requestedAt: new Date(),
         status: 'pending',
         ...sim.stored,
@@ -1549,8 +1558,10 @@ export class GatewayService {
           ? undefined
           : new Date(smsData.scheduledAt).getTime()
 
+      const contactCountry = simCountryIso(device, sim.stored)
       for (let recipient of recipients) {
         recipient = recipient.replace(/\s+/g, "")
+        const contactNumber = toContactNumber(recipient, contactCountry)
         smsDocumentsToInsert.push({
           user: device.user,
           device: device._id,
@@ -1558,6 +1569,7 @@ export class GatewayService {
           message: message,
           type: SMSType.SENT,
           recipient,
+          ...(contactNumber && { contactNumber }),
           requestedAt: new Date(),
           status: 'pending',
           ...sim.stored,
@@ -1925,6 +1937,10 @@ export class GatewayService {
     }
 
     const simUsed = resolveSimUsedReport(dto)
+    const contactNumber = toContactNumber(
+      sender,
+      simCountryIso(device, { simUsed }),
+    )
     const sms = await this.smsModel.create({
       user: device.user,
       device: device._id,
@@ -1932,6 +1948,7 @@ export class GatewayService {
       type: SMSType.RECEIVED,
       status: 'received',
       sender,
+      ...(contactNumber && { contactNumber }),
       receivedAt,
       ...lateArrivalTimestamps(receivedAt, device.createdAt),
       ...(overLimit && { overLimit: true }),
@@ -2108,9 +2125,10 @@ export class GatewayService {
     page = 1,
     limit = 50,
   ): Promise<{ data: any[]; meta: any }> {
+    // The contact filter reads each device's SIM countries
     const liveDevices = await this.deviceModel.find(
       { user: user._id },
-      '_id',
+      filters.contact ? '_id simInfo.sims.countryIso' : '_id',
     )
     const liveDeviceIds = liveDevices.map((d) => d._id)
 
@@ -2159,6 +2177,11 @@ export class GatewayService {
     }
     if (filters.status) {
       query.status = filters.status
+    }
+    if (filters.contact) {
+      query.contactNumber = {
+        $in: contactQueryValues(filters.contact, deviceCountries(liveDevices)),
+      }
     }
     if (filters.search) {
       const pattern = new RegExp(escapeRegExp(filters.search), 'i')

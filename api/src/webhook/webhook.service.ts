@@ -391,7 +391,15 @@ export class WebhookService {
       },
     }
   }
-  async create({ user, createWebhookDto }) {
+  async create({
+    user,
+    createWebhookDto,
+    createdByApiKey,
+  }: {
+    user: any
+    createWebhookDto: any
+    createdByApiKey?: Types.ObjectId
+  }) {
     const { name, events, deliveryUrl, signingSecret, deviceIds } =
       createWebhookDto
 
@@ -445,12 +453,27 @@ export class WebhookService {
       deliveryUrl,
       signingSecret,
       deviceIds: subscriptionDeviceIds,
+      ...(createdByApiKey && { createdByApiKey }),
     })
 
     return webhookSubscription
   }
 
-  async update({ user, webhookId, updateWebhookDto }) {
+  async update({
+    user,
+    webhookId,
+    updateWebhookDto,
+    beforeChange,
+  }: {
+    user: any
+    webhookId: string
+    updateWebhookDto: any
+    // Checks the stored webhook this update writes over. It may return
+    // fields that must still hold when the change is saved.
+    beforeChange?: (
+      current: any,
+    ) => Promise<Record<string, unknown> | undefined>
+  }) {
     const webhookSubscription = await this.webhookSubscriptionModel.findOne({
       _id: webhookId,
       user: user._id,
@@ -459,6 +482,12 @@ export class WebhookService {
 
     if (!webhookSubscription) {
       throw new HttpException('Subscription not found', HttpStatus.NOT_FOUND)
+    }
+
+    const mustStillHold = await beforeChange?.(webhookSubscription)
+    if (mustStillHold) {
+      // Added to the save filter, so a concurrent change fails the save
+      webhookSubscription.$where = { ...mustStillHold }
     }
 
     if (updateWebhookDto.hasOwnProperty('isActive')) {
@@ -521,7 +550,22 @@ export class WebhookService {
         (webhookSubscription.deviceIds ?? []).map((id) => String(id)),
       )
     }
-    await webhookSubscription.save()
+    try {
+      await webhookSubscription.save()
+    } catch (error) {
+      // A filter miss is DocumentNotFoundError, or VersionError when an
+      // array change made the save versioned
+      if (
+        error instanceof mongoose.Error.DocumentNotFoundError ||
+        error instanceof mongoose.Error.VersionError
+      ) {
+        throw new HttpException(
+          'The subscription changed while this update was saved. Read it again and retry.',
+          HttpStatus.CONFLICT,
+        )
+      }
+      throw error
+    }
 
     return webhookSubscription
   }

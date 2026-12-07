@@ -60,6 +60,11 @@ export class SMS {
   @Prop({ type: Date })
   requestedAt: Date
 
+  // The other party's number in standard form (recipient for sent, sender
+  // for received). See contact-number.ts. Absent on rows stored before it.
+  @Prop({ type: String })
+  contactNumber?: string
+
   // When the queue is due to hand this message to the push service; set for
   // queued messages that wait server-side first (paced waves, scheduled sends)
   @Prop({ type: Date })
@@ -169,4 +174,10 @@ SMSSchema.index({ device: 1, status: 1, requestedAt: -1 })
 SMSSchema.index(
   { status: 1, 'metadata.claimableAt': 1 },
   { partialFilterExpression: { 'metadata.claimableAt': { $exists: true } } },
+)
+// Serves the contact filter on the account message list. Only rows that
+// carry contactNumber are in it. Build on Atlas before deploying.
+SMSSchema.index(
+  { user: 1, contactNumber: 1, createdAt: -1 },
+  { partialFilterExpression: { contactNumber: { $exists: true } } },
 )
