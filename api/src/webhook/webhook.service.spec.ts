@@ -510,17 +510,48 @@ describe('WebhookService', () => {
       expect(subscription.save).not.toHaveBeenCalled()
     })
 
-    it('answers 409 when the webhook changed before the save', async () => {
+    it.each([
+      [
+        'a filter miss',
+        new mongoose.Error.DocumentNotFoundError(
+          JSON.stringify({ _id: 'wh_1', isActive: true }),
+        ),
+      ],
+      [
+        'a version miss',
+        new mongoose.Error.VersionError(
+          { _doc: { _id: 'wh_1' } } as any,
+          0,
+          ['events'],
+        ),
+      ],
+    ])('answers 409 on %s at the save', async (_label, saveError) => {
       const { service, webhookSubscriptionModel } = build()
       const subscription: any = {
         isActive: true,
-        save: jest
-          .fn()
-          .mockRejectedValue(
-            new mongoose.Error.DocumentNotFoundError(
-              JSON.stringify({ _id: 'wh_1', isActive: true }),
-            ),
-          ),
+        save: jest.fn().mockRejectedValue(saveError),
+      }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await expect(
+        service.update({
+          user,
+          webhookId: 'wh_1',
+          updateWebhookDto: {
+            isActive: true,
+            events: [WebhookEvent.MESSAGE_RECEIVED],
+          },
+          beforeChange: async () => ({ isActive: true }),
+        }),
+      ).rejects.toMatchObject({ status: 409 })
+    })
+
+    it('passes other save errors on unchanged', async () => {
+      const { service, webhookSubscriptionModel } = build()
+      const other = new Error('connection lost')
+      const subscription: any = {
+        isActive: true,
+        save: jest.fn().mockRejectedValue(other),
       }
       webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
 
@@ -531,7 +562,7 @@ describe('WebhookService', () => {
           updateWebhookDto: { isActive: true },
           beforeChange: async () => ({ isActive: true }),
         }),
-      ).rejects.toMatchObject({ status: 409 })
+      ).rejects.toBe(other)
     })
 
     it('sets no save filter without a check', async () => {

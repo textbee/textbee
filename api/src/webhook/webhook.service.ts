@@ -553,7 +553,12 @@ export class WebhookService {
     try {
       await webhookSubscription.save()
     } catch (error) {
-      if (error instanceof mongoose.Error.DocumentNotFoundError) {
+      // A filter miss is DocumentNotFoundError, or VersionError when an
+      // array change made the save versioned
+      if (
+        error instanceof mongoose.Error.DocumentNotFoundError ||
+        error instanceof mongoose.Error.VersionError
+      ) {
         throw new HttpException(
           'The subscription changed while this update was saved. Read it again and retry.',
           HttpStatus.CONFLICT,
