@@ -43,23 +43,8 @@ type CreatorKey = { name: string; appConnection?: unknown }
 const keyScope = (error: string) =>
   new HttpException({ error, code: 'KEY_SCOPE' }, HttpStatus.FORBIDDEN)
 
-// The same app connection made the webhook. A reconnect makes a new key for
-// the same connection, so the connection id decides, not the key id.
-function sameApp(
-  apiKey: RequestKey,
-  createdByApiKey: unknown,
-  creator?: CreatorKey,
-): boolean {
-  if (!createdByApiKey) return false
-  if (apiKey?._id != null && String(apiKey._id) === String(createdByApiKey)) {
-    return true
-  }
-  return (
-    apiKey?.appConnection != null &&
-    creator?.appConnection != null &&
-    String(apiKey.appConnection) === String(creator.appConnection)
-  )
-}
+// Whether the caller's app added a webhook, given the key that created it
+type OwnsWebhook = (createdByApiKey: unknown) => boolean
 
 // Scheme, host and port only
 function originOf(deliveryUrl: unknown): string {
@@ -112,11 +97,14 @@ export class WebhookAppConnectionService {
       items.map((item) => item.createdByApiKey),
     )
     const appCaller = isAppConnectionKey(apiKey)
+    const owns = appCaller
+      ? await this.ownership(apiKey, userId, creators)
+      : () => false
     return items.map(({ createdByApiKey, signingSecret, ...item }) => {
       const creator = createdByApiKey
         ? creators.get(String(createdByApiKey))
         : undefined
-      const hideUrl = appCaller && !sameApp(apiKey, createdByApiKey, creator)
+      const hideUrl = appCaller && !owns(createdByApiKey)
       return {
         ...item,
         ...(hideUrl && {
@@ -152,20 +140,15 @@ export class WebhookAppConnectionService {
     if (!isAppConnectionKey(apiKey)) return
     const item = plain(subscription)
     const creators = await this.creatorKeys(userId, [item.createdByApiKey])
-    const own = sameApp(
-      apiKey,
-      item.createdByApiKey,
-      item.createdByApiKey
-        ? creators.get(String(item.createdByApiKey))
-        : undefined,
-    )
-    if (own) return
+    const owns = await this.ownership(apiKey, userId, creators)
+    if (owns(item.createdByApiKey)) return
     const has = (field: string) =>
       Object.prototype.hasOwnProperty.call(update ?? {}, field)
     if (has('signingSecret')) throw keyScope(SECRET_CHANGE_REFUSED)
+    // Any value but false turns the webhook on once Mongoose casts it
     if (
       has('isActive') &&
-      update.isActive === true &&
+      update.isActive !== false &&
       item.isActive === false
     ) {
       throw keyScope(TURN_ON_REFUSED)
@@ -236,6 +219,81 @@ export class WebhookAppConnectionService {
         .replace(/\s+/g, ' ')
         .trim() || NAME_FOR_EMAIL_FALLBACK
     )
+  }
+
+  /**
+   * Which creator keys belong to the caller's app. The same app is the
+   * caller's own key, a key of the same app connection, or a key of another
+   * connection of this account with the same non-empty clientKey: each
+   * connect makes a new connection, and clientKey (the hash of the app's
+   * client id) is what stays the same across reconnects.
+   */
+  private async ownership(
+    apiKey: RequestKey,
+    userId: unknown,
+    creators: Map<string, CreatorKey>,
+  ): Promise<OwnsWebhook> {
+    const callerConnection =
+      apiKey?.appConnection != null ? String(apiKey.appConnection) : undefined
+    const connectionIds = new Set(
+      [...creators.values()]
+        .map((creator) => creator.appConnection)
+        .filter((id) => id != null)
+        .map(String),
+    )
+    if (callerConnection) connectionIds.add(callerConnection)
+
+    const clientKeys = new Map<string, string>()
+    let callerClientKey: string | undefined
+    if (connectionIds.size > 0 || !callerConnection) {
+      const connections = await this.appConnectionModel
+        .find(
+          {
+            user: userId,
+            $or: [
+              {
+                _id: {
+                  $in: [...connectionIds].map((id) => new Types.ObjectId(id)),
+                },
+              },
+              ...(callerConnection ? [] : [{ apiKey: apiKey?._id }]),
+            ],
+          },
+          '_id clientKey apiKey',
+        )
+        .lean()
+      for (const connection of connections as any[]) {
+        if (connection.clientKey) {
+          clientKeys.set(String(connection._id), connection.clientKey)
+        }
+        const isCaller = callerConnection
+          ? String(connection._id) === callerConnection
+          : String(connection.apiKey) === String(apiKey?._id)
+        if (isCaller && connection.clientKey) {
+          callerClientKey = connection.clientKey
+        }
+      }
+    }
+
+    return (createdByApiKey) => {
+      if (!createdByApiKey) return false
+      if (
+        apiKey?._id != null &&
+        String(apiKey._id) === String(createdByApiKey)
+      ) {
+        return true
+      }
+      const creator = creators.get(String(createdByApiKey))
+      if (creator?.appConnection == null) return false
+      const creatorConnection = String(creator.appConnection)
+      if (callerConnection && creatorConnection === callerConnection) {
+        return true
+      }
+      return (
+        callerClientKey !== undefined &&
+        clientKeys.get(creatorConnection) === callerClientKey
+      )
+    }
   }
 
   // The connected app keys among these creator keys, by key id

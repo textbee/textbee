@@ -9,7 +9,13 @@ import {
 } from './webhook-app-connection.service'
 
 const userId = new Types.ObjectId()
+const otherUserId = new Types.ObjectId()
 const claudeConnection = new Types.ObjectId()
+const claudeReconnection = new Types.ObjectId()
+const cursorConnection = new Types.ObjectId()
+const foreignConnection = new Types.ObjectId()
+const blankConnectionA = new Types.ObjectId()
+const blankConnectionB = new Types.ObjectId()
 const appKey = {
   _id: new Types.ObjectId(),
   user: userId,
@@ -17,7 +23,7 @@ const appKey = {
   name: 'Claude',
   appConnection: claudeConnection,
 }
-// The same app after a reconnect: a new key for the same connection
+// Another key of the same connection
 const reconnectedKey = {
   _id: new Types.ObjectId(),
   user: userId,
@@ -25,20 +31,43 @@ const reconnectedKey = {
   name: 'Claude',
   appConnection: claudeConnection,
 }
+// The same app after a new connect: a new connection with the same clientKey
+const newConnectKey = {
+  _id: new Types.ObjectId(),
+  user: userId,
+  source: 'app-connection',
+  name: 'Claude',
+  appConnection: claudeReconnection,
+}
 const otherAppKey = {
   _id: new Types.ObjectId(),
   user: userId,
   source: 'app-connection',
   name: 'Cursor',
-  appConnection: new Types.ObjectId(),
+  appConnection: cursorConnection,
 }
-// Same app name on another account
+// The same app on another account
 const foreignAppKey = {
   _id: new Types.ObjectId(),
-  user: new Types.ObjectId(),
+  user: otherUserId,
   source: 'app-connection',
   name: 'Claude',
-  appConnection: claudeConnection,
+  appConnection: foreignConnection,
+}
+// Two connections that both lack a clientKey
+const blankKeyA = {
+  _id: new Types.ObjectId(),
+  user: userId,
+  source: 'app-connection',
+  name: 'App A',
+  appConnection: blankConnectionA,
+}
+const blankKeyB = {
+  _id: new Types.ObjectId(),
+  user: userId,
+  source: 'app-connection',
+  name: 'App B',
+  appConnection: blankConnectionB,
 }
 const ownKey = { _id: new Types.ObjectId(), name: 'my server' }
 const phoneKey = {
@@ -52,7 +81,45 @@ const keys: Array<{
   source?: string
   name: string
   appConnection?: Types.ObjectId
-}> = [appKey, reconnectedKey, otherAppKey, foreignAppKey, ownKey, phoneKey]
+}> = [
+  appKey,
+  reconnectedKey,
+  newConnectKey,
+  otherAppKey,
+  foreignAppKey,
+  blankKeyA,
+  blankKeyB,
+  ownKey,
+  phoneKey,
+]
+const connections = [
+  {
+    _id: claudeConnection,
+    user: userId,
+    clientKey: 'ck-claude',
+    apiKey: appKey._id,
+  },
+  {
+    _id: claudeReconnection,
+    user: userId,
+    clientKey: 'ck-claude',
+    apiKey: newConnectKey._id,
+  },
+  {
+    _id: cursorConnection,
+    user: userId,
+    clientKey: 'ck-cursor',
+    apiKey: otherAppKey._id,
+  },
+  {
+    _id: foreignConnection,
+    user: otherUserId,
+    clientKey: 'ck-claude',
+    apiKey: foreignAppKey._id,
+  },
+  { _id: blankConnectionA, user: userId, clientKey: '', apiKey: blankKeyA._id },
+  { _id: blankConnectionB, user: userId, clientKey: '', apiKey: blankKeyB._id },
+]
 
 const doc = (fields: Record<string, unknown>) => {
   const json = {
@@ -101,8 +168,23 @@ describe('WebhookController', () => {
     }
     mailService = { sendTemplated: jest.fn().mockResolvedValue('sent') }
     connection = { appName: 'Claude', nameConfirmed: true, kind: 'known' }
+    // Answers like Mongo: the account's connections by id, or by key
     appConnectionModel = {
       findOne: jest.fn(() => ({ lean: async () => connection })),
+      find: jest.fn((filter: any) => ({
+        lean: async () =>
+          connections.filter(
+            (row) =>
+              String(row.user) === String(filter.user) &&
+              filter.$or.some((clause: any) =>
+                clause._id
+                  ? clause._id.$in.some(
+                      (id: any) => String(id) === String(row._id),
+                    )
+                  : String(clause.apiKey) === String(row.apiKey),
+              ),
+          ),
+      })),
     }
     controller = new WebhookController(
       webhookService,
@@ -230,6 +312,7 @@ describe('WebhookController', () => {
       webhookService.findWebhooksForUser.mockResolvedValue([
         doc({ _id: 'mine', createdByApiKey: appKey._id }),
         doc({ _id: 'reconnect', createdByApiKey: reconnectedKey._id }),
+        doc({ _id: 'new-connect', createdByApiKey: newConnectKey._id }),
         doc({ _id: 'other-app', createdByApiKey: otherAppKey._id }),
         doc({ _id: 'own-key', createdByApiKey: ownKey._id }),
         doc({
@@ -250,6 +333,7 @@ describe('WebhookController', () => {
       ).toEqual([
         ['mine', fullUrl, undefined],
         ['reconnect', fullUrl, undefined],
+        ['new-connect', fullUrl, undefined],
         ['other-app', 'https://example.com', true],
         ['own-key', 'https://example.com', true],
         ['dashboard', 'https://hooks.example.com:8443', true],
@@ -340,6 +424,59 @@ describe('WebhookController', () => {
       })
     })
 
+    it.each([['true'], [1], ['yes'], [null]])(
+      'treats isActive %p as turning on a webhook it did not add',
+      async (value) => {
+        expect(
+          await refusal(
+            appKey,
+            { isActive: false, createdByApiKey: otherAppKey._id },
+            { isActive: value },
+          ),
+        ).toEqual({
+          status: 403,
+          body: { error: TURN_ON_REFUSED, code: 'KEY_SCOPE' },
+        })
+      },
+    )
+
+    it('keeps its webhooks after a new connect from the same app', async () => {
+      expect(
+        await refusal(
+          newConnectKey,
+          { isActive: false, createdByApiKey: appKey._id },
+          { ...secret, isActive: true },
+        ),
+      ).toBeNull()
+    })
+
+    it('does not own webhooks of an app with another clientKey or none', async () => {
+      for (const [caller, creator] of [
+        [otherAppKey, appKey],
+        [newConnectKey, otherAppKey],
+        [blankKeyA, blankKeyB],
+      ]) {
+        expect(
+          await refusal(caller, { createdByApiKey: creator._id }, secret),
+        ).toEqual({
+          status: 403,
+          body: { error: SECRET_CHANGE_REFUSED, code: 'KEY_SCOPE' },
+        })
+      }
+    })
+
+    it('never owns a webhook made by a key of another account', async () => {
+      expect(
+        await refusal(appKey, { createdByApiKey: foreignAppKey._id }, secret),
+      ).toEqual({
+        status: 403,
+        body: { error: SECRET_CHANGE_REFUSED, code: 'KEY_SCOPE' },
+      })
+      for (const call of appConnectionModel.find.mock.calls) {
+        expect(call[0].user).toBe(userId)
+      }
+    })
+
     it('allows turning on its own webhook, and turning off or editing any', async () => {
       expect(
         await refusal(
@@ -371,7 +508,7 @@ describe('WebhookController', () => {
         await refusal(
           apiKey,
           { isActive: false },
-          { ...secret, isActive: true },
+          { ...secret, isActive: 'true' },
         ),
       ).toBeNull()
       expect(webhookService.findOne).not.toHaveBeenCalled()
