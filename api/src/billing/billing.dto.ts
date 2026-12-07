@@ -497,21 +497,8 @@ export class BillingNotificationDTO {
   createdAt: Date
 }
 
-export class UsagePlanPriceDTO {
-  @ApiProperty({
-    type: Number,
-    description: 'Price per billing interval in the smallest currency unit, such as cents.',
-    example: 999,
-  })
-  amount: number
-
-  @ApiProperty({
-    type: String,
-    description: 'Three-letter currency code, lower case.',
-    example: 'usd',
-  })
-  currency: string
-}
+// Inline in the schema below: OpenAPI 3.0 cannot mark a referenced schema null
+export type UsagePlanPrice = { amount: number; currency: string }
 
 export class UsagePlanDTO {
   @ApiProperty({
@@ -524,7 +511,8 @@ export class UsagePlanDTO {
 
   @ApiProperty({
     type: String,
-    enum: ['monthly', 'yearly'],
+    // null in the list too: nullable alone does not widen an enum
+    enum: ['monthly', 'yearly', null],
     nullable: true,
     description: 'How often the plan is billed. Null on the free plan or when unknown.',
     example: 'monthly',
@@ -532,11 +520,26 @@ export class UsagePlanDTO {
   interval: 'monthly' | 'yearly' | null
 
   @ApiProperty({
-    type: UsagePlanPriceDTO,
+    type: 'object',
     nullable: true,
+    selfRequired: true,
+    properties: {
+      amount: {
+        type: 'number',
+        description:
+          'Price per billing interval in the smallest currency unit, such as cents.',
+        example: 999,
+      },
+      currency: {
+        type: 'string',
+        description: 'Three-letter currency code, lower case.',
+        example: 'usd',
+      },
+    },
+    required: ['amount', 'currency'],
     description: 'What each billing interval costs. Null on the free plan or when unknown.',
   })
-  price: UsagePlanPriceDTO | null
+  price: UsagePlanPrice | null
 }
 
 export class UsageWindowDTO {
