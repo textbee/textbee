@@ -155,6 +155,12 @@ describe('contactQueryValues', () => {
     expect(contactQueryValues('251912345678', [])).toContain('+251912345678')
   })
 
+  it('reads a possible international number written without its plus as stored', () => {
+    const stored = toContactNumber('+1 555 555 0123')
+    expect(stored).toBe('+15555550123')
+    expect(contactQueryValues('15555550123', [])).toContain(stored)
+  })
+
   it('matches sender names and short codes as stored', () => {
     expect(contactQueryValues('MPESA', ['ET'])).toEqual(['mpesa'])
     expect(contactQueryValues('8080', ['ET', 'US'])).toEqual(['8080'])

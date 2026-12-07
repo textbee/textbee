@@ -154,7 +154,10 @@ export function contactQueryValues(raw: string, countries: string[]): string[] {
     if (digits.length > 6) {
       try {
         const number = parsePhoneNumberFromString(`+${digits}`)
-        if (number?.isValid()) add(number.number)
+        // The same rule as storage, so a stored possible number still matches
+        if (number && (number.isValid() || number.isPossible())) {
+          add(number.number)
+        }
       } catch {
         // not an international number
       }
