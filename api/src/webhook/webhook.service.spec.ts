@@ -1,4 +1,4 @@
-import { HttpException } from '@nestjs/common'
+import { HttpException, HttpStatus } from '@nestjs/common'
 import * as crypto from 'crypto'
 import axios from 'axios'
 import * as dns from 'dns'
@@ -9,7 +9,7 @@ import {
 } from './webhook.service'
 import { DEVICE_HIDDEN_FIELDS } from '../gateway/schemas/device.schema'
 import { WebhookEvent } from './webhook-event.enum'
-import { Types } from 'mongoose'
+import mongoose, { Types } from 'mongoose'
 
 jest.mock('axios')
 jest.mock('dns')
@@ -465,6 +465,88 @@ describe('WebhookService', () => {
 
       expect(subscription.deviceIds).toBe(kept)
       expect(deviceModel.countDocuments).not.toHaveBeenCalled()
+    })
+
+    it('checks the stored webhook before the change and saves only if it still holds', async () => {
+      const { service, webhookSubscriptionModel } = build()
+      const subscription: any = { isActive: true, save: jest.fn() }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+      const seen: unknown[] = []
+      const beforeChange = jest.fn(async (current: any) => {
+        seen.push(current.isActive)
+        return { isActive: true }
+      })
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { isActive: true, name: 'n' },
+        beforeChange,
+      })
+
+      expect(beforeChange).toHaveBeenCalledWith(subscription)
+      expect(seen).toEqual([true])
+      expect(subscription.$where).toEqual({ isActive: true })
+      expect(subscription.save).toHaveBeenCalledTimes(1)
+    })
+
+    it('saves nothing when the check refuses', async () => {
+      const { service, webhookSubscriptionModel } = build()
+      const subscription: any = { isActive: false, save: jest.fn() }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+      const refused = new HttpException('no', HttpStatus.FORBIDDEN)
+
+      await expect(
+        service.update({
+          user,
+          webhookId: 'wh_1',
+          updateWebhookDto: { isActive: true },
+          beforeChange: async () => {
+            throw refused
+          },
+        }),
+      ).rejects.toBe(refused)
+      expect(subscription.isActive).toBe(false)
+      expect(subscription.save).not.toHaveBeenCalled()
+    })
+
+    it('answers 409 when the webhook changed before the save', async () => {
+      const { service, webhookSubscriptionModel } = build()
+      const subscription: any = {
+        isActive: true,
+        save: jest
+          .fn()
+          .mockRejectedValue(
+            new mongoose.Error.DocumentNotFoundError(
+              JSON.stringify({ _id: 'wh_1', isActive: true }),
+            ),
+          ),
+      }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await expect(
+        service.update({
+          user,
+          webhookId: 'wh_1',
+          updateWebhookDto: { isActive: true },
+          beforeChange: async () => ({ isActive: true }),
+        }),
+      ).rejects.toMatchObject({ status: 409 })
+    })
+
+    it('sets no save filter without a check', async () => {
+      const { service, webhookSubscriptionModel } = build()
+      const subscription: any = { isActive: false, save: jest.fn() }
+      webhookSubscriptionModel.findOne.mockResolvedValue(subscription)
+
+      await service.update({
+        user,
+        webhookId: 'wh_1',
+        updateWebhookDto: { isActive: true },
+      })
+
+      expect(subscription.$where).toBeUndefined()
+      expect(subscription.isActive).toBe(true)
     })
 
     describe('delivery', () => {

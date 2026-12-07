@@ -266,6 +266,11 @@ export class WebhookController {
       'A connected AI app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE.',
   })
   @ApiResponse(WEBHOOK_NOT_FOUND_RESPONSE)
+  @ApiResponse({
+    status: 409,
+    description:
+      'The subscription changed while this update was saved. Nothing was changed. Read it again and retry.',
+  })
   @Patch(':webhookId')
   @UseGuards(AuthGuard)
   async updateWebhook(
@@ -273,28 +278,30 @@ export class WebhookController {
     @Param('webhookId') webhookId: string,
     @Body() updateWebhookDto: UpdateWebhookDto,
   ) {
-    // A connected app is checked against the webhook as it is now, and the
-    // owner is told when it moves a webhook elsewhere
-    const before = isAppConnectionKey(req.apiKey)
-      ? await this.webhookService.findOne({ user: req.user, webhookId })
-      : undefined
-    if (before) {
-      await this.appConnections.assertMayUpdate(
-        req.apiKey,
-        req.user._id,
-        before,
-        updateWebhookDto,
-      )
-    }
+    // A connected app is checked against the webhook the update writes over,
+    // and the owner is told when it moves a webhook elsewhere
+    const appConnection = isAppConnectionKey(req.apiKey)
+    let previousUrl: string | undefined
     const data = await this.webhookService.update({
       user: req.user,
       webhookId,
       updateWebhookDto,
+      ...(appConnection && {
+        beforeChange: (current: any) => {
+          previousUrl = current.deliveryUrl
+          return this.appConnections.assertMayUpdate(
+            req.apiKey,
+            req.user._id,
+            current,
+            updateWebhookDto,
+          )
+        },
+      }),
     })
     if (
-      before &&
+      appConnection &&
       updateWebhookDto?.deliveryUrl !== undefined &&
-      data.deliveryUrl !== before.deliveryUrl
+      data.deliveryUrl !== previousUrl
     ) {
       this.appConnections.notifyAddressChanged(req.user._id, req.apiKey, data)
     }

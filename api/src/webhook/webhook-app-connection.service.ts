@@ -130,29 +130,29 @@ export class WebhookAppConnectionService {
   /**
    * Refuses the changes a connected app may make only on webhooks it added:
    * a new signing secret, and turning a webhook on. Other callers pass.
+   * Returns the fields that must still hold when the update is saved.
    */
   async assertMayUpdate(
     apiKey: RequestKey,
     userId: unknown,
     subscription: any,
     update: Record<string, any>,
-  ): Promise<void> {
-    if (!isAppConnectionKey(apiKey)) return
+  ): Promise<Record<string, unknown> | undefined> {
+    if (!isAppConnectionKey(apiKey)) return undefined
     const item = plain(subscription)
     const creators = await this.creatorKeys(userId, [item.createdByApiKey])
     const owns = await this.ownership(apiKey, userId, creators)
-    if (owns(item.createdByApiKey)) return
+    if (owns(item.createdByApiKey)) return undefined
     const has = (field: string) =>
       Object.prototype.hasOwnProperty.call(update ?? {}, field)
     if (has('signingSecret')) throw keyScope(SECRET_CHANGE_REFUSED)
-    // Any value but false turns the webhook on once Mongoose casts it
-    if (
-      has('isActive') &&
-      update.isActive !== false &&
-      item.isActive === false
-    ) {
-      throw keyScope(TURN_ON_REFUSED)
+    // Any value but false may turn the webhook on once Mongoose casts it, so
+    // only a webhook that is on now, and still on at the save, may take one
+    if (has('isActive') && update.isActive !== false) {
+      if (item.isActive !== true) throw keyScope(TURN_ON_REFUSED)
+      return { isActive: true }
     }
+    return undefined
   }
 
   /** Tells the owner that a connected app added a webhook. Never throws. */

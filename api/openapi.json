@@ -855,6 +855,9 @@
           },
           "404": {
             "description": "No webhook subscription with that id on your account."
+          },
+          "409": {
+            "description": "The subscription changed while this update was saved. Nothing was changed. Read it again and retry."
           }
         },
         "security": [
@@ -3068,25 +3071,6 @@
           "data"
         ]
       },
-      "UsagePlanPriceDTO": {
-        "type": "object",
-        "properties": {
-          "amount": {
-            "type": "number",
-            "description": "Price per billing interval in the smallest currency unit, such as cents.",
-            "example": 999
-          },
-          "currency": {
-            "type": "string",
-            "description": "Three-letter currency code, lower case.",
-            "example": "usd"
-          }
-        },
-        "required": [
-          "amount",
-          "currency"
-        ]
-      },
       "UsagePlanDTO": {
         "type": "object",
         "properties": {
@@ -3099,21 +3083,33 @@
             "type": "string",
             "enum": [
               "monthly",
-              "yearly"
+              "yearly",
+              null
             ],
             "nullable": true,
             "description": "How often the plan is billed. Null on the free plan or when unknown.",
             "example": "monthly"
           },
           "price": {
-            "nullable": true,
-            "description": "What each billing interval costs. Null on the free plan or when unknown.",
             "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/UsagePlanPriceDTO"
+            "nullable": true,
+            "properties": {
+              "amount": {
+                "type": "number",
+                "description": "Price per billing interval in the smallest currency unit, such as cents.",
+                "example": 999
+              },
+              "currency": {
+                "type": "string",
+                "description": "Three-letter currency code, lower case.",
+                "example": "usd"
               }
-            ]
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "description": "What each billing interval costs. Null on the free plan or when unknown."
           }
         },
         "required": [

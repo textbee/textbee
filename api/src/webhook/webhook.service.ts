@@ -459,7 +459,21 @@ export class WebhookService {
     return webhookSubscription
   }
 
-  async update({ user, webhookId, updateWebhookDto }) {
+  async update({
+    user,
+    webhookId,
+    updateWebhookDto,
+    beforeChange,
+  }: {
+    user: any
+    webhookId: string
+    updateWebhookDto: any
+    // Checks the stored webhook this update writes over. It may return
+    // fields that must still hold when the change is saved.
+    beforeChange?: (
+      current: any,
+    ) => Promise<Record<string, unknown> | undefined>
+  }) {
     const webhookSubscription = await this.webhookSubscriptionModel.findOne({
       _id: webhookId,
       user: user._id,
@@ -468,6 +482,12 @@ export class WebhookService {
 
     if (!webhookSubscription) {
       throw new HttpException('Subscription not found', HttpStatus.NOT_FOUND)
+    }
+
+    const mustStillHold = await beforeChange?.(webhookSubscription)
+    if (mustStillHold) {
+      // Added to the save filter, so a concurrent change fails the save
+      webhookSubscription.$where = { ...mustStillHold }
     }
 
     if (updateWebhookDto.hasOwnProperty('isActive')) {
@@ -530,7 +550,17 @@ export class WebhookService {
         (webhookSubscription.deviceIds ?? []).map((id) => String(id)),
       )
     }
-    await webhookSubscription.save()
+    try {
+      await webhookSubscription.save()
+    } catch (error) {
+      if (error instanceof mongoose.Error.DocumentNotFoundError) {
+        throw new HttpException(
+          'The subscription changed while this update was saved. Read it again and retry.',
+          HttpStatus.CONFLICT,
+        )
+      }
+      throw error
+    }
 
     return webhookSubscription
   }

@@ -140,6 +140,9 @@ describe('WebhookController', () => {
   let appConnectionModel: any
   let connection: Record<string, unknown> | null
   let controller: WebhookController
+  // The webhook as stored, and the filter each saved update carried
+  let stored: Record<string, unknown>
+  let saves: (Record<string, unknown> | undefined)[]
 
   beforeEach(() => {
     webhookService = {
@@ -148,10 +151,17 @@ describe('WebhookController', () => {
         .mockResolvedValue([doc({ _id: 'w1' }), doc({ _id: 'w2' })]),
       findOne: jest.fn().mockResolvedValue(doc({})),
       create: jest.fn(async ({ createdByApiKey }) => doc({ createdByApiKey })),
-      update: jest.fn(async ({ updateWebhookDto }) =>
-        doc({ ...updateWebhookDto }),
-      ),
+      // Like the service: the check sees the stored webhook, then it saves
+      update: jest.fn(async ({ updateWebhookDto, beforeChange }) => {
+        const mustStillHold = beforeChange
+          ? await beforeChange(stored)
+          : undefined
+        saves.push(mustStillHold)
+        return doc({ ...updateWebhookDto })
+      }),
     }
+    stored = doc({ isActive: true })
+    saves = []
     // Answers the lookup the way Mongo would: only app connection keys among the ids
     apiKeyModel = {
       find: jest.fn((filter: any) => ({
@@ -376,7 +386,7 @@ describe('WebhookController', () => {
       webhook: Record<string, unknown>,
       update: Record<string, unknown>,
     ) => {
-      webhookService.findOne.mockResolvedValue(doc(webhook))
+      stored = doc(webhook)
       try {
         await controller.updateWebhook(req(apiKey), 'w1', update as any)
         return null
@@ -398,7 +408,7 @@ describe('WebhookController', () => {
           body: { error: SECRET_CHANGE_REFUSED, code: 'KEY_SCOPE' },
         })
       }
-      expect(webhookService.update).not.toHaveBeenCalled()
+      expect(saves).toEqual([])
     })
 
     it('allows a new signing secret on its own webhook, also after a reconnect', async () => {
@@ -408,7 +418,7 @@ describe('WebhookController', () => {
       expect(
         await refusal(reconnectedKey, { createdByApiKey: appKey._id }, secret),
       ).toBeNull()
-      expect(webhookService.update).toHaveBeenCalledTimes(2)
+      expect(saves).toEqual([undefined, undefined])
     })
 
     it('refuses turning on a webhook it did not add', async () => {
@@ -439,6 +449,54 @@ describe('WebhookController', () => {
         })
       },
     )
+
+    it.each([[null], [undefined], ['true']])(
+      'treats a stored isActive of %p as off',
+      async (storedValue) => {
+        expect(
+          await refusal(
+            appKey,
+            { isActive: storedValue, createdByApiKey: otherAppKey._id },
+            { isActive: true },
+          ),
+        ).toEqual({
+          status: 403,
+          body: { error: TURN_ON_REFUSED, code: 'KEY_SCOPE' },
+        })
+        expect(saves).toEqual([])
+      },
+    )
+
+    it('keeps a webhook it did not add on only if it is still on at the save', async () => {
+      for (const value of [true, null]) {
+        expect(
+          await refusal(
+            appKey,
+            { isActive: true, createdByApiKey: otherAppKey._id },
+            { isActive: value },
+          ),
+        ).toBeNull()
+      }
+      expect(saves).toEqual([{ isActive: true }, { isActive: true }])
+    })
+
+    it('saves its own webhooks and turn-offs with no extra condition', async () => {
+      expect(
+        await refusal(
+          appKey,
+          { isActive: false, createdByApiKey: appKey._id },
+          { isActive: true },
+        ),
+      ).toBeNull()
+      expect(
+        await refusal(
+          appKey,
+          { isActive: true, createdByApiKey: otherAppKey._id },
+          { isActive: false, name: 'n' },
+        ),
+      ).toBeNull()
+      expect(saves).toEqual([undefined, undefined])
+    })
 
     it('keeps its webhooks after a new connect from the same app', async () => {
       expect(
@@ -547,7 +605,10 @@ describe('WebhookController', () => {
           { ...secret, isActive: 'true' },
         ),
       ).toBeNull()
-      expect(webhookService.findOne).not.toHaveBeenCalled()
+      expect(
+        webhookService.update.mock.calls[0][0].beforeChange,
+      ).toBeUndefined()
+      expect(saves).toEqual([undefined])
     })
   })
 
@@ -584,6 +645,18 @@ describe('WebhookController', () => {
       })
     })
 
+    it('compares the address with the one the update writes over', async () => {
+      stored = doc({ deliveryUrl: 'https://moved.example.com/in' })
+      await controller.updateWebhook(req(appKey), 'w1', {
+        deliveryUrl: 'https://example.com/hook?token=abc',
+      } as any)
+      await flush()
+      expect(mailService.sendTemplated).toHaveBeenCalledTimes(1)
+      expect(mailService.sendTemplated.mock.calls[0][0].key).toBe(
+        WEBHOOK_ADDRESS_CHANGED_EMAIL,
+      )
+    })
+
     it('is not sent when a connected app keeps the address or changes other fields', async () => {
       await controller.updateWebhook(req(appKey), 'w1', {
         deliveryUrl: 'https://example.com/hook?token=abc',
@@ -607,8 +680,10 @@ describe('WebhookController', () => {
       } as any)
       await flush()
       expect(mailService.sendTemplated).not.toHaveBeenCalled()
-      // Only a connected app's update reads the webhook first
-      expect(webhookService.findOne).not.toHaveBeenCalled()
+      // Only a connected app's update is checked against the stored webhook
+      expect(
+        webhookService.update.mock.calls[0][0].beforeChange,
+      ).toBeUndefined()
     })
 
     it('names the app like the app connected email does', async () => {
