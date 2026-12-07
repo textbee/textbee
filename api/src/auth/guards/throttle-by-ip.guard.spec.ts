@@ -1,5 +1,10 @@
+import { Controller, Get, INestApplication } from '@nestjs/common'
+import { APP_GUARD } from '@nestjs/core'
+import { Test } from '@nestjs/testing'
+import { ThrottlerModule } from '@nestjs/throttler'
 import { createHash } from 'crypto'
-import { ThrottlerByIpGuard } from './throttle-by-ip.guard'
+import request from 'supertest'
+import { SERVICE_THROTTLER, THROTTLERS, ThrottlerByIpGuard } from './throttle-by-ip.guard'
 
 /*
  * The limiter keyed on the raw forwarded header, which any hop can append to,
@@ -126,5 +131,88 @@ describe('ThrottlerByIpGuard tracker for the hosted MCP server', () => {
     await expect(
       tracker({ 'x-textbee-service-secret': 'undefined', 'x-api-key': 'txb_one' }),
     ).resolves.toBe('203.0.113.9')
+  })
+})
+
+describe('throttlers of the app', () => {
+  it('has the per-address count and the server cap', () => {
+    expect(THROTTLERS).toEqual([
+      { ttl: 60_000, limit: 500 },
+      { name: 'service', ttl: 60_000, limit: 20_000 },
+    ])
+  })
+})
+
+describe('ThrottlerByIpGuard counts through the router', () => {
+  const SECRET = 'service-secret-of-at-least-32-characters'
+  const ORIGINAL = process.env.APP_CONNECTIONS_SERVICE_SECRET
+  let app: INestApplication
+
+  @Controller('probe')
+  class ProbeController {
+    @Get()
+    probe() {
+      return { ok: true }
+    }
+  }
+
+  // Small limits: 2 a minute per address or key, 4 a minute for the server
+  const build = async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ThrottlerModule.forRoot([
+          { ttl: 60_000, limit: 2 },
+          { name: SERVICE_THROTTLER, ttl: 60_000, limit: 4 },
+        ]),
+      ],
+      controllers: [ProbeController],
+      providers: [{ provide: APP_GUARD, useClass: ThrottlerByIpGuard }],
+    }).compile()
+    app = moduleRef.createNestApplication({ logger: false })
+    await app.init()
+  }
+
+  beforeEach(async () => {
+    process.env.APP_CONNECTIONS_SERVICE_SECRET = SECRET
+    await build()
+  })
+  afterEach(async () => {
+    await app?.close()
+    if (ORIGINAL === undefined) delete process.env.APP_CONNECTIONS_SERVICE_SECRET
+    else process.env.APP_CONNECTIONS_SERVICE_SECRET = ORIGINAL
+  })
+
+  const probe = (headers: Record<string, string> = {}) =>
+    request(app.getHttpServer()).get('/probe').set(headers)
+  const server = (key: string) => probe({ 'x-textbee-service-secret': SECRET, 'x-api-key': key })
+
+  it('caps all server calls together, so fresh key values cannot add counters without end', async () => {
+    const statuses: number[] = []
+    for (let i = 0; i < 6; i++) statuses.push((await server(`txb_random_${i}`)).status)
+    expect(statuses).toEqual([200, 200, 200, 200, 429, 429])
+  })
+
+  it('keeps the per-key count for server calls', async () => {
+    const statuses = [
+      (await server('txb_one')).status,
+      (await server('txb_one')).status,
+      (await server('txb_one')).status,
+      (await server('txb_two')).status,
+    ]
+    expect(statuses).toEqual([200, 200, 429, 200])
+  })
+
+  it('never applies the server cap to other calls', async () => {
+    const res = await probe({ 'x-textbee-service-secret': 'wrong', 'x-api-key': 'txb_one' })
+    expect(res.status).toBe(200)
+    expect(res.headers).not.toHaveProperty('x-ratelimit-limit-service')
+    expect((await probe()).status).toBe(200)
+    // Third call from the same address within the minute
+    expect((await probe()).status).toBe(429)
+  })
+
+  it('counts server calls in the server cap only with the right secret', async () => {
+    const res = await server('txb_one')
+    expect(res.headers['x-ratelimit-limit-service']).toBe('4')
   })
 })
