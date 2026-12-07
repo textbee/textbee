@@ -3,6 +3,7 @@ import {
   DEFAULT_RETURN_URL,
   allowedReturnUrls,
   connectionKeyName,
+  emailKeyName,
   idleDays,
   isPublicId,
   newPublicId,
@@ -192,6 +193,64 @@ describe('app connection input', () => {
           kind: 'known',
         }),
       ).toHaveLength(60)
+    })
+  })
+
+  describe('emailKeyName', () => {
+    it('keeps a known name as it is', () => {
+      expect(
+        emailKeyName({
+          appName: 'VS Code',
+          nameConfirmed: true,
+          kind: 'known',
+        }),
+      ).toBe('VS Code')
+      expect(
+        emailKeyName({
+          appName: 'n8n.cloud',
+          nameConfirmed: true,
+          kind: 'known',
+        }),
+      ).toBe('n8n.cloud')
+      expect(
+        emailKeyName({ appName: 'Cursor', nameConfirmed: false, kind: 'app' }),
+      ).toBe('Cursor')
+    })
+
+    it('puts spaces in place of dots and slashes in a name textbee does not know', () => {
+      expect(
+        emailKeyName({
+          appName: 'librechat.example.com',
+          nameConfirmed: false,
+          kind: 'web',
+        }),
+      ).toBe('librechat example com (unconfirmed)')
+      expect(
+        emailKeyName({
+          appName: 'x.example.com',
+          nameConfirmed: false,
+          claimedName: 'https://evil.example/login\\now',
+          kind: 'web',
+        }),
+      ).toBe('https: evil example login now (unconfirmed)')
+      expect(
+        emailKeyName({
+          appName: 'a',
+          nameConfirmed: false,
+          claimedName: 'Gemini CLI',
+          kind: 'local',
+        }),
+      ).toBe('Gemini CLI (unconfirmed)')
+    })
+
+    it('leaves the key name itself unchanged', () => {
+      expect(
+        connectionKeyName({
+          appName: 'librechat.example.com',
+          nameConfirmed: false,
+          kind: 'web',
+        }),
+      ).toBe('librechat.example.com (unconfirmed)')
     })
   })
 })

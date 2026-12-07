@@ -171,24 +171,42 @@ export function parseCollectBody(
 
 const UNCONFIRMED = ' (unconfirmed)'
 
-/**
- * The key name: the app name when textbee knows the app, or when the app
- * came back through a known desktop scheme (kind app with no name of its
- * own). Else the app's own name, marked as unconfirmed. The mark is never
- * cut off.
- */
-export function connectionKeyName(connection: {
+type NamedConnection = {
   appName: string
   nameConfirmed: boolean
   claimedName?: string | null
   kind: AppConnectionKind
-}): string {
-  const knownScheme = connection.kind === 'app' && !connection.claimedName
-  if (connection.nameConfirmed || knownScheme) {
+}
+
+// textbee knows the app, or the app came back through a known desktop
+// scheme (kind app with no name of its own)
+const hasKnownName = (connection: NamedConnection) =>
+  connection.nameConfirmed ||
+  (connection.kind === 'app' && !connection.claimedName)
+
+/**
+ * The key name: the app name when textbee knows it. Else the app's own
+ * name, marked as unconfirmed. The mark is never cut off.
+ */
+export function connectionKeyName(connection: NamedConnection): string {
+  if (hasKnownName(connection)) {
     return [...connection.appName].slice(0, NAME_MAX).join('')
   }
   const name = connection.claimedName || connection.appName
   return (
     [...name].slice(0, NAME_MAX - UNCONFIRMED.length).join('') + UNCONFIRMED
   )
+}
+
+/**
+ * The key name for the email. A name textbee does not know gets spaces in
+ * place of dots and slashes, so it cannot read as a web address or a link.
+ */
+export function emailKeyName(connection: NamedConnection): string {
+  const keyName = connectionKeyName(connection)
+  if (hasKnownName(connection)) return keyName
+  return keyName
+    .replace(/[./\\]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }

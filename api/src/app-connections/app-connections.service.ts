@@ -24,6 +24,7 @@ import { MailService } from '../mail/mail.service'
 import { UsersService } from '../users/users.service'
 import {
   connectionKeyName,
+  emailKeyName,
   idleDays,
   isPublicId,
   newPublicId,
@@ -357,7 +358,7 @@ export class AppConnectionsService implements OnModuleInit {
       throw used()
     }
 
-    this.sendEmail(connection, keyName, now).catch((error) =>
+    this.sendEmail(connection, now).catch((error) =>
       this.logger.error(
         `app connection email failed: ${error?.message ?? error}`,
       ),
@@ -369,17 +370,13 @@ export class AppConnectionsService implements OnModuleInit {
     }
   }
 
-  private async sendEmail(
-    connection: AppConnection,
-    keyName: string,
-    now: Date,
-  ) {
+  private async sendEmail(connection: AppConnection, now: Date) {
     const base = appPublicUrl()
     await this.mailService.sendTemplated({
       key: EMAIL_TEMPLATE_KEY,
       userId: connection.user as Types.ObjectId,
       vars: {
-        keyName,
+        keyName: emailKeyName(connection),
         connectedAt: `${dateTimeFormat.format(now)} UTC`,
         apiKeysUrl: `${base}/dashboard`,
         changePasswordUrl: `${base}/dashboard/account/change-password`,

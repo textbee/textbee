@@ -657,6 +657,23 @@ describe('app connections', () => {
       finish()
     })
 
+    it('names an unknown app in the email without dots or slashes', async () => {
+      const { id, collectToken, approval } = await allowed(
+        validBody({
+          appName: 'librechat.example.com',
+          nameConfirmed: false,
+          claimedName: 'login.example.com/reset',
+          kind: 'web',
+          returnHost: 'librechat.example.com',
+        }),
+      )
+      await collect(id, collectToken, approval)
+      expect(apiKeys.rows[0].name).toBe('login.example.com/reset (unconfirmed)')
+      expect(sendTemplated.mock.calls[0][0].vars.keyName).toBe(
+        'login example com reset (unconfirmed)',
+      )
+    })
+
     it('still hands out the key when the email fails', async () => {
       sendTemplated.mockRejectedValue(new Error('mail down'))
       const { id, collectToken, approval } = await allowed()
