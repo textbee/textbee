@@ -155,10 +155,11 @@ describe('contactQueryValues', () => {
     expect(contactQueryValues('251912345678', [])).toContain('+251912345678')
   })
 
-  it('reads a possible international number written without its plus as stored', () => {
-    const stored = toContactNumber('+1 555 555 0123')
-    expect(stored).toBe('+15555550123')
-    expect(contactQueryValues('15555550123', [])).toContain(stored)
+  it('guesses a plus-less international number only when it is valid', () => {
+    const values = contactQueryValues('5555550123', ['US'])
+    expect(values).toContain('+15555550123')
+    expect(values).not.toContain('+5555550123')
+    expect(contactQueryValues('15555550123', [])).not.toContain('+15555550123')
   })
 
   it('matches sender names and short codes as stored', () => {
