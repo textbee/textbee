@@ -1055,6 +1055,16 @@ describe('app connections', () => {
         appConnection: collectedRow._id,
         lastUsedAt: new Date(),
       })
+      collectedRow.apiKey = kept._id
+      // A second key of the same request, never handed out
+      const notHandedOut = appKey({
+        createdAt: daysAgo(2),
+        appConnection: collectedRow._id,
+      })
+      const youngNotHandedOut = appKey({
+        createdAt: new Date(Date.now() - 60 * 60 * 1000),
+        appConnection: collectedRow._id,
+      })
       const stuck = appKey({
         createdAt: daysAgo(2),
         appConnection: collectingRow._id,
@@ -1086,22 +1096,32 @@ describe('app connections', () => {
       })
 
       const now = new Date()
-      await expect(service.revokeOrphanKeys(now)).resolves.toBe(4)
+      await expect(service.revokeOrphanKeys(now)).resolves.toBe(5)
 
-      for (const key of [stuck, notCollected, rowGone, noRow])
+      for (const key of [stuck, notCollected, rowGone, noRow, notHandedOut])
         expect(key.revokedAt).toBe(now)
-      for (const key of [kept, young, dashboardKey, phoneKey])
+      for (const key of [
+        kept,
+        young,
+        youngNotHandedOut,
+        dashboardKey,
+        phoneKey,
+      ])
         expect(key.revokedAt).toBeUndefined()
       expect(revokedOrphan.revokedAt).toBe(oldRevoke)
     })
 
     it('walks every live app key in batches, past batches with nothing to revoke', async () => {
-      const collectedRow = connections.seed({
-        publicId: 'kept',
-        status: 'collected',
-      })
       for (let i = 0; i < CLEANUP_BATCH_SIZE + 10; i++) {
-        appKey({ createdAt: daysAgo(2), appConnection: collectedRow._id })
+        const collectedRow = connections.seed({
+          publicId: `kept${i}`,
+          status: 'collected',
+        })
+        const key = appKey({
+          createdAt: daysAgo(2),
+          appConnection: collectedRow._id,
+        })
+        collectedRow.apiKey = key._id
       }
       for (let i = 0; i < 3; i++) appKey({ createdAt: daysAgo(2) })
       const find = jest.spyOn(apiKeys, 'find')

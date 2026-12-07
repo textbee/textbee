@@ -458,8 +458,9 @@ export class AppConnectionsService implements OnModuleInit {
 
   /**
    * Revokes live app connection keys older than a day whose request is
-   * missing or was never stored as collected. Collect stores the request
-   * right after it makes the key, so such a key was never handed out.
+   * missing, was never stored as collected, or was collected with another
+   * key. Collect stores the request with its key right after it makes the
+   * key, so such a key was never handed out.
    */
   async revokeOrphanKeys(now = new Date()): Promise<number> {
     const live: Record<string, unknown> = {
@@ -485,17 +486,22 @@ export class AppConnectionsService implements OnModuleInit {
       const connectionIds = keys
         .map((key) => key.appConnection)
         .filter((id): id is Types.ObjectId => !!id)
-      const collected = new Set(
+      // Request id to the key it was collected with
+      const handedOut = new Map(
         (
           await this.appConnectionModel
-            .find({ _id: { $in: connectionIds }, status: 'collected' }, '_id')
+            .find(
+              { _id: { $in: connectionIds }, status: 'collected' },
+              '_id apiKey',
+            )
             .lean()
-        ).map((row) => String(row._id)),
+        ).map((row) => [String(row._id), String(row.apiKey)]),
       )
       const orphans = keys
         .filter(
           (key) =>
-            !key.appConnection || !collected.has(String(key.appConnection)),
+            !key.appConnection ||
+            handedOut.get(String(key.appConnection)) !== String(key._id),
         )
         .map((key) => key._id)
       if (orphans.length > 0) {
