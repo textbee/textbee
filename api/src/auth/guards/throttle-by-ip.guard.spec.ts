@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { ThrottlerByIpGuard } from './throttle-by-ip.guard'
 
 /*
@@ -64,5 +65,66 @@ describe('ThrottlerByIpGuard', () => {
 
   it('still produces a key when the address does not parse', () => {
     expect(key({ ip: 'unix:/tmp/sock', headers: {} })).toBe('unix:/tmp/sock')
+  })
+})
+
+describe('ThrottlerByIpGuard tracker for the hosted MCP server', () => {
+  const guard = new (ThrottlerByIpGuard as any)({}, {}, {}) as any
+  const tracker = (headers: Record<string, string>) =>
+    guard.getTracker({ ip: '203.0.113.9', headers })
+  const keyTracker = (key: string) =>
+    `key:${createHash('sha256').update(key).digest('hex')}`
+
+  const ORIGINAL = process.env.APP_CONNECTIONS_SERVICE_SECRET
+  beforeEach(() => {
+    process.env.APP_CONNECTIONS_SERVICE_SECRET = 'service-secret'
+  })
+  afterEach(() => {
+    if (ORIGINAL === undefined) delete process.env.APP_CONNECTIONS_SERVICE_SECRET
+    else process.env.APP_CONNECTIONS_SERVICE_SECRET = ORIGINAL
+  })
+
+  it('counts per API key when the right secret and a key come together', async () => {
+    await expect(
+      tracker({ 'x-textbee-service-secret': 'service-secret', 'x-api-key': 'txb_one' }),
+    ).resolves.toBe(keyTracker('txb_one'))
+    await expect(
+      tracker({ 'x-textbee-service-secret': 'service-secret', 'x-api-key': 'txb_two' }),
+    ).resolves.not.toBe(keyTracker('txb_one'))
+  })
+
+  it('never puts the key itself in the tracker', async () => {
+    const value = await tracker({
+      'x-textbee-service-secret': 'service-secret',
+      'x-api-key': 'txb_one',
+    })
+    expect(value).not.toContain('txb_one')
+  })
+
+  it('counts per address with a wrong secret', async () => {
+    await expect(
+      tracker({ 'x-textbee-service-secret': 'wrong', 'x-api-key': 'txb_one' }),
+    ).resolves.toBe('203.0.113.9')
+  })
+
+  it('counts per address without an API key', async () => {
+    await expect(tracker({ 'x-textbee-service-secret': 'service-secret' })).resolves.toBe(
+      '203.0.113.9',
+    )
+  })
+
+  it('counts per address with a key but no secret', async () => {
+    await expect(tracker({ 'x-api-key': 'txb_one' })).resolves.toBe('203.0.113.9')
+  })
+
+  it('counts per address when the secret is not set, whatever the header says', async () => {
+    process.env.APP_CONNECTIONS_SERVICE_SECRET = ''
+    await expect(tracker({ 'x-textbee-service-secret': '', 'x-api-key': 'txb_one' })).resolves.toBe(
+      '203.0.113.9',
+    )
+    delete process.env.APP_CONNECTIONS_SERVICE_SECRET
+    await expect(
+      tracker({ 'x-textbee-service-secret': 'undefined', 'x-api-key': 'txb_one' }),
+    ).resolves.toBe('203.0.113.9')
   })
 })
