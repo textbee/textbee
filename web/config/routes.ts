@@ -11,6 +11,7 @@ export const Routes = {
 
   dashboard: '/dashboard',
   linkDevice: '/link-device',
+  connectApp: '/connect-app',
 
   downloadAndroidApp: 'https://textbee.dev/download',
   privacyPolicy: 'https://textbee.dev/privacy-policy',

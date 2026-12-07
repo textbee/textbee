@@ -70,6 +70,7 @@ export function WebhookCard({
   }
 
   const title = webhook.name?.trim() || 'Webhook Endpoint'
+  const addedBy = webhook.createdBy?.name?.trim()
   const eventCount = webhook.events?.length ?? 0
 
   // Stop the trigger from toggling when interacting with inline actions.
@@ -94,14 +95,24 @@ export function WebhookCard({
           />
 
           <div className='flex min-w-0 flex-1 items-center gap-2'>
-            <span
-              className={cn(
-                'truncate text-sm font-medium',
-                !webhook.isActive && 'text-muted-foreground',
+            <span className='flex min-w-0 flex-col'>
+              <span
+                className={cn(
+                  'truncate text-sm font-medium',
+                  !webhook.isActive && 'text-muted-foreground',
+                )}
+                title={title}
+              >
+                {title}
+              </span>
+              {addedBy && (
+                <span
+                  className='truncate text-xs text-muted-foreground'
+                  title={`Added by ${addedBy}`}
+                >
+                  Added by {addedBy}
+                </span>
               )}
-              title={title}
-            >
-              {title}
             </span>
             <Badge
               variant={webhook.isActive ? 'default' : 'secondary'}

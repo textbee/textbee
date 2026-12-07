@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import LinkDevicePanel from './link-device-panel'
-import SignedOutPanel from './signed-out-panel'
+import SignedOutPanel from '../(components)/signed-out-panel'
 
 const getServerSession = vi.hoisted(() => vi.fn())
 vi.mock('next-auth', () => ({ getServerSession }))
@@ -90,7 +90,7 @@ describe('link page on the server', () => {
 })
 
 describe('link page headers', () => {
-  it('refuses frames on every page and sends no referrer from the link page', async () => {
+  it('refuses frames on every page and sends no referrer from the link and connect pages', async () => {
     const loadConfig = (await import('../../../next.config.js')).default as (
       phase: string
     ) => { headers: () => Promise<Array<{ source: string; headers: unknown[] }>> }
@@ -106,6 +106,14 @@ describe('link page headers', () => {
       },
       {
         source: '/link-device',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        ],
+      },
+      {
+        source: '/connect-app',
         headers: [
           { key: 'Referrer-Policy', value: 'no-referrer' },
           { key: 'X-Frame-Options', value: 'DENY' },
