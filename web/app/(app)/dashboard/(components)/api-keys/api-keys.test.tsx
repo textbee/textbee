@@ -300,9 +300,10 @@ describe('ApiKeys connected apps', () => {
     expect(within(group).getByText('AI apps you allowed to send SMS for you.')).toBeInTheDocument()
     expect(within(group).getByText('Claude')).toBeInTheDocument()
     expect(within(group).getByText('Verified')).toBeInTheDocument()
-    expect(within(group).getByText(/Last used/)).toHaveTextContent(
-      `Connected ${shortDate(CONNECTED_AT)}·Last used 2 hours ago`
-    )
+    expect(within(group).getByText(/Last used/)).toHaveTextContent('Last used 2 hours ago')
+    expect(
+      within(group).getByText(`Connected ${shortDate(CONNECTED_AT)}`)
+    ).toBeInTheDocument()
     expect(within(group).getByText('Cline (unconfirmed)')).toBeInTheDocument()
     expect(within(group).getByText(/Not used yet/)).toBeInTheDocument()
     expect(within(group).getAllByText('Verified')).toHaveLength(1)

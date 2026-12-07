@@ -534,17 +534,21 @@ export default function ApiKeys() {
           <p className='text-xs text-muted-foreground'>
             {connected && (
               <>
-                Connected {connected}
+                <span className='whitespace-nowrap'>Connected {connected}</span>
                 <span className='mx-1.5 opacity-50'>·</span>
+                <wbr />
               </>
             )}
-            {lastUsed ? (
-              <>
-                Last used <RelativeTime value={lastUsed} />
-              </>
-            ) : (
-              'Not used yet'
-            )}
+            {/* Each fact wraps as a whole on a narrow screen */}
+            <span className='whitespace-nowrap'>
+              {lastUsed ? (
+                <>
+                  Last used <RelativeTime value={lastUsed} />
+                </>
+              ) : (
+                'Not used yet'
+              )}
+            </span>
           </p>
         </div>
         <Button
