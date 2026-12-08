@@ -12,6 +12,7 @@ import php from 'react-syntax-highlighter/dist/esm/languages/prism/php'
 import python from 'react-syntax-highlighter/dist/esm/languages/prism/python'
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { Button } from '@/components/ui/button'
+import { useToast } from '@/hooks/use-toast'
 import { cn } from '@/lib/utils'
 
 // Prism, registering only the languages the guide uses. The bare
@@ -43,6 +44,7 @@ export default function CodeBlock({
 }) {
   const { resolvedTheme } = useTheme()
   const [copied, setCopied] = useState(false)
+  const { toast } = useToast()
 
   // resolvedTheme is undefined on the server and on the first client render,
   // so both produce the light style and hydration matches. next-themes then
@@ -51,9 +53,18 @@ export default function CodeBlock({
   const isDark = resolvedTheme === 'dark'
 
   const copy = async () => {
-    await navigator.clipboard.writeText(code)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    try {
+      // Undefined on plain http, as on some self-hosted setups
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      toast({
+        title: 'Could not copy the code',
+        description: 'Select the code and copy it by hand.',
+        variant: 'destructive',
+      })
+    }
   }
 
   return (
