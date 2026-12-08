@@ -100,6 +100,8 @@ export default function CodeBlock({
           lineHeight: 1.6,
           // Long lines scroll inside the block rather than widening the page.
           overflowX: 'auto',
+          // Wrapped lines may break inside long tokens, such as API keys
+          overflowWrap: wrap ? 'anywhere' : undefined,
           maxWidth: '100%',
         }}
         codeTagProps={{ style: { fontFamily: 'var(--font-mono, ui-monospace, monospace)' } }}
