@@ -23,6 +23,7 @@ describe('appReturnUrl', () => {
 
 describe('returnApps', () => {
   it('holds the two textbee apps when no extra packages are set', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEVICE_LINK_EXTRA_APPS', undefined)
     expect([...returnApps('')]).toEqual(['com.vernu.sms', 'com.vernu.sms.dev'])
     expect([...returnApps(undefined)]).toEqual(['com.vernu.sms', 'com.vernu.sms.dev'])
   })
