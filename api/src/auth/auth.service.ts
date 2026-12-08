@@ -10,8 +10,13 @@ import { InjectModel } from '@nestjs/mongoose'
 import {
   ApiKey,
   ApiKeyDocument,
+  APP_CONNECTION_KEY_SOURCE,
   DEVICE_LINK_KEY_SOURCE,
 } from './schemas/api-key.schema'
+import {
+  AppConnection,
+  AppConnectionDocument,
+} from '../app-connections/schemas/app-connection.schema'
 import {
   ApiKeyTombstone,
   ApiKeyTombstoneDocument,
@@ -48,6 +53,14 @@ const MAX_PASSWORD_RESET_ATTEMPTS = 5
 // Verification emails per day, per address and across all addresses.
 const MAX_VERIFICATION_EMAILS_PER_ADDRESS = 5
 const MAX_VERIFICATION_EMAILS_PER_USER = 8
+
+// The app an app connection key was made for, as GET /auth/api-keys shows it
+export type ConnectionKeyApp = {
+  name: string
+  confirmed: boolean
+  kind: string
+  returnHost: string
+}
 
 export const API_KEY_PREFIX = 'txb_'
 const API_KEY_BODY_LENGTH = 32
@@ -105,6 +118,8 @@ export class AuthService {
     @InjectModel(EmailHistory.name)
     private emailHistoryModel: Model<EmailHistoryDocument>,
     @InjectModel(Device.name) private deviceModel: Model<DeviceDocument>,
+    @InjectModel(AppConnection.name)
+    private appConnectionModel: Model<AppConnectionDocument>,
   ) {}
 
   async login(userData: any, requestContext?: RequestContext) {
@@ -760,6 +775,29 @@ export class AuthService {
     return { apiKey, id: created._id as Types.ObjectId }
   }
 
+  /**
+   * Makes the key for one AI app the user allowed. It works only on the
+   * routes in key-scope.ts and is not an account milestone.
+   */
+  async createAppConnectionKey(
+    userId: Types.ObjectId,
+    appConnectionId: Types.ObjectId,
+    name: string,
+  ): Promise<{ apiKey: string; id: Types.ObjectId }> {
+    const apiKey = this.generateApiKeyString()
+    const created = await this.apiKeyModel.create({
+      apiKey: apiKey.substr(0, 17) + '*'.repeat(18),
+      keyTail: keyTailOf(apiKey),
+      name,
+      hashedApiKey: await bcrypt.hash(apiKey, 10),
+      hashedApiKeySha256: this.sha256(apiKey),
+      user: userId,
+      source: APP_CONNECTION_KEY_SOURCE,
+      appConnection: appConnectionId,
+    })
+    return { apiKey, id: created._id as Types.ObjectId }
+  }
+
   // Live keys made before the kept one; two keys made in the same
   // millisecond are ordered by id. A newer key belongs to a later connect,
   // which does its own cleanup, so it is never revoked here.
@@ -970,18 +1008,23 @@ export class AuthService {
       }
     }
 
-    // Never ship credential digests, or the sign-in request a key came from, to the client.
-    return this.apiKeyModel.find(filter, '-hashedApiKey -hashedApiKeySha256 -deviceLink', {
+    // Never ship credential digests, or the request a key came from, to the client.
+    return this.apiKeyModel.find(filter, '-hashedApiKey -hashedApiKeySha256 -deviceLink -appConnection', {
       sort: { createdAt: -1 },
     })
   }
 
   // Each active key also lists the devices that use it and reported in the
-  // last 7 days. A phone sign-in key also names its own device.
+  // last 7 days. A phone sign-in key also names its own device, and an app
+  // connection key names its app.
   async getUserApiKeysWithDevices(currentUser: User, statusParam?: string) {
     const apiKeys = await this.getUserApiKeys(currentUser, statusParam)
     const linked = await this.signInKeyDevices(currentUser, apiKeys)
+    const apps = await this.connectionKeyApps(currentUser, apiKeys)
     const withLinked = (apiKey: ApiKeyDocument, json?: Record<string, unknown>) => {
+      if (apiKey.source === APP_CONNECTION_KEY_SOURCE) {
+        return { ...(json ?? apiKey.toJSON()), app: apps.get(String(apiKey._id)) ?? null }
+      }
       if (apiKey.source !== DEVICE_LINK_KEY_SOURCE) return json ?? apiKey
       const device = linked.get(String(apiKey.linkedDevice))
       return {
@@ -1048,6 +1091,31 @@ export class AuthService {
       )
       .lean()
     return new Map(devices.map((device) => [String(device._id), device]))
+  }
+
+  // The app of each of the account's app connection keys, by key id
+  private async connectionKeyApps(currentUser: User, apiKeys: ApiKeyDocument[]) {
+    const ids = apiKeys
+      .filter((apiKey) => apiKey.source === APP_CONNECTION_KEY_SOURCE)
+      .map((apiKey) => apiKey._id)
+    if (ids.length === 0) return new Map<string, ConnectionKeyApp>()
+    const connections = await this.appConnectionModel
+      .find(
+        { user: currentUser._id, apiKey: { $in: ids } },
+        'apiKey appName nameConfirmed kind returnHost',
+      )
+      .lean()
+    return new Map<string, ConnectionKeyApp>(
+      connections.map((connection) => [
+        String(connection.apiKey),
+        {
+          name: connection.appName,
+          confirmed: connection.nameConfirmed === true,
+          kind: connection.kind,
+          returnHost: connection.returnHost,
+        },
+      ]),
+    )
   }
 
   /** The ids among apiKeyIds that are keys of this user and not revoked. */

@@ -30,16 +30,12 @@ import {
 } from './webhook.dto'
 import { WebhookEvent } from './webhook-event.enum'
 import { AuthGuard } from '../auth/guards/auth.guard'
+import {
+  isAppConnectionKey,
+  WebhookAppConnectionService,
+} from './webhook-app-connection.service'
 
-// Version 2 adds the timestamped X-Textbee-Signature header to deliveries.
-export const WEBHOOK_SIGNATURE_VERSION = 2
-
-const withSignatureVersion = (subscription: any) => ({
-  ...(typeof subscription?.toJSON === 'function'
-    ? subscription.toJSON()
-    : subscription),
-  signatureVersion: WEBHOOK_SIGNATURE_VERSION,
-})
+export { WEBHOOK_SIGNATURE_VERSION } from './webhook-app-connection.service'
 
 const WEBHOOK_ID_PARAM = {
   name: 'webhookId',
@@ -61,7 +57,10 @@ const WEBHOOK_NOT_FOUND_RESPONSE = {
 @ApiSecurity('x-api-key')
 @Controller('webhooks')
 export class WebhookController {
-  constructor(private readonly webhookService: WebhookService) {}
+  constructor(
+    private readonly webhookService: WebhookService,
+    private readonly appConnections: WebhookAppConnectionService,
+  ) {}
 
   @ApiOperation({
     summary: 'List your webhook subscriptions',
@@ -80,7 +79,9 @@ export class WebhookController {
     const data = await this.webhookService.findWebhooksForUser({
       user: req.user,
     })
-    return { data: data.map(withSignatureVersion) }
+    return {
+      data: await this.appConnections.present(data, req.apiKey, req.user._id),
+    }
   }
 
   @ApiOperation({
@@ -196,7 +197,13 @@ export class WebhookController {
       user: req.user,
       webhookId,
     })
-    return { data: withSignatureVersion(data) }
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({
@@ -224,8 +231,16 @@ export class WebhookController {
     const data = await this.webhookService.create({
       user: req.user,
       createWebhookDto,
+      createdByApiKey: req.apiKey?._id,
     })
-    return { data: withSignatureVersion(data) }
+    this.appConnections.notifyAdded(req.user._id, req.apiKey, data)
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({
@@ -245,7 +260,17 @@ export class WebhookController {
       'The delivery URL is unusable, the signing secret is shorter than 20 characters, or the event list is empty or unknown.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description:
+      'A connected AI app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE.',
+  })
   @ApiResponse(WEBHOOK_NOT_FOUND_RESPONSE)
+  @ApiResponse({
+    status: 409,
+    description:
+      'The subscription changed while this update was saved. Nothing was changed. Read it again and retry.',
+  })
   @Patch(':webhookId')
   @UseGuards(AuthGuard)
   async updateWebhook(
@@ -253,12 +278,40 @@ export class WebhookController {
     @Param('webhookId') webhookId: string,
     @Body() updateWebhookDto: UpdateWebhookDto,
   ) {
+    // A connected app is checked against the webhook the update writes over,
+    // and the owner is told when it moves a webhook elsewhere
+    const appConnection = isAppConnectionKey(req.apiKey)
+    let previousUrl: string | undefined
     const data = await this.webhookService.update({
       user: req.user,
       webhookId,
       updateWebhookDto,
+      ...(appConnection && {
+        beforeChange: (current: any) => {
+          previousUrl = current.deliveryUrl
+          return this.appConnections.assertMayUpdate(
+            req.apiKey,
+            req.user._id,
+            current,
+            updateWebhookDto,
+          )
+        },
+      }),
     })
-    return { data: withSignatureVersion(data) }
+    if (
+      appConnection &&
+      updateWebhookDto?.deliveryUrl !== undefined &&
+      data.deliveryUrl !== previousUrl
+    ) {
+      this.appConnections.notifyAddressChanged(req.user._id, req.apiKey, data)
+    }
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({

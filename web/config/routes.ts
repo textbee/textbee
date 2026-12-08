@@ -10,7 +10,9 @@ export const Routes = {
   verifyEmail: '/verify-email',
 
   dashboard: '/dashboard',
+  webhooks: '/dashboard/webhooks',
   linkDevice: '/link-device',
+  connectApp: '/connect-app',
 
   downloadAndroidApp: 'https://textbee.dev/download',
   privacyPolicy: 'https://textbee.dev/privacy-policy',

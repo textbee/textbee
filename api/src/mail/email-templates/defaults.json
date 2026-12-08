@@ -114,6 +114,66 @@
       "body": "# A device was connected\n\nHi {{firstName}},\n\nA device was connected to your textbee account.\n\nDevice: {{deviceModel}}{{#customName}} ({{customName}}){{/customName}}\n\nWhen: {{connectedAt}}\n\n{{#requestedFrom}}Where: {{requestedFrom}}\n\n{{/requestedFrom}}Action: {{action}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard and choose \"Disconnect device\" for this device. Then change your password: {{changePasswordUrl}}."
     },
     {
+      "key": "T5",
+      "stream": "account",
+      "name": "App connected",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "keyName": "Claude",
+        "connectedAt": "7 Dec 2026, 12:10 UTC",
+        "apiKeysUrl": "https://app.textbee.dev/dashboard",
+        "changePasswordUrl": "https://app.textbee.dev/dashboard/account/change-password"
+      },
+      "subject": "An app was connected to your textbee account",
+      "preheader": "{{keyName}} can now send SMS from your account.",
+      "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. It can send SMS, read messages, see your devices and plan usage, and manage webhooks.\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
+    },
+    {
+      "key": "T6",
+      "stream": "account",
+      "name": "Webhook added by an app",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "appName": "Claude",
+        "deliveryUrl": "https://hooks.example.com/textbee",
+        "events": "MESSAGE_RECEIVED, MESSAGE_SENT",
+        "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
+      },
+      "subject": "A webhook was added to your textbee account",
+      "preheader": "A webhook was added to your account.",
+      "body": "# A webhook was added\n\nHi {{firstName}},\n\n{{appName}} added a webhook to your textbee account. textbee sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, disconnect the app under API Keys, Connected apps in your dashboard. Then open Webhooks ({{webhooksUrl}}) and delete the webhook, or change its address back."
+    },
+    {
+      "key": "T7",
+      "stream": "account",
+      "name": "Webhook address changed by an app",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "appName": "Claude",
+        "deliveryUrl": "https://hooks.example.com/textbee",
+        "events": "MESSAGE_RECEIVED, MESSAGE_SENT",
+        "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
+      },
+      "subject": "A webhook address was changed in your textbee account",
+      "preheader": "A webhook address was changed in your account.",
+      "body": "# A webhook address was changed\n\nHi {{firstName}},\n\n{{appName}} changed the address of a webhook in your textbee account. textbee now sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, disconnect the app under API Keys, Connected apps in your dashboard. Then open Webhooks ({{webhooksUrl}}) and delete the webhook, or change its address back."
+    },
+    {
       "key": "U1",
       "stream": "usage",
       "name": "Close to the monthly limit",

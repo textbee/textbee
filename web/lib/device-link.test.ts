@@ -6,7 +6,7 @@ import {
   codeFromLink,
   displayCode,
   formatCodeChars,
-  isLinkDeviceAddress,
+  isSignInReturnAddress,
   linkPageReturnPath,
   normalizeCode,
   storeTypedCode,
@@ -51,29 +51,43 @@ describe('typed code hand-off', () => {
   })
 })
 
-describe('isLinkDeviceAddress', () => {
+describe('isSignInReturnAddress', () => {
   it('matches the link page with or without a code', () => {
-    expect(isLinkDeviceAddress('/link-device', '')).toBe(true)
-    expect(isLinkDeviceAddress('/link-device', '?code=K7QX-2M9P')).toBe(true)
+    expect(isSignInReturnAddress('/link-device', '')).toBe(true)
+    expect(isSignInReturnAddress('/link-device', '?code=K7QX-2M9P')).toBe(true)
   })
 
   it('matches a login or sign-up page that returns to the link page', () => {
     expect(
-      isLinkDeviceAddress('/login', '?redirect=%2Flink-device%3Fcode%3DK7QX-2M9P')
+      isSignInReturnAddress('/login', '?redirect=%2Flink-device%3Fcode%3DK7QX-2M9P')
     ).toBe(true)
     expect(
-      isLinkDeviceAddress(
+      isSignInReturnAddress(
         '/register',
         '?redirect=%252Flink-device%253Fcode%253DK7QX-2M9P'
       )
     ).toBe(true)
   })
 
+  it('matches the app connect page and a login page that returns to it', () => {
+    expect(isSignInReturnAddress('/connect-app', '?id=q3Jx0sV8n2LwYbE5aT7cKw')).toBe(true)
+    expect(
+      isSignInReturnAddress('/login', '?redirect=%2Fconnect-app%3Fid%3Dq3Jx0sV8n2LwYbE5aT7cKw')
+    ).toBe(true)
+  })
+
   it('leaves every other page alone', () => {
-    expect(isLinkDeviceAddress('/dashboard', '')).toBe(false)
-    expect(isLinkDeviceAddress('/login', '?redirect=%2Fdashboard')).toBe(false)
-    expect(isLinkDeviceAddress('/login', null)).toBe(false)
-    expect(isLinkDeviceAddress(null, null)).toBe(false)
+    expect(isSignInReturnAddress('/connect-apps', '')).toBe(false)
+    expect(
+      isSignInReturnAddress('/login', '?redirect=%2Fdashboard%3Ftab%3Dconnect-app')
+    ).toBe(false)
+    expect(
+      isSignInReturnAddress('/login', '?redirect=%2Fdashboard%3Fnext%3D%252Flink-device')
+    ).toBe(false)
+    expect(isSignInReturnAddress('/dashboard', '')).toBe(false)
+    expect(isSignInReturnAddress('/login', '?redirect=%2Fdashboard')).toBe(false)
+    expect(isSignInReturnAddress('/login', null)).toBe(false)
+    expect(isSignInReturnAddress(null, null)).toBe(false)
   })
 })
 
@@ -89,7 +103,16 @@ describe('linkPageReturnPath', () => {
     ).toBe('/link-device?code=K7QX-2M9P')
   })
 
+  it('keeps a same-site app connect page path with its id', () => {
+    expect(linkPageReturnPath('/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw', origin)).toBe(
+      '/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw'
+    )
+  })
+
   it('falls back to the bare link page for anything else', () => {
+    expect(linkPageReturnPath('https://evil.example.net/connect-app?id=x', origin)).toBe(
+      '/link-device'
+    )
     expect(linkPageReturnPath('https://textbee.dev/link-device', origin)).toBe('/link-device')
     expect(linkPageReturnPath('//evil.example.net/link-device', origin)).toBe('/link-device')
     expect(linkPageReturnPath('/dashboard', origin)).toBe('/link-device')

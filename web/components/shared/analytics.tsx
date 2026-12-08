@@ -3,7 +3,7 @@
 import Script from 'next/script'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { isEnabled, providerId } from '@/lib/analytics/config'
-import { seenLinkDeviceAddress } from '@/lib/device-link'
+import { seenSignInReturnAddress } from '@/lib/device-link'
 
 // Every block is gated, so a self-hosted instance that configures no providers
 // loads no third-party script and reports to nobody. The Clarity session is
@@ -14,7 +14,7 @@ import { seenLinkDeviceAddress } from '@/lib/device-link'
 const Analytics = () => {
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  if (seenLinkDeviceAddress(pathname, searchParams?.toString())) return null
+  if (seenSignInReturnAddress(pathname, searchParams?.toString())) return null
 
   const gaId = isEnabled('ga') ? providerId('ga') : undefined
   const clarityId = isEnabled('clarity') ? providerId('clarity') : undefined

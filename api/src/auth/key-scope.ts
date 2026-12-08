@@ -1,10 +1,30 @@
 import { HttpException, HttpStatus } from '@nestjs/common'
-import { DEVICE_LINK_KEY_SOURCE } from './schemas/api-key.schema'
+import { APP_CONNECTION_KEY_SOURCE, DEVICE_LINK_KEY_SOURCE } from './schemas/api-key.schema'
 
 export const KEY_SCOPE_ERROR = {
   error: 'This key works only for its own phone.',
   code: 'KEY_SCOPE',
 } as const
+
+export const APP_CONNECTION_SCOPE_ERROR = {
+  error: 'This key works only for SMS, messages, devices, plan usage and webhooks.',
+  code: 'KEY_SCOPE',
+} as const
+
+// Routes an app connection key may call. When a hosted MCP tool needs a new
+// route, add it here in the same change, with a test.
+export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
+  'POST /gateway/send-sms',
+  'GET /gateway/messages',
+  'GET /gateway/devices',
+  'GET /billing/usage',
+  // The secret is hidden from these keys and the owner gets an email when
+  // one adds a webhook or changes its address. DELETE stays out.
+  'GET /webhooks',
+  'GET /webhooks/:webhookId',
+  'POST /webhooks',
+  'PATCH /webhooks/:webhookId',
+])
 
 // Routes a phone sign-in key may call, besides the routes of its own device
 const ACCOUNT_ROUTES = new Set([
@@ -49,10 +69,24 @@ export function signInKeyAllows(request: RoutedRequest, linkedDevice: unknown): 
   return path.startsWith(`${DEVICE_ROUTE}/`)
 }
 
-/** Throws 403 KEY_SCOPE when a sign-in key calls a route outside its list. */
+/** Whether an app connection key may call the route the request matched. */
+export function appConnectionKeyAllows(request: RoutedRequest): boolean {
+  const pattern = request?.route?.path
+  const method = String(request?.method ?? '').toUpperCase()
+  if (typeof pattern !== 'string' || !method) return false
+  const path = pattern.replace(VERSION_PREFIX, '')
+  return APP_CONNECTION_ROUTES.has(`${method} ${path}`)
+}
+
+/** Throws 403 KEY_SCOPE when a server-made key calls a route outside its list. */
 export function assertKeyScope(request: RoutedRequest, apiKey: ScopedKey): void {
-  if (apiKey?.source !== DEVICE_LINK_KEY_SOURCE) return
-  if (!signInKeyAllows(request, apiKey.linkedDevice)) {
-    throw new HttpException(KEY_SCOPE_ERROR, HttpStatus.FORBIDDEN)
+  if (apiKey?.source === DEVICE_LINK_KEY_SOURCE) {
+    if (!signInKeyAllows(request, apiKey.linkedDevice)) {
+      throw new HttpException(KEY_SCOPE_ERROR, HttpStatus.FORBIDDEN)
+    }
+    return
+  }
+  if (apiKey?.source === APP_CONNECTION_KEY_SOURCE && !appConnectionKeyAllows(request)) {
+    throw new HttpException(APP_CONNECTION_SCOPE_ERROR, HttpStatus.FORBIDDEN)
   }
 }

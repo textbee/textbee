@@ -63,6 +63,10 @@ import {
   CheckoutAttempt,
   CheckoutAttemptSchema,
 } from '../billing/schemas/checkout-attempt.schema'
+import {
+  AppConnection,
+  AppConnectionSchema,
+} from '../app-connections/schemas/app-connection.schema'
 
 @Module({
   imports: [
@@ -100,6 +104,8 @@ import {
       { name: Subscription.name, schema: SubscriptionSchema },
       { name: CheckoutSession.name, schema: CheckoutSessionSchema },
       { name: CheckoutAttempt.name, schema: CheckoutAttemptSchema },
+      // Read for the app of each app connection key in the key list
+      { name: AppConnection.name, schema: AppConnectionSchema },
     ]),
     UsersModule,
     PassportModule,

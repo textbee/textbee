@@ -1,0 +1,38 @@
+import { getServerSession, Session } from 'next-auth'
+import { authOptions } from '@/lib/auth'
+import { Routes } from '@/config/routes'
+import { cleanConnectionId } from '@/lib/app-connection'
+import SignedOutPanel from '../(components)/signed-out-panel'
+import ConnectAppPanel from './connect-app-panel'
+import { TEXT } from './text'
+
+type SearchParams = Record<string, string | string[] | undefined>
+
+// An AI app opens this page from the hosted MCP server, with the id of its
+// connect request. The page reads the request only for a signed-in user.
+export default async function ConnectAppPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>
+}) {
+  const params = await searchParams
+  const raw = Array.isArray(params.id) ? params.id[0] : params.id
+  const id = cleanConnectionId(raw)
+
+  // A link without a valid id needs no sign-in to say so
+  if (!id) return <ConnectAppPanel id={null} sessionEmail='' />
+
+  const session: Session | null = await getServerSession(authOptions as any)
+  if (!session?.user) {
+    return (
+      <SignedOutPanel
+        title={TEXT.signedOutTitle}
+        returnTo={`${Routes.connectApp}?id=${id}`}
+        framedText={TEXT.framed}
+      />
+    )
+  }
+
+  // A new id mounts a new panel, so a decision always goes to the request shown
+  return <ConnectAppPanel key={id} id={id} sessionEmail={session.user.email ?? ''} />
+}

@@ -3,14 +3,14 @@
 import { Suspense } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import Footer from '@/components/shared/footer'
-import { seenLinkDeviceAddress } from '@/lib/device-link'
+import { seenSignInReturnAddress } from '@/lib/device-link'
 
 // A page opened for connecting a phone by sign-in has no footer links, also
 // after a soft navigation to another auth page of the same document.
 function FooterUnlessLinkFlow() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  if (seenLinkDeviceAddress(pathname, searchParams?.toString())) return null
+  if (seenSignInReturnAddress(pathname, searchParams?.toString())) return null
   return <Footer />
 }
 

@@ -70,6 +70,7 @@ export function WebhookCard({
   }
 
   const title = webhook.name?.trim() || 'Webhook Endpoint'
+  const addedBy = webhook.createdBy?.name?.trim()
   const eventCount = webhook.events?.length ?? 0
 
   // Stop the trigger from toggling when interacting with inline actions.
@@ -93,31 +94,43 @@ export function WebhookCard({
             )}
           />
 
-          <div className='flex min-w-0 flex-1 items-center gap-2'>
-            <span
-              className={cn(
-                'truncate text-sm font-medium',
-                !webhook.isActive && 'text-muted-foreground',
-              )}
-              title={title}
-            >
-              {title}
-            </span>
-            <Badge
-              variant={webhook.isActive ? 'default' : 'secondary'}
-              className='h-5 shrink-0 px-1.5 text-[11px] uppercase tracking-wide'
-            >
-              {webhook.isActive ? 'Active' : 'Inactive'}
-            </Badge>
-            <span
-              className='hidden md:inline truncate text-xs font-mono text-muted-foreground'
-              title={webhook.deliveryUrl}
-            >
-              {webhook.deliveryUrl}
-            </span>
-            <span className='ml-auto hidden sm:inline shrink-0 text-xs text-muted-foreground whitespace-nowrap'>
-              {eventCount} {eventCount === 1 ? 'event' : 'events'}
-            </span>
+          {/* The app that added the webhook goes on a line of its own, so the
+              name row keeps its width */}
+          <div className='flex min-w-0 flex-1 flex-col'>
+            <div className='flex min-w-0 items-center gap-2'>
+              <span
+                className={cn(
+                  'truncate text-sm font-medium',
+                  !webhook.isActive && 'text-muted-foreground',
+                )}
+                title={title}
+              >
+                {title}
+              </span>
+              <Badge
+                variant={webhook.isActive ? 'default' : 'secondary'}
+                className='h-5 shrink-0 px-1.5 text-[11px] uppercase tracking-wide'
+              >
+                {webhook.isActive ? 'Active' : 'Inactive'}
+              </Badge>
+              <span
+                className='hidden md:inline truncate text-xs font-mono text-muted-foreground'
+                title={webhook.deliveryUrl}
+              >
+                {webhook.deliveryUrl}
+              </span>
+              <span className='ml-auto hidden sm:inline shrink-0 text-xs text-muted-foreground whitespace-nowrap'>
+                {eventCount} {eventCount === 1 ? 'event' : 'events'}
+              </span>
+            </div>
+            {addedBy && (
+              <span
+                className='truncate text-xs text-muted-foreground'
+                title={`Added by ${addedBy}`}
+              >
+                Added by {addedBy}
+              </span>
+            )}
           </div>
 
           <div

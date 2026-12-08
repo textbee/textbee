@@ -1251,6 +1251,15 @@ export class RetrieveSMSDTO {
   @ApiProperty({
     type: String,
     required: false,
+    description:
+      'The other party in one standard form: the recipient for sent messages, the sender for received ones. A phone number in E.164 (+15555550123) when it can be read with the SIM country, a short code as digits (8080), a sender name in lower case (mybank), else the digits only. Absent on messages stored before this field existed.',
+    example: '+15555550123',
+  })
+  contactNumber?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
     description: 'Id of the batch this message was sent in.',
   })
   smsBatch?: string

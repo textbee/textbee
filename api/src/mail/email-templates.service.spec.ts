@@ -124,7 +124,7 @@ describe('EmailTemplatesService', () => {
     expect(r.document).toBeUndefined()
   })
 
-  it.each(['T1', 'T2', 'T3', 'T4'])('keeps %s on when a row disables it, with a warning', async (key) => {
+  it.each(['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'])('keeps %s on when a row disables it, with a warning', async (key) => {
     const { service, warn } = build([{ key, enabled: false, version: 2 }])
     const vars = {
       ...T3_VARS,
@@ -141,6 +141,10 @@ describe('EmailTemplatesService', () => {
       keyName: 'Device sign-in: Pixel 8',
       apiKeysUrl: 'https://app.test/dashboard',
       changePasswordUrl: 'https://app.test/dashboard/account/change-password',
+      appName: 'Claude',
+      deliveryUrl: 'https://example.com/hook',
+      events: 'MESSAGE_RECEIVED',
+      webhooksUrl: 'https://app.test/dashboard/webhooks',
     }
 
     const r = await service.render(key, vars)
@@ -148,6 +152,26 @@ describe('EmailTemplatesService', () => {
     expect(r.enabled).toBe(true)
     expect(r.document.subject).toBeTruthy()
     expect(warn).toHaveBeenCalledWith(`email_template_disable_ignored key=${key}`)
+  })
+
+  it.each([
+    ['T6', 'A webhook was added to your textbee account', 'Claude added a webhook to your textbee account.'],
+    ['T7', 'A webhook address was changed in your textbee account', 'Claude changed the address of a webhook'],
+  ])('renders the %s webhook notice with the app, address and events', async (key, subject, line) => {
+    const { service } = build([])
+    const r = await service.render(key, {
+      ...T3_VARS,
+      appName: 'Claude',
+      deliveryUrl: 'https://example.com/hook',
+      events: 'MESSAGE_RECEIVED, SMS_STATUS_UPDATED',
+      webhooksUrl: 'https://app.test/dashboard/webhooks',
+    })
+
+    expect(r.document.subject).toBe(subject)
+    expect(r.document.text).toContain(line)
+    expect(r.document.text).toContain('https://example.com/hook')
+    expect(r.document.text).toContain('Events: MESSAGE_RECEIVED, SMS_STATUS_UPDATED')
+    expect(r.document.text).toContain('https://app.test/dashboard/webhooks')
   })
 
   it('leaves the Where line out of T4 when the place is unknown', async () => {
