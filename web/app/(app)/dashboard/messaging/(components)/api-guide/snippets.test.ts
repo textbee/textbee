@@ -40,3 +40,26 @@ describe('API guide deployment URL', () => {
     },
   )
 })
+
+describe('first SMS example for a new key', () => {
+  it('puts the key and the deployment URL in every sample', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_BASE_URL', 'https://sms.example.test/api/v1')
+    vi.resetModules()
+    const { buildQuickStart } = await import('./snippets')
+    const samples = buildQuickStart('txb_test_key')
+    for (const sample of Object.values(samples)) {
+      expect(sample).toContain('txb_test_key')
+      expect(sample).toContain('https://sms.example.test/api/v1')
+    }
+  })
+
+  it('leaves the SDK URL out on the hosted API', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_BASE_URL', '')
+    vi.resetModules()
+    const { buildQuickStart } = await import('./snippets')
+    const samples = buildQuickStart('txb_test_key')
+    expect(samples.curl).toContain('https://api.textbee.dev/api/v1/gateway/send-sms')
+    expect(samples.sdk).not.toContain('baseUrl')
+    expect(samples['python-sdk']).not.toContain('base_url')
+  })
+})

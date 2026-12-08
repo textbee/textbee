@@ -254,7 +254,7 @@ const AddDeviceDialog = forwardRef<AddDeviceHandle>(function AddDeviceDialog(
 
   return (
     <>
-      <GenerateApiKey ref={apiKeyRef} showTrigger={false} />
+      <GenerateApiKey ref={apiKeyRef} showTrigger={false} purpose='device' />
 
       <Dialog open={instructionsOpen} onOpenChange={onOpenChange}>
         <DialogContent
