@@ -40,7 +40,7 @@ class RequestHeadersTest {
     }
 
     @Test
-    fun anAppPackageAHeaderCannotCarryIsLeftOut() {
+    fun appPackageWithBadValueIsLeftOut() {
         assertEquals(emptyMap<String, String>(), RequestHeaders.build(null, null, null, "  "))
         assertEquals(emptyMap<String, String>(), RequestHeaders.build(null, null, null, "com.example other"))
         assertEquals(emptyMap<String, String>(), RequestHeaders.build(null, null, null, "a".repeat(65)))
