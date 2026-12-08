@@ -1,3 +1,5 @@
+import com.android.build.api.variant.ResValue
+
 plugins {
     id 'com.android.application'
     id 'com.google.gms.google-services'
@@ -127,6 +129,11 @@ androidComponents {
         def flavors = variant.productFlavors.collectEntries { [(it.first): it.second] }
         if (flavors.environment == 'prod') {
             variant.applicationId.set(releasePackages[flavors.channel])
+        }
+        // The store build shows a plain launcher name
+        if (flavors.channel == 'store') {
+            def name = flavors.environment == 'prod' ? 'textbee' : 'textbee (Dev)'
+            variant.resValues.put(variant.makeResValueKey('string', 'app_name'), new ResValue(name, null))
         }
     }
 }
