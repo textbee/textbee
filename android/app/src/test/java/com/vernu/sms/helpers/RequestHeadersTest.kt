@@ -25,6 +25,32 @@ class RequestHeadersTest {
     }
 
     @Test
+    fun theAppPackageIsSent() {
+        val headers = RequestHeaders.build(installId, hash, hash, "com.example.other")
+        assertEquals(
+            mapOf(
+                RequestHeaders.INSTALL_ID to installId,
+                RequestHeaders.PHONE_ID to hash,
+                RequestHeaders.APP_SIGNER to hash,
+                RequestHeaders.APP_PACKAGE to "com.example.other",
+            ),
+            headers
+        )
+        assertEquals("x-app-package", RequestHeaders.APP_PACKAGE)
+    }
+
+    @Test
+    fun anAppPackageAHeaderCannotCarryIsLeftOut() {
+        assertEquals(emptyMap<String, String>(), RequestHeaders.build(null, null, null, "  "))
+        assertEquals(emptyMap<String, String>(), RequestHeaders.build(null, null, null, "com.example other"))
+        assertEquals(emptyMap<String, String>(), RequestHeaders.build(null, null, null, "a".repeat(65)))
+        assertEquals(
+            mapOf(RequestHeaders.APP_PACKAGE to "com.example.other"),
+            RequestHeaders.build(null, null, null, " com.example.other\n")
+        )
+    }
+
+    @Test
     fun missingValuesAreLeftOut() {
         assertEquals(emptyMap<String, String>(), RequestHeaders.build(null, null, null))
         assertEquals(mapOf(RequestHeaders.PHONE_ID to hash), RequestHeaders.build(null, hash, ""))
