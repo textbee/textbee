@@ -36,6 +36,23 @@ describe('returnApps', () => {
       'com.example.second',
     ])
   })
+
+  it('ignores an entry over 255 characters', () => {
+    const long = `com.${'a'.repeat(252)}`
+    expect(long.length).toBe(256)
+    expect(returnApps(long).has(long)).toBe(false)
+    const max = `com.${'a'.repeat(251)}`
+    expect(returnApps(max).has(max)).toBe(true)
+  })
+
+  it('never keeps a newline in a package name', () => {
+    // A newline inside an entry makes it invalid
+    expect(returnApps('com.example.other\ncom.example.second').size).toBe(2)
+    // A trailing newline, as an env tool may add, is trimmed like a space
+    const apps = returnApps('com.example.other\n')
+    expect(apps.has('com.example.other')).toBe(true)
+    expect(apps.has('com.example.other\n')).toBe(false)
+  })
 })
 
 describe('appReturnUrl with extra packages', () => {
