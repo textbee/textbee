@@ -370,7 +370,7 @@ function CodeKeyBody({ apiKey, signInOn, onCopy }: KeyBodyProps) {
             {/* A chunk that fails to load must not take the key with it */}
             <ErrorBoundary fallback={<PlainCode code={samples[language]} />}>
               <Suspense fallback={<PlainCode code={samples[language]} />}>
-                <CodeBlock code={samples[language]} language={active.highlight} />
+                <CodeBlock code={samples[language]} language={active.highlight} wrap />
               </Suspense>
             </ErrorBoundary>
             <p className='text-sm text-muted-foreground'>
@@ -447,7 +447,7 @@ function CodeKeyBody({ apiKey, signInOn, onCopy }: KeyBodyProps) {
 // Same box as CodeBlock, without highlighting
 function PlainCode({ code }: { code: string }) {
   return (
-    <pre className='overflow-x-auto rounded-lg bg-muted p-4 pr-11 font-mono text-[0.8125rem] leading-relaxed'>
+    <pre className='whitespace-pre-wrap break-all rounded-lg bg-muted p-4 pr-11 font-mono text-[0.8125rem] leading-relaxed'>
       {code}
     </pre>
   )

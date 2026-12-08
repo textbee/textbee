@@ -579,7 +579,10 @@ export function buildQuickStart(apiKey: string): Record<QuickStartId, string> {
     curl: `curl -X POST "${API_BASE_URL}/gateway/send-sms" \\
   -H "x-api-key: ${apiKey}" \\
   -H "Content-Type: application/json" \\
-  -d '{"recipients": ["+15555550100"], "message": "Hello from textbee"}'`,
+  -d '{
+    "recipients": ["+15555550100"],
+    "message": "Hello from textbee"
+  }'`,
     sdk: `import { Textbee } from '@textbee/sdk'
 
 const textbee = new Textbee({

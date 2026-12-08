@@ -37,10 +37,13 @@ export default function CodeBlock({
   code,
   language,
   className,
+  wrap = false,
 }: {
   code: string
   language: string
   className?: string
+  // Wrap long lines instead of scrolling, for narrow places like dialogs
+  wrap?: boolean
 }) {
   const { resolvedTheme } = useTheme()
   const [copied, setCopied] = useState(false)
@@ -86,6 +89,7 @@ export default function CodeBlock({
 
       <SyntaxHighlighter
         language={language}
+        wrapLongLines={wrap}
         style={isDark ? oneDark : oneLight}
         customStyle={{
           margin: 0,
