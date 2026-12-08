@@ -354,14 +354,17 @@ There is no tool to delete a webhook. Agents are told never to add or change a w
 1. In claude.ai or Claude Desktop, open **Customize**, then **Connectors**, then **+ Add** and **Add custom connector**.
 2. Enter the name `textbee` and the URL `https://mcp.textbee.dev/mcp`, then click **Continue** twice.
 3. Choose **Sign in now**, leave the OAuth client on the recommended option, and click **Add**.
-4. Paste your API key on the textbee sign-in page and click **Connect**.
+4. Sign in to textbee in the browser and click **Allow**. If you are already signed in, this is one click.
+5. In Claude Desktop, the browser then shows a claude.ai tab. Click **Connect and open desktop app** there.
 
 The mobile apps use connectors added on the web or desktop. On Team and Enterprise plans, an owner adds the connector for the organization first.
+
+Other apps that add remote MCP servers with sign-in, such as ChatGPT, Cursor, VS Code, Codex, Gemini CLI and n8n, use the same URL and the same sign-in.
 
 **Claude Code:**
 
 ```bash
-# Hosted: run /mcp afterwards and choose Authenticate to sign in with your API key
+# Hosted: run /mcp, select textbee, choose Authenticate, then sign in and click Allow
 claude mcp add --transport http -s user textbee https://mcp.textbee.dev/mcp
 
 # Or local: the key stays on your machine
@@ -382,7 +385,9 @@ claude mcp add textbee -s user -e TEXTBEE_API_KEY=YOUR_API_KEY -- npx -y @textbe
 }
 ```
 
-With the hosted connector, textbee checks your key and does not store it. Self-hosted instances use the local server with `TEXTBEE_BASE_URL`. Full setup at [textbee.dev/mcp](https://textbee.dev/mcp?ref=gh-readme) and the [MCP docs](https://textbee.dev/docs/agents/mcp?ref=gh-readme).
+The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and manage webhooks. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
+
+Self-hosted instances use the local server with `TEXTBEE_BASE_URL`. Full setup at [textbee.dev/mcp](https://textbee.dev/mcp?ref=gh-readme) and the [MCP docs](https://textbee.dev/docs/agents/mcp?ref=gh-readme).
 
 ## SDKs and integrations
 
