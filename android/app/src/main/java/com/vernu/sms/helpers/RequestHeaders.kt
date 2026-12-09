@@ -9,13 +9,14 @@ import android.provider.Settings
 import android.util.Log
 import java.security.MessageDigest
 
-// The facts that name this install, this phone and the app's signer, sent with every API call
+// The facts that name this install, this phone, the app's signer and its package, sent with every API call
 object RequestHeaders {
     private const val TAG = "RequestHeaders"
 
     const val INSTALL_ID = "x-install-id"
     const val PHONE_ID = "x-phone-id"
     const val APP_SIGNER = "x-app-signer"
+    const val APP_PACKAGE = "x-app-package"
 
     // Fixed so the server sees the same phone ID from every build
     const val PHONE_ID_PREFIX = "textbee-phone-id:"
@@ -44,7 +45,7 @@ object RequestHeaders {
     fun current(): Map<String, String> {
         val context = appContext ?: return emptyMap()
         return try {
-            build(InstallId.storedOrNull(context), phoneId(context), signer(context))
+            build(InstallId.storedOrNull(context), phoneId(context), signer(context), context.packageName)
         } catch (e: Exception) {
             Log.w(TAG, "Headers not read: ${e.message}")
             emptyMap()
@@ -52,9 +53,19 @@ object RequestHeaders {
     }
 
     /** Leaves out every value that is missing or that a header cannot carry. */
-    fun build(installId: String?, phoneId: String?, signer: String?): Map<String, String> {
+    fun build(
+        installId: String?,
+        phoneId: String?,
+        signer: String?,
+        appPackage: String? = null,
+    ): Map<String, String> {
         val headers = LinkedHashMap<String, String>()
-        listOf(INSTALL_ID to installId, PHONE_ID to phoneId, APP_SIGNER to signer).forEach { (name, raw) ->
+        listOf(
+            INSTALL_ID to installId,
+            PHONE_ID to phoneId,
+            APP_SIGNER to signer,
+            APP_PACKAGE to appPackage,
+        ).forEach { (name, raw) ->
             val value = raw?.trim().orEmpty()
             if (value.isNotEmpty() && value.length <= MAX_VALUE_LENGTH && value.all { it.code in 0x21..0x7E }) {
                 headers[name] = value

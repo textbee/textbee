@@ -1,3 +1,5 @@
+import com.android.build.api.variant.ResValue
+
 plugins {
     id 'com.android.application'
     id 'com.google.gms.google-services'
@@ -105,6 +107,44 @@ android {
         resValues = true
     }
     namespace = 'com.vernu.sms'
+}
+
+// The prod package name per channel, from the Gradle properties
+// textbeeDirectApplicationId and textbeeStoreApplicationId. Unset means
+// com.vernu.sms, so a build without them is the same as before. A property
+// that is set but empty is an error.
+def releasePackage = { String property ->
+    if (!project.hasProperty(property)) return 'com.vernu.sms'
+    def value = project.property(property)?.toString()?.trim() ?: ''
+    if (value.isEmpty()) {
+        throw new GradleException("${property} is set but empty. Give a package name or leave it out.")
+    }
+    if (!(value ==~ /[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+/)) {
+        throw new GradleException("${property} is not a valid package name: ${value}")
+    }
+    value
+}
+def releasePackages = [
+    direct: releasePackage('textbeeDirectApplicationId'),
+    store : releasePackage('textbeeStoreApplicationId'),
+]
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def flavors = variant.productFlavors.collectEntries { [(it.first): it.second] }
+        if (flavors.environment == 'prod') {
+            def releaseId = releasePackages[flavors.channel]
+            if (releaseId == null) {
+                throw new GradleException("No release package name for channel: ${flavors.channel}")
+            }
+            variant.applicationId.set(releaseId)
+        }
+        // The store build shows a plain launcher name
+        if (flavors.channel == 'store') {
+            def name = flavors.environment == 'prod' ? 'textbee' : 'textbee (Dev)'
+            variant.resValues.put(variant.makeResValueKey('string', 'app_name'), new ResValue(name, null))
+        }
+    }
 }
 
 // Fail release packaging early with a clear message when signing values are missing.
