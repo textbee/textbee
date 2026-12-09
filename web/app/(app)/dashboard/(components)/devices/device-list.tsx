@@ -387,7 +387,7 @@ export default function DeviceList() {
   return (
     <>
       <AddDeviceDialog ref={addDeviceRef} />
-      <GenerateApiKey ref={generateApiKeyRef} showTrigger={false} />
+      <GenerateApiKey ref={generateApiKeyRef} showTrigger={false} purpose='device' />
       {/* Below md the shell is dropped: a compact header row sits above one
           bordered list surface. */}
       <Card className='min-w-0 max-w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0'>

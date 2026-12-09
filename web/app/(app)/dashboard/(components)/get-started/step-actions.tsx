@@ -148,6 +148,7 @@ export default function StepActions({
         <GenerateApiKey
           triggerLabel={isDone ? 'Generate another API key' : 'Generate API Key'}
           triggerVariant={isDone ? 'outline' : 'default'}
+          purpose='device'
         />
       )
     case 'register_device':
