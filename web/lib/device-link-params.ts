@@ -15,7 +15,25 @@ export function cleanDeviceId(value: unknown): string | undefined {
 }
 
 // The textbee apps that may open the link page and ask to be sent back
-const RETURN_APPS = new Set(['com.vernu.sms', 'com.vernu.sms.dev'])
+const RETURN_APPS = ['com.vernu.sms', 'com.vernu.sms.dev']
+
+// An Android package name: two or more parts, each starting with a letter
+const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/
+
+/**
+ * The return apps plus the extra packages in a comma separated list.
+ * Entries that are not a valid package name are ignored.
+ */
+export function returnApps(
+  extra = process.env.NEXT_PUBLIC_DEVICE_LINK_EXTRA_APPS
+): Set<string> {
+  const apps = new Set(RETURN_APPS)
+  for (const entry of (extra ?? '').split(',')) {
+    const app = entry.trim()
+    if (app.length <= 255 && ANDROID_PACKAGE.test(app)) apps.add(app)
+  }
+  return apps
+}
 
 const DEFAULT_SITE_URL = 'https://app.textbee.dev'
 
@@ -38,7 +56,7 @@ export function dashboardUrl(siteUrl = process.env.NEXT_PUBLIC_SITE_URL): string
  * opens the dashboard instead.
  */
 export function appReturnUrl(from: unknown, app: unknown): string | null {
-  if (from !== 'app' || typeof app !== 'string' || !RETURN_APPS.has(app)) return null
+  if (from !== 'app' || typeof app !== 'string' || !returnApps().has(app)) return null
   const fallback = encodeURIComponent(dashboardUrl())
   return `intent://device-link/done#Intent;scheme=textbee;package=${app};S.browser_fallback_url=${fallback};end`
 }
