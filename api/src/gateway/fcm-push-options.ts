@@ -7,6 +7,8 @@ export const DEFAULT_FCM_SMS_TTL_SECONDS = 72 * 3600
 export const DEFAULT_FCM_HEARTBEAT_TTL_SECONDS = 30 * 60
 // The longest lifetime FCM accepts (28 days)
 export const FCM_MAX_TTL_SECONDS = 28 * 24 * 3600
+// FCM accepts at most 500 messages per sendEach call
+export const FCM_BATCH_SIZE = 500
 
 function readTtlSeconds(envKey: string, fallback: number): number {
   const value = Number(process.env[envKey])
