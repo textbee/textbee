@@ -44,6 +44,8 @@ data class OnboardingState(
     val errorMessage: String? = null,
     val registeredDeviceId: String? = null,
     val registeredDeviceName: String? = null,
+    // The sign-in suggested receiving SMS and the user has not answered yet, so the done screen asks
+    val suggestReceiveSms: Boolean = false,
     // Only the key changes; the device and its settings stay
     val isAddingApiKey: Boolean = false
 )
@@ -59,7 +61,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             deviceId = saved[KEY_DEVICE_ID] ?: "",
             isReturningUser = saved[KEY_RETURNING] ?: false,
             useExistingDeviceId = saved[KEY_USE_EXISTING] ?: false,
-            isAddingApiKey = saved[KEY_ADDING_API_KEY] ?: false
+            isAddingApiKey = saved[KEY_ADDING_API_KEY] ?: false,
+            suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false
         )
     )
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
@@ -71,6 +74,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 saved[KEY_RETURNING] = it.isReturningUser
                 saved[KEY_USE_EXISTING] = it.useExistingDeviceId
                 saved[KEY_ADDING_API_KEY] = it.isAddingApiKey
+                saved[KEY_SUGGEST_RECEIVE_SMS] = it.suggestReceiveSms
             }
         }
     }
@@ -80,6 +84,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_RETURNING = "returning_user"
         private const val KEY_USE_EXISTING = "use_existing_device_id"
         private const val KEY_ADDING_API_KEY = "adding_api_key"
+        private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
     }
 
     private val _registrationSuccess = Channel<Unit>(Channel.CONFLATED)
@@ -122,6 +127,11 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
     // Sign-in connected the phone; the done screen shows this device
     fun setRegistered(deviceId: String, name: String) {
         _state.update { it.copy(registeredDeviceId = deviceId, registeredDeviceName = name) }
+    }
+
+    // Set when the sign-in suggests it, cleared once the user answers the question
+    fun setSuggestReceiveSms(suggest: Boolean) {
+        _state.update { it.copy(suggestReceiveSms = suggest) }
     }
 
     fun registerOrUpdateDevice(context: Context) {
