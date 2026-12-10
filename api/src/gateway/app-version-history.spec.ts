@@ -241,6 +241,35 @@ describe('appVersionHistoryChange', () => {
     expect(change.update[0].$set.initiatingPackage).toBe('$$REMOVE')
   })
 
+  describe('the app package', () => {
+    it('is kept on a new entry when the request names one', () => {
+      const change: any = appVersionHistoryChange(
+        { _id: 'd1', appVersionKey: '21|2.9.0|' },
+        {
+          versionCode: 22,
+          versionName: '2.10.0',
+          installerPackage: '',
+          appPackage: 'com.example.app',
+        },
+        now,
+      )
+      expect(change.kind).toBe('append')
+      expect(change.entry.appPackage).toBe('com.example.app')
+      // The key stays as before, so stored keys keep matching
+      expect(change.fields.appVersionKey).toBe('22|2.10.0|')
+    })
+
+    it('is left out of a new entry when the request names none', () => {
+      const change: any = appVersionHistoryChange(
+        { _id: 'd1', appVersionKey: '21|2.9.0|' },
+        { versionCode: 22, versionName: '2.10.0', installerPackage: '' },
+        now,
+      )
+      expect(change.kind).toBe('append')
+      expect(change.entry).not.toHaveProperty('appPackage')
+    })
+  })
+
   describe('a request without an installer field', () => {
     it('reuses the installer of the current key', () => {
       const change: any = appVersionHistoryChange(

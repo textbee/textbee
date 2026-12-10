@@ -28,6 +28,8 @@ export type AppVersionHistoryEntry = {
   versionName?: string
   installSource: InstallSource
   installerPackage?: string
+  // Package name of the app; absent for the original package
+  appPackage?: string
   installedAt?: Date
   firstSeenAt: Date
   lastSeenAt?: Date
@@ -45,6 +47,8 @@ export type AppVersionReport = AppInstallReport & {
   versionName?: unknown
   // A heartbeat that reports no version may start the history from the stored version
   useStoredVersion?: boolean
+  // Package name from the request header; kept on a new entry only
+  appPackage?: string
 }
 
 export type AppVersionHistoryDevice = {
@@ -235,6 +239,7 @@ export function appVersionHistoryChange(
     ...(versionName !== undefined && { versionName }),
     installSource,
     ...(installer !== NO_INSTALLER_FIELD && { installerPackage: installer }),
+    ...(report.appPackage && { appPackage: report.appPackage }),
     ...(report.appLastUpdateTime && { installedAt: report.appLastUpdateTime }),
     firstSeenAt: now,
     seeded,

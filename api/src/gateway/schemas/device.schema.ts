@@ -365,6 +365,7 @@ export class Device {
         versionName: String,
         installSource: { type: String, enum: INSTALL_SOURCES },
         installerPackage: String,
+        appPackage: String,
         installedAt: Date,
         firstSeenAt: Date,
         lastSeenAt: Date,
@@ -417,6 +418,11 @@ export class Device {
   })
   otherInstallCalls?: { count?: number; lastAt?: Date }
 
+  // Package name of the app, as the app last reported it. Absent for builds
+  // that send none, which run the original package.
+  @Prop({ type: String, select: false })
+  appPackage?: string
+
   // set by { timestamps: true }; declared here for typing only, no @Prop
   createdAt?: Date
   updatedAt?: Date
@@ -453,6 +459,7 @@ export const DEVICE_HIDDEN_FIELDS = [
   'phoneIdSource',
   'ownerInstallId',
   'otherInstallCalls',
+  'appPackage',
   'turnedOffBy',
   'turnedOffAt',
   'turnedOffInstallId',

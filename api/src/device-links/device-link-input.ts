@@ -36,6 +36,8 @@ export type LinkHeaders = {
   installId?: string
   phoneId?: string
   phoneSigner?: string
+  // Package name of the app; absent for builds that send none
+  appPackage?: string
 }
 
 export type ApproveInput =
@@ -115,9 +117,12 @@ export function parseLinkHeaders(headers: Record<string, unknown> | undefined): 
   const installId = headerValue(headers?.['x-install-id'])
   const phoneId = headerValue(headers?.['x-phone-id'])
   const phoneSigner = headerValue(headers?.['x-app-signer'])
+  const appPackage = headerValue(headers?.['x-app-package'])
   if (installId) result.installId = installId
   if (phoneId) result.phoneId = phoneId
   if (phoneSigner) result.phoneSigner = phoneSigner
+  if (appPackage && PACKAGE_NAME.test(appPackage))
+    result.appPackage = appPackage
   return result
 }
 

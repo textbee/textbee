@@ -441,9 +441,11 @@ export class GatewayService {
           versionCode: deviceData.appVersionCode,
           versionName: deviceData.appVersionName,
           ...installReport,
+          appPackage: phone.appPackage,
         },
         now,
       )
+      if (phone.appPackage) deviceData.appPackage = phone.appPackage
       if (versionChange.kind === 'append') {
         Object.assign(deviceData, versionChange.fields, {
           appVersionHistory: [versionChange.entry],
@@ -746,9 +748,13 @@ export class GatewayService {
         versionCode: updateData.appVersionCode,
         versionName: updateData.appVersionName,
         ...installReport,
+        appPackage: phone.appPackage,
       },
       now,
     )
+    // Only a call that names its package changes the stored one; the
+    // dashboard and API clients send none
+    if (phone.appPackage) updateData.appPackage = phone.appPackage
     // A sign-in key revoked by a dashboard disconnect writes no history either
     const revokedKeyGuard = apiKeyId
       ? { turnedOffKeyId: { $ne: new Types.ObjectId(String(apiKeyId)) } }
@@ -2966,6 +2972,7 @@ export class GatewayService {
     const device = await this.deviceModel.findById(deviceId, {
       '+apiKey': 1,
       '+phoneId': 1,
+      '+appPackage': 1,
       ...APP_VERSION_HISTORY_PROJECTION,
     })
 
@@ -2991,6 +2998,12 @@ export class GatewayService {
       updateData.fcmToken = input.fcmToken
       updateData.fcmTokenUpdatedAt = now
       fcmTokenUpdated = true
+    }
+
+    // Only the app sends heartbeats, so a heartbeat without a package
+    // comes from a build of the original package
+    if ((phone.appPackage ?? null) !== (device.appPackage ?? null)) {
+      updateData.appPackage = phone.appPackage ?? null
     }
 
     // Update receiveSMSEnabled if provided and different
@@ -3229,6 +3242,7 @@ export class GatewayService {
         versionName: input.appVersionName,
         ...cleanAppInstallReport(input, now),
         useStoredVersion: true,
+        appPackage: phone.appPackage,
       },
       now,
     )
