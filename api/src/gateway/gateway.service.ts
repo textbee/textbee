@@ -1963,7 +1963,13 @@ export class GatewayService {
     ) {
       await this.deviceModel
         .updateOne(
-          { _id: device._id, replacingInstallReceivesAt: { $exists: false } },
+          // Only for the takeover read above; a newer reconnect starts over
+          {
+            _id: device._id,
+            replacedInstallAt: device.replacedInstallAt,
+            replacingInstallId: device.replacingInstallId,
+            replacingInstallReceivesAt: { $exists: false },
+          },
           { $set: { replacingInstallReceivesAt: new Date() } },
           { timestamps: false },
         )
@@ -3122,7 +3128,22 @@ export class GatewayService {
       !device.replacingInstallReceivesAt &&
       caller === device.replacingInstallId
     ) {
-      updateData.replacingInstallReceivesAt = now
+      // Only for the takeover read above; a newer reconnect starts over
+      await this.deviceModel
+        .updateOne(
+          {
+            _id: device._id,
+            replacedInstallAt: device.replacedInstallAt,
+            replacingInstallId: caller,
+            replacingInstallReceivesAt: { $exists: false },
+          },
+          { $set: { replacingInstallReceivesAt: now } },
+          { timestamps: false },
+        )
+        .exec()
+        .catch((error) =>
+          console.error('failed to record that receiving is on', error),
+        )
     }
 
     // Update smsSendDelaySeconds if provided (clamp 0-3600)
@@ -3500,7 +3521,7 @@ export class GatewayService {
       // of the app is served as replaced from now on. Written before the
       // request completes, so a failed write is repeated by the next update.
       if (link.action === 'reconnect' && phone.installId) {
-        await this.deviceModel.updateOne(
+        const taken = await this.deviceModel.updateOne(
           {
             _id: id,
             apiKey: apiKey._id,
@@ -3518,6 +3539,14 @@ export class GatewayService {
           },
           { timestamps: false },
         )
+        // No match: a repeat of this takeover, or the device names another
+        // key now. Then the request stays open for the next update.
+        if ((taken?.matchedCount ?? 0) === 0) {
+          const current = await this.deviceModel
+            .findById(id, '+replacingInstallId')
+            .lean()
+          if (current?.replacingInstallId !== phone.installId) return
+        }
       }
       const completed = await this.deviceLinkModel.updateOne(
         { _id: apiKey.deviceLink, status: 'delivered' },

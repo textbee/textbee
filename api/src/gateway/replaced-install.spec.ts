@@ -130,6 +130,9 @@ describe('a device that a newer install took over', () => {
   let link: Record<string, any> | null
   // What the link collection answers to an updateOne
   let linkWriteMatches: number
+  // What the device collection answers to an updateOne
+  let deviceUpdateMatches: number
+  let linkCalls: Call[]
   let webhook: { deliverNotification: jest.Mock }
   let service: GatewayService
   const env = { ...process.env }
@@ -137,13 +140,14 @@ describe('a device that a newer install took over', () => {
   const build = () => {
     deviceCalls = []
     smsCalls = []
+    linkCalls = []
     webhook = { deliverNotification: jest.fn().mockResolvedValue(undefined) }
     service = new GatewayService(
       model(deviceCalls, {
         findById: () => (stored ? { ...stored } : null),
         findByIdAndUpdate: () => ({ ...stored }),
         findOneAndUpdate: () => ({ ...stored }),
-        updateOne: () => ({ matchedCount: 1 }),
+        updateOne: () => ({ matchedCount: deviceUpdateMatches }),
         countDocuments: () => 1,
       }) as any,
       model([]) as any,
@@ -168,7 +172,7 @@ describe('a device that a newer install took over', () => {
       { markMilestone: jest.fn().mockResolvedValue(false) } as any,
       { refreshQuietly: jest.fn() } as any,
       { refresh: jest.fn().mockResolvedValue(undefined) } as any,
-      model([], {
+      model(linkCalls, {
         findOne: () => (link ? { ...link } : null),
         updateOne: () => ({ matchedCount: linkWriteMatches }),
       }) as any,
@@ -198,6 +202,7 @@ describe('a device that a newer install took over', () => {
     }
     link = null
     linkWriteMatches = 1
+    deviceUpdateMatches = 1
     build()
   })
 
@@ -235,6 +240,7 @@ describe('a device that a newer install took over', () => {
       linkedDevice: new Types.ObjectId(DEVICE_ID),
       deviceLink: LINK_ID,
     }
+    const linkUpdates = () => calls(linkCalls, 'updateOne')
     const replaceWrites = () =>
       calls(deviceCalls, 'updateOne').filter(
         ([, , update]) => 'replacingInstallId' in ((update as any)?.$set ?? {}),
@@ -267,6 +273,26 @@ describe('a device that a newer install took over', () => {
         installId: NEW_INSTALL,
       })
       expect(replaceWrites()).toHaveLength(1)
+    })
+
+    it('keeps the request open when the takeover write matched no device', async () => {
+      // The device names another key now, and has no takeover of this install
+      deviceUpdateMatches = 0
+      stored.replacingInstallId = OLD_INSTALL
+      await service.completeSignInConnect(DEVICE_ID, signInKey, {
+        installId: NEW_INSTALL,
+      })
+      expect(replaceWrites()).toHaveLength(1)
+      expect(linkUpdates()).toEqual([])
+    })
+
+    it('completes a repeat of the same takeover', async () => {
+      deviceUpdateMatches = 0
+      stored.replacingInstallId = NEW_INSTALL
+      await service.completeSignInConnect(DEVICE_ID, signInKey, {
+        installId: NEW_INSTALL,
+      })
+      expect(linkUpdates()).toHaveLength(1)
     })
 
     it('stores nothing for a new device, or for a phone that sent no install id', async () => {
@@ -355,6 +381,11 @@ describe('a device that a newer install took over', () => {
     })
 
     it('records when the install that took the device over turns receiving on', async () => {
+      const markWrites = () =>
+        calls(deviceCalls, 'updateOne').filter(
+          ([, , update]) =>
+            'replacingInstallReceivesAt' in ((update as any)?.$set ?? {}),
+        )
       await service.heartbeat(
         DEVICE_ID,
         { receiveSMSEnabled: true } as any,
@@ -363,9 +394,15 @@ describe('a device that a newer install took over', () => {
           installId: NEW_INSTALL,
         },
       )
-      expect(lastWrite()).toMatchObject({
-        replacingInstallReceivesAt: expect.any(Date),
+      // Bound to the takeover read, so a newer reconnect is not marked
+      expect(markWrites()).toHaveLength(1)
+      expect(markWrites()[0][1]).toEqual({
+        _id: stored._id,
+        replacedInstallAt: REPLACED_AT,
+        replacingInstallId: NEW_INSTALL,
+        replacingInstallReceivesAt: { $exists: false },
       })
+      expect(lastWrite()).not.toHaveProperty('replacingInstallReceivesAt')
 
       build()
       await service.heartbeat(
@@ -376,7 +413,7 @@ describe('a device that a newer install took over', () => {
           installId: NEW_INSTALL,
         },
       )
-      expect(lastWrite()).not.toHaveProperty('replacingInstallReceivesAt')
+      expect(markWrites()).toEqual([])
 
       build()
       stored.replacingInstallReceivesAt = REPLACED_AT
@@ -388,7 +425,7 @@ describe('a device that a newer install took over', () => {
           installId: NEW_INSTALL,
         },
       )
-      expect(lastWrite()).not.toHaveProperty('replacingInstallReceivesAt')
+      expect(markWrites()).toEqual([])
     })
   })
 
@@ -534,8 +571,11 @@ describe('a device that a newer install took over', () => {
       })
       const writes = calls(deviceCalls, 'updateOne')
       expect(writes).toHaveLength(1)
+      // Bound to the takeover read, so a newer reconnect is not marked
       expect(writes[0][1]).toEqual({
         _id: stored._id,
+        replacedInstallAt: REPLACED_AT,
+        replacingInstallId: NEW_INSTALL,
         replacingInstallReceivesAt: { $exists: false },
       })
       expect(calls(smsCalls, 'create')).toHaveLength(1)
