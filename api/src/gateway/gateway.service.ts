@@ -145,6 +145,13 @@ import {
   DeviceLinkDocument,
 } from '../device-links/schemas/device-link.schema'
 import { makeDefaultDevice } from './default-device'
+import {
+  REPLACED_INSTALL_PROJECTION,
+  callerInstallId,
+  dropsReceivedSms,
+  fromReplacedInstall,
+  movedConfig,
+} from './replaced-install'
 
 // Tries before a report that keeps losing races keeps only its history entry
 const STATUS_REPORT_TRIES = 3
@@ -191,6 +198,18 @@ function ownerUpdate(
 
 // The heartbeat fields that make a call the device's push address, install or key
 const PUSH_OWNER_FIELDS = ['fcmToken', 'fcmTokenUpdatedAt', 'pushInstallId', 'installId', 'apiKey']
+
+// What a replaced install's update may not change: the push address, the
+// install, and the app version, which are now the facts of the newer install
+const REPLACED_INSTALL_DROPPED_FIELDS = [
+  'fcmToken',
+  'installId',
+  'appVersionCode',
+  'appVersionName',
+  'installerPackage',
+  'initiatingPackage',
+  'appLastUpdateTime',
+] as const
 
 // Off since the dashboard's Disconnect device; only a reconnect clears it
 function disconnectedInDashboard(device: { enabled?: boolean; turnedOffBy?: string }): boolean {
@@ -441,9 +460,11 @@ export class GatewayService {
           versionCode: deviceData.appVersionCode,
           versionName: deviceData.appVersionName,
           ...installReport,
+          appPackage: phone.appPackage,
         },
         now,
       )
+      if (phone.appPackage) deviceData.appPackage = phone.appPackage
       if (versionChange.kind === 'append') {
         Object.assign(deviceData, versionChange.fields, {
           appVersionHistory: [versionChange.entry],
@@ -609,10 +630,10 @@ export class GatewayService {
     } = {},
   ): Promise<any> {
     const original = input
-    const device = await this.deviceModel.findById(
-      deviceId,
-      APP_VERSION_HISTORY_PROJECTION,
-    )
+    const device = await this.deviceModel.findById(deviceId, {
+      ...APP_VERSION_HISTORY_PROJECTION,
+      ...REPLACED_INSTALL_PROJECTION,
+    })
 
     if (!device) {
       throw new HttpException(
@@ -645,6 +666,21 @@ export class GatewayService {
     // Only the install that owned the device then, when one was known. Over
     // the limit it stays off and keeps the record.
     const requestInstallId = phone.installId || cleanInstallId(input.installId)
+    // A newer install took the device over: this call may still rename the
+    // device, but not take its push address or report its version
+    const replacedCaller = fromReplacedInstall(
+      device,
+      requestInstallId,
+      !!apiKeyId,
+    )
+    if (replacedCaller) {
+      input = { ...input }
+      for (const field of REPLACED_INSTALL_DROPPED_FIELDS) delete input[field]
+      // A call with an install id is the other app install, so its switch
+      // does not turn the device on or off. A call without one may be the
+      // dashboard or an API client, so it still can.
+      if (requestInstallId) delete input.enabled
+    }
     // While the record names another install, a call that does not turn the
     // device on or off cannot make itself the device's push address, owner
     // or key, so a later switch-on does not send to it
@@ -746,9 +782,14 @@ export class GatewayService {
         versionCode: updateData.appVersionCode,
         versionName: updateData.appVersionName,
         ...installReport,
+        appPackage: replacedCaller ? undefined : phone.appPackage,
       },
       now,
     )
+    // Only a call that names its package changes the stored one; the
+    // dashboard and API clients send none
+    if (phone.appPackage && !replacedCaller)
+      updateData.appPackage = phone.appPackage
     // A sign-in key revoked by a dashboard disconnect writes no history either
     const revokedKeyGuard = apiKeyId
       ? { turnedOffKeyId: { $ne: new Types.ObjectId(String(apiKeyId)) } }
@@ -1862,8 +1903,13 @@ export class GatewayService {
     deviceId: string,
     dto: ReceivedSMSDTO,
     sdkClient?: string,
+    phone: LinkHeaders = {},
+    signIn = false,
   ): Promise<any> {
-    const device = await this.deviceModel.findById(deviceId)
+    const device = await this.deviceModel.findById(
+      deviceId,
+      REPLACED_INSTALL_PROJECTION,
+    )
 
     if (!device) {
       throw new HttpException(
@@ -1873,6 +1919,18 @@ export class GatewayService {
         },
         HttpStatus.BAD_REQUEST,
       )
+    }
+
+    // Old builds send a received SMS again until they get a 2xx. A replaced
+    // install's SMS is kept until the install that took the device over
+    // receives SMS itself; after that it is a copy, answered and dropped.
+    const replacedCaller = fromReplacedInstall(
+      device,
+      callerInstallId(phone),
+      signIn,
+    )
+    if (replacedCaller && dropsReceivedSms(device)) {
+      return { ignored: true, reason: 'replaced-install' }
     }
 
     // Type checks matter: without a global ValidationPipe the body is not
@@ -1895,6 +1953,32 @@ export class GatewayService {
         `receiveSMS: ignored received SMS for device ${deviceId} (${ignoredReason})`,
       )
       return { ignored: true, reason: ignoredReason }
+    }
+
+    // The install that took the device over receives SMS now. Only its own
+    // install id counts: a call without one may be the replaced install.
+    if (
+      !replacedCaller &&
+      device.replacedInstallAt &&
+      !device.replacingInstallReceivesAt &&
+      callerInstallId(phone) === device.replacingInstallId
+    ) {
+      await this.deviceModel
+        .updateOne(
+          // Only for the takeover read above; a newer reconnect starts over
+          {
+            _id: device._id,
+            replacedInstallAt: device.replacedInstallAt,
+            replacingInstallId: device.replacingInstallId,
+            replacingInstallReceivesAt: { $exists: false },
+          },
+          { $set: { replacingInstallReceivesAt: new Date() } },
+          { timestamps: false },
+        )
+        .exec()
+        .catch((error) =>
+          console.error('failed to record the first received SMS', error),
+        )
     }
 
     const { overLimit } = await this.billingService.canPerformAction(
@@ -2744,14 +2828,23 @@ export class GatewayService {
 
   // Hands the phone the messages its push may have missed. Each claim is one
   // atomic update, so two polls at once never get the same message.
-  async claimPendingMessages(deviceId: string): Promise<any[]> {
-    const device = await this.deviceModel.findById(deviceId)
+  async claimPendingMessages(
+    deviceId: string,
+    phone: LinkHeaders = {},
+    signIn = false,
+  ): Promise<any[]> {
+    const device = await this.deviceModel.findById(
+      deviceId,
+      REPLACED_INSTALL_PROJECTION,
+    )
     if (!device) {
       throw new HttpException(
         { success: false, error: 'Device not found' },
         HttpStatus.NOT_FOUND,
       )
     }
+    // Messages go only to the install that took the device over
+    if (fromReplacedInstall(device, callerInstallId(phone), signIn)) return []
 
     // Heartbeats write appVersionInfo; registration writes appVersionCode
     const versionCode =
@@ -2800,13 +2893,30 @@ export class GatewayService {
 
   // The claim endpoint for builds that carry an install id. The reply tells
   // the app whether more is waiting and when it may ask again.
-  async claimMessages(deviceId: string, input: ClaimMessagesInputDTO) {
-    const device = await this.deviceModel.findById(deviceId)
+  async claimMessages(
+    deviceId: string,
+    input: ClaimMessagesInputDTO,
+    phone: LinkHeaders = {},
+    signIn = false,
+  ) {
+    const device = await this.deviceModel.findById(
+      deviceId,
+      REPLACED_INSTALL_PROJECTION,
+    )
     if (!device) {
       throw new HttpException(
         { success: false, error: 'Device not found' },
         HttpStatus.NOT_FOUND,
       )
+    }
+    // Messages go only to the install that took the device over
+    if (fromReplacedInstall(device, callerInstallId(phone, input), signIn)) {
+      return {
+        data: [],
+        more: false,
+        retryAfterSeconds: claimRetryAfterSeconds(),
+        config: movedConfig(deviceConfigFor(device)),
+      }
     }
     const installId = cleanInstallId(input?.installId)
     if (!installId) {
@@ -2966,7 +3076,9 @@ export class GatewayService {
     const device = await this.deviceModel.findById(deviceId, {
       '+apiKey': 1,
       '+phoneId': 1,
+      '+appPackage': 1,
       ...APP_VERSION_HISTORY_PROJECTION,
+      ...REPLACED_INSTALL_PROJECTION,
     })
 
     if (!device) {
@@ -2980,6 +3092,11 @@ export class GatewayService {
     }
 
     const now = new Date()
+    const caller = callerInstallId(phone, input)
+    if (fromReplacedInstall(device, caller, signIn)) {
+      return this.replacedInstallHeartbeat(device, now)
+    }
+
     const updateData: any = {
       lastHeartbeat: now,
     }
@@ -2993,12 +3110,42 @@ export class GatewayService {
       fcmTokenUpdated = true
     }
 
+    // Only the app sends heartbeats, so a heartbeat without a package
+    // comes from a build of the original package
+    if ((phone.appPackage ?? null) !== (device.appPackage ?? null)) {
+      updateData.appPackage = phone.appPackage ?? null
+    }
+
     // Update receiveSMSEnabled if provided and different
     if (
       input.receiveSMSEnabled !== undefined &&
       input.receiveSMSEnabled !== device.receiveSMSEnabled
     ) {
       updateData.receiveSMSEnabled = input.receiveSMSEnabled
+    }
+    // The install that took the device over turned receiving on
+    if (
+      input.receiveSMSEnabled === true &&
+      device.replacedInstallAt &&
+      !device.replacingInstallReceivesAt &&
+      caller === device.replacingInstallId
+    ) {
+      // Only for the takeover read above; a newer reconnect starts over
+      await this.deviceModel
+        .updateOne(
+          {
+            _id: device._id,
+            replacedInstallAt: device.replacedInstallAt,
+            replacingInstallId: caller,
+            replacingInstallReceivesAt: { $exists: false },
+          },
+          { $set: { replacingInstallReceivesAt: now } },
+          { timestamps: false },
+        )
+        .exec()
+        .catch((error) =>
+          console.error('failed to record that receiving is on', error),
+        )
     }
 
     // Update smsSendDelaySeconds if provided (clamp 0-3600)
@@ -3229,6 +3376,7 @@ export class GatewayService {
         versionName: input.appVersionName,
         ...cleanAppInstallReport(input, now),
         useStoredVersion: true,
+        appPackage: phone.appPackage,
       },
       now,
     )
@@ -3303,6 +3451,32 @@ export class GatewayService {
     }
   }
   /**
+   * The answer to a heartbeat of a replaced install: the moved notice, and
+   * nothing to send. Only the time of the call is stored; the device keeps
+   * the facts of the install that took it over.
+   */
+  private async replacedInstallHeartbeat(
+    device: { _id?: unknown; name?: string } & Parameters<
+      typeof deviceConfigFor
+    >[0],
+    now: Date,
+  ): Promise<HeartbeatResponseDTO> {
+    await this.deviceModel.updateOne(
+      { _id: device._id },
+      { $set: { replacedInstallLastSeenAt: now } },
+      { timestamps: false },
+    )
+    return {
+      success: true,
+      fcmTokenUpdated: false,
+      lastHeartbeat: now,
+      name: device.name,
+      pendingCount: 0,
+      config: movedConfig(deviceConfigFor(device, now)),
+    }
+  }
+
+  /**
    * The first successful update of a device with its phone sign-in key ends
    * the sign-in: the phone's id moves to this device, and the device's other
    * sign-in keys stop working. Runs while the request is still delivered, so
@@ -3344,6 +3518,37 @@ export class GatewayService {
           { $unset: { phoneId: 1, phoneSigner: 1, phoneIdSource: 1 } },
           { timestamps: false },
         )
+      }
+      // A reconnect gives the device to this install. Any other install
+      // of the app is served as replaced from now on. Written before the
+      // request completes, so a failed write is repeated by the next update.
+      if (link.action === 'reconnect' && phone.installId) {
+        const taken = await this.deviceModel.updateOne(
+          {
+            _id: id,
+            apiKey: apiKey._id,
+            replacingInstallId: { $ne: phone.installId },
+          },
+          {
+            $set: {
+              replacedInstallAt: new Date(),
+              replacingInstallId: phone.installId,
+            },
+            $unset: {
+              replacingInstallReceivesAt: 1,
+              replacedInstallLastSeenAt: 1,
+            },
+          },
+          { timestamps: false },
+        )
+        // No match: a repeat of this takeover, or the device names another
+        // key now. Then the request stays open for the next update.
+        if ((taken?.matchedCount ?? 0) === 0) {
+          const current = await this.deviceModel
+            .findById(id, '+replacingInstallId')
+            .lean()
+          if (current?.replacingInstallId !== phone.installId) return
+        }
       }
       const completed = await this.deviceLinkModel.updateOne(
         { _id: apiKey.deviceLink, status: 'delivered' },

@@ -68,6 +68,8 @@ data class SignInState(
     val deviceId: String? = null,
     val deviceName: String? = null,
     val reconnected: Boolean = false,
+    // Setup asks to receive SMS, as the approval suggested
+    val suggestReceiveSms: Boolean = false,
     // Sign-in cannot be used: the API key tabs open with this text
     val keyFallback: String? = null,
     // Uptime clock time when the code stops working, or null when the time is not known
@@ -206,6 +208,13 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(browserOpened = it.browserOpened || opened, noBrowser = !opened) }
     }
 
+    /** The receive SMS suggestion of a finished sign-in. Given out once. */
+    fun takeSuggestReceiveSms(): Boolean {
+        val suggest = _state.value.suggestReceiveSms
+        if (suggest) _state.update { it.copy(suggestReceiveSms = false) }
+        return suggest
+    }
+
     /** Repeats only the last step with the saved key and Device ID. */
     fun finish() {
         val approved = session?.takeIf { it.isApproved } ?: return
@@ -304,6 +313,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
                     accountLabel = approved.accountLabel,
                     reconnected = approved.reconnected,
                     enable = approved.enable,
+                    suggestReceiveSms = approved.suggestReceiveSms,
                 )
                 session = updated
                 // On a failed save the approval is finished from memory. The file is cleared, so a restart
@@ -382,6 +392,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         deviceId = session.deviceId,
         deviceName = session.deviceName,
         reconnected = session.reconnected,
+        suggestReceiveSms = session.suggestReceiveSms,
         codeEndsAtElapsedMs = codeEndsAtElapsedMs,
         codeTotalMs = codeTotalMs,
     )

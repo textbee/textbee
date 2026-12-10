@@ -26,6 +26,8 @@ data class DeviceLinkSession(
     val addingApiKey: Boolean = false,
     // Phone clock time when the code stops working, for the time left after a restart. Missing in older saves.
     val codeEndsAtMs: Long? = null,
+    // From the approval: setup asks to receive SMS. Missing in older saves means no.
+    val suggestReceiveSms: Boolean = false,
 ) {
     val isApproved: Boolean get() = !apiKey.isNullOrEmpty() && !deviceId.isNullOrEmpty()
 

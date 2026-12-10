@@ -29,6 +29,7 @@ class DeviceLinkStoreTest {
         enable = true,
         addingApiKey = true,
         codeEndsAtMs = 1_600_000L,
+        suggestReceiveSms = true,
     )
 
     @Test
@@ -82,6 +83,12 @@ class DeviceLinkStoreTest {
     fun aSignInSavedWithoutTheEndTimeHasNoTimeLeft() {
         File(folder.root, "device_link.json").writeText("""{"displayCode":"K7QX-2M9P","pollToken":"t","startedAtMs":1000000}""")
         assertNull(DeviceLinkStore.load(folder.root)!!.codeEndsAtMs)
+    }
+
+    @Test
+    fun aSignInSavedWithoutTheReceiveSuggestionDoesNotSuggestIt() {
+        File(folder.root, "device_link.json").writeText("""{"displayCode":"K7QX-2M9P","pollToken":"t","startedAtMs":1000000,"apiKey":"txb_key","deviceId":"665f1c2ab3d4e5f6a7b8c9d0"}""")
+        assertFalse(DeviceLinkStore.load(folder.root)!!.suggestReceiveSms)
     }
 
     @Test

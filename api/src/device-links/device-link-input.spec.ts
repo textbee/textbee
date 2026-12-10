@@ -100,6 +100,15 @@ describe('parseLinkHeaders', () => {
     expect(parseLinkHeaders({ 'x-phone-id': 'x'.repeat(64) })).toEqual({ phoneId: 'x'.repeat(64) })
     expect(parseLinkHeaders(undefined)).toEqual({})
   })
+
+  it('reads the app package only when it is a package name', () => {
+    expect(parseLinkHeaders({ 'x-app-package': ' com.example.app ' })).toEqual({
+      appPackage: 'com.example.app',
+    })
+    for (const bad of ['com..example', '.com.example', 'com/example', 'x'.repeat(65)]) {
+      expect(parseLinkHeaders({ 'x-app-package': bad })).toEqual({})
+    }
+  })
 })
 
 describe('codes and tokens', () => {

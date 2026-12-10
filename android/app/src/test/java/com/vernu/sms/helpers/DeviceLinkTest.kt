@@ -164,6 +164,24 @@ class DeviceLinkTest {
     }
 
     @Test
+    fun theReceiveSmsSuggestionIsRead() {
+        val answer = approvedAnswer.replace(",\"enable\":true", ",\"enable\":true,\"suggestReceiveSms\":true")
+        assertTrue(DeviceLink.pollResult(200, answer).approved!!.suggestReceiveSms)
+    }
+
+    @Test
+    fun aMissingOrOddReceiveSmsSuggestionMeansNo() {
+        assertFalse(DeviceLink.pollResult(200, approvedAnswer).approved!!.suggestReceiveSms)
+        listOf("false", "\"true\"", "1", "null", "{}").forEach { value ->
+            val answer = approvedAnswer.replace(",\"enable\":true", ",\"enable\":true,\"suggestReceiveSms\":$value")
+            val approved = DeviceLink.pollResult(200, answer).approved!!
+            assertFalse(value, approved.suggestReceiveSms)
+            // One odd field leaves the rest of the answer usable
+            assertTrue(approved.enable)
+        }
+    }
+
+    @Test
     fun aMissingEnableNeverTurnsTheDeviceOn() {
         val result = DeviceLink.pollResult(200, approvedAnswer.replace(",\"enable\":true", ""))
         assertFalse(result.approved!!.enable)
