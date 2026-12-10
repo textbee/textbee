@@ -423,6 +423,24 @@ export class Device {
   @Prop({ type: String, select: false })
   appPackage?: string
 
+  // When a sign-in reconnect gave the device to a newer install. Calls of
+  // every other install are then served as from a replaced install.
+  @Prop({ type: Date, select: false })
+  replacedInstallAt?: Date
+
+  // The install that took the device over at replacedInstallAt
+  @Prop({ type: String, select: false })
+  replacingInstallId?: string
+
+  // When that install first reported a received SMS or turned receiving on.
+  // From then on, received SMS from a replaced install are dropped.
+  @Prop({ type: Date, select: false })
+  replacingInstallReceivesAt?: Date
+
+  // Last heartbeat of a replaced install
+  @Prop({ type: Date, select: false })
+  replacedInstallLastSeenAt?: Date
+
   // set by { timestamps: true }; declared here for typing only, no @Prop
   createdAt?: Date
   updatedAt?: Date
@@ -460,6 +478,10 @@ export const DEVICE_HIDDEN_FIELDS = [
   'ownerInstallId',
   'otherInstallCalls',
   'appPackage',
+  'replacedInstallAt',
+  'replacingInstallId',
+  'replacingInstallReceivesAt',
+  'replacedInstallLastSeenAt',
   'turnedOffBy',
   'turnedOffAt',
   'turnedOffInstallId',
