@@ -210,6 +210,7 @@ describe('DeviceLinksService', () => {
   let links: FakeModel
   let devices: FakeModel
   let apiKeys: FakeModel
+  let smsRows: FakeModel
   let storage: ThrottlerStorageService
   let limit: number
   let sendTemplated: jest.Mock
@@ -272,6 +273,7 @@ describe('DeviceLinksService', () => {
     links = new FakeModel(['code', 'pollTokenHash'])
     devices = new FakeModel()
     apiKeys = new FakeModel()
+    smsRows = new FakeModel()
     storage = new ThrottlerStorageService()
     limit = -1
     sendTemplated = jest.fn().mockResolvedValue('sent')
@@ -322,6 +324,7 @@ describe('DeviceLinksService', () => {
       links as any,
       devices as any,
       apiKeys as any,
+      smsRows as any,
       storage,
       authService as any,
       { getUserLimits: jest.fn(async () => ({ deviceLimit: limit })) } as any,
@@ -747,6 +750,7 @@ describe('DeviceLinksService', () => {
         accountEmail: 'alice@example.com',
         reconnected: false,
         enable: true,
+        suggestReceiveSms: false,
       })
       expect(device).toMatchObject({
         user: alice._id,
@@ -942,6 +946,65 @@ describe('DeviceLinksService', () => {
       expect(devices.rows).toHaveLength(1)
       expect(devices.rows[0].enabled).toBe(false)
       expect(sendTemplated.mock.calls[0][0].vars.action).toBe('took the place of Shop phone')
+    })
+
+    describe('suggestReceiveSms', () => {
+      const DAY_MS = 24 * 60 * 60 * 1000
+      const reconnectWith = async (...sms: Row[]) => {
+        const deviceId = new Types.ObjectId()
+        devices.seed({ _id: deviceId, user: alice._id, name: 'Shop phone', enabled: true })
+        smsRows.seed(...sms.map((row) => ({ device: deviceId, ...row })))
+        const created = await start()
+        await service.approve(
+          alice as any,
+          created.displayCode,
+          { action: 'reconnect', deviceId: String(deviceId) },
+          browser(),
+        )
+        return created
+      }
+
+      it('is true for a device that received an SMS in the last 30 days, also on a repeat', async () => {
+        const created = await reconnectWith({
+          type: 'RECEIVED',
+          receivedAt: new Date(Date.now() - 29 * DAY_MS),
+        })
+        expect(await poll(created.pollToken)).toMatchObject({
+          status: 'approved',
+          reconnected: true,
+          suggestReceiveSms: true,
+        })
+        expect(await poll(created.pollToken)).toMatchObject({
+          status: 'approved',
+          suggestReceiveSms: true,
+        })
+      })
+
+      it('is false for a device with only older or sent SMS', async () => {
+        const created = await reconnectWith(
+          { type: 'RECEIVED', receivedAt: new Date(Date.now() - 31 * DAY_MS) },
+          { type: 'SENT', receivedAt: new Date() },
+        )
+        expect(await poll(created.pollToken)).toMatchObject({ suggestReceiveSms: false })
+      })
+
+      it('is false for a new device, and when the lookup fails', async () => {
+        smsRows.seed({ type: 'RECEIVED', receivedAt: new Date() })
+        const created = await start()
+        await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
+        expect(await poll(created.pollToken)).toMatchObject({
+          status: 'approved',
+          suggestReceiveSms: false,
+        })
+
+        const failing = await reconnectWith({ type: 'RECEIVED', receivedAt: new Date() })
+        jest.spyOn(smsRows, 'exists').mockRejectedValueOnce(new Error('down'))
+        jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+        expect(await poll(failing.pollToken)).toMatchObject({
+          status: 'approved',
+          suggestReceiveSms: false,
+        })
+      })
     })
 
     describe('turning a device that is off on', () => {
