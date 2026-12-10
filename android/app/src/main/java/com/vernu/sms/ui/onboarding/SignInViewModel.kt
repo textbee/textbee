@@ -208,6 +208,13 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(browserOpened = it.browserOpened || opened, noBrowser = !opened) }
     }
 
+    /** The receive SMS suggestion of a finished sign-in. Given out once. */
+    fun takeSuggestReceiveSms(): Boolean {
+        val suggest = _state.value.suggestReceiveSms
+        if (suggest) _state.update { it.copy(suggestReceiveSms = false) }
+        return suggest
+    }
+
     /** Repeats only the last step with the saved key and Device ID. */
     fun finish() {
         val approved = session?.takeIf { it.isApproved } ?: return
