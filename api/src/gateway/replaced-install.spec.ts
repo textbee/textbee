@@ -525,6 +525,18 @@ describe('a device that a newer install took over', () => {
       expect(calls(deviceCalls, 'updateOne')).toEqual([])
     })
 
+    it('stores the SMS of another install on a sign-in key, but does not count it as the newer install', async () => {
+      await service.receiveSMS(
+        DEVICE_ID,
+        sms,
+        undefined,
+        { installId: OLD_INSTALL },
+        true,
+      )
+      expect(calls(smsCalls, 'create')).toHaveLength(1)
+      expect(calls(deviceCalls, 'updateOne')).toEqual([])
+    })
+
     it('answers and drops the SMS of another install after that', async () => {
       stored.replacingInstallReceivesAt = REPLACED_AT
       for (const phone of [{ installId: OLD_INSTALL }, {}]) {

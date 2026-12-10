@@ -1955,11 +1955,13 @@ export class GatewayService {
       return { ignored: true, reason: ignoredReason }
     }
 
-    // The install that took the device over receives SMS now
+    // The install that took the device over receives SMS now. Only its own
+    // install id counts: a call without one may be the replaced install.
     if (
       !replacedCaller &&
       device.replacedInstallAt &&
-      !device.replacingInstallReceivesAt
+      !device.replacingInstallReceivesAt &&
+      callerInstallId(phone) === device.replacingInstallId
     ) {
       await this.deviceModel
         .updateOne(
