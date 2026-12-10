@@ -520,12 +520,13 @@ export class DeviceLinksService {
     this.sendEmail(user, link, deviceName, keyName, replaced, now).catch((error) =>
       this.logger.error(`device link email failed: ${error?.message ?? error}`),
     )
-    if (!(await this.keepCurrentKey(link._id, key.id))) return this.pendingAnswer()
+    // Looked up first, so the key check below comes after every wait
     const suggestReceiveSms = await this.receivedSmsRecently(
       link,
       deviceId,
       now,
     )
+    if (!(await this.keepCurrentKey(link._id, key.id))) return this.pendingAnswer()
     return this.approvedAnswer(
       link,
       key.apiKey,
@@ -645,12 +646,12 @@ export class DeviceLinksService {
       await this.authService.revokeApiKeyIfLive(key.id)
       return this.pendingAnswer()
     }
-    if (!(await this.keepCurrentKey(claimed._id, key.id))) return this.pendingAnswer()
     const suggestReceiveSms = await this.receivedSmsRecently(
       claimed,
       claimed.deviceId,
       new Date(),
     )
+    if (!(await this.keepCurrentKey(claimed._id, key.id))) return this.pendingAnswer()
     return this.approvedAnswer(
       claimed,
       key.apiKey,
