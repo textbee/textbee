@@ -89,6 +89,8 @@ object DeviceLink {
         val accountLabel: String?,
         val reconnected: Boolean,
         val enable: Boolean,
+        // The server suggests asking to receive SMS during setup. Missing means no.
+        val suggestReceiveSms: Boolean = false,
     )
 
     enum class PollStep { WAIT, SLOW_DOWN, APPROVED, DENIED, EXPIRED, RESTART, STOP }
@@ -162,6 +164,7 @@ object DeviceLink {
             accountLabel = data.text("accountEmail"),
             reconnected = data.flag("reconnected") == true,
             enable = data.flag("enable") == true,
+            suggestReceiveSms = data.flag("suggestReceiveSms") == true,
         )
     }
 

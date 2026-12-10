@@ -93,6 +93,24 @@ fun SetupCompleteScreen(
         if (enabled && canSendSms) receivePermission.requestIfAskable()
     }
 
+    // Asked when the sign-in suggested it, until the user answers. "Turn on" uses the switch, so it saves and asks for the permission.
+    if (state.suggestReceiveSms && !receiveSmsEnabled) {
+        AlertDialog(
+            onDismissRequest = { viewModel.setSuggestReceiveSms(false) },
+            title = { Text("Turn on receive SMS?") },
+            text = { Text("See incoming SMS in your dashboard, API and webhooks.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setSuggestReceiveSms(false)
+                    setReceiveSms(true)
+                }) { Text("Turn on") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.setSuggestReceiveSms(false) }) { Text("Not now") }
+            }
+        )
+    }
+
     val canSendSmsAtStart = remember { canSendSms }
     LaunchedEffect(canSendSms) {
         if (canSendSms && !canSendSmsAtStart) SmsPermissionHelp.reportGranted(context)

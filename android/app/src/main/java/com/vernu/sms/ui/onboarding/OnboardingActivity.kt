@@ -124,6 +124,10 @@ private fun OnboardingNavGraph(
         }
     }
     val signInState by signInViewModel.state.collectAsState()
+    // Moved to the saved setup state as soon as the sign-in is done, since the sign-in state is not saved
+    LaunchedEffect(signInState.phase) {
+        if (signInState.phase == SignInPhase.DONE && signInState.suggestReceiveSms) viewModel.setSuggestReceiveSms(true)
+    }
     // Back to the connect step, unless the sign-in screen was already left
     val leaveSignIn = {
         if (navController.currentDestination?.route == "sign_in" && !navController.popBackStack()) {
