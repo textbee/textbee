@@ -63,6 +63,7 @@ const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 // A reconnected device that received SMS this recently should keep receiving
 export const RECEIVE_SMS_LOOKBACK_MS = 30 * DAY_MS
+export const RECEIVE_SMS_LOOKUP_MAX_MS = 2000
 
 export const APPROVE_WINDOW_MS = 10 * MINUTE_MS
 export const COLLECT_WINDOW_MS = 30 * MINUTE_MS
@@ -561,7 +562,7 @@ export class DeviceLinksService {
   }
 
   // A reconnected device that received at least one SMS in the last 30
-  // days. A new device has none. A failed lookup suggests nothing.
+  // days. A new device has none. A failed or slow lookup suggests nothing.
   private async receivedSmsRecently(
     link: DeviceLink,
     deviceId: Types.ObjectId,
@@ -569,11 +570,17 @@ export class DeviceLinksService {
   ): Promise<boolean> {
     if (link.action !== 'reconnect') return false
     try {
-      const found = await this.smsModel.exists({
-        device: deviceId,
-        type: SMSType.RECEIVED,
-        receivedAt: { $gte: new Date(now.getTime() - RECEIVE_SMS_LOOKBACK_MS) },
-      })
+      const found = await this.smsModel
+        .exists({
+          device: deviceId,
+          type: SMSType.RECEIVED,
+          receivedAt: {
+            $gte: new Date(now.getTime() - RECEIVE_SMS_LOOKBACK_MS),
+            $lte: now,
+          },
+        })
+        // Well under the app's poll timeout, so the answer never waits on it
+        .maxTimeMS(RECEIVE_SMS_LOOKUP_MAX_MS)
       return found !== null
     } catch (error) {
       this.logger.error(`received SMS lookup failed: ${error?.message ?? error}`)

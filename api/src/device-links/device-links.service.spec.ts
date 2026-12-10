@@ -62,6 +62,8 @@ function matches(row: Row, filter: Row): boolean {
           return value !== undefined && value !== null && value < arg
         case '$lte':
           return value !== undefined && value !== null && value <= arg
+        case '$lte':
+          return value !== undefined && value !== null && value <= arg
         default:
           throw new Error(`operator ${op} not supported`)
       }
@@ -176,9 +178,11 @@ class FakeModel {
     return [...new Set(this.rows.filter((row) => matches(row, filter)).map((row) => row[field]))]
   }
 
-  async exists(filter: Row) {
+  // A query: the service bounds it with maxTimeMS
+  exists(filter: Row) {
     const row = this.rows.find((entry) => matches(entry, filter))
-    return row ? { _id: row._id } : null
+    const found = Promise.resolve(row ? { _id: row._id } : null)
+    return Object.assign(found, { maxTimeMS: () => found })
   }
 }
 
@@ -980,10 +984,12 @@ describe('DeviceLinksService', () => {
         })
       })
 
-      it('is false for a device with only older or sent SMS', async () => {
+      it('is false for a device with only older, future or sent SMS', async () => {
         const created = await reconnectWith(
           { type: 'RECEIVED', receivedAt: new Date(Date.now() - 31 * DAY_MS) },
           { type: 'SENT', receivedAt: new Date() },
+          // A wrong phone clock does not count as recent
+          { type: 'RECEIVED', receivedAt: new Date(Date.now() + DAY_MS) },
         )
         expect(await poll(created.pollToken)).toMatchObject({ suggestReceiveSms: false })
       })
@@ -998,7 +1004,11 @@ describe('DeviceLinksService', () => {
         })
 
         const failing = await reconnectWith({ type: 'RECEIVED', receivedAt: new Date() })
-        jest.spyOn(smsRows, 'exists').mockRejectedValueOnce(new Error('down'))
+        // A failure, also a time out of maxTimeMS
+        const down = Promise.reject(new Error('down'))
+        jest
+          .spyOn(smsRows, 'exists')
+          .mockReturnValueOnce(Object.assign(down, { maxTimeMS: () => down }))
         jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
         expect(await poll(failing.pollToken)).toMatchObject({
           status: 'approved',
