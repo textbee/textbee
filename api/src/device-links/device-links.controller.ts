@@ -71,7 +71,8 @@ export class DeviceLinksController {
   @ApiOperation({
     summary: 'Ask whether a phone sign-in was approved',
     description:
-      'Called by the textbee app with its poll token. Answers pending, denied, expired, or approved with the key for the phone.',
+      'Called by the textbee app with its poll token. Answers pending, denied, expired, or approved with the key for the phone. ' +
+      'An approved answer has suggestReceiveSms: true when the chosen existing device received at least one SMS in the last 30 days, and false for a new device.',
   })
   @ApiResponse({ status: 200, description: 'The state of the sign-in request.' })
   @ApiResponse({ status: 403, description: 'The request came from a browser. Only the app can ask.' })

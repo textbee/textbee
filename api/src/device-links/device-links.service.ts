@@ -14,6 +14,8 @@ import { resolveSetting } from '../gateway/app-settings'
 import { normalizeOsFields } from '../gateway/os-version'
 import { deviceVersionCode } from '../gateway/push-ownership'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
+import { SMS } from '../gateway/schemas/sms.schema'
+import { SMSType } from '../gateway/sms-type.enum'
 import { appPublicUrl } from '../mail/email-links'
 import { MailService } from '../mail/mail.service'
 import { UserRollupService } from '../users/user-rollup.service'
@@ -59,6 +61,9 @@ import {
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
+// A reconnected device that received SMS this recently should keep receiving
+export const RECEIVE_SMS_LOOKBACK_MS = 30 * DAY_MS
+export const RECEIVE_SMS_LOOKUP_MAX_MS = 2000
 
 export const APPROVE_WINDOW_MS = 10 * MINUTE_MS
 export const COLLECT_WINDOW_MS = 30 * MINUTE_MS
@@ -161,6 +166,7 @@ export class DeviceLinksService {
     private readonly deviceLinkModel: Model<DeviceLinkDocument>,
     @InjectModel(Device.name) private readonly deviceModel: Model<DeviceDocument>,
     @InjectModel(ApiKey.name) private readonly apiKeyModel: Model<ApiKeyDocument>,
+    @InjectModel(SMS.name) private readonly smsModel: Model<SMS>,
     @InjectThrottlerStorage() private readonly throttlerStorage: ThrottlerStorage,
     private readonly authService: AuthService,
     private readonly billingService: BillingService,
@@ -515,8 +521,21 @@ export class DeviceLinksService {
     this.sendEmail(user, link, deviceName, keyName, replaced, now).catch((error) =>
       this.logger.error(`device link email failed: ${error?.message ?? error}`),
     )
+    // Looked up first, so the key check below comes after every wait
+    const suggestReceiveSms = await this.receivedSmsRecently(
+      link,
+      deviceId,
+      now,
+    )
     if (!(await this.keepCurrentKey(link._id, key.id))) return this.pendingAnswer()
-    return this.approvedAnswer(link, key.apiKey, deviceId, deviceName, user.email)
+    return this.approvedAnswer(
+      link,
+      key.apiKey,
+      deviceId,
+      deviceName,
+      user.email,
+      suggestReceiveSms,
+    )
   }
 
   private approvedAnswer(
@@ -525,6 +544,7 @@ export class DeviceLinksService {
     deviceId: Types.ObjectId,
     deviceName: string,
     email: string | undefined,
+    suggestReceiveSms: boolean,
   ): PollAnswer {
     return {
       status: 'approved',
@@ -536,6 +556,35 @@ export class DeviceLinksService {
       reconnected: link.action === 'reconnect',
       // Chosen at approval for a device that was off; otherwise the rule of the mode
       enable: link.turnOn ?? link.mode !== 'reconnect-only',
+      // The app asks for the receive permission during setup when true
+      suggestReceiveSms,
+    }
+  }
+
+  // A reconnected device that received at least one SMS in the last 30
+  // days. A new device has none. A failed or slow lookup suggests nothing.
+  private async receivedSmsRecently(
+    link: DeviceLink,
+    deviceId: Types.ObjectId,
+    now: Date,
+  ): Promise<boolean> {
+    if (link.action !== 'reconnect') return false
+    try {
+      const found = await this.smsModel
+        .exists({
+          device: deviceId,
+          type: SMSType.RECEIVED,
+          receivedAt: {
+            $gte: new Date(now.getTime() - RECEIVE_SMS_LOOKBACK_MS),
+            $lte: now,
+          },
+        })
+        // Well under the app's poll timeout, so the answer never waits on it
+        .maxTimeMS(RECEIVE_SMS_LOOKUP_MAX_MS)
+      return found !== null
+    } catch (error) {
+      this.logger.error(`received SMS lookup failed: ${error?.message ?? error}`)
+      return false
     }
   }
 
@@ -604,8 +653,20 @@ export class DeviceLinksService {
       await this.authService.revokeApiKeyIfLive(key.id)
       return this.pendingAnswer()
     }
+    const suggestReceiveSms = await this.receivedSmsRecently(
+      claimed,
+      claimed.deviceId,
+      new Date(),
+    )
     if (!(await this.keepCurrentKey(claimed._id, key.id))) return this.pendingAnswer()
-    return this.approvedAnswer(claimed, key.apiKey, claimed.deviceId, deviceName, user.email)
+    return this.approvedAnswer(
+      claimed,
+      key.apiKey,
+      claimed.deviceId,
+      deviceName,
+      user.email,
+      suggestReceiveSms,
+    )
   }
 
   /**

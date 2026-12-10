@@ -1,0 +1,70 @@
+// A sign-in that reconnects a device gives it to the install that signed in.
+// Every other install of the app, with another install id or with none, is
+// then a replaced install: the server keeps answering it, so it never retries
+// forever, but it no longer gets messages to send or holds the push address.
+
+import { AppNotice } from './app-settings'
+import { DeviceConfig } from './device-config'
+import { cleanInstallId } from './push-ownership'
+
+export const MOVED_NOTICE_TEXT =
+  'This device now runs in the new textbee app. You can remove this app.'
+
+export const MOVED_NOTICE: AppNotice = {
+  id: 'device-moved',
+  level: 'info',
+  text: MOVED_NOTICE_TEXT,
+  dismissible: false,
+}
+
+// The fields that hold the state; select: false on the device
+export const REPLACED_INSTALL_PROJECTION = {
+  '+replacedInstallAt': 1,
+  '+replacingInstallId': 1,
+  '+replacingInstallReceivesAt': 1,
+} as const
+
+export type ReplacedInstallDevice = {
+  replacedInstallAt?: Date | null
+  replacingInstallId?: string | null
+  replacingInstallReceivesAt?: Date | null
+}
+
+// The install id of a call: the header, else the body field of builds that send no header
+export function callerInstallId(
+  phone: { installId?: string } | undefined,
+  body?: { installId?: unknown } | null,
+): string {
+  return phone?.installId || cleanInstallId(body?.installId)
+}
+
+/**
+ * A call comes from a replaced install when a newer install took the device
+ * over and the call names another install or none. A call with a live
+ * sign-in key of the device never does: a sign-in gave it the device.
+ */
+export function fromReplacedInstall(
+  device: ReplacedInstallDevice | null | undefined,
+  installId: string,
+  signIn = false,
+): boolean {
+  return (
+    !signIn &&
+    !!device?.replacedInstallAt &&
+    !!device.replacingInstallId &&
+    installId !== device.replacingInstallId
+  )
+}
+
+// A received SMS from a replaced install is stored until the newer install
+// receives SMS itself; after that it would be a copy, so it is dropped
+export function dropsReceivedSms(
+  device: ReplacedInstallDevice | null | undefined,
+): boolean {
+  return !!device?.replacingInstallReceivesAt
+}
+
+// The config for a replaced install: the moved notice is its only notice
+export function movedConfig(config: DeviceConfig): DeviceConfig {
+  return { ...config, notices: [{ ...MOVED_NOTICE }] }
+}

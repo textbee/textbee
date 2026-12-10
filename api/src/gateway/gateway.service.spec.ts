@@ -32,6 +32,7 @@ import { readPipelineUpdate } from '../../test/pipeline-update'
 import { RegisterDeviceInputDTO, SendBulkSMSInputDTO, SendSMSInputDTO } from './gateway.dto'
 import { decodeCursor } from './cursor'
 import { APP_VERSION_HISTORY_PROJECTION } from './app-version-history'
+import { REPLACED_INSTALL_PROJECTION } from './replaced-install'
 import { User } from '../users/schemas/user.schema'
 import { UserRole } from '../users/user-roles.enum'
 import { BatchResponse } from 'firebase-admin/messaging'
@@ -1255,10 +1256,10 @@ describe('GatewayService', () => {
 
       const result = await service.updateDevice(mockDeviceId, mockDeviceInput)
 
-      expect(mockDeviceModel.findById).toHaveBeenCalledWith(
-        mockDeviceId,
-        APP_VERSION_HISTORY_PROJECTION,
-      )
+      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId, {
+        ...APP_VERSION_HISTORY_PROJECTION,
+        ...REPLACED_INSTALL_PROJECTION,
+      })
       expect(mockDeviceModel.findByIdAndUpdate).toHaveBeenCalledWith(
         mockDeviceId,
         // Setting enabled ends a dashboard disconnect record
@@ -1290,10 +1291,10 @@ describe('GatewayService', () => {
       await expect(
         service.updateDevice(mockDeviceId, mockDeviceInput),
       ).rejects.toThrow(HttpException)
-      expect(mockDeviceModel.findById).toHaveBeenCalledWith(
-        mockDeviceId,
-        APP_VERSION_HISTORY_PROJECTION,
-      )
+      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId, {
+        ...APP_VERSION_HISTORY_PROJECTION,
+        ...REPLACED_INSTALL_PROJECTION,
+      })
       expect(mockDeviceModel.findByIdAndUpdate).not.toHaveBeenCalled()
     })
 
@@ -3493,7 +3494,7 @@ describe('GatewayService', () => {
     it('should receive SMS successfully', async () => {
       const result = await service.receiveSMS(mockDeviceId, mockReceivedSmsData)
 
-      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId)
+      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId, REPLACED_INSTALL_PROJECTION)
       expect(mockBillingService.canPerformAction).toHaveBeenCalledWith(
         mockDevice.user.toString(),
         'receive_sms',
@@ -6394,7 +6395,13 @@ describe('GatewayService', () => {
 
         expect(mockDeviceModel.findById.mock.calls[0]).toEqual([
           deviceId,
-          { '+apiKey': 1, '+phoneId': 1, ...APP_VERSION_HISTORY_PROJECTION },
+          {
+            '+apiKey': 1,
+            '+phoneId': 1,
+            '+appPackage': 1,
+            ...APP_VERSION_HISTORY_PROJECTION,
+            ...REPLACED_INSTALL_PROJECTION,
+          },
         ])
       })
 

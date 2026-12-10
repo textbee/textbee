@@ -593,9 +593,16 @@ export class GatewayController {
   async receiveSMS(
     @Param('id') deviceId: string,
     @Body() dto: ReceivedSMSDTO,
+    @Request() req,
     @Headers('x-sdk-client') sdkClient?: string,
   ) {
-    const data = await this.gatewayService.receiveSMS(deviceId, dto, sdkClient)
+    const data = await this.gatewayService.receiveSMS(
+      deviceId,
+      dto,
+      sdkClient,
+      parseLinkHeaders(req?.headers),
+      !!signInKeyOf(req),
+    )
     return { data }
   }
 
@@ -618,9 +625,10 @@ export class GatewayController {
   async receiveSMSLegacy(
     @Param('id') deviceId: string,
     @Body() dto: ReceivedSMSDTO,
+    @Request() req,
     @Headers('x-sdk-client') sdkClient?: string,
   ) {
-    return await this.receiveSMS(deviceId, dto, sdkClient)
+    return await this.receiveSMS(deviceId, dto, req, sdkClient)
   }
 
   @ApiOperation({
@@ -895,8 +903,12 @@ export class GatewayController {
   @ApiResponse({ status: 429, description: 'Polled again within the cooldown.' })
   @UseGuards(AuthGuard, CanModifyDevice)
   @Get('/devices/:id/messages/pending')
-  async claimPendingMessages(@Param('id') deviceId: string) {
-    const data = await this.gatewayService.claimPendingMessages(deviceId)
+  async claimPendingMessages(@Param('id') deviceId: string, @Request() req) {
+    const data = await this.gatewayService.claimPendingMessages(
+      deviceId,
+      parseLinkHeaders(req?.headers),
+      !!signInKeyOf(req),
+    )
     return { data }
   }
 
@@ -918,8 +930,14 @@ export class GatewayController {
   async claimMessages(
     @Param('id') deviceId: string,
     @Body() input: ClaimMessagesInputDTO,
+    @Request() req,
   ) {
-    return this.gatewayService.claimMessages(deviceId, input)
+    return this.gatewayService.claimMessages(
+      deviceId,
+      input,
+      parseLinkHeaders(req?.headers),
+      !!signInKeyOf(req),
+    )
   }
 
   @ApiOperation({
