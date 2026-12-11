@@ -2,6 +2,7 @@
 // No React here: a Server Component and the proxy import this module.
 
 import { Routes } from '@/config/routes'
+import { siteOrigin } from '@/lib/site-url'
 
 const DEVICE_ID = /^[0-9a-f]{24}$/i
 
@@ -35,18 +36,9 @@ export function returnApps(
   return apps
 }
 
-const DEFAULT_SITE_URL = 'https://app.textbee.dev'
-
 // The dashboard of this site: the configured site address, or the public one
 export function dashboardUrl(siteUrl = process.env.NEXT_PUBLIC_SITE_URL): string {
-  let base = DEFAULT_SITE_URL
-  try {
-    const url = new URL(siteUrl ?? '')
-    if (url.protocol === 'https:' || url.protocol === 'http:') base = url.origin
-  } catch {
-    // Not set or not an address: the public site
-  }
-  return `${base}${Routes.dashboard}`
+  return `${siteOrigin(siteUrl)}${Routes.dashboard}`
 }
 
 /**
