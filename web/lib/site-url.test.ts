@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { siteOrigin } from './site-url'
 
 describe('siteOrigin', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('keeps a valid https origin', () => {
     expect(siteOrigin('https://dash.example.com')).toBe('https://dash.example.com')
   })
@@ -18,6 +22,11 @@ describe('siteOrigin', () => {
     expect(siteOrigin('not a url')).toBe('https://app.textbee.dev')
   })
   it('falls back when unset', () => {
-    expect(siteOrigin(undefined)).toBe('https://app.textbee.dev')
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', undefined)
+    expect(siteOrigin()).toBe('https://app.textbee.dev')
+  })
+  it('reads NEXT_PUBLIC_SITE_URL by default', () => {
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://self.example/dashboard')
+    expect(siteOrigin()).toBe('https://self.example')
   })
 })
