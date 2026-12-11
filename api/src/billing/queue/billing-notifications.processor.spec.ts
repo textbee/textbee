@@ -13,10 +13,18 @@ const chain = (value: any) => {
 
 describe('BillingNotificationsProcessor', () => {
   const savedInterval = process.env.DEFAULT_BILLING_INTERVAL
+  const savedApp = process.env.APP_PUBLIC_URL
+  const savedFrontend = process.env.FRONTEND_URL
   beforeAll(() => {
     process.env.DEFAULT_BILLING_INTERVAL = 'yearly'
+    delete process.env.APP_PUBLIC_URL
+    delete process.env.FRONTEND_URL
   })
   afterAll(() => {
+    if (savedApp === undefined) delete process.env.APP_PUBLIC_URL
+    else process.env.APP_PUBLIC_URL = savedApp
+    if (savedFrontend === undefined) delete process.env.FRONTEND_URL
+    else process.env.FRONTEND_URL = savedFrontend
     if (savedInterval === undefined) delete process.env.DEFAULT_BILLING_INTERVAL
     else process.env.DEFAULT_BILLING_INTERVAL = savedInterval
   })

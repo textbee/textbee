@@ -3,6 +3,7 @@ import { join } from 'path'
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model } from 'mongoose'
+import { appHost } from './email-links'
 import {
   MissingVariableError,
   placeholders,
@@ -97,6 +98,7 @@ export const allowedPlaceholders = (
     ...Object.keys(template.variables ?? {}),
     'year',
     'unsubscribeUrl',
+    'appHost',
   ])
   if (text.includes('{{usageBar}}')) USAGE_BAR_VARS.forEach((v) => allowed.add(v))
   return allowed
@@ -166,6 +168,8 @@ export class EmailTemplatesService {
     const template = this.getDefault(key)
     if (!template) throw new Error(`Unknown email template: ${key}`)
 
+    const allVars: TemplateVars = { ...vars, appHost: appHost() }
+
     const rows = await this.overrides()
     const row = rows.get(key)
     let enabled = typeof row?.enabled === 'boolean' ? row.enabled : template.enabled
@@ -220,7 +224,7 @@ export class EmailTemplatesService {
         continue
       }
       try {
-        const document = renderDocument({ ...copy, shell: template.shell }, footer, vars)
+        const document = renderDocument({ ...copy, shell: template.shell }, footer, allVars)
         return { template, enabled, version, document }
       } catch (e) {
         if (!(e instanceof MissingVariableError)) throw e
@@ -234,7 +238,7 @@ export class EmailTemplatesService {
       document: renderDocument(
         { ...bundled, shell: template.shell },
         defaultFooter.body,
-        vars,
+        allVars,
       ),
     }
   }

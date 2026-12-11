@@ -183,6 +183,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -207,7 +208,7 @@
       },
       "subject": "{{left}} messages left in your monthly allowance",
       "preheader": "Your monthly allowance is almost used.",
-      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U1_paid",
@@ -219,6 +220,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "billingUrl": "https://app.textbee.dev/dashboard/account/billing",
         "planName": "Pro",
@@ -231,7 +233,7 @@
       },
       "subject": "{{left}} messages left in your monthly allowance",
       "preheader": "Your monthly allowance is almost used.",
-      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour {{planName}} plan used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nYour plan: [app.textbee.dev]({{billingUrl}})"
+      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour {{planName}} plan used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nYour plan: [{{appHost}}]({{billingUrl}})"
     },
     {
       "key": "U2",
@@ -243,6 +245,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -266,7 +269,7 @@
       },
       "subject": "Monthly message limit reached",
       "preheader": "New messages are rejected until the allowance resets.",
-      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} messages in its monthly allowance. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} messages in its monthly allowance. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U2_paid",
@@ -278,6 +281,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "scaleMonthlyLimit": "25,000",
         "scaleDeviceLimit": "15",
@@ -294,7 +298,7 @@
       },
       "subject": "Monthly message limit reached",
       "preheader": "New messages are rejected until the allowance resets.",
-      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour {{planName}} plan used its {{limit}} messages for this billing period. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [app.textbee.dev]({{scaleUpgradeUrl}})"
+      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour {{planName}} plan used its {{limit}} messages for this billing period. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [{{appHost}}]({{scaleUpgradeUrl}})"
     },
     {
       "key": "U2_top",
@@ -328,6 +332,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -351,7 +356,7 @@
       },
       "subject": "{{left}} messages left today",
       "preheader": "Your daily limit is almost used.",
-      "body": "# Daily limit almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages today. The daily count resets at midnight UTC.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Daily limit almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages today. The daily count resets at midnight UTC.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U4",
@@ -363,6 +368,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -386,7 +392,7 @@
       },
       "subject": "Daily message limit reached",
       "preheader": "New messages are rejected until midnight UTC.",
-      "body": "# Daily message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} of today's messages. New messages are rejected until midnight UTC{{#localMidnight}} ({{localMidnight}} where you are){{/localMidnight}}.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Daily message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} of today's messages. New messages are rejected until midnight UTC{{#localMidnight}} ({{localMidnight}} where you are){{/localMidnight}}.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U5",
@@ -398,6 +404,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "upgradeUrl": "https://app.textbee.dev/checkout/pro?billingInterval=yearly",
         "attempted": "120",
@@ -408,7 +415,7 @@
       },
       "subject": "Your batch was not sent",
       "preheader": "Nothing was sent.",
-      "body": "# Your batch was not sent\n\nHi {{firstName}},\n\n{{#bulkLimit}}Your batch had {{attempted}} recipients, and your plan allows up to {{bulkLimit}} per batch. Nothing was sent.{{/bulkLimit}}{{#roomLeft}}Your batch had {{attempted}} recipients, but your account has {{roomLeft}} {{roomWindow}}. Nothing was sent. You can send it after {{roomResetNote}}.{{/roomLeft}}\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Your batch was not sent\n\nHi {{firstName}},\n\n{{#bulkLimit}}Your batch had {{attempted}} recipients, and your plan allows up to {{bulkLimit}} per batch. Nothing was sent.{{/bulkLimit}}{{#roomLeft}}Your batch had {{attempted}} recipients, but your account has {{roomLeft}} {{roomWindow}}. Nothing was sent. You can send it after {{roomResetNote}}.{{/roomLeft}}\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U6",
@@ -420,6 +427,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -440,7 +448,7 @@
       },
       "subject": "Your new phone was not added",
       "preheader": "Your plan's phone limit is reached.",
-      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour plan covers one active phone, and {{deviceName}} already uses it. To switch phones, turn off {{deviceName}} on the dashboard, then register the new one.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour plan covers one active phone, and {{deviceName}} already uses it. To switch phones, turn off {{deviceName}} on the dashboard, then register the new one.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U6_paid",
@@ -452,6 +460,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "billingUrl": "https://app.textbee.dev/dashboard/account/billing",
         "planName": "Pro",
@@ -459,7 +468,7 @@
       },
       "subject": "Your new phone was not added",
       "preheader": "Your plan's phone limit is reached.",
-      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour {{planName}} plan covers {{deviceLimit}} active phones, and all of them are in use. To swap phones, turn off one you no longer use on the dashboard.\n\nYour plan: [app.textbee.dev]({{billingUrl}})"
+      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour {{planName}} plan covers {{deviceLimit}} active phones, and all of them are in use. To swap phones, turn off one you no longer use on the dashboard.\n\nYour plan: [{{appHost}}]({{billingUrl}})"
     }
   ]
 }

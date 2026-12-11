@@ -38,6 +38,7 @@ describe('BillingService - signed email links', () => {
   beforeEach(() => {
     process.env = { ...env, EMAIL_LINK_SECRET: secret }
     delete process.env.APP_PUBLIC_URL
+    delete process.env.FRONTEND_URL
     jest.spyOn(console, 'error').mockImplementation(() => undefined)
   })
   afterEach(() => {

@@ -366,3 +366,47 @@ describe('U5 versions', () => {
     expect(r.document.text).not.toContain('left today')
   })
 })
+
+describe('app host in template copy', () => {
+  const env = { ...process.env }
+  afterEach(() => {
+    process.env = { ...env }
+  })
+
+  const u1Vars = () => {
+    const t = EMAIL_DEFAULTS.templates.find((x) => x.key === 'U1')
+    return { ...t.variables, upgradeUrl: 'https://x.test/up', year: '2026', unsubscribeUrl: 'https://x.test/u' }
+  }
+
+  it('shows the configured app host as link text', async () => {
+    process.env.APP_PUBLIC_URL = 'https://sms.example.test/'
+    const { service } = build()
+
+    const r = await service.render('U1', u1Vars())
+
+    expect(r.document.text).toContain('sms.example.test')
+    expect(r.document.text).not.toContain('app.textbee.dev')
+  })
+
+  it('falls back to FRONTEND_URL, then the hosted app', async () => {
+    delete process.env.APP_PUBLIC_URL
+    process.env.FRONTEND_URL = 'http://localhost:3000'
+    const { service } = build()
+    expect((await service.render('U1', u1Vars())).document.text).toContain('localhost:3000')
+
+    delete process.env.FRONTEND_URL
+    expect((await service.render('U1', u1Vars())).document.text).toContain('app.textbee.dev')
+  })
+
+  it('keeps a stored copy with the literal host working', async () => {
+    const t = EMAIL_DEFAULTS.templates.find((x) => x.key === 'U1')
+    const body = t.body.replace(/{{appHost}}/g, 'app.textbee.dev')
+    process.env.APP_PUBLIC_URL = 'https://sms.example.test'
+    const { service } = build([{ key: 'U1', body, version: 3 }])
+
+    const r = await service.render('U1', u1Vars())
+
+    expect(r.version).toBe(3)
+    expect(r.document.text).toContain('app.textbee.dev')
+  })
+})

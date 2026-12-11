@@ -24,6 +24,7 @@ import { resolveSimUsedReport } from '../gateway/sim-report'
 import { smsErrorFields } from '../gateway/sms-errors'
 import { WebhookQueueService } from './queue/webhook-queue.service'
 import { MailService } from '../mail/mail.service'
+import { appPublicUrl } from '../mail/email-links'
 import { firstName } from '../mail/first-name'
 import { skipReason } from '../mail/email-eligibility'
 import { UsersService } from '../users/users.service'
@@ -1266,7 +1267,7 @@ export class WebhookService {
       deletedAt: null,
     })
 
-    const ctaUrlBase = process.env.FRONTEND_URL || 'https://app.textbee.dev'
+    const ctaUrlBase = appPublicUrl()
     const disabledInThisRun: {
       subscriptionId: string
       deliveryUrl: string

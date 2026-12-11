@@ -385,7 +385,7 @@ export class BillingService {
 
       const checkoutOptions: models.CheckoutCreate = {
         products: orderedProductIds,
-        success_url: `${process.env.FRONTEND_URL}/dashboard/account?checkout-success=1&checkout_id={CHECKOUT_ID}`,
+        success_url: `${appPublicUrl()}/dashboard/account?checkout-success=1&checkout_id={CHECKOUT_ID}`,
         customer_email: user.email,
         customer_name: user.name,
         customer_ip_address: clientAddress.ip,
