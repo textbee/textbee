@@ -1,10 +1,12 @@
 import { Metadata } from 'next'
 import { PropsWithChildren } from 'react'
+import { Routes } from '@/config/routes'
+import { siteOrigin } from '@/lib/site-url'
 
 const title = 'Create a free textbee account'
 const description =
-  'Sign up for textbee and turn your Android phone into an SMS gateway with a REST API. Free plan, no credit card.'
-const url = 'https://app.textbee.dev/register'
+  'Create a textbee account and turn your Android phone into an SMS gateway with a REST API.'
+const url = `${siteOrigin()}${Routes.register}`
 
 export const metadata: Metadata = {
   title,
