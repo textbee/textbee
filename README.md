@@ -472,7 +472,9 @@ Fill in both `.env` files. The ones that matter first:
 |---|---|---|
 | `api/.env` | `MONGO_URI`, `MONGO_ROOT_USER`, `MONGO_ROOT_PASS` | Change the default user and password. The example URI already points at the `textbee-db` container |
 | `api/.env` | `JWT_SECRET` | A long random string |
-| `api/.env` | `FRONTEND_URL` | The public URL of your dashboard |
+| `api/.env` | `APP_PUBLIC_URL` | The public URL of your dashboard. Used in emails and redirects. `FRONTEND_URL` is the older name and still works when `APP_PUBLIC_URL` is unset |
+| `api/.env` | `API_PUBLIC_URL` | The public URL of your API. Used in email links. Set it whenever `EMAIL_LINK_SECRET` is set, or unsubscribe links point to the hosted API |
+| `api/.env` | `EMAIL_LINK_SECRET` | A long random string that signs unsubscribe and checkout links in emails |
 | `api/.env` | `FIREBASE_*` | Fields from your Firebase service account JSON |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Your SMTP server |
 | `api/.env` | `USE_SMS_QUEUE` | `true` to run sends through the Redis queue. Scheduled messages need it |

@@ -1,4 +1,4 @@
-import { billingEmailUrl, billingUrl, scaleUpgradeUrl, upgradeUrl } from './email-links'
+import { appHost, appPublicUrl, billingEmailUrl, billingUrl, scaleUpgradeUrl, upgradeUrl } from './email-links'
 
 describe('upgrade links', () => {
   const env = { ...process.env }
@@ -6,6 +6,7 @@ describe('upgrade links', () => {
   beforeEach(() => {
     process.env = { ...env }
     delete process.env.APP_PUBLIC_URL
+    delete process.env.FRONTEND_URL
     delete process.env.DEFAULT_BILLING_INTERVAL
   })
   afterAll(() => {
@@ -49,6 +50,7 @@ describe('email source on app links', () => {
   beforeEach(() => {
     process.env = { ...env }
     delete process.env.APP_PUBLIC_URL
+    delete process.env.FRONTEND_URL
     delete process.env.DEFAULT_BILLING_INTERVAL
   })
   afterAll(() => {
@@ -69,5 +71,35 @@ describe('email source on app links', () => {
       'https://app.textbee.dev/dashboard/account/billing?from=email&ref=U1_paid',
     )
     expect(billingUrl()).toBe('https://app.textbee.dev/dashboard/account/billing')
+  })
+})
+
+describe('app address', () => {
+  const env = { ...process.env }
+  beforeEach(() => {
+    process.env = { ...env }
+    delete process.env.APP_PUBLIC_URL
+    delete process.env.FRONTEND_URL
+  })
+  afterAll(() => {
+    process.env = env
+  })
+
+  it('prefers APP_PUBLIC_URL, then FRONTEND_URL, then the hosted app', () => {
+    expect(appPublicUrl()).toBe('https://app.textbee.dev')
+    process.env.FRONTEND_URL = 'http://localhost:3000/'
+    expect(appPublicUrl()).toBe('http://localhost:3000')
+    process.env.APP_PUBLIC_URL = 'https://sms.example.test'
+    expect(appPublicUrl()).toBe('https://sms.example.test')
+  })
+
+  it('falls back to the hosted host when the address has none', () => {
+    process.env.APP_PUBLIC_URL = 'localhost:3000'
+    expect(appHost()).toBe('app.textbee.dev')
+  })
+
+  it('gives the host for link text', () => {
+    process.env.APP_PUBLIC_URL = 'https://sms.example.test:8443/x'
+    expect(appHost()).toBe('sms.example.test:8443')
   })
 })

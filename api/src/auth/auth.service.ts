@@ -31,6 +31,7 @@ import {
   PasswordResetDocument,
 } from './schemas/password-reset.schema'
 import { MailService } from '../mail/mail.service'
+import { appPublicUrl } from '../mail/email-links'
 import { TurnstileService } from '../common/turnstile.service'
 import { escapeRegExp } from '../common/escape-regexp'
 import { pickLocation } from '../common/client-address'
@@ -463,7 +464,7 @@ export class AuthService {
     })
     await passwordReset.save()
 
-    const resetUrl = `${process.env.FRONTEND_URL || 'https://textbee.dev'}/reset-password?email=${encodeURIComponent(user.email)}&otp=${otp}`
+    const resetUrl = `${appPublicUrl()}/reset-password?email=${encodeURIComponent(user.email)}&otp=${otp}`
 
     await this.mailService.sendTemplated({
       key: 'T2',
@@ -656,7 +657,7 @@ export class AuthService {
       ...(source && { source }),
     }).save()
 
-    return `${process.env.FRONTEND_URL || 'https://textbee.dev'}/verify-email?userId=${user._id}&verificationCode=${verificationCode}`
+    return `${appPublicUrl()}/verify-email?userId=${user._id}&verificationCode=${verificationCode}`
   }
 
   async verifyEmail({ userId, verificationCode }) {
