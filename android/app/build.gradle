@@ -51,7 +51,9 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            // Shrink and optimize code, and drop unused resources, to keep the release build small
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig = signingConfigs.release
             manifestPlaceholders = [crashReportsEnabled: "true"]
