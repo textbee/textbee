@@ -11,6 +11,15 @@ export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL || HOSTED_API_BASE_URL
 ).replace(/\/+$/, '')
 
+// The API reference page lives at the root of the API host.
+export const apiReferenceUrl = (baseUrl: string = API_BASE_URL): string => {
+  try {
+    return `${new URL(baseUrl).origin}/`
+  } catch {
+    return 'https://api.textbee.dev/'
+  }
+}
+
 // The SDKs default to the hosted API, so only self-hosted setups need the URL.
 const IS_SELF_HOSTED = API_BASE_URL !== HOSTED_API_BASE_URL
 

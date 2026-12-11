@@ -272,6 +272,7 @@ describe('DeviceLinksService', () => {
     process.env = { ...env }
     delete process.env.TRUSTED_PROXY
     delete process.env.APP_PUBLIC_URL
+    delete process.env.FRONTEND_URL
     process.env.DEVICE_LINK_SECRET = 'test-secret'
     setPlatformValues({ deviceLinksEnabled: true })
     links = new FakeModel(['code', 'pollTokenHash'])

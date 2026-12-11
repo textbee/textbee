@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import * as handlebars from 'handlebars'
+import { appPublicUrl } from './email-links'
 
 export const TEMPLATE_DIR = path.join(__dirname, 'templates')
 const PARTIAL_DIR = path.join(TEMPLATE_DIR, 'partials')
@@ -9,6 +10,7 @@ const PARTIAL_DIR = path.join(TEMPLATE_DIR, 'partials')
 export const layoutContext = () => ({
   brandName: 'textbee.dev',
   year: new Date().getFullYear(),
+  dashboardUrl: `${appPublicUrl()}/dashboard`,
 })
 
 let env: typeof handlebars | undefined
