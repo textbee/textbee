@@ -13,7 +13,7 @@ export const appPublicUrl = () =>
 /** Host part of the app address, for link text in emails. */
 export const appHost = () => {
   try {
-    return new URL(appPublicUrl()).host
+    return new URL(appPublicUrl()).host || 'app.textbee.dev'
   } catch {
     return 'app.textbee.dev'
   }

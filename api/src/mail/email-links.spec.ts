@@ -93,6 +93,11 @@ describe('app address', () => {
     expect(appPublicUrl()).toBe('https://sms.example.test')
   })
 
+  it('falls back to the hosted host when the address has none', () => {
+    process.env.APP_PUBLIC_URL = 'localhost:3000'
+    expect(appHost()).toBe('app.textbee.dev')
+  })
+
   it('gives the host for link text', () => {
     process.env.APP_PUBLIC_URL = 'https://sms.example.test:8443/x'
     expect(appHost()).toBe('sms.example.test:8443')

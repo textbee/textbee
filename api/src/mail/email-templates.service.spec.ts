@@ -401,6 +401,7 @@ describe('app host in template copy', () => {
   it('keeps a stored copy with the literal host working', async () => {
     const t = EMAIL_DEFAULTS.templates.find((x) => x.key === 'U1')
     const body = t.body.replace(/{{appHost}}/g, 'app.textbee.dev')
+    process.env.APP_PUBLIC_URL = 'https://sms.example.test'
     const { service } = build([{ key: 'U1', body, version: 3 }])
 
     const r = await service.render('U1', u1Vars())

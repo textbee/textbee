@@ -71,6 +71,12 @@ describe('API reference link', () => {
     expect(apiReferenceUrl('http://localhost:3001/api/v1')).toBe('http://localhost:3001/')
   })
 
+  it('keeps a path prefix', async () => {
+    const { apiReferenceUrl } = await import('./snippets')
+    expect(apiReferenceUrl('https://example.com/textbee/api/v1')).toBe('https://example.com/textbee/')
+    expect(apiReferenceUrl('https://example.com/textbee/api/v1/')).toBe('https://example.com/textbee/')
+  })
+
   it('follows NEXT_PUBLIC_API_BASE_URL by default', async () => {
     vi.stubEnv('NEXT_PUBLIC_API_BASE_URL', 'https://sms.example.test/api/v1')
     const { apiReferenceUrl } = await import('./snippets')
