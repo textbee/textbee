@@ -11,6 +11,8 @@ export interface User {
   role?: string
   avatar?: string | null
   emailVerifiedAt?: string | null
+  // Missing on an older API.
+  emailVerificationWaived?: boolean
   onboardingCompletedAt?: string | null
   // Set when the user asks for deletion, which starts a 30-day window. Real
   // field on the user schema, and read by the account-deletion banner, but it

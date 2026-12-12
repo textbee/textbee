@@ -362,14 +362,21 @@ export class NotificationsService {
 
     // Only count events for records that exist, so a stale or invented id cannot
     // create state rows. The dismiss rule comes along because a dismissal has to
-    // be allowed before it is recorded.
+    // be allowed before it is recorded, and the variant ids because only those
+    // may become keys in the stats.
     const known = await this.notificationModel
       .find({ _id: { $in: [...byId.keys()].map((id) => new Types.ObjectId(id)) } })
-      .select('_id dismiss')
+      .select('_id dismiss variants.id')
       .lean()
     const knownIds = new Set(known.map((n: any) => String(n._id)))
     const dismissRules = new Map<string, any>(
       known.map((n: any) => [String(n._id), n.dismiss ?? {}]),
+    )
+    const variantIds = new Map<string, Set<string>>(
+      known.map((n: any) => [
+        String(n._id),
+        new Set<string>((n.variants ?? []).map((v: any) => v?.id)),
+      ]),
     )
 
     const stateOps: AnyBulkWriteOperation[] = []
@@ -391,7 +398,9 @@ export class NotificationsService {
 
       for (const event of group) {
         const variantId =
-          event.variantId && SAFE_VARIANT_ID.test(event.variantId)
+          event.variantId &&
+          SAFE_VARIANT_ID.test(event.variantId) &&
+          variantIds.get(id)?.has(event.variantId)
             ? event.variantId
             : undefined
 

@@ -78,9 +78,10 @@ describe('AuthController who-am-i', () => {
     signupLocation: { city: 'Toronto' },
   }
 
-  it('answers the whole account for a login session, as before', async () => {
-    const answer = await controller.whoAmI({ user })
-    expect(answer.data).toBe(user)
+  it('answers the whole account and the waiver flag for a login session', async () => {
+    await expect(controller.whoAmI({ user })).resolves.toEqual({
+      data: { ...user, emailVerificationWaived: false },
+    })
   })
 
   it('answers the whole account and the account label for a hand-made key', async () => {

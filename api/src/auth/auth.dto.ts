@@ -511,6 +511,15 @@ export class WhoAmIDTO extends UserDTO {
     example: 'sam@example.com',
   })
   accountLabel?: string
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the account can send and receive without verifying its email. Sent only for a dashboard session, not for an API key.',
+    example: false,
+  })
+  emailVerificationWaived?: boolean
 }
 
 export class WhoAmIResponseDTO {

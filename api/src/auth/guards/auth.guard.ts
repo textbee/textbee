@@ -45,7 +45,11 @@ export class AuthGuard implements CanActivate {
     }
 
     if (userId) {
-      const user = await this.usersService.findOne({ _id: userId })
+      // The waiver is for who-am-i. The user schema keeps it out of every reply.
+      const user = await this.usersService.findOne(
+        { _id: userId },
+        '+emailVerificationWaivedAt',
+      )
       if (user) {
         request.user = user
         this.authService.trackAccessLog({ request })

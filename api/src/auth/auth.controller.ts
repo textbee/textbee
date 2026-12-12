@@ -170,15 +170,21 @@ export class AuthController {
   @UseGuards(AuthGuard)
   @Get('/who-am-i')
   async whoAmI(@Request() req) {
-    // A login session gets the account as before
-    if (!req.apiKey) return { data: req.user }
+    const user =
+      typeof req.user?.toJSON === 'function' ? req.user.toJSON() : req.user
+    // The dashboard reads this to skip the verify email banner
+    if (!req.apiKey) {
+      const emailVerificationWaived = Boolean(
+        req.user?.emailVerificationWaivedAt,
+      )
+      return { data: { ...user, emailVerificationWaived } }
+    }
     // The app shows this label for the account; left out without an email
     const label = req.user?.email ? { accountLabel: req.user.email } : {}
     // A phone sign-in key gets only what the app shows
     if (req.apiKey.source === DEVICE_LINK_KEY_SOURCE) {
       return { data: { name: req.user?.name, email: req.user?.email, ...label } }
     }
-    const user = typeof req.user?.toJSON === 'function' ? req.user.toJSON() : req.user
     return { data: { ...user, ...label } }
   }
 

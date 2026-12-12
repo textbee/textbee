@@ -25,8 +25,8 @@ export class UsersService {
     @InjectModel(User.name) private userModel: Model<UserDocument>,
   ) {}
 
-  async findOne(params) {
-    return await this.userModel.findOne(params)
+  async findOne(params, projection?: string) {
+    return await this.userModel.findOne(params, projection)
   }
 
   async find(

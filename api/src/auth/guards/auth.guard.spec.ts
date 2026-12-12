@@ -54,7 +54,10 @@ describe('AuthGuard', () => {
       const request: any = { headers: { authorization: 'Bearer good' }, query: {} }
 
       await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
-      expect(usersService.findOne).toHaveBeenCalledWith({ _id: 'user_1' })
+      expect(usersService.findOne).toHaveBeenCalledWith(
+        { _id: 'user_1' },
+        '+emailVerificationWaivedAt',
+      )
       expect(request.user).toBe(user)
     })
 

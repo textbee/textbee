@@ -1354,7 +1354,7 @@ export class WebhookService {
             totalAttempts,
             failureRatePercent,
             lookbackDays,
-            ctaUrl: `${ctaUrlBase}/dashboard/account`,
+            ctaUrl: `${ctaUrlBase}/dashboard/webhooks`,
             ctaLabel: 'Re-enable in dashboard',
           },
         }, {
