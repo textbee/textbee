@@ -2,10 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing'
 import { getModelToken } from '@nestjs/mongoose'
 import { createHmac } from 'crypto'
 import { errors } from '@polar-sh/sdk/2026-10'
-import { Types } from 'mongoose'
+import mongoose, { Types } from 'mongoose'
 import { BillingService } from './billing.service'
 import { Plan } from './schemas/plan.schema'
-import { Subscription } from './schemas/subscription.schema'
+import { Subscription, SubscriptionSchema } from './schemas/subscription.schema'
 import { User } from '../users/schemas/user.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { PolarWebhookPayload } from './schemas/polar-webhook-payload.schema'
@@ -1664,7 +1664,53 @@ describe('BillingService - reads raise no usage notices', () => {
     expect(result.usage.monthlyRemaining).toBe(0)
     expect(result.usage.monthlyResetAt.getTime()).toBeGreaterThan(Date.now())
     expect(result.usage.monthlyPeriodStart.getUTCDate()).toBe(17)
+    expect(result.assignedManually).toBe(false)
     expect(notifyOnce).not.toHaveBeenCalled()
+  })
+})
+
+describe('BillingService - current subscription reply', () => {
+  const plan = { name: 'pro', dailyLimit: -1, monthlyLimit: 5000, bulkSendLimit: -1 }
+  const reply = (stored: Record<string, unknown>) => {
+    // A real document, because it keeps stored fields that the schema does not list
+    const doc = mongoose
+      .model('CurrentSubscriptionReply', SubscriptionSchema, undefined, { overwriteModels: true })
+      .hydrate({ _id: new Types.ObjectId(), status: 'active', amount: 10000, ...stored })
+    Object.defineProperty(doc, 'plan', { value: plan })
+    const service = new BillingService(
+      {} as any,
+      { findOne: () => ({ populate: async () => doc }) } as any,
+      {} as any,
+      { countDocuments: async () => 0 } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    )
+    return service.getCurrentSubscription({ _id: '507f1f77bcf86cd799439011' })
+  }
+
+  it('says a plan was assigned by hand without the admin fields', async () => {
+    const result = await reply({
+      assignedBy: 'admin@example.com',
+      assignedAt: new Date(),
+      assignedNote: 'internal note',
+      mergedInto: new Types.ObjectId(),
+    })
+
+    expect(result).toMatchObject({ status: 'active', amount: 10000, assignedManually: true })
+    for (const field of ['assignedBy', 'assignedAt', 'assignedNote', 'mergedInto']) {
+      expect(result).not.toHaveProperty(field)
+    }
+    expect(JSON.stringify(result)).not.toMatch(/admin@example\.com|internal note/)
+  })
+
+  it('reports a Polar subscription as not assigned by hand', async () => {
+    const result = await reply({ polarSubscriptionId: 'sub_1' })
+    expect(result).toMatchObject({ polarSubscriptionId: 'sub_1', assignedManually: false })
   })
 })
 

@@ -304,7 +304,7 @@ describe('SubscriptionInfo', () => {
         status: 'active',
         amount: 10000,
         currency: 'usd',
-        assignedBy: 'admin@example.com',
+        assignedManually: true,
       })
       render(<SubscriptionInfo />)
 

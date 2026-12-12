@@ -107,6 +107,10 @@ export type PolarSubscriptionSync = {
 
 const PAYMENT_ISSUE_STATUSES = ['past_due', 'incomplete', 'unpaid']
 
+// Admin tools store these on a subscription, outside the schema. They are not
+// for the customer.
+const ADMIN_ONLY_FIELDS = ['assignedBy', 'assignedAt', 'assignedNote', 'mergedInto']
+
 /**
  * How long an unpaid renewal keeps the plan's message limits, from
  * PAYMENT_GRACE_DAYS. Null when unset or invalid: the limits never change.
@@ -208,8 +212,12 @@ export class BillingService {
       .populate('plan')
 
     if (subscription) {
+      const visible: any = subscription.toObject()
+      const assignedManually = !!visible.assignedBy
+      for (const field of ADMIN_ONLY_FIELDS) delete visible[field]
       return {
-        ...subscription.toObject(),
+        ...(visible as Subscription),
+        assignedManually,
         usage: await this.usageSummary(user, subscription, subscription.plan),
       }
     }
@@ -219,6 +227,7 @@ export class BillingService {
     return {
       plan,
       isActive: true,
+      assignedManually: false,
       usage: await this.usageSummary(user, null, plan),
     }
   }

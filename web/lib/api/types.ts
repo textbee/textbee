@@ -213,7 +213,7 @@ export interface Subscription {
   status?: SubscriptionStatus
   polarSubscriptionId?: string
   /** Set when the plan was assigned by hand, outside Polar. */
-  assignedBy?: string
+  assignedManually?: boolean
   amount?: number
   currency?: string
   recurringInterval?: string

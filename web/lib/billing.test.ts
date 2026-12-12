@@ -166,9 +166,14 @@ describe('deriveBillingState', () => {
         plan: { name: 'custom-100-mo' },
         status: 'active',
         amount: 10000,
-        assignedBy: 'admin@example.com',
+        assignedManually: true,
       })
       expect(state.canManageBilling).toBe(false)
+    })
+
+    it('is true for an amount when an older API omits assignedManually', () => {
+      const state = deriveBillingState({ plan: { name: 'pro' }, status: 'active', amount: 999 })
+      expect(state.canManageBilling).toBe(true)
     })
 
     it('is true with a Polar subscription that has no charge', () => {

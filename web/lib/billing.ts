@@ -78,7 +78,7 @@ export function deriveBillingState(
       !isFree &&
       Boolean(
         subscription?.polarSubscriptionId ||
-          ((subscription?.amount ?? 0) > 0 && !subscription?.assignedBy)
+          ((subscription?.amount ?? 0) > 0 && !subscription?.assignedManually)
       ),
     isCanceling: !isFree && subscription?.cancelAtPeriodEnd === true,
     hasPaymentIssue:
