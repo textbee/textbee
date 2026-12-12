@@ -117,6 +117,35 @@ describe('a browser that never had the engine', () => {
 })
 
 describe('which implementation mounts', () => {
+  it('keeps the built-in messages while a failed feed is asked again', async () => {
+    let calls = 0
+    server.use(
+      http.get(feedUrl, () => {
+        calls += 1
+        return calls === 1 ? HttpResponse.error() : new Promise(() => undefined)
+      }),
+    )
+    const queryClient = makeTestQueryClient()
+    renderStack(queryClient)
+    await screen.findByTestId('legacy-stack')
+
+    void queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    await waitFor(() => expect(calls).toBe(2))
+
+    expect(screen.getByTestId('legacy-stack')).toBeInTheDocument()
+  })
+
+  it('shows the built-in messages when the browser blocks storage', () => {
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    server.use(http.get(feedUrl, () => new Promise(() => undefined)))
+    renderStack()
+
+    expect(screen.getByTestId('legacy-stack')).toBeInTheDocument()
+    read.mockRestore()
+  })
+
   it('forgets the engine once the flag is off', async () => {
     server.use(
       http.get(feedUrl, () => HttpResponse.json(mockNotificationFeedDisabled)),

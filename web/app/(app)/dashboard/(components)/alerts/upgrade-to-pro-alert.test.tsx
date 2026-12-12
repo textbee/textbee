@@ -133,8 +133,23 @@ describe('UpgradeToProAlert', () => {
     )
   })
 
-  it('reads well without a reset date', () => {
-    useSubscription.mockReturnValue(freeAt(100, 300))
+  it('shows nothing during a payment hold, which has its own alert', () => {
+    const state = freeAt(100, 300)
+    useSubscription.mockReturnValue({
+      ...state,
+      data: { ...state.data, usage: { ...state.data.usage, paymentHold: true } },
+    })
+    const { container } = render(<UpgradeToProAlert />)
+
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it.each([undefined, 'not a date'])('reads well with the reset date %s', (monthlyResetAt) => {
+    const state = freeAt(100, 300)
+    useSubscription.mockReturnValue({
+      ...state,
+      data: { ...state.data, usage: { ...state.data.usage, monthlyResetAt } },
+    })
     render(<UpgradeToProAlert />)
 
     expect(screen.getByText(/stopped until your limit resets\. Upgrade/)).toBeInTheDocument()
