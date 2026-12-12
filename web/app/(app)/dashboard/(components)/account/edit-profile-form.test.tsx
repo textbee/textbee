@@ -7,9 +7,10 @@ type UpdateOptions = {
   onError?: (err: unknown) => void
 }
 
-const { toast, updateOptions } = vi.hoisted(() => ({
+const { toast, updateOptions, accountFields } = vi.hoisted(() => ({
   toast: vi.fn(),
   updateOptions: {} as UpdateOptions,
+  accountFields: {} as { emailVerificationWaived?: boolean },
 }))
 
 const httpError = (message: unknown) =>
@@ -23,7 +24,12 @@ vi.mock('@/hooks/use-toast', () => ({
 
 vi.mock('@/lib/api', () => ({
   useCurrentUser: () => ({
-    data: { name: 'Ada', email: 'ada@example.com', phone: '+10000000000' },
+    data: {
+      name: 'Ada',
+      email: 'ada@example.com',
+      phone: '+10000000000',
+      ...accountFields,
+    },
     isLoading: false,
     refetch: vi.fn(),
   }),
@@ -53,6 +59,7 @@ describe('EditProfileForm', () => {
     vi.clearAllMocks()
     updateOptions.onSuccess = undefined
     updateOptions.onError = undefined
+    accountFields.emailVerificationWaived = undefined
   })
 
   it('shows a failed update as a destructive toast', () => {
@@ -122,5 +129,13 @@ describe('EditProfileForm', () => {
       '/verify-email'
     )
     expect(screen.getByPlaceholderText('Enter your email')).toBeDisabled()
+  })
+
+  it('shows no verify link when the account does not need to verify', () => {
+    accountFields.emailVerificationWaived = true
+    render(<EditProfileForm />)
+
+    expect(screen.queryByRole('link', { name: /verify/i })).toBeNull()
+    expect(screen.queryByText('Verified')).toBeNull()
   })
 })

@@ -1428,3 +1428,48 @@ describe('WebhookService payload error text', () => {
     expect(payload).not.toHaveProperty('deviceMessage')
   })
 })
+
+describe('WebhookService auto-disable email', () => {
+  const appUrl = process.env.APP_PUBLIC_URL
+  const adminEmail = process.env.ADMIN_EMAIL
+
+  afterEach(() => {
+    if (appUrl === undefined) delete process.env.APP_PUBLIC_URL
+    else process.env.APP_PUBLIC_URL = appUrl
+    if (adminEmail !== undefined) process.env.ADMIN_EMAIL = adminEmail
+  })
+
+  it('links the button to the webhooks page', async () => {
+    process.env.APP_PUBLIC_URL = 'https://app.example.com'
+    delete process.env.ADMIN_EMAIL
+    const sendEmailFromTemplate = jest.fn().mockResolvedValue(undefined)
+    const service = new WebhookService(
+      {
+        find: jest.fn().mockResolvedValue([{ _id: 'ws_1', user: 'u1' }]),
+        updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      } as any,
+      {
+        aggregate: jest
+          .fn()
+          .mockResolvedValueOnce([{ _id: 'ws_1', count: 1000 }])
+          .mockResolvedValueOnce([]),
+      } as any,
+      {} as any,
+      { sendEmailFromTemplate } as any,
+      {
+        findOne: jest
+          .fn()
+          .mockResolvedValue({ _id: 'u1', email: 'sam@example.com' }),
+      } as any,
+      {} as any,
+      {} as any,
+    )
+
+    await (service as any).disableSubscriptionsWithHighFailureRate()
+
+    expect(sendEmailFromTemplate).toHaveBeenCalledTimes(1)
+    expect(sendEmailFromTemplate.mock.calls[0][0].context.ctaUrl).toBe(
+      'https://app.example.com/dashboard/webhooks',
+    )
+  })
+})

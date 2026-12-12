@@ -23,7 +23,8 @@ const isInt32 = (value: unknown) =>
 const stringOrNull = (value: unknown) => value === null || typeof value === 'string'
 
 describe('app replies: GET /auth/who-am-i', () => {
-  const controller = new AuthController({} as any, {} as any, {} as any, {} as any)
+  const usersService = { isEmailVerificationWaived: async () => false }
+  const controller = new AuthController({} as any, usersService as any, {} as any, {} as any)
   const user = new Users({
     name: 'Sam Example',
     email: 'sam@example.com',
@@ -59,7 +60,7 @@ describe('app replies: GET /auth/who-am-i', () => {
     expect(stringOrNull(data.email)).toBe(true)
     expect(data).toMatchObject({ name: 'Sam Example', email: 'sam@example.com' })
     expect(data).not.toHaveProperty('accountLabel')
-    expect(data).toEqual(asSent(user))
+    expect(data).toEqual({ ...asSent(user), emailVerificationWaived: false })
   })
 })
 
