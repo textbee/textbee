@@ -211,6 +211,7 @@ export interface Subscription {
   plan?: Plan
   usage?: SubscriptionUsage
   status?: SubscriptionStatus
+  polarSubscriptionId?: string
   amount?: number
   currency?: string
   recurringInterval?: string

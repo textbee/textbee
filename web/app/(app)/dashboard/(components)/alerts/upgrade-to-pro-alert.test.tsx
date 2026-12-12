@@ -180,4 +180,29 @@ describe('UpgradeToProAlert', () => {
       '/checkout/scale?billingInterval=yearly&from=app_usage_alert'
     )
   })
+  it.each(
+    ['past_due', 'unpaid', 'incomplete'].flatMap((status) => [
+      [status, 4500, '⚠️ Approaching Pro limit!', "You've used 90% of your monthly SMS limit (4500/5000)."],
+      [status, 5000, '⚠️ Monthly limit exceeded!', "You've used 5000 of 5000 SMS this month."],
+    ] as const)
+  )('shows usage but no button to a Pro account that is %s at %i', (status, used, headline, usage) => {
+    useSubscription.mockReturnValue({
+      data: {
+        plan: { name: 'pro' },
+        status,
+        usage: {
+          monthlyUsagePercentage: used / 50,
+          monthlyLimit: 5000,
+          processedSmsLastMonth: used,
+        },
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<UpgradeToProAlert />)
+
+    expect(screen.getByText(headline)).toBeInTheDocument()
+    expect(screen.getByText(usage)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
 })

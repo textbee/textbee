@@ -132,9 +132,43 @@ describe('deriveBillingState', () => {
     })
   })
 
+  describe('hasPaymentIssue', () => {
+    it.each([
+      ['past_due', true],
+      ['unpaid', true],
+      ['incomplete', true],
+      ['active', false],
+      ['canceled', false],
+    ])('for a Pro subscription that is %s: %s', (status, expected) => {
+      expect(deriveBillingState({ ...proPayload, status }).hasPaymentIssue).toBe(expected)
+    })
+
+    it('is false on the free plan and while nothing has loaded', () => {
+      expect(
+        deriveBillingState({ plan: { name: 'free' }, status: 'past_due' }).hasPaymentIssue
+      ).toBe(false)
+      expect(deriveBillingState(undefined).hasPaymentIssue).toBe(false)
+    })
+  })
+
   describe('canManageBilling', () => {
     it('is false for a free account with nothing to manage', () => {
       expect(deriveBillingState(freePayload).canManageBilling).toBe(false)
+    })
+
+    it('is false for a paid plan set by hand, which has no Polar customer', () => {
+      const state = deriveBillingState({ plan: { name: 'pro' }, status: 'active' })
+      expect(state.canManageBilling).toBe(false)
+    })
+
+    it('is true with a Polar subscription that has no charge', () => {
+      const state = deriveBillingState({
+        plan: { name: 'pro' },
+        status: 'active',
+        amount: 0,
+        polarSubscriptionId: 'sub_1',
+      })
+      expect(state.canManageBilling).toBe(true)
     })
 
     it('is true for a subscriber', () => {

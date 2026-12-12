@@ -1,7 +1,7 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useBillingPlans, useSubscription } from '@/lib/api'
-import { freePromotionEligible } from '@/lib/billing'
+import { deriveBillingState, freePromotionEligible } from '@/lib/billing'
 import { formatDateTime } from '@/lib/format'
 import {
   checkoutPath,
@@ -151,18 +151,25 @@ export default function UpgradeToProAlert() {
   if (planName === 'pro') {
     if (monthlyUsagePercentage < 80) return null
 
+    // The API refuses a plan change until the failed payment is fixed.
+    const { hasPaymentIssue } = deriveBillingState(currentSubscription)
+
     const scaleAlertConfig =
       atMonthlyLimit
         ? {
             bgColor: 'border-destructive/30 bg-destructive/[0.07]',
-            message: '⚠️ Monthly limit exceeded! Upgrade to Scale for 25,000 SMS/mo.',
+            message: hasPaymentIssue
+              ? '⚠️ Monthly limit exceeded!'
+              : '⚠️ Monthly limit exceeded! Upgrade to Scale for 25,000 SMS/mo.',
             subMessage: `You've used ${processedSmsLastMonth} of ${monthlyLimit} SMS this month.`,
             buttonText: 'Upgrade to Scale!',
             buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
           }
         : {
             bgColor: 'border-warning/30 bg-warning/[0.08]',
-            message: '⚠️ Approaching Pro limit! Scale up to 25,000 SMS/mo.',
+            message: hasPaymentIssue
+              ? '⚠️ Approaching Pro limit!'
+              : '⚠️ Approaching Pro limit! Scale up to 25,000 SMS/mo.',
             subMessage: `You've used ${shownPercentage}% of your monthly SMS limit (${processedSmsLastMonth}/${monthlyLimit}).`,
             buttonText: 'Upgrade to Scale',
             buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
@@ -177,33 +184,35 @@ export default function UpgradeToProAlert() {
           <span className='w-full sm:flex-1 text-center sm:text-left text-xs md:text-sm'>
             {scaleAlertConfig.subMessage}
           </span>
-          <div className='w-full sm:w-auto mt-2 sm:mt-0 flex justify-center sm:justify-end flex-wrap gap-1 md:gap-2'>
-            <Button
-              variant='outline'
-              size='sm'
-              asChild
-              className={`${scaleAlertConfig.buttonColor} text-xs md:text-sm`}
-            >
-              <Link href={checkoutPath('scale', undefined, 'app_usage_alert')}>
-                {scaleAlertConfig.buttonText}
-              </Link>
-            </Button>
-            {/* The dashboard has no pricing route; /#pricing was its own root. */}
-            <Button
-              variant='outline'
-              size='sm'
-              asChild
-              className='text-xs md:text-sm'
-            >
-              <Link
-                href={`${Routes.landingPage}/pricing`}
-                target='_blank'
-                rel='noopener noreferrer'
+          {!hasPaymentIssue && (
+            <div className='w-full sm:w-auto mt-2 sm:mt-0 flex justify-center sm:justify-end flex-wrap gap-1 md:gap-2'>
+              <Button
+                variant='outline'
+                size='sm'
+                asChild
+                className={`${scaleAlertConfig.buttonColor} text-xs md:text-sm`}
               >
-                Learn More
-              </Link>
-            </Button>
-          </div>
+                <Link href={checkoutPath('scale', undefined, 'app_usage_alert')}>
+                  {scaleAlertConfig.buttonText}
+                </Link>
+              </Button>
+              {/* The dashboard has no pricing route; /#pricing was its own root. */}
+              <Button
+                variant='outline'
+                size='sm'
+                asChild
+                className='text-xs md:text-sm'
+              >
+                <Link
+                  href={`${Routes.landingPage}/pricing`}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                >
+                  Learn More
+                </Link>
+              </Button>
+            </div>
+          )}
         </AlertDescription>
       </Alert>
     )

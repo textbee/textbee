@@ -24,7 +24,12 @@ export type BillingState = {
   canManageBilling: boolean
   /** A paid subscription that ends at the period end and will not renew. */
   isCanceling: boolean
+  /** A failed payment. The API refuses every plan change until it is paid. */
+  hasPaymentIssue: boolean
 }
+
+// Keep in step with PAYMENT_ISSUE_STATUSES in the API's billing service.
+const PAYMENT_ISSUE_STATUSES = ['past_due', 'incomplete', 'unpaid']
 
 /**
  * Interpret a /billing/current-subscription payload.
@@ -67,8 +72,14 @@ export function deriveBillingState(
     hasBillingDates: Boolean(
       subscription?.subscriptionStartDate || subscription?.currentPeriodEnd
     ),
-    canManageBilling: !isFree,
+    // Plans set by hand have no Polar customer. Older Polar rows may lack the
+    // id, but they carry the charged amount.
+    canManageBilling:
+      !isFree &&
+      Boolean(subscription?.polarSubscriptionId || (subscription?.amount ?? 0) > 0),
     isCanceling: !isFree && subscription?.cancelAtPeriodEnd === true,
+    hasPaymentIssue:
+      !!status && tier?.id !== 'free' && PAYMENT_ISSUE_STATUSES.includes(status),
   }
 }
 

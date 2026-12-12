@@ -237,6 +237,78 @@ describe('SubscriptionInfo', () => {
     })
   })
 
+  describe('payment actions by plan and status', () => {
+    const PORTAL = 'https://polar.sh/textbee/portal/request?email=user%40example.com'
+    const PRICING = ['Compare all plans', 'https://textbee.dev/pricing']
+    const REDUCED = 'Your subscription payment failed, so your message limits are reduced.'
+    const links = () =>
+      screen
+        .getAllByRole('link')
+        .map((link) => [link.textContent, link.getAttribute('href')])
+
+    const paid = (name: string, status: string, paymentHold = false) => ({
+      ...proSubscription,
+      plan: { ...proSubscription.plan, name },
+      usage: { ...proSubscription.usage, paymentHold },
+      status,
+    })
+
+    it.each(
+      ['pro', 'scale', 'custom-100-mo'].flatMap((name) =>
+        ['past_due', 'unpaid', 'incomplete'].map((status) => [name, status])
+      )
+    )('%s, %s: only Update payment', (name, status) => {
+      setSubscription(paid(name, status))
+      render(<SubscriptionInfo />)
+
+      expect(links()).toEqual([['Update payment', PORTAL], PRICING])
+      expect(screen.queryByText(REDUCED)).not.toBeInTheDocument()
+    })
+
+    it('says the limits are reduced only on a payment hold', () => {
+      setSubscription(paid('pro', 'past_due', true))
+      render(<SubscriptionInfo />)
+
+      expect(screen.getByText(REDUCED)).toBeInTheDocument()
+      expect(links()).toEqual([['Update payment', PORTAL], PRICING])
+    })
+
+    it('asks for the payment first when a past due plan is also set to cancel', () => {
+      setSubscription({ ...paid('pro', 'past_due'), cancelAtPeriodEnd: true })
+      render(<SubscriptionInfo />)
+
+      expect(links()).toEqual([['Update payment', PORTAL], PRICING])
+    })
+
+    it.each([
+      [
+        'pro',
+        [
+          ['Upgrade to Scale', '/checkout/scale?billingInterval=yearly&from=app_billing'],
+          ['Manage subscription', PORTAL],
+        ],
+      ],
+      ['scale', [['Manage subscription', PORTAL]]],
+      ['custom-100-mo', [['Manage subscription', PORTAL]]],
+    ])('%s, active: keeps its buttons', (name, expected) => {
+      setSubscription(paid(name, 'active'))
+      render(<SubscriptionInfo />)
+
+      expect(links()).toEqual([...expected, PRICING])
+      expect(screen.queryByText(REDUCED)).not.toBeInTheDocument()
+    })
+
+    it.each(['active', 'past_due'])(
+      'sends a %s plan without a Polar subscription to support, not the portal',
+      (status) => {
+        setSubscription({ plan: { name: 'scale' }, status })
+        render(<SubscriptionInfo />)
+
+        expect(links()).toEqual([['Contact support', 'mailto:support@textbee.dev'], PRICING])
+      }
+    )
+  })
+
   // A paid plan whose payload genuinely lost its status is a different case
   // from a free account, and must not be quietly reported as either Active or
   // Free.

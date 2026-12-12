@@ -271,6 +271,10 @@ export default function CheckoutPage({
       : undefined
     const changeList =
       changeInterval === 'yearly' ? tier?.yearlyPrice : tier?.monthlyPrice
+    const isMonthlyToYearly =
+      planChange.currentPlan === planChange.newPlan &&
+      planChange.currentInterval === 'monthly' &&
+      planChange.newInterval === 'yearly'
     return (
       <CheckoutShell>
         <h1 className='text-lg font-semibold'>Confirm your plan change</h1>
@@ -299,11 +303,14 @@ export default function CheckoutPage({
         )}
 
         <p className='text-sm text-muted-foreground'>
-          The change takes effect immediately. The price difference for the
-          remainder of your billing period is prorated by our payment provider
-          {planChange.isUpgrade
-            ? ' and may be charged to your payment method right away.'
-            : ' and credited towards your upcoming invoices.'}
+          The change takes effect immediately.{' '}
+          {isMonthlyToYearly
+            ? 'You are charged for the year now, with your current discount if you have one, minus the unused part of your current month.'
+            : `The price difference for the remainder of your billing period is prorated by our payment provider ${
+                planChange.isUpgrade
+                  ? 'and may be charged to your payment method right away.'
+                  : 'and credited towards your upcoming invoices.'
+              }`}
         </p>
 
         {planChange.cancelAtPeriodEnd && (

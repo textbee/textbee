@@ -47,7 +47,9 @@ describe('RateLimitError', () => {
     render(<RateLimitError errorData={planLimit} variant={variant} />)
 
     const link = screen.getByRole('link', { name: 'Upgrade Plan' })
-    expect(link.getAttribute('href')).toContain('/checkout/pro')
+    expect(link.getAttribute('href')).toBe(
+      '/checkout/pro?billingInterval=yearly&from=app_limit_error'
+    )
     expect(screen.getByText('or wait for your limit to reset')).toBeTruthy()
   })
 
@@ -64,6 +66,69 @@ describe('RateLimitError', () => {
       expect(screen.getByText('Your last payment did not go through.')).toBeTruthy()
     }
   )
+})
+
+const SCALE_MONTHLY = '/checkout/scale?billingInterval=monthly&from=app_limit_error'
+const SCALE_YEARLY = '/checkout/scale?billingInterval=yearly&from=app_limit_error'
+const BILLING = '/dashboard/account/billing'
+const SUPPORT = 'mailto:support@textbee.dev'
+
+describe.each(['alert', 'inline'] as const)('RateLimitError by plan (%s)', (variant) => {
+  // The Discord help line is always there, so it is left out.
+  const buttons = () =>
+    screen
+      .queryAllByRole('link')
+      .filter((link) => link.textContent !== 'community on Discord')
+      .map((link) => [link.textContent, link.getAttribute('href')])
+
+  it.each([
+    ['pro', 'active', 'month', 'Upgrade to Scale', SCALE_MONTHLY],
+    ['pro', 'active', 'monthly', 'Upgrade to Scale', SCALE_MONTHLY],
+    ['pro', 'active', 'year', 'Upgrade to Scale', SCALE_YEARLY],
+    ['pro', 'active', undefined, 'Upgrade to Scale', SCALE_YEARLY],
+    ['scale', 'active', 'month', 'Contact support', SUPPORT],
+    ['custom-100-mo', 'active', 'month', 'Contact support', SUPPORT],
+  ])('%s, %s, %s: %s', (name, status, recurringInterval, label, href) => {
+    useSubscription.mockReturnValue({ data: { plan: { name }, status, recurringInterval } })
+    render(<RateLimitError errorData={planLimit} variant={variant} />)
+
+    expect(buttons()).toEqual([[label, href]])
+    expect(screen.getByText('or wait for your limit to reset')).toBeTruthy()
+  })
+
+  it.each(
+    ['pro', 'scale', 'custom-100-mo'].flatMap((name) =>
+      ['past_due', 'unpaid', 'incomplete'].map((status) => [name, status])
+    )
+  )('%s, %s: only Update payment', (name, status) => {
+    useSubscription.mockReturnValue({
+      data: { plan: { name }, status, recurringInterval: 'month' },
+    })
+    render(<RateLimitError errorData={planLimit} variant={variant} />)
+
+    expect(buttons()).toEqual([['Update payment', BILLING]])
+    expect(screen.queryByText('or wait for your limit to reset')).toBeNull()
+  })
+
+  it.each([
+    ['plan limit', planLimit],
+    ['unpaid renewal', unpaid],
+  ])('shows no button until the subscription has loaded (%s)', (_, errorData) => {
+    useSubscription.mockReturnValue({ data: undefined, error: null })
+    render(<RateLimitError errorData={errorData} variant={variant} />)
+
+    expect(buttons()).toEqual([])
+    expect(screen.queryByText('or wait for your limit to reset')).toBeNull()
+  })
+
+  it('offers Pro when the subscription request fails', () => {
+    useSubscription.mockReturnValue({ data: undefined, error: new Error('x') })
+    render(<RateLimitError errorData={planLimit} variant={variant} />)
+
+    expect(buttons()).toEqual([
+      ['Upgrade Plan', '/checkout/pro?billingInterval=yearly&from=app_limit_error'],
+    ])
+  })
 })
 
 describe('RateLimitError with a live promotion', () => {
@@ -86,7 +151,7 @@ describe('RateLimitError with a live promotion', () => {
     render(<RateLimitError errorData={planLimit} />)
 
     expect(screen.queryByText(/% off/)).toBeNull()
-    expect(screen.getByRole('link', { name: 'Upgrade Plan' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Upgrade to Scale' })).toBeTruthy()
   })
 
   it('shows no offer while a renewal is unpaid', () => {
@@ -103,5 +168,26 @@ describe('formatRateLimitMessageForToast', () => {
       'Your account has used all 50 messages. Please upgrade your plan or wait for your limit to reset.'
     )
     expect(formatRateLimitMessageForToast(unpaid)).toBe('Your last payment did not go through.')
+  })
+  it.each([
+    ['free', undefined, 'Please upgrade your plan or wait for your limit to reset.'],
+    ['pro', 'active', 'Please upgrade to Scale or wait for your limit to reset.'],
+    [
+      'scale',
+      'active',
+      'Please contact support@textbee.dev or wait for your limit to reset.',
+    ],
+    [
+      'custom-100-mo',
+      'active',
+      'Please contact support@textbee.dev or wait for your limit to reset.',
+    ],
+    ['pro', 'past_due', 'Please update your payment on the billing page.'],
+    ['pro', 'unpaid', 'Please update your payment on the billing page.'],
+    ['scale', 'incomplete', 'Please update your payment on the billing page.'],
+  ])('fits the plan: %s, %s', (name, status, hint) => {
+    expect(formatRateLimitMessageForToast(planLimit, { plan: { name }, status })).toBe(
+      `Your account has used all 50 messages. ${hint}`
+    )
   })
 })

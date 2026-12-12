@@ -19,6 +19,8 @@ export type PlanFactInput = {
   rotation: number
   // New account: no link unless a limit is nearly full
   quiet: boolean
+  // The API refuses a plan change until the failed payment is fixed
+  paymentIssue?: boolean
 }
 
 export type PlanFact = {
@@ -134,8 +136,12 @@ export function pickPlanFact(input: PlanFactInput): PlanFact | null {
   const nextTier = findPlanTier(isFree ? 'pro' : isPro ? 'scale' : undefined)
   const nextPlan = nextTier && plans?.find((p) => planKey(p.name) === nextTier.id)
 
-  // Scale and custom plans never get a link; a payment hold has its own alert
-  const linkAllowed = !!nextTier && !usage.paymentHold && (alert ? true : isFree && !quiet)
+  // Scale and custom plans never get a link; a failed payment has its own alert
+  const linkAllowed =
+    !!nextTier &&
+    !usage.paymentHold &&
+    !input.paymentIssue &&
+    (alert ? true : isFree && !quiet)
 
   let measure: Measure
   if (alert) {
