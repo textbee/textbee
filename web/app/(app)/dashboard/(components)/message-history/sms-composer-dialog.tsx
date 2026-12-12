@@ -60,7 +60,7 @@ export default function SmsComposerDialog({
   errorTitle,
 }: SmsComposerDialogProps) {
   const { data: devices } = useDevices()
-  const { data: subscription } = useSubscription()
+  const { data: subscription, isError: subscriptionFailed } = useSubscription()
   const { mutate: sendSms, isPending: isSendingSms } = useSendSms()
 
   const {
@@ -101,7 +101,8 @@ export default function SmsComposerDialog({
         const description = formattedError.isRateLimit
           ? formatRateLimitMessageForToast(
               formattedError.rateLimitData,
-              subscription
+              subscription,
+              subscriptionFailed
             )
           : formattedError.message || 'Please try again.'
         toast({ title: errorTitle, description, variant: 'destructive' })

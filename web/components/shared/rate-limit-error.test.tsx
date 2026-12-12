@@ -121,6 +121,16 @@ describe.each(['alert', 'inline'] as const)('RateLimitError by plan (%s)', (vari
     expect(screen.queryByText('or wait for your limit to reset')).toBeNull()
   })
 
+  it('still offers Scale to Pro when only a refetch fails', () => {
+    useSubscription.mockReturnValue({
+      data: { plan: { name: 'pro' }, status: 'active', recurringInterval: 'month' },
+      error: new Error('x'),
+    })
+    render(<RateLimitError errorData={planLimit} variant={variant} />)
+
+    expect(buttons()).toEqual([['Upgrade to Scale', SCALE_MONTHLY]])
+  })
+
   it('offers Pro when the subscription request fails', () => {
     useSubscription.mockReturnValue({ data: undefined, error: new Error('x') })
     render(<RateLimitError errorData={planLimit} variant={variant} />)
@@ -163,8 +173,14 @@ describe('RateLimitError with a live promotion', () => {
 })
 
 describe('formatRateLimitMessageForToast', () => {
-  it('adds the upgrade hint to a plan limit only', () => {
+  it('gives no advice until the subscription has loaded', () => {
     expect(formatRateLimitMessageForToast(planLimit)).toBe(
+      'Your account has used all 50 messages.'
+    )
+  })
+
+  it('keeps the upgrade hint when the subscription request fails', () => {
+    expect(formatRateLimitMessageForToast(planLimit, undefined, true)).toBe(
       'Your account has used all 50 messages. Please upgrade your plan or wait for your limit to reset.'
     )
     expect(formatRateLimitMessageForToast(unpaid)).toBe('Your last payment did not go through.')

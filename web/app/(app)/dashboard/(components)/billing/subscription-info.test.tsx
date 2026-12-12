@@ -298,6 +298,19 @@ describe('SubscriptionInfo', () => {
       expect(screen.queryByText(REDUCED)).not.toBeInTheDocument()
     })
 
+    it('sends a plan set by hand with an amount to support', () => {
+      setSubscription({
+        plan: { name: 'custom-100-mo' },
+        status: 'active',
+        amount: 10000,
+        currency: 'usd',
+        assignedBy: 'admin@example.com',
+      })
+      render(<SubscriptionInfo />)
+
+      expect(links()).toEqual([['Contact support', 'mailto:support@textbee.dev'], PRICING])
+    })
+
     it.each(['active', 'past_due'])(
       'sends a %s plan without a Polar subscription to support, not the portal',
       (status) => {

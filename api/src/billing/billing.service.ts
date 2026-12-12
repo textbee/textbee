@@ -1786,12 +1786,19 @@ export class BillingService {
               monthly: `Your last payment did not go through, so your account is limited to ${monthlyLimit} messages for this billing period, and they are used. Sent and received messages both count. ${fixPayment}`,
               daily: `Your last payment did not go through, so your account is limited to ${dailyLimit} messages a day, and today's are used. Sent and received messages both count. ${fixPayment}`,
             }[tripped]
+        // Every plan change is refused until the payment goes through.
+        const canUpgrade =
+          plan.name === 'free' ||
+          !PAYMENT_ISSUE_STATUSES.includes(subscription?.status)
+        const orUpgrade = canUpgrade
+          ? ', or upgrade your plan to keep sending now'
+          : ''
         const planMessage = !reached
           ? `This batch had ${value} recipients and your account has ${roomText}. Nothing was sent.`
           : {
-              bulk: `This batch has ${value} recipients, and your plan allows ${bulkSendLimit} per batch. Nothing was sent. Split it into smaller batches or upgrade your plan.`,
-              monthly: `Your account has used its ${monthlyLimit} messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ${formatDateTime(period.end, now)}, or upgrade your plan to keep sending now.`,
-              daily: `Your account has used all ${dailyLimit} messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC, or upgrade your plan to keep sending now.`,
+              bulk: `This batch has ${value} recipients, and your plan allows ${bulkSendLimit} per batch. Nothing was sent. Split it into smaller batches${canUpgrade ? ' or upgrade your plan' : ''}.`,
+              monthly: `Your account has used its ${monthlyLimit} messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ${formatDateTime(period.end, now)}${orUpgrade}.`,
+              daily: `Your account has used all ${dailyLimit} messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC${orUpgrade}.`,
             }[tripped]
         const message = paymentHold ? holdMessage : planMessage
 

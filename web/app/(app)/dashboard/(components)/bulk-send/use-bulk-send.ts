@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { ApiEndpoints } from '@/config/api'
 import { invalidateAfterSend, useDevices, useSubscription } from '@/lib/api'
+import { deriveBillingState } from '@/lib/billing'
 import { getSegmentInfo } from '@/lib/sms'
 import {
   buildRecipientPlan,
@@ -298,6 +299,7 @@ export function useBulkSend() {
     devices,
     maxRows,
     paymentHold: subscription?.usage?.paymentHold === true,
+    hasPaymentIssue: deriveBillingState(subscription).hasPaymentIssue,
     resetFile,
     rowCapExceeded,
     rowCapUnknown,

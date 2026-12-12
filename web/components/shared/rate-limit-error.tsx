@@ -148,10 +148,13 @@ export function RateLimitError({
  */
 export function formatRateLimitMessageForToast(
   errorData?: RateLimitErrorData,
-  subscription?: Subscription
+  subscription?: Subscription,
+  subscriptionFailed = false
 ): string {
   const baseMessage = errorData?.message || 'You have reached your usage limit.'
   if (errorData?.paymentHold) return baseMessage
+  // No advice until the plan is known
+  if (!subscription && !subscriptionFailed) return baseMessage
   const { hasPaymentIssue, upgradeTier } = deriveBillingState(subscription)
   if (hasPaymentIssue) {
     return `${baseMessage} Please update your payment on the billing page.`

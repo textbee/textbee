@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { forwardRef, useImperativeHandle } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import DeviceList from './device-list'
@@ -20,10 +20,11 @@ const MINUTE_MS = 60 * 1000
 const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE_MS).toISOString()
 
 let devices: Device[] = []
+let subscription: unknown = undefined
 
 vi.mock('@/lib/api', () => ({
   useDevices: () => ({ isPending: false, error: null, data: devices, refetch: vi.fn() }),
-  useSubscription: () => ({ data: undefined }),
+  useSubscription: () => ({ data: subscription }),
   useDeleteDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useSetDefaultDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateSimNumbers: () => ({ mutate: vi.fn(), isPending: false, error: null }),
@@ -402,5 +403,33 @@ describe('DeviceList revoked API key', () => {
     const r = row(/Pixel 8/)
     expect(within(r).getByText(REVOKED_HELP)).toBeInTheDocument()
     expect(within(r).getByText(/Update available/)).toBeInTheDocument()
+  })
+})
+
+describe('DeviceList at the device limit', () => {
+  const atLimit = (status: string) => ({ plan: { name: 'pro' }, status, usage: { deviceLimit: 1 } })
+
+  afterEach(() => {
+    subscription = undefined
+  })
+
+  it('offers an upgrade to a healthy account', () => {
+    devices = [device({})]
+    subscription = atLimit('active')
+    render(<DeviceList />)
+
+    expect(screen.getByRole('link', { name: 'Upgrade plan' })).toHaveAttribute(
+      'href',
+      'https://textbee.dev/pricing'
+    )
+  })
+
+  it.each(['past_due', 'unpaid', 'incomplete'])('shows the limit without an upgrade when %s', (status) => {
+    devices = [device({})]
+    subscription = atLimit(status)
+    render(<DeviceList />)
+
+    expect(screen.getByText(/You've reached your plan's limit of/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Upgrade plan' })).not.toBeInTheDocument()
   })
 })

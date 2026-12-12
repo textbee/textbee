@@ -85,6 +85,31 @@ describe('UsageSummary', () => {
     )
   })
 
+  it.each(['past_due', 'unpaid', 'incomplete'])(
+    'offers the payment update, not an upgrade, when %s',
+    async (status) => {
+      subscriptionResponding({
+        ...mockSubscription,
+        plan: { ...mockSubscription.plan, name: 'pro' },
+        status,
+        usage: {
+          ...mockSubscription.usage,
+          processedSmsToday: 4500,
+          dailyRemaining: 500,
+          dailyUsagePercentage: 90,
+        },
+      })
+
+      renderWithProviders(<UsageSummary />)
+
+      expect(await screen.findByRole('link', { name: 'Update payment' })).toHaveAttribute(
+        'href',
+        '/dashboard/account/billing'
+      )
+      expect(screen.queryByRole('link', { name: /upgrade/i })).not.toBeInTheDocument()
+    }
+  )
+
   it('says the limit is reached rather than showing a remaining count', async () => {
     subscriptionResponding({
       ...mockSubscription,

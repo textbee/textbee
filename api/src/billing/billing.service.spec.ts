@@ -1196,6 +1196,53 @@ describe('BillingService - canPerformAction account checks', () => {
       })
     })
 
+    describe.each([
+      ['active', true],
+      ['past_due', false],
+      ['unpaid', false],
+      ['incomplete', false],
+    ])('limit text inside the grace period, %s', (status, upgrade) => {
+      const orUpgrade = upgrade ? ', or upgrade your plan to keep sending now' : ''
+      const reject = async (action: 'send_sms' | 'bulk_send_sms', value: number) => {
+        const error: any = await service
+          .canPerformAction(userId, action, value)
+          .catch((e) => e)
+        expect(error.getStatus()).toBe(429)
+        expect(error.getResponse()).not.toHaveProperty('paymentHold')
+        return error.getResponse().message
+      }
+
+      it('monthly', async () => {
+        givenPastDue(1, { status })
+        givenCounts(10, 5500)
+
+        const message = await reject('send_sms', 1)
+        expect(message).toContain(
+          'Your account has used its 5000 messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ',
+        )
+        expect(message.endsWith(`${orUpgrade}.`)).toBe(true)
+        expect(message.includes('upgrade')).toBe(upgrade)
+      })
+
+      it('daily', async () => {
+        givenPastDue(1, { status }, { ...proPlan, dailyLimit: 1000 })
+        givenCounts(1000, 1200)
+
+        expect(await reject('send_sms', 1)).toBe(
+          `Your account has used all 1000 messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC${orUpgrade}.`,
+        )
+      })
+
+      it('batch', async () => {
+        givenPastDue(1, { status }, { ...proPlan, bulkSendLimit: 500 })
+        givenCounts(0, 0)
+
+        expect(await reject('bulk_send_sms', 600)).toBe(
+          `This batch has 600 recipients, and your plan allows 500 per batch. Nothing was sent. Split it into smaller batches${upgrade ? ' or upgrade your plan' : ''}.`,
+        )
+      })
+    })
+
     it('ignores the status on the free plan', async () => {
       mockSubscriptionModel.findOne.mockResolvedValue({
         plan: freePlan._id,

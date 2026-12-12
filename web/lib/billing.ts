@@ -72,11 +72,14 @@ export function deriveBillingState(
     hasBillingDates: Boolean(
       subscription?.subscriptionStartDate || subscription?.currentPeriodEnd
     ),
-    // Plans set by hand have no Polar customer. Older Polar rows may lack the
-    // id, but they carry the charged amount.
+    // Plans set by hand have no Polar customer, even with an amount. Older
+    // Polar rows may lack the id, but they carry the charged amount.
     canManageBilling:
       !isFree &&
-      Boolean(subscription?.polarSubscriptionId || (subscription?.amount ?? 0) > 0),
+      Boolean(
+        subscription?.polarSubscriptionId ||
+          ((subscription?.amount ?? 0) > 0 && !subscription?.assignedBy)
+      ),
     isCanceling: !isFree && subscription?.cancelAtPeriodEnd === true,
     hasPaymentIssue:
       !!status && tier?.id !== 'free' && PAYMENT_ISSUE_STATUSES.includes(status),

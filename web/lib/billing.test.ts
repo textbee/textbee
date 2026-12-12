@@ -161,6 +161,16 @@ describe('deriveBillingState', () => {
       expect(state.canManageBilling).toBe(false)
     })
 
+    it('is false for a plan set by hand with an amount', () => {
+      const state = deriveBillingState({
+        plan: { name: 'custom-100-mo' },
+        status: 'active',
+        amount: 10000,
+        assignedBy: 'admin@example.com',
+      })
+      expect(state.canManageBilling).toBe(false)
+    })
+
     it('is true with a Polar subscription that has no charge', () => {
       const state = deriveBillingState({
         plan: { name: 'pro' },
