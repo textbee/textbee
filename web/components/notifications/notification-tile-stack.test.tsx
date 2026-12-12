@@ -17,6 +17,7 @@ import { NotificationProvider } from './notification-provider'
 import { NotificationTileStack } from './notification-tile-stack'
 import { NotificationModalHost } from './notification-modal-host'
 import { migrationMarkerKey } from './dismissal-migration'
+import { ENGINE_MARKER_KEY } from './engine-marker'
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? ''
 const feedUrl = `${API}${ApiEndpoints.notifications.feed()}`
@@ -64,9 +65,69 @@ beforeEach(() => {
   window.localStorage.clear()
   window.sessionStorage.clear()
   toastSpy.mockClear()
+  // This browser had the engine last time, so it waits for the feed.
+  window.localStorage.setItem(ENGINE_MARKER_KEY, '1')
+})
+
+describe('a browser that never had the engine', () => {
+  beforeEach(() => window.localStorage.removeItem(ENGINE_MARKER_KEY))
+
+  const renderBoth = () =>
+    renderWithProviders(
+      <NotificationProvider>
+        <NotificationTileStack />
+        <NotificationModalHost />
+      </NotificationProvider>,
+      { queryClient: retryingQueryClient() },
+    )
+
+  it('shows the built-in messages at once while the feed hangs', () => {
+    server.use(http.get(feedUrl, () => new Promise(() => undefined)))
+    renderBoth()
+
+    // Synchronous on purpose: no waiting for any answer.
+    expect(screen.getByTestId('legacy-stack')).toBeInTheDocument()
+    expect(screen.getByTestId('legacy-modal-host')).toBeInTheDocument()
+  })
+
+  it('keeps the same built-in messages mounted when the engine is off', async () => {
+    let answered = false
+    server.use(
+      http.get(feedUrl, () => {
+        answered = true
+        return HttpResponse.json(mockNotificationFeedDisabled)
+      }),
+    )
+    renderBoth()
+    const first = screen.getByTestId('legacy-stack')
+    await waitFor(() => expect(answered).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(screen.getByTestId('legacy-stack')).toBe(first)
+    expect(window.localStorage.getItem(ENGINE_MARKER_KEY)).toBeNull()
+  })
+
+  it('moves to the engine when the feed turns it on, and remembers that', async () => {
+    renderStack()
+
+    expect(await screen.findByText('Upgrade to Pro')).toBeInTheDocument()
+    expect(screen.queryByTestId('legacy-stack')).not.toBeInTheDocument()
+    expect(window.localStorage.getItem(ENGINE_MARKER_KEY)).toBe('1')
+  })
 })
 
 describe('which implementation mounts', () => {
+  it('forgets the engine once the flag is off', async () => {
+    server.use(
+      http.get(feedUrl, () => HttpResponse.json(mockNotificationFeedDisabled)),
+    )
+    renderStack()
+
+    await waitFor(() =>
+      expect(window.localStorage.getItem(ENGINE_MARKER_KEY)).toBeNull(),
+    )
+  })
+
   it('renders the engine and not the legacy stack when the flag is on', async () => {
     renderStack()
 

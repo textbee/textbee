@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { mockBillingPlans, mockBillingPlansWithPromotion } from '@/test/fixtures'
+import { formatDateTime } from '@/lib/format'
 import UpgradeToProAlert from './upgrade-to-pro-alert'
 
 const useSubscription = vi.fn()
@@ -11,10 +12,10 @@ vi.mock('@/lib/api', () => ({
   useBillingPlans: () => useBillingPlans(),
 }))
 
-const freeAt = (monthlyUsagePercentage: number) => ({
+const freeAt = (monthlyUsagePercentage: number, processedSmsLastMonth = 3 * monthlyUsagePercentage) => ({
   data: {
     plan: { name: 'free' },
-    usage: { monthlyUsagePercentage, monthlyLimit: 300, processedSmsLastMonth: 30 },
+    usage: { monthlyUsagePercentage, monthlyLimit: 300, processedSmsLastMonth },
   },
   isLoading: false,
   error: null,
@@ -62,7 +63,7 @@ describe('UpgradeToProAlert', () => {
 
   it.each([
     [80, /Approaching limit/],
-    [100, /Monthly limit exceeded/],
+    [100, /Monthly limit reached/],
   ])('keeps the limit headline at %i%% and adds the sale line', (percent, headline) => {
     useSubscription.mockReturnValue(freeAt(percent))
     render(<UpgradeToProAlert />)
@@ -100,27 +101,83 @@ describe('UpgradeToProAlert', () => {
     expect(screen.queryByText(/discount/i)).not.toBeInTheDocument()
   })
 
-  it('shows no sale or plain upgrade while promotions are off', () => {
-    const { container } = render(<UpgradeToProAlert showPromotions={false} />)
-    expect(container).toBeEmptyDOMElement()
-
+  it('keeps a new free account at 0% on the plain upgrade message', () => {
+    useSubscription.mockReturnValue(freeAt(0, 0))
     useBillingPlans.mockReturnValue({ data: mockBillingPlans })
-    const { container: plain } = render(<UpgradeToProAlert showPromotions={false} />)
-    expect(plain).toBeEmptyDOMElement()
+    render(<UpgradeToProAlert />)
+
+    expect(screen.getByRole('link', { name: /pro|upgrade/i })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=yearly&from=app_usage_alert'
+    )
   })
 
-  it('still warns about the monthly limit while promotions are off', () => {
-    useSubscription.mockReturnValue(freeAt(100))
-    render(<UpgradeToProAlert showPromotions={false} />)
+  it('says when sending starts again at the monthly limit', () => {
+    const resetAt = '2026-10-17T12:15:00.000Z'
+    const state = freeAt(100, 300)
+    useSubscription.mockReturnValue({
+      ...state,
+      data: { ...state.data, usage: { ...state.data.usage, monthlyResetAt: resetAt } },
+    })
+    render(<UpgradeToProAlert />)
 
     expect(
-      screen.getByText(/Monthly limit exceeded/)
+      screen.getByText(
+        `⚠️ Monthly limit reached! Sending is stopped until ${formatDateTime(resetAt)}. Upgrade to keep sending now.`
+      )
     ).toBeInTheDocument()
-    // No sale line, and the button sells the usual checkout
-    expect(screen.queryByText(/Spring offer/)).not.toBeInTheDocument()
+    expect(screen.getByText(/You've used 300 of 300 SMS this month\./)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Upgrade Now!' })).toHaveAttribute(
       'href',
       '/checkout/pro?billingInterval=yearly&from=app_usage_alert'
+    )
+  })
+
+  it('reads well without a reset date', () => {
+    useSubscription.mockReturnValue(freeAt(100, 300))
+    render(<UpgradeToProAlert />)
+
+    expect(screen.getByText(/stopped until your limit resets\. Upgrade/)).toBeInTheDocument()
+  })
+
+  it('does not call 299 of 300 the limit, although it rounds to 100%', () => {
+    useSubscription.mockReturnValue(freeAt(100, 299))
+    render(<UpgradeToProAlert />)
+
+    expect(screen.getByText(/Approaching limit/)).toBeInTheDocument()
+    expect(screen.getByText(/You've used 99% of your monthly SMS limit \(299\/300\)/)).toBeInTheDocument()
+  })
+
+  it.each([
+    [79, 237, /Unlock premium features, priority support/],
+    [80, 240, /Approaching limit/],
+  ])('switches to the warning at 80%% (%i%%)', (percent, used, text) => {
+    useSubscription.mockReturnValue(freeAt(percent, used))
+    useBillingPlans.mockReturnValue({ data: mockBillingPlans })
+    render(<UpgradeToProAlert />)
+
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it.each([
+    [4975, /Approaching Pro limit/, 'Upgrade to Scale'],
+    [5000, /Monthly limit exceeded! Upgrade to Scale/, 'Upgrade to Scale!'],
+  ])('offers Scale to a Pro account at %i of 5000', (used, headline, button) => {
+    useSubscription.mockReturnValue({
+      data: {
+        plan: { name: 'pro' },
+        status: 'active',
+        usage: { monthlyUsagePercentage: 100, monthlyLimit: 5000, processedSmsLastMonth: used },
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<UpgradeToProAlert />)
+
+    expect(screen.getByText(headline)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: button })).toHaveAttribute(
+      'href',
+      '/checkout/scale?billingInterval=yearly&from=app_usage_alert'
     )
   })
 })

@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import { useSession } from 'next-auth/react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -25,6 +26,7 @@ import {
   markMigrated,
   pendingDismissals,
 } from './dismissal-migration'
+import { engineWasOn, rememberEngine } from './engine-marker'
 
 // After the carry-over posts succeed, only the feed refetch is retried.
 const MIGRATION_REFETCH_ATTEMPTS = 3
@@ -33,6 +35,8 @@ const MIGRATION_REFETCH_DELAY_MS = 1000
 // Which implementation should render. The dashboard has two: the engine, and the
 // built-in messages that predate it. Exactly one is mounted.
 export type NotificationMode = 'loading' | 'engine' | 'legacy'
+
+const noSubscription = () => () => undefined
 
 interface NotificationContextValue {
   mode: NotificationMode
@@ -77,13 +81,26 @@ export function NotificationProvider({
   const impressionsInFlight = useRef(new Set<string>())
   const [dismissingIds, setDismissingIds] = useState<string[]>([])
 
+  // False on the server and for the first paint, so hydration matches.
+  const waitsForFeed = useSyncExternalStore(
+    noSubscription,
+    engineWasOn,
+    () => false,
+  )
+  const engineEnabled = data?.engineEnabled
+  useEffect(() => {
+    if (engineEnabled !== undefined) rememberEngine(engineEnabled)
+  }, [engineEnabled])
+
   const mode: NotificationMode = useMemo(() => {
     // An error with no data falls back to the built-in messages rather than to
     // an empty slot. A failed refetch keeps the feed it already has.
     if (isError && !data) return 'legacy'
-    if (isLoading || !data) return 'loading'
+    // No answer yet: the built-in messages show at once, unless this browser
+    // had the engine last time.
+    if (isLoading || !data) return waitsForFeed ? 'loading' : 'legacy'
     return data.engineEnabled ? 'engine' : 'legacy'
-  }, [data, isError, isLoading])
+  }, [data, isError, isLoading, waitsForFeed])
 
   // Set once this page load's carry-over has landed and the feed refetched.
   const [migratedNow, setMigratedNow] = useState(false)
