@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { ArrowRight, CalendarDays, Clock, Infinity as InfinityIcon } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSubscription } from '@/lib/api'
+import { deriveBillingState } from '@/lib/billing'
 import { formatDateTime } from '@/lib/format'
 import { deriveUsage, type UsageWindow } from '@/lib/usage'
 import { cn } from '@/lib/utils'
@@ -19,11 +20,13 @@ function UsageTile({
   window: usageWindow,
   icon: Icon,
   isLoading,
+  hasPaymentIssue,
 }: {
   title: string
   window: UsageWindow
   icon: typeof Clock
   isLoading: boolean
+  hasPaymentIssue: boolean
 }) {
   if (isLoading) {
     return (
@@ -99,7 +102,7 @@ function UsageTile({
                   href='/dashboard/account/billing'
                   className='inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline'
                 >
-                  Upgrade
+                  {hasPaymentIssue ? 'Update payment' : 'Upgrade'}
                   <ArrowRight className='h-3 w-3' />
                 </Link>
               )}
@@ -140,6 +143,7 @@ function UsageTile({
 export default function UsageSummary() {
   const { data: subscription, isPending } = useSubscription()
   const { daily, monthly } = deriveUsage(subscription)
+  const { hasPaymentIssue } = deriveBillingState(subscription)
 
   return (
     <>
@@ -148,12 +152,14 @@ export default function UsageSummary() {
         window={daily}
         icon={Clock}
         isLoading={isPending}
+        hasPaymentIssue={hasPaymentIssue}
       />
       <UsageTile
         title='Billing period'
         window={monthly}
         icon={CalendarDays}
         isLoading={isPending}
+        hasPaymentIssue={hasPaymentIssue}
       />
     </>
   )

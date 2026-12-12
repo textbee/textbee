@@ -323,6 +323,44 @@ describe('CheckoutPage with a live promotion', () => {
   })
 })
 
+describe('CheckoutPage plan change text', () => {
+  const PRORATED =
+    'The change takes effect immediately. The price difference for the remainder of your billing period is prorated by our payment provider '
+
+  it.each([
+    [
+      'pro', 'monthly', 'pro', 'yearly', false,
+      'The change takes effect immediately. You are charged for the year now, with your current discount if you have one, minus the unused part of your current month.',
+    ],
+    ['pro', 'yearly', 'pro', 'monthly', false, `${PRORATED}and credited towards your upcoming invoices.`],
+    ['scale', 'monthly', 'pro', 'yearly', false, `${PRORATED}and credited towards your upcoming invoices.`],
+    ['pro', 'monthly', 'scale', 'yearly', true, `${PRORATED}and may be charged to your payment method right away.`],
+    ['pro', 'monthly', 'scale', 'monthly', true, `${PRORATED}and may be charged to your payment method right away.`],
+  ])(
+    '%s %s to %s %s',
+    async (currentPlan, currentInterval, newPlan, newInterval, isUpgrade, text) => {
+      search = `billingInterval=${newInterval}`
+      post.mockResolvedValueOnce({
+        data: {
+          planChange: {
+            currentPlan,
+            currentInterval,
+            newPlan,
+            newInterval,
+            isUpgrade,
+            cancelAtPeriodEnd: false,
+          },
+        },
+      })
+
+      await renderPage()
+
+      const note = await screen.findByText(/The change takes effect immediately/)
+      expect(note.textContent).toBe(text)
+    }
+  )
+})
+
 describe('CheckoutPage signed out', () => {
   it('requests no subscription and no checkout, and logs in back to this checkout', async () => {
     sessionStatus = 'unauthenticated'

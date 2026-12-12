@@ -26,6 +26,7 @@ export default function UploadStep({ bulk }: { bulk: BulkSendState }) {
     fileWarning,
     maxRows,
     paymentHold,
+    hasPaymentIssue,
     resetFile,
     rowCapExceeded,
     recipientCount,
@@ -153,7 +154,9 @@ export default function UploadStep({ bulk }: { bulk: BulkSendState }) {
               or split the file into smaller batches
               {paymentHold
                 ? '. Your limits are reduced until your subscription payment goes through.'
-                : ', or upgrade your plan.'}
+                : hasPaymentIssue
+                  ? '.'
+                  : ', or upgrade your plan.'}
             </AlertDescription>
           </Alert>
         )}

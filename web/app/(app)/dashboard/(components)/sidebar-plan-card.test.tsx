@@ -184,6 +184,17 @@ describe('SidebarPlanCard', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
+  it.each(['past_due', 'unpaid', 'incomplete'])('has no link for Pro that is %s', (status) => {
+    const state = subscription('pro', { processedSmsLastMonth: 4500 })
+    useSubscription.mockReturnValue({ ...state, data: { ...state.data, status } })
+    useDevices.mockReturnValue(devices(1))
+    render(<SidebarPlanCard />)
+
+    expect(screen.getByText('4,500 of 5,000')).toBeInTheDocument()
+    expect(screen.getByText('500 left this month.')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
   it('keeps showing usage when a refetch fails', () => {
     useSubscription.mockReturnValue({ ...subscription('free'), error: new Error('x') })
     render(<SidebarPlanCard />)

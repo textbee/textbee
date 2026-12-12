@@ -9,6 +9,7 @@ import {
   useDevices,
   useSubscription,
 } from '@/lib/api'
+import { deriveBillingState } from '@/lib/billing'
 import { cn } from '@/lib/utils'
 import { pickPlanFact, type PlanFact, type PlanFactTone } from './sidebar-plan-fact'
 
@@ -70,6 +71,7 @@ export default function SidebarPlanCard() {
     plans,
     rotation,
     quiet: isNewAccountQuiet(user.data),
+    paymentIssue: deriveBillingState(subscription.data).hasPaymentIssue,
   })
   if (!fact) return null
 

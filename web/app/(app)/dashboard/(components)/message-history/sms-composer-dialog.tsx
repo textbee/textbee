@@ -27,7 +27,7 @@ import { toast } from '@/hooks/use-toast'
 import { formatError } from '@/lib/utils/errorHandler'
 import { formatRateLimitMessageForToast } from '@/components/shared/rate-limit-error'
 import { formatDeviceName } from '@/lib/utils'
-import { useDevices, useSendSms } from '@/lib/api'
+import { useDevices, useSendSms, useSubscription } from '@/lib/api'
 import { getSegmentInfo } from '@/lib/sms'
 
 type SmsComposerDialogProps = {
@@ -60,6 +60,7 @@ export default function SmsComposerDialog({
   errorTitle,
 }: SmsComposerDialogProps) {
   const { data: devices } = useDevices()
+  const { data: subscription, isError: subscriptionFailed } = useSubscription()
   const { mutate: sendSms, isPending: isSendingSms } = useSendSms()
 
   const {
@@ -98,7 +99,11 @@ export default function SmsComposerDialog({
       onError: (error: unknown) => {
         const formattedError = formatError(error)
         const description = formattedError.isRateLimit
-          ? formatRateLimitMessageForToast(formattedError.rateLimitData)
+          ? formatRateLimitMessageForToast(
+              formattedError.rateLimitData,
+              subscription,
+              subscriptionFailed
+            )
           : formattedError.message || 'Please try again.'
         toast({ title: errorTitle, description, variant: 'destructive' })
       },
