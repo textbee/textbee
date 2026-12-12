@@ -6,8 +6,8 @@ import { SurveyModal } from '@/components/shared/survey-modal'
 import { useCurrentUser } from '@/lib/api'
 import { isNewAccountQuiet } from './new-account-quiet'
 
-// The dashboard's original load-time dialogs, unchanged. Mounted only while the
-// engine is off. See LegacyAlertStack.
+// The dashboard's original load-time dialogs, unchanged. Mounted unless the
+// engine is on. See LegacyAlertStack.
 export function LegacyModalHost() {
   const { data: user } = useCurrentUser()
   return (

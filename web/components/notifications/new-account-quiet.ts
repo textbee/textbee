@@ -1,5 +1,5 @@
-// A new account sees no promotions until it has finished setup or is a few
-// days old, so its first visits are about getting started.
+// A new account sees no community invitation and no sidebar upgrade link until
+// it has finished setup or is a few days old. The upgrade banner does not wait.
 export const NEW_ACCOUNT_QUIET_DAYS = 3
 
 type QuietUser = {

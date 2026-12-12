@@ -20,7 +20,7 @@ import { isNewAccountQuiet } from './new-account-quiet'
 // that errors, so they have to keep working.
 export function LegacyAlertStack() {
   const { data: user } = useCurrentUser()
-  // Alerts about the account itself always show; promotions wait
+  // Only the community invitation waits for new accounts
   const quiet = isNewAccountQuiet(user)
   return (
     <>
@@ -29,7 +29,7 @@ export function LegacyAlertStack() {
       <PastDueBillingAlert />
       <SmsPermissionAlert />
       <AccountDeletionAlert />
-      <UpgradeToProAlert showPromotions={!quiet} />
+      <UpgradeToProAlert />
       {!quiet && <JoinDiscordBanner />}
     </>
   )
