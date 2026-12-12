@@ -332,6 +332,24 @@ describe('UsersService - touchClient', () => {
   })
 })
 
+describe('UsersService - isEmailVerificationWaived', () => {
+  it.each([
+    [{ _id: 'user-1' }, true],
+    [null, false],
+  ])('reads only whether a waiver exists: %p', async (found, expected) => {
+    const exists = jest.fn().mockResolvedValue(found)
+    const service = new UsersService({ exists } as any)
+
+    await expect(service.isEmailVerificationWaived('user-1')).resolves.toBe(
+      expected,
+    )
+    expect(exists).toHaveBeenCalledWith({
+      _id: 'user-1',
+      emailVerificationWaivedAt: { $ne: null },
+    })
+  })
+})
+
 describe('UsersService - client on a real document', () => {
   const UserModel = mongoose.model('UsersServiceClientSpec', UserSchema)
   const service = new UsersService(UserModel as any)

@@ -317,7 +317,8 @@ export class NotificationContextLoader {
   }
 
   private async verificationWaived(userId: Types.ObjectId): Promise<boolean> {
-    // select:false, so it needs asking for explicitly.
+    // select:false, so it needs asking for explicitly. This is the field the
+    // dashboard can never see, which is why the old banner ignored it.
     const record = await this.userModel
       .findById(userId)
       .select('+emailVerificationWaivedAt')

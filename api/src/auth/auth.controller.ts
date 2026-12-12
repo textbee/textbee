@@ -172,12 +172,17 @@ export class AuthController {
   async whoAmI(@Request() req) {
     const user =
       typeof req.user?.toJSON === 'function' ? req.user.toJSON() : req.user
-    // The dashboard reads this to skip the verify email banner
     if (!req.apiKey) {
-      const emailVerificationWaived = Boolean(
-        req.user?.emailVerificationWaivedAt,
-      )
-      return { data: { ...user, emailVerificationWaived } }
+      if (req.user?.emailVerifiedAt) return { data: req.user }
+      // The dashboard reads this to skip the verify email prompts
+      try {
+        const emailVerificationWaived =
+          await this.usersService.isEmailVerificationWaived(req.user._id)
+        return { data: { ...user, emailVerificationWaived } }
+      } catch (error) {
+        console.error('failed to read the email waiver', error?.message)
+        return { data: req.user }
+      }
     }
     // The app shows this label for the account; left out without an email
     const label = req.user?.email ? { accountLabel: req.user.email } : {}

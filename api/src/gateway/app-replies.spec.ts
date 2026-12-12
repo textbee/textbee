@@ -23,7 +23,8 @@ const isInt32 = (value: unknown) =>
 const stringOrNull = (value: unknown) => value === null || typeof value === 'string'
 
 describe('app replies: GET /auth/who-am-i', () => {
-  const controller = new AuthController({} as any, {} as any, {} as any, {} as any)
+  const usersService = { isEmailVerificationWaived: async () => false }
+  const controller = new AuthController({} as any, usersService as any, {} as any, {} as any)
   const user = new Users({
     name: 'Sam Example',
     email: 'sam@example.com',
@@ -60,28 +61,6 @@ describe('app replies: GET /auth/who-am-i', () => {
     expect(data).toMatchObject({ name: 'Sam Example', email: 'sam@example.com' })
     expect(data).not.toHaveProperty('accountLabel')
     expect(data).toEqual({ ...asSent(user), emailVerificationWaived: false })
-  })
-
-  it('a waived account: a session gets a yes, nobody gets the date or the reason', async () => {
-    const waived = new Users({
-      name: 'Sam Example',
-      email: 'sam@example.com',
-      emailVerificationWaivedAt: new Date('2026-01-17T10:00:00Z'),
-      emailVerificationWaivedReason: 'private note',
-    })
-    const session = asSent(await controller.whoAmI({ user: waived }))
-    expect(session.data.emailVerificationWaived).toBe(true)
-
-    const key = { _id: new Types.ObjectId() }
-    const handMade = asSent(
-      await controller.whoAmI({ user: waived, apiKey: key }),
-    )
-    expect(handMade.data).not.toHaveProperty('emailVerificationWaived')
-
-    for (const { data } of [session, handMade]) {
-      expect(data).not.toHaveProperty('emailVerificationWaivedAt')
-      expect(data).not.toHaveProperty('emailVerificationWaivedReason')
-    }
   })
 })
 

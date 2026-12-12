@@ -25,8 +25,8 @@ export class UsersService {
     @InjectModel(User.name) private userModel: Model<UserDocument>,
   ) {}
 
-  async findOne(params, projection?: string) {
-    return await this.userModel.findOne(params, projection)
+  async findOne(params) {
+    return await this.userModel.findOne(params)
   }
 
   async find(
@@ -39,6 +39,14 @@ export class UsersService {
   // Only for flows that verify a password. Never return this to a client.
   async findOneWithPassword(params) {
     return await this.userModel.findOne(params).select('+password')
+  }
+
+  async isEmailVerificationWaived(userId: string | Types.ObjectId) {
+    const waived = await this.userModel.exists({
+      _id: userId,
+      emailVerificationWaivedAt: { $ne: null },
+    })
+    return Boolean(waived)
   }
 
   async findAll() {

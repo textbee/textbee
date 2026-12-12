@@ -16,6 +16,12 @@ describe('onboarding steps', () => {
     ).toBe(true)
   })
 
+  it('verify_email is done when the account does not need to verify', () => {
+    const { checkDone } = byId('verify_email')
+    expect(checkDone({ emailVerificationWaived: true }, undefined, null, [])).toBe(true)
+    expect(checkDone({ emailVerificationWaived: false }, undefined, null, [])).toBe(false)
+  })
+
   it('download_app is done with a device or when skipped', () => {
     const step = byId('download_app')
     expect(step.checkDone({}, { totalDeviceCount: 0 }, null, [])).toBe(false)

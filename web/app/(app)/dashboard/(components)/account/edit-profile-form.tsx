@@ -125,14 +125,15 @@ export default function EditProfileForm() {
             defaultValue={currentUser?.email}
             disabled
           />
-          {!currentUser?.emailVerifiedAt ? (
+          {!currentUser?.emailVerifiedAt && !currentUser?.emailVerificationWaived && (
             <Button variant='outline' asChild>
               <Link href={Routes.verifyEmail}>
                 <Mail className='h-4 w-4 mr-2' />
                 Verify
               </Link>
             </Button>
-          ) : (
+          )}
+          {currentUser?.emailVerifiedAt && (
             <Button variant='outline' disabled>
               <Check className='h-4 w-4 mr-2' />
               Verified

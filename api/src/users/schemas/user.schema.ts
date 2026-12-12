@@ -347,15 +347,6 @@ export class User {
 
 export const UserSchema = SchemaFactory.createForClass(User)
 
-// The auth guard loads the waiver date, so it must not reach a reply.
-UserSchema.set('toJSON', {
-  transform: (_doc, ret) => {
-    delete ret.emailVerificationWaivedAt
-    delete ret.emailVerificationWaivedReason
-    return ret
-  },
-})
-
 // Acquisition reports read by channel over a date window.
 UserSchema.index({ signupSource: 1, createdAt: -1 })
 

@@ -516,7 +516,7 @@ export class WhoAmIDTO extends UserDTO {
     type: Boolean,
     required: false,
     description:
-      'True when the account can send and receive without verifying its email. Sent only for a dashboard session, not for an API key.',
+      'True when the account can send and receive without verifying its email. Sent only for a dashboard session, and only while the email is not verified.',
     example: false,
   })
   emailVerificationWaived?: boolean
