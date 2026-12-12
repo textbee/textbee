@@ -79,7 +79,9 @@ export default function UpgradeToProAlert() {
       return {
         bgColor: 'border-destructive/30 bg-destructive/[0.07]',
         message: `⚠️ Monthly limit reached! Sending is stopped until ${
-          resetAt ? formatDateTime(resetAt) : 'your limit resets'
+          resetAt && !Number.isNaN(Date.parse(resetAt))
+            ? formatDateTime(resetAt)
+            : 'your limit resets'
         }. Upgrade to keep sending now.`,
         subMessage: `You've used ${processedSmsLastMonth} of ${monthlyLimit} SMS this month.`,
         buttonText: "Upgrade Now!",

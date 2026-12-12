@@ -88,19 +88,22 @@ export function NotificationProvider({
     () => false,
   )
   const engineEnabled = data?.engineEnabled
+  const feedFailed = isError && !data
   useEffect(() => {
     if (engineEnabled !== undefined) rememberEngine(engineEnabled)
-  }, [engineEnabled])
+    // After a failure the next attempt must not empty the slot again
+    else if (feedFailed) rememberEngine(false)
+  }, [engineEnabled, feedFailed])
 
   const mode: NotificationMode = useMemo(() => {
     // An error with no data falls back to the built-in messages rather than to
     // an empty slot. A failed refetch keeps the feed it already has.
-    if (isError && !data) return 'legacy'
+    if (feedFailed) return 'legacy'
     // No answer yet: the built-in messages show at once, unless this browser
     // had the engine last time.
     if (isLoading || !data) return waitsForFeed ? 'loading' : 'legacy'
     return data.engineEnabled ? 'engine' : 'legacy'
-  }, [data, isError, isLoading, waitsForFeed])
+  }, [data, feedFailed, isLoading, waitsForFeed])
 
   // Set once this page load's carry-over has landed and the feed refetched.
   const [migratedNow, setMigratedNow] = useState(false)
