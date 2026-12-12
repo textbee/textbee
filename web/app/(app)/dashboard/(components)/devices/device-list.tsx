@@ -25,6 +25,7 @@ import {
 import Link from 'next/link'
 import { useToast } from '@/hooks/use-toast'
 import { Routes } from '@/config/routes'
+import { deriveBillingState } from '@/lib/billing'
 import {
   useDeleteDevice,
   useDeviceLinkSettings,
@@ -329,6 +330,7 @@ export default function DeviceList() {
   })
 
   const { data: currentSubscription } = useSubscription()
+  const { hasPaymentIssue } = deriveBillingState(currentSubscription)
   // Reconnect uses the code from the app, so it shows while sign-in is on
   const signInOn = useDeviceLinkSettings().data?.enabled === true
   const reconnect = (device: Device) =>
@@ -452,15 +454,17 @@ export default function DeviceList() {
                 </p>
               </div>
               {/* The dashboard has no /pricing route: this used to 404. */}
-              <Button variant='outline' size='sm' asChild className='shrink-0'>
-                <Link
-                  href={`${Routes.landingPage}/pricing`}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                >
-                  Upgrade plan
-                </Link>
-              </Button>
+              {!hasPaymentIssue && (
+                <Button variant='outline' size='sm' asChild className='shrink-0'>
+                  <Link
+                    href={`${Routes.landingPage}/pricing`}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                  >
+                    Upgrade plan
+                  </Link>
+                </Button>
+              )}
             </div>
           )}
           <div className='-my-2 max-md:my-0'>

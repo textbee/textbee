@@ -41,6 +41,14 @@ export class UsersService {
     return await this.userModel.findOne(params).select('+password')
   }
 
+  async isEmailVerificationWaived(userId: string | Types.ObjectId) {
+    const waived = await this.userModel.exists({
+      _id: userId,
+      emailVerificationWaivedAt: { $ne: null },
+    })
+    return Boolean(waived)
+  }
+
   async findAll() {
     return await this.userModel.find()
   }

@@ -386,7 +386,7 @@ describe('NotificationsService.recordEvents', () => {
   ) => {
     const t = build({ engineEnabled: true }, records)
     t.notificationModel.find.mockImplementation(() =>
-      chain([{ ...knownRecord, dismiss }]),
+      chain([{ ...knownRecord, dismiss, variants: [{ id: 'v1' }] }]),
     )
     return t
   }
@@ -574,6 +574,53 @@ describe('NotificationsService.recordEvents', () => {
 
     const statsOp = t.notificationModel.bulkWrite.mock.calls[0][0][0].updateOne
     expect(Object.keys(statsOp.update.$inc)).toEqual(['stats.impressions'])
+  })
+
+  it('counts an event with a made-up variant but writes no key for it', async () => {
+    const t = withKnown()
+    const event = {
+      notificationId: String(NOTIFICATION_ID),
+      variantId: 'made-up',
+    }
+
+    const result = await t.service.recordEvents(user(), [
+      { ...event, type: 'impression' },
+      { ...event, type: 'click' },
+      { ...event, type: 'dismiss' },
+      { ...event, type: 'click', variantId: 'v1' },
+    ])
+
+    expect(result).toEqual({ recorded: 4 })
+    const statsOp = t.notificationModel.bulkWrite.mock.calls[0][0][0].updateOne
+    expect(statsOp.update.$inc).toEqual({
+      'stats.impressions': 1,
+      'stats.clicks': 2,
+      'stats.dismisses': 1,
+      'stats.byVariant.v1.clicks': 1,
+    })
+    const stateOp = t.stateModel.bulkWrite.mock.calls[0][0][0].updateOne
+    expect(stateOp.update.$set).not.toHaveProperty('lastVariantId')
+    // The variants come with the one read that was already there.
+    expect(t.notificationModel.find).toHaveBeenCalledTimes(1)
+    expect(
+      t.notificationModel.find.mock.results[0].value.select,
+    ).toHaveBeenCalledWith('_id dismiss variants.id')
+  })
+
+  it('accepts no variant on a record that has none', async () => {
+    const t = withKnown()
+    t.notificationModel.find.mockImplementation(() => chain([knownRecord]))
+
+    await t.service.recordEvents(user(), [
+      {
+        notificationId: String(NOTIFICATION_ID),
+        type: 'impression',
+        variantId: 'v1',
+      },
+    ])
+
+    const statsOp = t.notificationModel.bulkWrite.mock.calls[0][0][0].updateOne
+    expect(statsOp.update.$inc).toEqual({ 'stats.impressions': 1 })
   })
 })
 

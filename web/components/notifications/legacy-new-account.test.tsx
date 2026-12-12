@@ -9,11 +9,8 @@ vi.mock('@/lib/api', () => ({
   useCurrentUser: () => useCurrentUser(),
 }))
 
-// Stubs that show what the stack passes down
 vi.mock('@/app/(app)/dashboard/(components)/alerts/upgrade-to-pro-alert', () => ({
-  default: ({ showPromotions }: { showPromotions?: boolean }) => (
-    <div data-testid='upgrade'>{showPromotions ? 'promotions' : 'limits only'}</div>
-  ),
+  default: () => <div data-testid='upgrade' />,
 }))
 vi.mock('@/app/(app)/dashboard/(components)/alerts/join-discord-banner', () => ({
   default: () => <div data-testid='discord-banner' />,
@@ -51,10 +48,10 @@ beforeEach(() => {
 })
 
 describe('legacy banners for new accounts', () => {
-  it('holds promotions and the Discord invitations for a new account', () => {
+  it('shows the upgrade banner at once and holds the Discord invitations', () => {
     renderBoth()
 
-    expect(screen.getByTestId('upgrade')).toHaveTextContent('limits only')
+    expect(screen.getByTestId('upgrade')).toBeInTheDocument()
     expect(screen.queryByTestId('discord-banner')).not.toBeInTheDocument()
     expect(screen.queryByTestId('discord-modal')).not.toBeInTheDocument()
     // Not promotional, so not held
@@ -62,21 +59,21 @@ describe('legacy banners for new accounts', () => {
     expect(screen.getByTestId('survey')).toBeInTheDocument()
   })
 
-  it('holds them while the account is loading', () => {
+  it('does the same while the account is loading', () => {
     useCurrentUser.mockReturnValue({ data: undefined })
     renderBoth()
 
-    expect(screen.getByTestId('upgrade')).toHaveTextContent('limits only')
+    expect(screen.getByTestId('upgrade')).toBeInTheDocument()
     expect(screen.queryByTestId('discord-banner')).not.toBeInTheDocument()
   })
 
-  it('shows them once setup is finished', () => {
+  it('shows the Discord invitations once setup is finished', () => {
     useCurrentUser.mockReturnValue({
       data: { ...newAccount, onboarding: { completedAt: new Date().toISOString() } },
     })
     renderBoth()
 
-    expect(screen.getByTestId('upgrade')).toHaveTextContent('promotions')
+    expect(screen.getByTestId('upgrade')).toBeInTheDocument()
     expect(screen.getByTestId('discord-banner')).toBeInTheDocument()
     expect(screen.getByTestId('discord-modal')).toBeInTheDocument()
   })

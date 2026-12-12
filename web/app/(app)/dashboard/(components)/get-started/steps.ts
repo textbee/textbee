@@ -10,6 +10,7 @@ export type StatsShape = {
 export type UserShape = {
   email?: string
   emailVerifiedAt?: string | Date | null
+  emailVerificationWaived?: boolean
   createdAt?: string | Date
   onboarding?: {
     completedAt?: string | Date | null
@@ -45,7 +46,8 @@ export const STEPS: StepDef[] = [
     description: 'Required before you can send SMS.',
     optional: false,
     timeEstimate: '~1 min',
-    checkDone: (user) => !!user?.emailVerifiedAt,
+    checkDone: (user) =>
+      !!user?.emailVerifiedAt || !!user?.emailVerificationWaived,
   },
   {
     id: 'download_app',

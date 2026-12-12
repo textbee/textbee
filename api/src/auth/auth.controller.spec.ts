@@ -68,7 +68,13 @@ describe('AuthController correct-email routes', () => {
 })
 
 describe('AuthController who-am-i', () => {
-  const controller = new AuthController({} as any, {} as any, {} as any, {} as any)
+  const isEmailVerificationWaived = jest.fn()
+  const controller = new AuthController(
+    {} as any,
+    { isEmailVerificationWaived } as any,
+    {} as any,
+    {} as any,
+  )
   const user = {
     _id: 'user_1',
     name: 'Sam',
@@ -78,7 +84,29 @@ describe('AuthController who-am-i', () => {
     signupLocation: { city: 'Toronto' },
   }
 
-  it('answers the whole account for a login session, as before', async () => {
+  beforeEach(() => isEmailVerificationWaived.mockReset())
+
+  it('answers a verified login session as before, without a lookup', async () => {
+    const verified = { ...user, emailVerifiedAt: new Date() }
+    const answer = await controller.whoAmI({ user: verified })
+    expect(answer.data).toBe(verified)
+    expect(isEmailVerificationWaived).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])(
+    'tells an unverified login session if the email check is waived: %s',
+    async (waived) => {
+      isEmailVerificationWaived.mockResolvedValue(waived)
+      await expect(controller.whoAmI({ user })).resolves.toEqual({
+        data: { ...user, emailVerificationWaived: waived },
+      })
+      expect(isEmailVerificationWaived).toHaveBeenCalledWith('user_1')
+    },
+  )
+
+  it('answers without the waiver field when the lookup fails', async () => {
+    jest.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+    isEmailVerificationWaived.mockRejectedValue(new Error('connection lost'))
     const answer = await controller.whoAmI({ user })
     expect(answer.data).toBe(user)
   })
@@ -88,6 +116,7 @@ describe('AuthController who-am-i', () => {
     await expect(controller.whoAmI(handMade)).resolves.toEqual({
       data: { ...user, accountLabel: 'sam@example.com' },
     })
+    expect(isEmailVerificationWaived).not.toHaveBeenCalled()
   })
 
   it('leaves the account label out for an account without an email', async () => {

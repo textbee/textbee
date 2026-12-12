@@ -11,6 +11,8 @@ export interface User {
   role?: string
   avatar?: string | null
   emailVerifiedAt?: string | null
+  // Missing on an older API and for a verified email.
+  emailVerificationWaived?: boolean
   onboardingCompletedAt?: string | null
   // Set when the user asks for deletion, which starts a 30-day window. Real
   // field on the user schema, and read by the account-deletion banner, but it
@@ -211,6 +213,9 @@ export interface Subscription {
   plan?: Plan
   usage?: SubscriptionUsage
   status?: SubscriptionStatus
+  polarSubscriptionId?: string
+  /** Set when the plan was assigned by hand, outside Polar. */
+  assignedManually?: boolean
   amount?: number
   currency?: string
   recurringInterval?: string

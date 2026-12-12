@@ -12,8 +12,8 @@ export function NotificationTileStack() {
   const { mode, tiles, isDismissing, recordImpression, recordClick, dismiss } =
     useNotifications()
 
-  // Nothing visible while the feed is in flight, so there is no flash of one
-  // implementation before the other. The empty live region is mounted already,
+  // Only a browser that had the engine last time gets here. Nothing visible
+  // while its feed is in flight, so the built-in messages do not flash. The empty live region is mounted already,
   // so tiles that arrive with the first answer are announced.
   if (mode === 'loading') return <div aria-live='polite' />
 

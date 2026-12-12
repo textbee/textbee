@@ -2,10 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing'
 import { getModelToken } from '@nestjs/mongoose'
 import { createHmac } from 'crypto'
 import { errors } from '@polar-sh/sdk/2026-10'
-import { Types } from 'mongoose'
+import mongoose, { Types } from 'mongoose'
 import { BillingService } from './billing.service'
 import { Plan } from './schemas/plan.schema'
-import { Subscription } from './schemas/subscription.schema'
+import { Subscription, SubscriptionSchema } from './schemas/subscription.schema'
 import { User } from '../users/schemas/user.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { PolarWebhookPayload } from './schemas/polar-webhook-payload.schema'
@@ -1196,6 +1196,53 @@ describe('BillingService - canPerformAction account checks', () => {
       })
     })
 
+    describe.each([
+      ['active', true],
+      ['past_due', false],
+      ['unpaid', false],
+      ['incomplete', false],
+    ])('limit text inside the grace period, %s', (status, upgrade) => {
+      const orUpgrade = upgrade ? ', or upgrade your plan to keep sending now' : ''
+      const reject = async (action: 'send_sms' | 'bulk_send_sms', value: number) => {
+        const error: any = await service
+          .canPerformAction(userId, action, value)
+          .catch((e) => e)
+        expect(error.getStatus()).toBe(429)
+        expect(error.getResponse()).not.toHaveProperty('paymentHold')
+        return error.getResponse().message
+      }
+
+      it('monthly', async () => {
+        givenPastDue(1, { status })
+        givenCounts(10, 5500)
+
+        const message = await reject('send_sms', 1)
+        expect(message).toContain(
+          'Your account has used its 5000 messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ',
+        )
+        expect(message.endsWith(`${orUpgrade}.`)).toBe(true)
+        expect(message.includes('upgrade')).toBe(upgrade)
+      })
+
+      it('daily', async () => {
+        givenPastDue(1, { status }, { ...proPlan, dailyLimit: 1000 })
+        givenCounts(1000, 1200)
+
+        expect(await reject('send_sms', 1)).toBe(
+          `Your account has used all 1000 messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC${orUpgrade}.`,
+        )
+      })
+
+      it('batch', async () => {
+        givenPastDue(1, { status }, { ...proPlan, bulkSendLimit: 500 })
+        givenCounts(0, 0)
+
+        expect(await reject('bulk_send_sms', 600)).toBe(
+          `This batch has 600 recipients, and your plan allows 500 per batch. Nothing was sent. Split it into smaller batches${upgrade ? ' or upgrade your plan' : ''}.`,
+        )
+      })
+    })
+
     it('ignores the status on the free plan', async () => {
       mockSubscriptionModel.findOne.mockResolvedValue({
         plan: freePlan._id,
@@ -1617,7 +1664,53 @@ describe('BillingService - reads raise no usage notices', () => {
     expect(result.usage.monthlyRemaining).toBe(0)
     expect(result.usage.monthlyResetAt.getTime()).toBeGreaterThan(Date.now())
     expect(result.usage.monthlyPeriodStart.getUTCDate()).toBe(17)
+    expect(result.assignedManually).toBe(false)
     expect(notifyOnce).not.toHaveBeenCalled()
+  })
+})
+
+describe('BillingService - current subscription reply', () => {
+  const plan = { name: 'pro', dailyLimit: -1, monthlyLimit: 5000, bulkSendLimit: -1 }
+  const reply = (stored: Record<string, unknown>) => {
+    // A real document, because it keeps stored fields that the schema does not list
+    const doc = mongoose
+      .model('CurrentSubscriptionReply', SubscriptionSchema, undefined, { overwriteModels: true })
+      .hydrate({ _id: new Types.ObjectId(), status: 'active', amount: 10000, ...stored })
+    Object.defineProperty(doc, 'plan', { value: plan })
+    const service = new BillingService(
+      {} as any,
+      { findOne: () => ({ populate: async () => doc }) } as any,
+      {} as any,
+      { countDocuments: async () => 0 } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    )
+    return service.getCurrentSubscription({ _id: '507f1f77bcf86cd799439011' })
+  }
+
+  it('says a plan was assigned by hand without the admin fields', async () => {
+    const result = await reply({
+      assignedBy: 'admin@example.com',
+      assignedAt: new Date(),
+      assignedNote: 'internal note',
+      mergedInto: new Types.ObjectId(),
+    })
+
+    expect(result).toMatchObject({ status: 'active', amount: 10000, assignedManually: true })
+    for (const field of ['assignedBy', 'assignedAt', 'assignedNote', 'mergedInto']) {
+      expect(result).not.toHaveProperty(field)
+    }
+    expect(JSON.stringify(result)).not.toMatch(/admin@example\.com|internal note/)
+  })
+
+  it('reports a Polar subscription as not assigned by hand', async () => {
+    const result = await reply({ polarSubscriptionId: 'sub_1' })
+    expect(result).toMatchObject({ polarSubscriptionId: 'sub_1', assignedManually: false })
   })
 })
 

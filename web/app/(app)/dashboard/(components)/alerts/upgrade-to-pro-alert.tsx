@@ -1,7 +1,8 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useBillingPlans, useSubscription } from '@/lib/api'
-import { freePromotionEligible } from '@/lib/billing'
+import { deriveBillingState, freePromotionEligible } from '@/lib/billing'
+import { formatDateTime } from '@/lib/format'
 import {
   checkoutPath,
   formatPlanPrice,
@@ -47,12 +48,7 @@ function promotionBanner(tier: PricedPlanTier) {
   }
 }
 
-export default function UpgradeToProAlert({
-  // Off: only the usage limit alerts show, never a plain upgrade or sale
-  showPromotions = true,
-}: {
-  showPromotions?: boolean
-} = {}) {
+export default function UpgradeToProAlert() {
   const {
     data: currentSubscription,
     isLoading: isLoadingSubscription,
@@ -64,18 +60,29 @@ export default function UpgradeToProAlert({
   const proTier = freePromotionEligible(currentSubscription)
     ? priceTiers(plans).find((tier) => tier.id === 'pro')
     : undefined
-  // No sale at all while promotions are off, not even inside a limit alert
-  const promoTier = showPromotions && proTier?.promotion ? proTier : undefined
+  const promoTier = proTier?.promotion ? proTier : undefined
 
   const monthlyUsagePercentage = currentSubscription?.usage?.monthlyUsagePercentage || 0
   const monthlyLimit = currentSubscription?.usage?.monthlyLimit || 0
   const processedSmsLastMonth = currentSubscription?.usage?.processedSmsLastMonth || 0
 
+  // The percentage is rounded, so 299 of 300 reads as 100. Only the counts say
+  // that the limit is reached.
+  const atMonthlyLimit = monthlyLimit > 0 && processedSmsLastMonth >= monthlyLimit
+  const shownPercentage = atMonthlyLimit
+    ? monthlyUsagePercentage
+    : Math.min(monthlyUsagePercentage, 99)
+  const resetAt = currentSubscription?.usage?.monthlyResetAt
+
   const alertConfig = useMemo(() => {
-    if (monthlyUsagePercentage >= 100 ) {
+    if (atMonthlyLimit) {
       return {
         bgColor: 'border-destructive/30 bg-destructive/[0.07]',
-        message: "⚠️ Monthly limit exceeded! Your requests will be rejected until you upgrade.",
+        message: `⚠️ Monthly limit reached! Sending is stopped until ${
+          resetAt && !Number.isNaN(Date.parse(resetAt))
+            ? formatDateTime(resetAt)
+            : 'your limit resets'
+        }. Upgrade to keep sending now.`,
         subMessage: `You've used ${processedSmsLastMonth} of ${monthlyLimit} SMS this month.`,
         buttonText: "Upgrade Now!",
         buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
@@ -85,7 +92,7 @@ export default function UpgradeToProAlert({
       return {
         bgColor: 'border-warning/30 bg-warning/[0.08]',
         message: "⚠️ Approaching limit! Upgrade to Pro to avoid service interruption.",
-        subMessage: `You've used ${monthlyUsagePercentage}% of your monthly SMS limit (${processedSmsLastMonth}/${monthlyLimit}).`,
+        subMessage: `You've used ${shownPercentage}% of your monthly SMS limit (${processedSmsLastMonth}/${monthlyLimit}).`,
         buttonText: "Upgrade Before Limit!",
         buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
         urgency: 'warning'
@@ -109,7 +116,15 @@ export default function UpgradeToProAlert({
         urgency: 'normal'
       }
     }
-  }, [monthlyUsagePercentage, monthlyLimit, processedSmsLastMonth, promoTier])
+  }, [
+    atMonthlyLimit,
+    monthlyUsagePercentage,
+    shownPercentage,
+    monthlyLimit,
+    processedSmsLastMonth,
+    promoTier,
+    resetAt,
+  ])
 
   // At a limit the headline stays; the promotion is one added line.
   const saleLine =
@@ -126,10 +141,6 @@ export default function UpgradeToProAlert({
     return null
   }
 
-  if (!showPromotions && alertConfig.urgency === 'normal') {
-    return null
-  }
-
   if (planName === 'scale' || planName?.startsWith('custom')) {
     return null
   }
@@ -142,19 +153,26 @@ export default function UpgradeToProAlert({
   if (planName === 'pro') {
     if (monthlyUsagePercentage < 80) return null
 
+    // The API refuses a plan change until the failed payment is fixed.
+    const { hasPaymentIssue } = deriveBillingState(currentSubscription)
+
     const scaleAlertConfig =
-      monthlyUsagePercentage >= 100
+      atMonthlyLimit
         ? {
             bgColor: 'border-destructive/30 bg-destructive/[0.07]',
-            message: '⚠️ Monthly limit exceeded! Upgrade to Scale for 25,000 SMS/mo.',
+            message: hasPaymentIssue
+              ? '⚠️ Monthly limit exceeded!'
+              : '⚠️ Monthly limit exceeded! Upgrade to Scale for 25,000 SMS/mo.',
             subMessage: `You've used ${processedSmsLastMonth} of ${monthlyLimit} SMS this month.`,
             buttonText: 'Upgrade to Scale!',
             buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
           }
         : {
             bgColor: 'border-warning/30 bg-warning/[0.08]',
-            message: '⚠️ Approaching Pro limit! Scale up to 25,000 SMS/mo.',
-            subMessage: `You've used ${monthlyUsagePercentage}% of your monthly SMS limit (${processedSmsLastMonth}/${monthlyLimit}).`,
+            message: hasPaymentIssue
+              ? '⚠️ Approaching Pro limit!'
+              : '⚠️ Approaching Pro limit! Scale up to 25,000 SMS/mo.',
+            subMessage: `You've used ${shownPercentage}% of your monthly SMS limit (${processedSmsLastMonth}/${monthlyLimit}).`,
             buttonText: 'Upgrade to Scale',
             buttonColor: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
           }
@@ -168,33 +186,35 @@ export default function UpgradeToProAlert({
           <span className='w-full sm:flex-1 text-center sm:text-left text-xs md:text-sm'>
             {scaleAlertConfig.subMessage}
           </span>
-          <div className='w-full sm:w-auto mt-2 sm:mt-0 flex justify-center sm:justify-end flex-wrap gap-1 md:gap-2'>
-            <Button
-              variant='outline'
-              size='sm'
-              asChild
-              className={`${scaleAlertConfig.buttonColor} text-xs md:text-sm`}
-            >
-              <Link href={checkoutPath('scale', undefined, 'app_usage_alert')}>
-                {scaleAlertConfig.buttonText}
-              </Link>
-            </Button>
-            {/* The dashboard has no pricing route; /#pricing was its own root. */}
-            <Button
-              variant='outline'
-              size='sm'
-              asChild
-              className='text-xs md:text-sm'
-            >
-              <Link
-                href={`${Routes.landingPage}/pricing`}
-                target='_blank'
-                rel='noopener noreferrer'
+          {!hasPaymentIssue && (
+            <div className='w-full sm:w-auto mt-2 sm:mt-0 flex justify-center sm:justify-end flex-wrap gap-1 md:gap-2'>
+              <Button
+                variant='outline'
+                size='sm'
+                asChild
+                className={`${scaleAlertConfig.buttonColor} text-xs md:text-sm`}
               >
-                Learn More
-              </Link>
-            </Button>
-          </div>
+                <Link href={checkoutPath('scale', undefined, 'app_usage_alert')}>
+                  {scaleAlertConfig.buttonText}
+                </Link>
+              </Button>
+              {/* The dashboard has no pricing route; /#pricing was its own root. */}
+              <Button
+                variant='outline'
+                size='sm'
+                asChild
+                className='text-xs md:text-sm'
+              >
+                <Link
+                  href={`${Routes.landingPage}/pricing`}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                >
+                  Learn More
+                </Link>
+              </Button>
+            </div>
+          )}
         </AlertDescription>
       </Alert>
     )

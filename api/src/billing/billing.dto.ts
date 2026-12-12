@@ -464,6 +464,13 @@ export class CurrentSubscriptionResponseDTO {
   currentPeriodEnd?: Date
 
   @ApiProperty({
+    type: Boolean,
+    description:
+      'Whether the plan was assigned by hand rather than bought through Polar. Such a plan has no customer portal unless it also has a Polar subscription.',
+  })
+  assignedManually: boolean
+
+  @ApiProperty({
     type: SubscriptionUsageDTO,
     description: 'Limits and how much of them the account has used.',
   })
