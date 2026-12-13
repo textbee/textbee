@@ -127,14 +127,17 @@ describe('turned off on the link page', () => {
   })
 
   it('finishes a run that stopped after the first write', async () => {
+    key.revokedAt = new Date()
     device.enabled = false
     device.turnedOffBy = 'link-page'
     device.turnedOffAt = new Date()
     device.turnedOffInstallId = 'install-a'
     const at = device.turnedOffAt
+    // A sign-in that started since the first run
+    const newer = signInKey()
     const waiting = sms.seed({ device: device._id, status: 'pending' })
     expect(await turnOff()).toEqual(['Google Pixel 8'])
-    expect(key.revokedAt).toBeInstanceOf(Date)
+    expect(newer.revokedAt).toBeNull()
     expect(waiting.status).toBe('failed')
     expect(device.turnedOffAt).toEqual(at)
     expect(device.turnedOffInstallId).toBe('install-a')
@@ -148,6 +151,22 @@ describe('turned off on the link page', () => {
     Object.assign(device, { enabled: false, ...fields })
     expect(await turnOff()).toEqual([])
     expect(key.revokedAt).toBeNull()
+  })
+
+  it('lowers the phone id only while the device names the same key', async () => {
+    device.phoneIdSource = 'sign-in'
+    await turnOff()
+    expect(device.phoneIdSource).toBe('heartbeat')
+
+    Object.assign(device, { enabled: true, phoneIdSource: 'sign-in' })
+    delete device.turnedOffBy
+    // A newer sign-in completes while the messages are cleaned up
+    batchStatus.refresh.mockImplementation(async () => {
+      device.apiKey = signInKey()._id
+    })
+    sms.seed({ device: device._id, status: 'pending', smsBatch: new Types.ObjectId() })
+    await turnOff()
+    expect(device.phoneIdSource).toBe('sign-in')
   })
 
   it('leaves a device of another account alone', async () => {

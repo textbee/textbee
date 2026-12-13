@@ -577,7 +577,7 @@ describe('link page with a code in the address', () => {
       expect(
         await screen.findByRole('button', { name: 'Turn off Phone 1 and connect' })
       ).toHaveAccessibleDescription(
-        /A webhook is limited to Phone 1\. Change it in your webhook settings\.$/
+        /A webhook uses Phone 1\. Change it in your webhook settings\.$/
       )
     })
 
@@ -737,6 +737,44 @@ describe('link page with a code in the address', () => {
       await screen.findByText(TEXT.done)
       expect(calls.approvals).toHaveLength(2)
       expect(calls.approvals[1]).toEqual(calls.approvals[0])
+    })
+
+    it.each([
+      ['denied', TEXT.cancelled],
+      ['approved', TEXT.already],
+    ])('shows that the request ended in another tab: %s', async (status, text) => {
+      let lookups = 0
+      mockApi({
+        lookup: () =>
+          ++lookups === 1
+            ? full(one)
+            : HttpResponse.json({ data: lookupData({ status: status as never }) }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: TEXT.checkAgain }))
+      expect(await screen.findByText(text)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: TEXT.checkAgain })).toBeNull()
+    })
+
+    it('offers no "Try again" after the default device changed', async () => {
+      let lookups = 0
+      mockApi({
+        lookup: () =>
+          full([
+            active(1, 900, { isDefault: ++lookups > 1 }),
+            active(2, 5, { isDefault: lookups === 1 }),
+          ]),
+        approve: () => HttpResponse.error(),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Turn off Phone 1 and connect' })
+      )
+      await screen.findByRole('button', { name: 'Try again' })
+      await userEvent.click(screen.getByRole('button', { name: TEXT.checkAgain }))
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+      )
     })
 
     it('never chooses another device after a fresh list, and keeps what the user chose', async () => {
@@ -1430,6 +1468,31 @@ describe('link page review fixes', () => {
     // Its device was deleted in another tab
     await screen.findByRole('heading', { name: 'Connect Google Pixel 8?' })
     expect(screen.getByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('stops to say "Welcome back" when another phone took the device over meanwhile', async () => {
+    let lookups = 0
+    mockApi({
+      lookup: () => {
+        const data = lookupData()
+        if (++lookups === 1) return HttpResponse.json({ data })
+        return HttpResponse.json({
+          data: lookupData({
+            suggested: null,
+            options: data.options.map((option) =>
+              option.type === 'reconnect' && option.deviceId === DEVICE_ID
+                ? { ...option, match: 'other', group: 'replace' }
+                : option
+            ),
+          }),
+        })
+      },
+      approve: () => HttpResponse.json({ error: 'Not available.' }, { status: 400 }),
+    })
+    renderPanel('K7QX-2M9P')
+    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
+    await screen.findByRole('heading', { name: 'Connect Google Pixel 8?' })
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
   })
 
   it('keeps the typed code when the user goes to another screen and back', async () => {

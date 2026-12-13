@@ -2842,6 +2842,18 @@ describe('DeviceLinksService', () => {
         expect(turnOffForLinkPage).toHaveBeenCalledTimes(1)
       })
 
+      it('makes no key when the chosen device is deleted during the delivery', async () => {
+        const created = await start()
+        await approve(created.displayCode, reconnect())
+        turnOffForLinkPage.mockImplementationOnce(async () => {
+          devices.rows = devices.rows.filter((row) => row !== old)
+          return ['Shop phone']
+        })
+        expect(await poll(created.pollToken)).toMatchObject({ status: 'denied' })
+        expect(linkOf(created.displayCode)).toMatchObject({ status: 'denied' })
+        expect(linkOf(created.displayCode).apiKeyId).toBeUndefined()
+      })
+
       it('refuses a list that makes no sense for the choice', async () => {
         const created = await start()
         for (const over of [

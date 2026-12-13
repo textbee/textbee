@@ -333,7 +333,7 @@ export default function Approval({
         option.deviceId,
         turnOnFor(from.options, option.deviceId, turnOnPicks),
       ]),
-      roomList(from).map((device) => device.deviceId),
+      roomList(from).map((device) => [device.deviceId, device.isDefault === true]),
     ])
   // Answers whether the choices changed
   const apply = useRef<(fresh: DeviceLinkLookup) => boolean>(() => true)
@@ -359,7 +359,7 @@ export default function Approval({
         changed()
       }
       if (room.length > 0) setRoomPicks(keptPicks(turnOff, fresh))
-      const fitting = steps.filter((step) => screenStillFits(step, fresh))
+      const fitting = steps.filter((step) => screenStillFits(step, fresh, data))
       if (fitting.length < steps.length) {
         if (!keep) changed()
         setSteps(fitting.length > 0 ? fitting : [firstScreen(fresh, preferredDevice)])
@@ -404,13 +404,21 @@ export default function Approval({
         fresh.status === 'pending'
       ) {
         if (!apply.current(fresh) && asked) setCheckNote(TEXT.noChange)
+      } else if (
+        mine === recheckCount.current &&
+        asked &&
+        !acting.current &&
+        (fresh?.status === 'approved' || fresh?.status === 'denied')
+      ) {
+        // It ended in another tab
+        void gone.current?.()
       }
     } catch (error) {
       const status = responseOf(error)?.status
       // The code ended, for example because the phone has a new one
       if (status === 404) void gone.current?.()
       // Too many checks: only "Check again" asks after this
-      if (status === 429) autoRecheck.current = false
+      if (status === 429 && mine === recheckCount.current) autoRecheck.current = false
       // Otherwise the choices on screen stay
       if (mine === recheckCount.current) setCheckNote(errorText(error))
     } finally {
@@ -964,7 +972,7 @@ export default function Approval({
           {hooks.length > 0 && (
             <>
               {' '}
-              A webhook is limited to <bdi>{hooks.map(deviceTitle).join(', ')}</bdi>. Change it
+              A webhook uses <bdi>{hooks.map(deviceTitle).join(', ')}</bdi>. Change it
               in your webhook settings.
             </>
           )}

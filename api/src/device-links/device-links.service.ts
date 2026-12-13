@@ -563,10 +563,15 @@ export class DeviceLinksService {
         if (!turnedOff) return this.pendingAnswer()
         // On now, not when the phone asks for it: the place it was given
         // cannot go to another device in between
-        await this.deviceModel.updateOne(
+        const on = await this.deviceModel.updateOne(
           { _id: deviceId, user: user._id },
           { $set: { enabled: true }, $unset: { ...DISCONNECT_RECORD_UNSET } },
         )
+        if (on.matchedCount === 0) {
+          // Deleted in this moment
+          await this.deviceLinkModel.updateOne(mine, { $set: { status: 'denied' } })
+          return { status: 'denied', message: POLL_TEXTS.denied }
+        }
         this.userRollup.refreshQuietly(user._id)
       }
     }

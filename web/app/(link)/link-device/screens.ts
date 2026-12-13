@@ -85,14 +85,26 @@ export function firstScreen(
 }
 
 /** False when fresh choices no longer hold what the screen asks about. */
-export function screenStillFits(screen: Screen, data: DeviceLinkLookup): boolean {
+export function screenStillFits(
+  screen: Screen,
+  data: DeviceLinkLookup,
+  before: DeviceLinkLookup
+): boolean {
   if (data.mode === 'blocked') return screen.kind === 'blocked'
   switch (screen.kind) {
     case 'device':
-    case 'named':
-      return devicesOf(data).some(
-        (option) => option.allowed && option.deviceId === screen.deviceId
-      )
+    case 'named': {
+      const find = (from: DeviceLinkLookup) =>
+        devicesOf(from).find((option) => option.deviceId === screen.deviceId)
+      const device = find(data)
+      // Another phone took it over meanwhile, so "Welcome back" is wrong now
+      const taken =
+        screen.kind === 'device' &&
+        !screen.replacing &&
+        device?.match === 'other' &&
+        find(before)?.match !== 'other'
+      return !!device?.allowed && !taken
+    }
     case 'question':
       return likelyDevices(data).length > 0
     case 'add':

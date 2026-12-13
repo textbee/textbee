@@ -3713,8 +3713,9 @@ export class GatewayService {
         (await this.authService.findSignInKeyIds(userId, [device.apiKey as Types.ObjectId])).size > 0
       const installId = device.ownerInstallId || device.pushInstallId
       // Keys first, so no moment exists where the device is off and its
-      // sign-in key still works
-      await this.authService.revokeSignInKeysOfDevice(device._id)
+      // sign-in key still works. An unfinished run did this before its record,
+      // and a key made since belongs to a newer connect.
+      if (!unfinished) await this.authService.revokeSignInKeysOfDevice(device._id)
       const turnedOff = await this.turnOffDevice(
         device,
         unfinished
@@ -3732,7 +3733,11 @@ export class GatewayService {
             },
       )
       if (!turnedOff) continue
-      await this.authService.lowerPhoneIdSource(device._id)
+      // Not when a newer sign-in names its own key meanwhile
+      await this.authService.lowerPhoneIdSource(
+        device._id,
+        device.apiKey as Types.ObjectId | undefined,
+      )
       names.push(device.name || `${device.brand ?? ''} ${device.model ?? ''}`.trim())
     }
     return names
