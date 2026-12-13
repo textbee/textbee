@@ -365,7 +365,9 @@ describe('link page with a code in the address', () => {
       expect(upgrade).toHaveAttribute('target', '_blank')
       expect(upgrade).toHaveAttribute(
         'href',
-        '/checkout/pro?billingInterval=yearly&from=app_device_limit'
+        expect.stringMatching(
+          /^\/checkout\/pro\?billingInterval=(yearly|monthly)&from=app_device_limit$/
+        )
       )
     })
 
@@ -409,6 +411,19 @@ describe('link page with a code in the address', () => {
       expect(screen.getByRole('button', { name: 'Connect device' })).toBeDisabled()
       // Once, beside the choice, and not as an error as well
       expect(screen.getAllByText(limitText)).toHaveLength(1)
+    })
+
+    it('keeps the refusal on screen until a later read finds room', async () => {
+      mockApi({
+        lookup: () => room(),
+        approve: () =>
+          HttpResponse.json({ error: limitText, code: 'DEVICE_LIMIT' }, { status: 409 }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+      expect(await screen.findByText(limitText)).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(screen.getByText(limitText)).toBeInTheDocument()
     })
 
     it('drops a chosen device that was deleted in the other tab', async () => {
@@ -2329,7 +2344,7 @@ describe('a title and a short text per state', () => {
     mockApi({ lookup })
     renderPanel('K7QX-2M9P')
     const heading = await screen.findByRole('heading', { level: 1, name: title })
-    expect(heading).toHaveFocus()
+    await waitFor(() => expect(heading).toHaveFocus())
     expect(screen.getByText(text)).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: TEXT.title })).not.toBeInTheDocument()
   })

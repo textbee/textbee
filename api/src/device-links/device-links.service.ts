@@ -59,6 +59,7 @@ import {
 import {
   DeviceLink,
   DeviceLinkDocument,
+  DeviceLinkStatus,
   MAX_SEEN_NETWORKS,
   NetworkMatch,
 } from './schemas/device-link.schema'
@@ -131,7 +132,7 @@ export const POLL_TEXTS = {
   expired: 'The code expired. Tap "Sign in with textbee" to try again.',
 }
 
-const APPROVED_STATES = ['approved', 'delivering', 'delivered', 'completed']
+const APPROVED_STATES: DeviceLinkStatus[] = ['approved', 'delivering', 'delivered', 'completed']
 
 type AccountUser = {
   _id: Types.ObjectId
@@ -428,7 +429,7 @@ export class DeviceLinksService {
     if (limit === null) return null
     const active = await this.deviceModel.countDocuments({ user: owner, enabled: true })
     if (active < limit) return null
-    return phoneLimitText(limit, !!(await this.deviceUpgrade(link, owner, limit)))
+    return phoneLimitText(limit, !!(await this.deviceUpgrade(link, owner, active)))
   }
 
   private async deniedAnswer(link: DeviceLink): Promise<PollAnswer> {
@@ -514,7 +515,7 @@ export class DeviceLinksService {
               status: 'denied',
               message: phoneLimitText(
                 limit,
-                !!(await this.deviceUpgrade(link, user._id, limit)),
+                !!(await this.deviceUpgrade(link, user._id, active)),
               ),
             }
           }
@@ -784,7 +785,7 @@ export class DeviceLinksService {
   private async deviceUpgrade(
     link: DeviceLink,
     userId: Types.ObjectId,
-    limit: number,
+    activeDevices: number,
   ): Promise<DeviceUpgrade | null> {
     const source = installSourceFor(link.installerPackage)
     if (source === 'play_store' || source === 'unknown') return null
@@ -794,7 +795,7 @@ export class DeviceLinksService {
     })
     try {
       return await Promise.race([
-        this.billingService.deviceUpgradeFor(String(userId), limit),
+        this.billingService.deviceUpgradeFor(String(userId), activeDevices),
         late,
       ])
     } catch (error) {
@@ -861,6 +862,16 @@ export class DeviceLinksService {
       { $set: { limitCheckedAt: now } },
     )
     if (claimed.matchedCount === 0) return
+    try {
+      await this.notifyIfKeptOut(link)
+    } catch (error) {
+      // A later run tries again
+      await this.deviceLinkModel.updateOne({ _id: link._id }, { $unset: { limitCheckedAt: 1 } })
+      throw error
+    }
+  }
+
+  private async notifyIfKeptOut(link: DeviceLink): Promise<void> {
     const userId = link.limitReachedBy
     const user = (await this.usersService.findOne({ _id: userId })) as AccountUser | null
     if (!user || user.isBanned || user.accountDeletionRequestedAt) return
@@ -1024,7 +1035,7 @@ export class DeviceLinksService {
       activeCount,
       upgrade:
         limit !== null && activeCount >= limit
-          ? await this.deviceUpgrade(link, user._id, limit)
+          ? await this.deviceUpgrade(link, user._id, activeCount)
           : null,
       strongSameNetwork: strong,
       now,

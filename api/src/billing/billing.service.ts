@@ -1088,12 +1088,12 @@ export class BillingService {
   }
 
   /**
-   * The next plan that allows more active devices than this limit, or null:
-   * none is bigger, the plan is a custom one, or a payment is due first.
+   * The next plan with room for one more than these active devices, or null:
+   * none is big enough, the plan is a custom one, or a payment is due first.
    */
   async deviceUpgradeFor(
     userId: string,
-    limit: number,
+    activeDevices: number,
   ): Promise<{ plan: string; name: string; deviceLimit: number | null } | null> {
     const subscription = await this.subscriptionModel
       .findOne({ user: new Types.ObjectId(userId), isActive: true })
@@ -1108,7 +1108,7 @@ export class BillingService {
       if (!plan) continue
       const devices = plan.deviceLimit ?? -1
       if (devices === -1) return { plan: name, name: planLabel(name), deviceLimit: null }
-      if (devices > limit) return { plan: name, name: planLabel(name), deviceLimit: devices }
+      if (devices > activeDevices) return { plan: name, name: planLabel(name), deviceLimit: devices }
     }
     return null
   }

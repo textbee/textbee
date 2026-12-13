@@ -2864,15 +2864,15 @@ describe('BillingService - webhook limit', () => {
 
     it.each([
       ['no subscription', null, 1, { plan: 'pro', name: 'Pro', deviceLimit: 5 }],
-      ['free with a raised limit', { plan: { name: 'free' } }, 5, { plan: 'scale', name: 'Scale', deviceLimit: 15 }],
+      ['free with five devices on', { plan: { name: 'free' } }, 5, { plan: 'scale', name: 'Scale', deviceLimit: 15 }],
       ['Pro', { status: 'active', plan: { name: 'pro' } }, 5, { plan: 'scale', name: 'Scale', deviceLimit: 15 }],
-      ['Pro with a higher own limit', { status: 'active', plan: { name: 'pro' } }, 20, null],
+      ['Pro with more devices on than any plan allows', { status: 'active', plan: { name: 'pro' } }, 20, null],
       ['the biggest plan', { status: 'active', plan: { name: 'scale' } }, 15, null],
       ['a custom plan', { status: 'active', plan: { name: 'custom-acme' } }, 3, null],
       ['a payment that is due', { status: 'past_due', plan: { name: 'pro' } }, 5, null],
-    ])('%s', async (_, subscription, limit, expected) => {
+    ])('%s', async (_, subscription, active, expected) => {
       subscribed(subscription as any)
-      expect(await service.deviceUpgradeFor(userId, limit as number)).toEqual(expected)
+      expect(await service.deviceUpgradeFor(userId, active as number)).toEqual(expected)
     })
 
     it('reads a plan without a device limit as unlimited', async () => {

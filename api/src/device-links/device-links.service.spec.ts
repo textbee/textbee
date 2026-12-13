@@ -1070,17 +1070,28 @@ describe('DeviceLinksService', () => {
       expect(row.limitReachedBy).toBeUndefined()
     })
 
-    it('sends nothing to a banned account, and one failure does not stop the rest', async () => {
+    it('sends nothing to a banned account', async () => {
       await openPage()
       alice.isBanned = true
       await service.sendLimitNotices(later(16))
       expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
-      alice.isBanned = false
-      await openPage()
-      await openPage()
+    })
+
+    it('tries a failed notice again, and still sends the others', async () => {
+      const { row } = await openPage()
+      devices.seed({ user: bob._id, enabled: true, createdAt: used.createdAt })
+      const other = await start(apk, phoneRequest(OTHER_IP, { 'x-install-id': 'i2' }))
+      await service.lookup(bob as any, other.displayCode, browser(OTHER_IP))
       notifyDeviceLimitReached.mockRejectedValueOnce(new Error('down'))
       await service.sendLimitNotices(later(16))
-      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(2)
+      expect(notifyDeviceLimitReached.mock.calls.map(([user]) => String(user))).toEqual([
+        String(alice._id),
+        String(bob._id),
+      ])
+      expect(row.limitCheckedAt).toBeUndefined()
+      await service.sendLimitNotices(later(21))
+      await service.sendLimitNotices(later(26))
+      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(3)
     })
   })
 

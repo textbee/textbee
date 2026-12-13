@@ -1219,8 +1219,8 @@ function Approval({
   const recheckRunning = useRef(false)
   const recheckCount = useRef(0)
   const autoRecheck = useRef(true)
-  // The error on screen is the device limit's
-  const limitError = useRef(false)
+  // The error on screen is the device limit's: 'new' until one read after it
+  const limitError = useRef<'new' | 'read' | null>(null)
   // Null once this form is gone, so a late answer changes no newer view
   const gone = useRef<(() => Promise<void>) | null>(null)
   useEffect(() => {
@@ -1265,10 +1265,15 @@ function Approval({
           sent.current = null
         }
         setData(fresh)
-        // The choices show the limit and its ways out themselves
+        // The limit's error goes once the choices show the limit themselves,
+        // or a later read finds room
         if (limitError.current) {
-          limitError.current = false
-          setActionError(null)
+          if (fresh.deviceLimit?.reached === true || limitError.current === 'read') {
+            limitError.current = null
+            setActionError(null)
+          } else {
+            limitError.current = 'read'
+          }
         }
         // A choice that is gone is dropped. With room made for this phone,
         // adding it is picked unless the user chose something else.
@@ -1294,8 +1299,10 @@ function Approval({
       if (status === 429) autoRecheck.current = false
       // Otherwise the choices on screen stay
     } finally {
-      recheckRunning.current = false
-      setRechecking(false)
+      if (mine === recheckCount.current) {
+        recheckRunning.current = false
+        setRechecking(false)
+      }
     }
   }, [source.code, preferredDevice, browserDevice])
 
@@ -1357,7 +1364,7 @@ function Approval({
 
   const send = async (body: Record<string, string | boolean>) => {
     sent.current = body
-    limitError.current = false
+    limitError.current = null
     setBusy('approve')
     setActionError(null)
     setFailedAction(null)
@@ -1389,7 +1396,10 @@ function Approval({
         setActionError(errorText(error))
         if (reason === 'DEVICE_LIMIT') {
           // Shows the ways out beside the choices
-          limitError.current = true
+          limitError.current = 'new'
+          // A read that began before the refusal no longer counts
+          recheckCount.current += 1
+          recheckRunning.current = false
           lastRecheck.current = 0
           void recheck()
         }
@@ -1403,7 +1413,7 @@ function Approval({
 
   const cancel = async () => {
     if (busy || isFramed()) return
-    limitError.current = false
+    limitError.current = null
     setBusy('deny')
     setActionError(null)
     setFailedAction(null)
