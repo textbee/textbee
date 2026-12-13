@@ -47,11 +47,15 @@ export function accountGroup(
   return rolloutBucket(accountId) < percentOf(settings) ? 'new' : 'old'
 }
 
-/** The group to store with a checkout. Undefined while no rollout runs. */
+/**
+ * The group to store with a checkout. An own account always has one. Undefined
+ * for all others while no rollout runs.
+ */
 export function checkoutGroup(
   settings: RolloutSettings,
   accountId: string,
 ): NoticeGroup | undefined {
+  const group = accountGroup(settings, accountId)
   const runs = settings.engineEnabled === true || percentOf(settings) > 0
-  return runs ? accountGroup(settings, accountId) : undefined
+  return runs || group === 'own' ? group : undefined
 }

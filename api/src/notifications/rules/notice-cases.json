@@ -545,7 +545,8 @@
     { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 99, "group": "old", "checkout": "old" },
     { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 100, "group": "new", "checkout": "new" },
     { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 10, "ownAccounts": ["00000000000000000000016b"], "group": "own", "checkout": "own" },
-    { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 0, "ownAccounts": ["00000000000000000000016b"], "group": "own", "checkout": null },
+    { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 0, "ownAccounts": ["00000000000000000000016b"], "group": "own", "checkout": "own" },
+    { "accountId": "507f1f77bcf86cd799439011", "bucket": 97, "percent": 0, "ownAccounts": ["00000000000000000000016b"], "group": "old", "checkout": null },
     { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 0, "engineEnabled": true, "group": "new", "checkout": "new" },
     { "accountId": "507f1f77bcf86cd799439011", "bucket": 97, "percent": null, "group": "old", "checkout": null }
   ],

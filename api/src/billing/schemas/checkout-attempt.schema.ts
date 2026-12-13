@@ -46,7 +46,8 @@ export class CheckoutAttempt {
   @Prop({ type: String })
   discountId?: string | null
 
-  // Which notification system the account had. Absent while no rollout runs.
+  // Which notification system the account had. Absent while no rollout runs,
+  // except for own accounts.
   @Prop({ type: String, enum: ['own', 'new', 'old'] })
   noticeGroup?: NoticeGroup
 
