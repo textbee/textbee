@@ -17,7 +17,12 @@ import { GatewayService } from '../gateway/gateway.service'
 import { installSourceFor } from '../gateway/install-source'
 import { normalizeOsFields } from '../gateway/os-version'
 import { deviceVersionCode } from '../gateway/push-ownership'
-import { DISCONNECT_RECORD_UNSET, Device, DeviceDocument } from '../gateway/schemas/device.schema'
+import {
+  DISCONNECT_RECORD_UNSET,
+  Device,
+  DeviceDocument,
+  turnedOffByAccount,
+} from '../gateway/schemas/device.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { SMSType } from '../gateway/sms-type.enum'
 import { appPublicUrl } from '../mail/email-links'
@@ -759,9 +764,22 @@ export class DeviceLinksService {
 
     const [user, device] = await Promise.all([
       this.usersService.findOne({ _id: claimed.user }) as Promise<AccountUser | null>,
-      this.deviceModel.findOne({ _id: claimed.deviceId, user: claimed.user }, 'name').lean(),
+      this.deviceModel
+        .findOne(
+          { _id: claimed.deviceId, user: claimed.user },
+          'name enabled turnedOffBy turnedOffAt',
+        )
+        .lean(),
     ])
     if (!user || !device) return this.expired()
+    // The account turned the device off since the approval, which ended its keys
+    if (
+      device.enabled !== true &&
+      turnedOffByAccount(device) &&
+      device.turnedOffAt > claimed.approvedAt
+    ) {
+      return this.expired()
+    }
     if (user.isBanned || user.accountDeletionRequestedAt) {
       return { status: 'denied', message: ERRORS.cannotConnect }
     }

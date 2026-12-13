@@ -334,7 +334,11 @@ export default function Approval({
         option.match,
         turnOnFor(from.options, option.deviceId, turnOnPicks),
       ]),
-      roomList(from).map((device) => [device.deviceId, device.isDefault === true]),
+      roomList(from).map((device) => [
+        device.deviceId,
+        device.isDefault === true,
+        device.hasOwnWebhook === true,
+      ]),
     ])
   // Answers whether the choices changed
   const apply = useRef<(fresh: DeviceLinkLookup) => boolean>(() => true)

@@ -1413,6 +1413,25 @@ describe('DeviceLinksService', () => {
       expect(devices.rows).toHaveLength(0)
     })
 
+    it.each([
+      ['after the approval: no new key', 60_000, 'expired', 0],
+      ['before it, and kept off by the user: a new key', -60 * 60_000, 'approved', 1],
+    ])('a repeat for a device turned off %s', async (_label, offset, status, keys) => {
+      const created = await start()
+      await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
+      expect((await poll(created.pollToken)).status).toBe('approved')
+      const row = linkOf(created.displayCode)
+      const device = devices.rows.find((one) => String(one._id) === String(row.deviceId))!
+      Object.assign(device, {
+        enabled: false,
+        turnedOffBy: 'link-page',
+        turnedOffAt: new Date(row.approvedAt.getTime() + offset),
+      })
+      authService.createSignInKey.mockClear()
+      expect((await poll(created.pollToken)).status).toBe(status)
+      expect(authService.createSignInKey).toHaveBeenCalledTimes(keys)
+    })
+
     it('refuses a repeat to an account banned after delivery', async () => {
       const created = await start()
       await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
@@ -2851,7 +2870,7 @@ describe('DeviceLinksService', () => {
         })
         expect(await poll(created.pollToken)).toMatchObject({ status: 'denied' })
         expect(linkOf(created.displayCode)).toMatchObject({ status: 'denied' })
-        expect(linkOf(created.displayCode).apiKeyId).toBeUndefined()
+        expect(authService.createSignInKey).not.toHaveBeenCalled()
       })
 
       it('refuses a list that makes no sense for the choice', async () => {
