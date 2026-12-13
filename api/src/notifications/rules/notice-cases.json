@@ -51,6 +51,8 @@
     { "name": "one device", "latest": 23, "devices": [{ "name": "Office", "brand": "Google", "model": "Pixel 8", "appVersionCode": 20 }], "expected": "Office (Google Pixel 8)" },
     { "name": "a name equal to the hardware is not repeated", "latest": 23, "devices": [{ "name": "Google Pixel 8", "brand": "Google", "model": "Pixel 8", "appVersionCode": 20 }], "expected": "Google Pixel 8" },
     { "name": "two devices", "latest": 23, "devices": [{ "brand": "A", "model": "1", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 21 }], "expected": "A 1 and B" },
+    { "name": "a device without a name, brand and model", "latest": 23, "devices": [{ "appVersionCode": 20 }], "expected": "Your device" },
+    { "name": "empty names", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": " ", "brand": "", "model": null, "appVersionCode": 20 }], "expected": "A and Your device" },
     { "name": "three devices", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 20 }, { "name": "C", "appVersionCode": 20 }], "expected": "A, B and C" },
     { "name": "four devices", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 20 }, { "name": "C", "appVersionCode": 20 }, { "name": "D", "appVersionCode": 20 }], "expected": "A, B and C and 1 more device" },
     { "name": "five devices", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 20 }, { "name": "C", "appVersionCode": 20 }, { "name": "D", "appVersionCode": 20 }, { "name": "E", "appVersionCode": 20 }], "expected": "A, B and C and 2 more devices" },

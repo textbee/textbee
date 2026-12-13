@@ -33,12 +33,15 @@ export function outdatedDevices<T extends VersionedDevice>(
   return devices.filter((device) => versionCodeOf(device) < latestVersionCode)
 }
 
-/** Custom name first, hardware in brackets: "Office phone (Samsung SM-A515F)". */
+/**
+ * Custom name first, hardware in brackets: "Office phone (Samsung SM-A515F)".
+ * Never empty.
+ */
 export function deviceName(device: VersionedDevice): string {
   const brand = cleanText(device.brand)
   const hardware = `${brand} ${cleanText(device.model)}`.trim()
   const custom = cleanText(device.name)
-  if (!custom || custom === hardware) return hardware
+  if (!custom || custom === hardware) return hardware || 'Your device'
   return hardware ? `${custom} (${hardware})` : custom
 }
 
