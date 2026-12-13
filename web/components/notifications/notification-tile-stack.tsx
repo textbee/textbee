@@ -3,9 +3,13 @@
 import { useCallback, useRef } from 'react'
 import type { ServedNotification } from '@/lib/api'
 import type { NoticeAction } from '@/lib/notices/actions'
+import { cn } from '@/lib/utils'
 import { LegacyAlertStack } from './legacy-alert-stack'
 import { useNotifications } from './notification-provider'
 import { rendererFor } from './renderers'
+
+// Also while the slot is empty, so the page does not move when it changes.
+const SPACING = 'space-y-1.5 px-4 pt-3'
 
 // The single switch for the top-of-dashboard slot. Exactly one implementation is
 // mounted, never both: each built-in alert runs its own subscription and account
@@ -34,11 +38,9 @@ export function NotificationTileStack() {
     [press],
   )
 
-  // The slot owns its own spacing so that an account with nothing to see gets no
-  // element at all, rather than an empty band of padding above the page.
   if (mode === 'legacy') {
     return (
-      <div className='space-y-1.5 px-4 pt-3'>
+      <div className={SPACING}>
         <LegacyAlertStack />
       </div>
     )
@@ -47,19 +49,14 @@ export function NotificationTileStack() {
   return (
     // One polite live region for the slot, instead of role="alert" per tile.
     // Mounted even when empty, and while a browser that had the engine last
-    // time waits for its feed, so the first tiles are announced. No spacing
-    // while empty, so there is no blank band above the page.
+    // time waits for its feed, so the first tiles are announced.
     <div
       ref={region}
       role='group'
       aria-label='Notifications'
       tabIndex={-1}
       aria-live='polite'
-      className={
-        tiles.length
-          ? 'space-y-1.5 px-4 pt-3 focus:outline-none'
-          : 'focus:outline-none'
-      }
+      className={cn(SPACING, 'focus:outline-none')}
     >
       {tiles.map((notification) => {
         const Renderer = rendererFor(notification)
