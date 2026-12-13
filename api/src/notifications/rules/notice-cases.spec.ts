@@ -486,6 +486,10 @@ describe('rollout groups', () => {
 })
 
 describe('plan usage', () => {
+  it.each([null, undefined])('a limit of %p is never reached', (limit) => {
+    expect(planUsage(limit, 5).limitReached).toBe(false)
+  })
+
   it.each(named(fixture.paymentHold))('payment hold: %s', (_name, c: any) => {
     expect(isOnPaymentHold({ ...c, now })).toBe(c.expected)
   })

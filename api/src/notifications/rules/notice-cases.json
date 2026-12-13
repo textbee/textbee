@@ -601,6 +601,7 @@
     { "limit": 300, "used": 300, "planPercent": 100, "limitReached": true, "shownPercent": 100 },
     { "limit": 5000, "used": 5200, "planPercent": 104, "limitReached": true, "shownPercent": 104 },
     { "limit": -1, "used": 900, "planPercent": 0, "limitReached": false, "shownPercent": 0 },
-    { "limit": 0, "used": 0, "planPercent": 0, "limitReached": false, "shownPercent": 0 }
+    { "limit": 0, "used": 0, "planPercent": 100, "limitReached": true, "shownPercent": 100 },
+    { "limit": 0, "used": 5, "planPercent": 100, "limitReached": true, "shownPercent": 100 }
   ]
 }

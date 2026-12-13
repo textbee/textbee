@@ -47,10 +47,11 @@ export interface PlanUsage {
   shownPercent: number
 }
 
+/** A limit of 0 is always reached. -1 is unlimited. */
 export function planUsage(limit: number, used: number): PlanUsage {
-  const percent = percentOfLimit(limit, used)
+  const percent = limit === 0 ? 100 : percentOfLimit(limit, used)
   const planPercent = Number.isFinite(percent) ? percent : 0
-  const limitReached = limit > 0 && used >= limit
+  const limitReached = typeof limit === 'number' && limit >= 0 && used >= limit
   return {
     planPercent,
     limitReached,

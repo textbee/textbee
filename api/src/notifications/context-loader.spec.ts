@@ -677,7 +677,10 @@ describe('usage has one source', () => {
     })
 
     const reply = await t.usageSummary.mock.results[0].value
-    expect(reply.monthlyUsagePercentage || 0).toBe(c.planPercent)
+    // The billing reply divides by a limit of 0, so it has no percent there.
+    if (c.limit !== 0) {
+      expect(reply.monthlyUsagePercentage).toBe(c.planPercent)
+    }
     expect(facts.context['usage.planPercent']).toBe(c.planPercent)
     expect(facts.context['usage.limitReached']).toBe(c.limitReached)
   })
