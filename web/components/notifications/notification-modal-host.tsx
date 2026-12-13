@@ -76,7 +76,8 @@ export function NotificationModalHost() {
     },
     [pageLoad],
   )
-  const oldActive = oldPopups && opened === null
+  const oldActive =
+    oldPopups && opened === null && pageLoad.popup !== 'new'
 
   const markClosed = (notification: ServedNotification) => {
     setClosed(true)

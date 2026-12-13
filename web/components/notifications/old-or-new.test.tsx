@@ -260,3 +260,33 @@ describe('a failed request with a stored answer', () => {
     await screen.findByText(OLD)
   })
 })
+
+describe('a page that had the new system, after a long time outside the dashboard', () => {
+  beforeEach(async () => {
+    load()
+    await screen.findByText(NEW_POP_UP, {}, { timeout: 2000 })
+    await leaveForLong()
+    window.localStorage.removeItem(feedCopyKey(mockUser.id))
+  })
+
+  it('shows the old banners when the request fails and nothing is stored', async () => {
+    answer = 'error'
+    comeBack()
+    await screen.findByText(OLD)
+    // It opened a new pop-up before, so no old one follows.
+    await pause(2200)
+    expect(screen.queryByText(OLD_POP_UP)).toBeNull()
+
+    answer = 'on'
+    await ask()
+    await screen.findByText(NEW)
+    expect(screen.queryByText(OLD)).toBeNull()
+  })
+
+  it('shows the old banners when the request hangs', async () => {
+    answer = 'never'
+    comeBack()
+    expect(screen.queryByText(OLD)).toBeNull()
+    await screen.findByText(OLD, {}, { timeout: 2000 })
+  })
+})

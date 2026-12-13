@@ -205,11 +205,14 @@ function AccountNotifications({
   const popupsWaited = useElapsed(OLD_POPUPS_WAIT_MS)
 
   let mode: NotificationMode = 'legacy'
-  if (decided) mode = decided
+  if (decided === 'legacy') mode = 'legacy'
   else if (data) mode = 'engine'
-  // No answer yet: the built-in messages show at once, unless this browser had
-  // the engine last time.
-  else if (waitsForFeed && !bannersWaited && !failed) mode = 'loading'
+  // Nothing to show yet: the built-in messages show at once, unless this page or
+  // this browser had the engine before. Also after a long time outside the
+  // dashboard, when the last answer left the memory.
+  else if ((decided || waitsForFeed) && !bannersWaited && !failed) {
+    mode = 'loading'
+  }
   const engineOn = mode === 'engine'
 
   const oldPopups =
