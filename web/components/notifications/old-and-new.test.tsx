@@ -232,10 +232,7 @@ describe('the SMS permission bar', () => {
         }),
       ),
     )
-    // All red notices have one background, a little stronger than this one had.
-    const change = (name: string) =>
-      name === 'bg-destructive/5' ? 'bg-destructive/[0.07]' : name
-    expect(now).toEqual({ ...old, look: old.look.map(change).sort() })
+    expect(now).toEqual(old)
   })
 })
 

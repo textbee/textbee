@@ -183,7 +183,15 @@ function RegularTile({
   }
 
   return (
-    <Alert ref={element} role={undefined} className={className}>
+    <Alert
+      ref={element}
+      role={undefined}
+      className={cn(
+        className,
+        // A long red text with buttons sits on a lighter background.
+        Icon && body && tone === 'critical' && 'bg-destructive/5',
+      )}
+    >
       <AlertDescription className='flex flex-col flex-wrap items-center gap-2 sm:flex-row md:gap-4'>
         {Icon ? (
           <div
