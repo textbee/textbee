@@ -372,6 +372,15 @@ describe('a new answer of the account data', () => {
     await pause(600)
     const asked = requests.length
 
+    // Loaded again after an action of the reader, with the same answer.
+    const account = queryClient.getQueryData(queryKeys.currentUser)
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.currentUser }),
+    )
+    await pause(700)
+    expect(queryClient.getQueryData(queryKeys.currentUser)).toBe(account)
+    expect(requests.length).toBe(asked)
+
     const status = queryClient.getQueryData(queryKeys.smsPermissionStatus)
     act(() => {
       queryClient.setQueryData(queryKeys.smsPermissionStatus, {

@@ -14,9 +14,9 @@ const WATCHED = [
 ].map((key) => key[0] as string)
 
 /**
- * Reloads the feed when one of the watched answers was reloaded after an action
- * of the reader, or when it changed. Everything within half a second is one
- * request. A poll that brings the same answer starts none.
+ * Reloads the feed when one of the watched answers is different from before.
+ * Everything within half a second is one request. The same answer again keeps
+ * its identity in the cache, so it starts none.
  */
 export function useFeedRefresh(userId: string, enabled: boolean): void {
   const queryClient = useQueryClient()
@@ -32,7 +32,6 @@ export function useFeedRefresh(userId: string, enabled: boolean): void {
       }, REFRESH_WINDOW_MS)
     }
 
-    const invalidated = new Set<string>()
     const answers = new Map<string, unknown>()
     for (const key of WATCHED) {
       answers.set(key, queryClient.getQueryData([key]))
@@ -40,15 +39,12 @@ export function useFeedRefresh(userId: string, enabled: boolean): void {
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
       const key = event.query.queryKey
       const name = key[0] as string
-      if (event.type !== 'updated' || key.length > 1) return
-      if (!WATCHED.includes(name)) return
-      if (event.action.type === 'invalidate') invalidated.add(name)
-      if (event.action.type !== 'success') return
+      if (event.type !== 'updated' || event.action.type !== 'success') return
+      if (key.length > 1 || !WATCHED.includes(name)) return
       const before = answers.get(name)
       const after = event.query.state.data
       answers.set(name, after)
-      const reloaded = invalidated.delete(name)
-      if (reloaded || (before !== undefined && before !== after)) refresh()
+      if (before !== undefined && before !== after) refresh()
     })
     return () => {
       unsubscribe()
