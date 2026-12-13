@@ -1,4 +1,6 @@
+import { readFileSync } from 'fs'
 import { Types } from 'mongoose'
+import { join } from 'path'
 import { BillingService } from '../billing/billing.service'
 import { NotificationContextLoader } from './context-loader'
 
@@ -650,6 +652,30 @@ describe('usage has one source', () => {
       'usage.resetAt': reply.monthlyResetAt.toISOString(),
       'promo.line': '',
     })
+  })
+
+  const shared = JSON.parse(
+    readFileSync(join(__dirname, 'rules', 'notice-cases.json'), 'utf8'),
+  )
+
+  it.each(shared.planPercent)('agrees with the shared case %p', async (c: any) => {
+    const t = build({
+      plan: { name: 'free', monthlyLimit: c.limit, dailyLimit: -1 },
+    })
+    t.smsModel.countDocuments.mockResolvedValue(c.used)
+
+    const facts = await t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced,
+      values,
+    })
+
+    const reply = await t.usageSummary.mock.results[0].value
+    expect(reply.monthlyUsagePercentage || 0).toBe(c.planPercent)
+    expect(facts.context['usage.planPercent']).toBe(c.planPercent)
+    expect(facts.context['usage.limitReached']).toBe(c.limitReached)
   })
 
   it('reports a reached limit', async () => {
