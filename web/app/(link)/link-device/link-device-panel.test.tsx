@@ -2157,6 +2157,15 @@ describe('account row and switching account', () => {
     expect(screen.getByText(TEXT.enterLine)).toBeInTheDocument()
   })
 
+  it('shows a long email in full and lets it wrap', async () => {
+    const longEmail = 'jane.alexandra.montgomery.smithson@very-long-company-name.example.com'
+    renderWith('', longEmail)
+    await screen.findByLabelText('Enter the code shown in the app')
+    const line = screen.getByText(/^Signed in as/)
+    expect(line).toHaveTextContent(longEmail)
+    expect(line).toHaveClass('[overflow-wrap:anywhere]')
+  })
+
   it('asks before switching and signs out only on the confirm button', async () => {
     renderWith('Jane Doe')
     const switchButton = await screen.findByRole('button', { name: 'Not you?' })
@@ -2313,8 +2322,6 @@ describe('approval layout', () => {
   })
 })
 
-// One test per row of the state table: what the user sees, and that a next
-// step is always there without a reload
 describe('one design', () => {
   const card = () => document.querySelector('.rounded-2xl.w-full')
 
@@ -2387,6 +2394,8 @@ describe('one design', () => {
   })
 })
 
+// One test per row of the state table: what the user sees, and that a next
+// step is always there without a reload
 describe('every state has a next step', () => {
   const FIELD = 'Enter the code shown in the app'
   const notFound = (text?: string) => () =>

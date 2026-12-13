@@ -1,6 +1,5 @@
 import type { ReactNode, RefObject } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
-import { cn } from '@/lib/utils'
 
 // The parts every state of the link page is built from, so the page keeps
 // one look from the first paint to the result
@@ -24,7 +23,7 @@ export function LinkTopBar({ children }: { children?: ReactNode }) {
   )
 }
 
-export const linkTitleClass =
+const linkTitleClass =
   'max-w-full break-words text-balance text-[24px] font-semibold leading-8 tracking-tight [overflow-wrap:anywhere] focus:outline-none sm:text-2xl'
 
 // The centred icon, title and text, with more lines under them
@@ -70,10 +69,8 @@ export function LinkIcon({ children }: { children: ReactNode }) {
 }
 
 // The small grey lines at the bottom: the safety reminder and the account
-export function LinkFoot({ children, className }: { children: ReactNode; className?: string }) {
+export function LinkFoot({ children }: { children: ReactNode }) {
   return (
-    <div className={cn('space-y-1 text-center text-xs leading-5 text-muted-foreground', className)}>
-      {children}
-    </div>
+    <div className='space-y-1 text-center text-xs leading-5 text-muted-foreground'>{children}</div>
   )
 }
