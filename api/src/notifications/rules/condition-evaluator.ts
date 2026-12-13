@@ -8,6 +8,7 @@ import {
   NodeTrace,
   Operator,
   TriState,
+  UNKNOWN_FACT,
 } from './types'
 
 // Pure. No I/O, no models, no framework. Takes a condition tree and an already
@@ -51,6 +52,10 @@ function compareOperator(
   actual: AttributeValue,
   expected: unknown,
 ): { result: TriState; note?: string } {
+  if (actual === UNKNOWN_FACT) {
+    return { result: 'unknown', note: 'This fact could not be read.' }
+  }
+
   // exists is the one operator that can judge an absent value.
   if (op === 'exists') {
     const wanted = expected === undefined ? true : expected === true
@@ -186,7 +191,7 @@ function evaluateLeaf(
     attr: node.attr,
     op: node.op,
     value: node.value,
-    actual,
+    actual: actual === UNKNOWN_FACT ? undefined : actual,
     note,
   }
 }

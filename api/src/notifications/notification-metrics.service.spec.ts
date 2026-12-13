@@ -103,6 +103,24 @@ describe('NotificationMetricsService', () => {
     })
   })
 
+  it('counts each failed lookup by name', async () => {
+    const t = build()
+
+    t.metrics.recordFeed({
+      outcome: 'served',
+      latencyMs: 10,
+      failedLookups: ['devices', 'usage'],
+      at: AT,
+    })
+    await t.metrics.flush()
+
+    expect(t.statsModel.updateOne.mock.calls[0][1].$inc).toMatchObject({
+      feeds: 1,
+      'failedLookups.devices': 1,
+      'failedLookups.usage': 1,
+    })
+  })
+
   it('keeps errors, cache use and events apart', async () => {
     const t = build()
 

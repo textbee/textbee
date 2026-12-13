@@ -2,6 +2,10 @@ import { readFileSync } from 'fs'
 import { Types } from 'mongoose'
 import { join } from 'path'
 import { BillingService } from '../billing/billing.service'
+import { DEFAULT_NOTICES } from './default-notices'
+import { evaluateWhen } from './rules/condition-evaluator'
+import { requiredFacts, selectNotifications } from './rules/notification-ranker'
+import { UNKNOWN_FACT } from './rules/types'
 import { NotificationContextLoader } from './context-loader'
 
 const USER_ID = new Types.ObjectId('507f1f77bcf86cd799439011')
@@ -730,33 +734,128 @@ describe('usage has one source', () => {
       expect(context['usage.monthlyPercent']).toBe(100)
     })
   })
+})
 
-  it('fails when an audience needs the numbers', async () => {
-    const t = build()
-    t.smsModel.countDocuments.mockRejectedValue(new Error('db down'))
+describe('a failed lookup fails alone', () => {
+  const needs = requiredFacts(
+    DEFAULT_NOTICES.map((notice) => ({ ...notice, id: notice.key })),
+  )
 
-    await expect(
-      t.loader.build({ user: account(), settings, now: NOW, referenced }),
-    ).rejects.toThrow('db down')
-  })
-
-  it('leaves the fact out when only a variant asks for it', async () => {
-    const t = build()
-    t.smsModel.countDocuments.mockRejectedValue(new Error('db down'))
+  // A Pro account with a problem in every place.
+  const servedWith = async (fail: (t: ReturnType<typeof build>) => void) => {
+    const t = build({
+      subscription: {
+        status: 'past_due',
+        amount: 1900,
+        pastDueAt: NOW,
+        plan: PRO_PLAN,
+      },
+      devices: [{ name: 'Office', appVersionCode: 1 }],
+      reporting: [
+        {
+          _id: 'device-1',
+          name: 'Office',
+          appStateInfo: { hasSendSmsPermission: false, lastUpdated: NOW },
+          lastHeartbeat: NOW,
+        },
+      ],
+      last: null,
+    } as any)
+    t.smsModel.countDocuments.mockResolvedValue(5000)
     jest
       .spyOn((t.loader as any).logger, 'error')
       .mockImplementation(() => undefined)
-
-    const { context } = await t.loader.build({
-      user: account(),
+    fail(t)
+    const facts = await t.loader.build({
+      user: account({
+        emailVerifiedAt: null,
+        accountDeletionRequestedAt: NOW,
+      }),
       settings,
       now: NOW,
-      referenced: ['subscription.status', 'subscription.paymentHold'],
-      required: ['subscription.status'],
+      referenced: needs.attributes,
+      values: needs.values,
     })
+    const { served } = selectNotifications({
+      candidates: DEFAULT_NOTICES.filter(
+        (notice) => notice.kind === 'system' && !notice.dismiss,
+      ).map((notice) => ({ ...notice, id: notice.key })),
+      states: [],
+      settings: {},
+      baseContext: facts.context,
+      values: facts.values,
+      now: NOW,
+      seed: 'a',
+      accountId: 'a',
+    })
+    return { ...facts, keys: served.map((notice) => notice.key) }
+  }
+  const down = () => {
+    throw new Error('db down')
+  }
+  const ALL = [
+    'outdated-app',
+    'verify-email',
+    'past-due-billing',
+    'sms-permission-missing',
+    'account-deletion-pending',
+    'quota-exceeded-scale',
+  ]
 
-    expect(context['subscription.status']).toBe('active')
-    expect(context['subscription.paymentHold']).toBeUndefined()
+  it('serves them all when nothing fails', async () => {
+    const { keys, failed } = await servedWith(() => undefined)
+    expect(keys).toEqual(ALL)
+    expect(failed).toEqual([])
+  })
+
+  it.each([
+    [
+      'devices',
+      ['outdated-app'],
+      (t: any) => {
+        const find = t.deviceModel.find.getMockImplementation()
+        t.deviceModel.find.mockImplementation((filter: any) =>
+          filter['appStateInfo.lastUpdated'] ? find(filter) : down(),
+        )
+      },
+    ],
+    [
+      'verification',
+      ['verify-email'],
+      (t: any) => t.userModel.findById.mockImplementation(down),
+    ],
+    [
+      'sending',
+      ['sms-permission-missing'],
+      (t: any) => t.smsModel.findOne.mockImplementation(down),
+    ],
+    [
+      'usage',
+      ['quota-exceeded-scale'],
+      (t: any) => t.smsModel.countDocuments.mockRejectedValue(new Error('x')),
+    ],
+    [
+      'subscription',
+      ['past-due-billing', 'quota-exceeded-scale'],
+      (t: any) => t.subscriptionModel.findOne.mockImplementation(down),
+    ],
+  ])('%s', async (name, missing, fail) => {
+    const { keys, failed } = await servedWith(fail)
+    expect(failed).toEqual([name])
+    expect(keys).toEqual(ALL.filter((key) => !missing.includes(key)))
+  })
+
+  it('shows the normal past due text when the usage is not known', async () => {
+    const { context } = await servedWith((t: any) =>
+      t.smsModel.countDocuments.mockRejectedValue(new Error('x')),
+    )
+    expect(context['subscription.paymentHold']).toBe(UNKNOWN_FACT)
+    expect(
+      evaluateWhen(
+        { attr: 'subscription.paymentHold', op: 'eq', value: false },
+        context,
+      ),
+    ).toBe(true)
   })
 })
 
@@ -835,14 +934,17 @@ describe('promotion', () => {
     expect(t.checkoutPromotion.getLivePromotionWithin).not.toHaveBeenCalled()
   })
 
-  it('is false when the lookup fails', async () => {
+  it('is unknown when the lookup fails, and the texts are empty', async () => {
     const t = build({ promotion: PROMOTION })
     t.checkoutPromotion.getLivePromotionWithin.mockRejectedValue(new Error('x'))
     jest
       .spyOn((t.loader as any).logger, 'error')
       .mockImplementation(() => undefined)
 
-    expect((await ask(t)).context['promo.proActive']).toBe(false)
+    const { context, values, failed } = await ask(t)
+    expect(context['promo.proActive']).toBe(UNKNOWN_FACT)
+    expect(values['promo.headline']).toBe('')
+    expect(failed).toEqual(['promotion'])
   })
 })
 

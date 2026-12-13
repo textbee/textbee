@@ -37,7 +37,14 @@ export interface AttributeDescriptor {
   hint?: string
 }
 
+/**
+ * The value of a fact whose lookup failed. Unlike an absent value, no operator
+ * can judge it, not even exists.
+ */
+export const UNKNOWN_FACT = Symbol('unknown fact')
+
 export type AttributeValue =
+  | typeof UNKNOWN_FACT
   | string
   | number
   | boolean
@@ -100,3 +107,5 @@ export type FilterReason =
   | 'not_drawn'
   /** Shows on other dashboard pages only. */
   | 'other_page'
+  /** What the account did with it could not be read. */
+  | 'state_unknown'

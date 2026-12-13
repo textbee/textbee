@@ -20,6 +20,7 @@ import {
   requiredFacts,
   selectNotifications,
   ServedNotification,
+  UNKNOWN_HISTORY,
 } from './rules/notification-ranker'
 import { feedLimits } from './rules/page-limits'
 import { accountGroup } from './rules/rollout'
@@ -227,9 +228,16 @@ export class NotificationsService implements OnModuleInit {
 
     // Schedule is applied per request by the ranker rather than here, so one
     // cached list serves every account regardless of when it is read.
-    const records = await this.notificationModel
-      .find({ status: 'active' })
-      .lean()
+    let records: any[]
+    try {
+      records = await this.notificationModel.find({ status: 'active' }).lean()
+    } catch (error) {
+      if (!this.candidateCache) throw error
+      this.logger.error(
+        `Could not read the notifications, using the last ones: ${error?.message ?? error}`,
+      )
+      return this.candidateCache.candidates
+    }
 
     const candidates: Candidate[] = records.map((record: any) => ({
       id: String(record._id),
@@ -397,9 +405,26 @@ export class NotificationsService implements OnModuleInit {
       return { engineEnabled: true, settings: limits, notifications: [] }
     }
 
+    // What this account adds fails alone: the rest of the feed is still served.
+    const failed: string[] = []
+    const lookup = async <T>(
+      name: string,
+      load: () => Promise<T>,
+    ): Promise<T | undefined> => {
+      try {
+        return await load()
+      } catch (error) {
+        failed.push(name)
+        this.logger.error(
+          `Notification lookup ${name} failed for ${user._id}: ${error?.message ?? error}`,
+        )
+        return undefined
+      }
+    }
+
     const [candidates, dismissalMigrations] = await Promise.all([
       this.loadCandidates(),
-      this.loadDismissalMigrations(),
+      lookup('migrations', () => this.loadDismissalMigrations()),
     ])
     if (!candidates.length) {
       this.recordOutcome('no_candidates', startedAt, now)
@@ -422,35 +447,40 @@ export class NotificationsService implements OnModuleInit {
         settings,
         now,
         referenced: needs.attributes,
-        required: needs.audience,
         values: needs.values,
       }),
-      this.stateModel
-        .find({
-          user: user._id,
-          ...(!needsHistory && {
-            notification: {
-              $in: candidates.map((c) => new Types.ObjectId(c.id)),
-            },
-          }),
-        })
-        .lean(),
+      lookup('states', () =>
+        this.stateModel
+          .find({
+            user: user._id,
+            ...(!needsHistory && {
+              notification: {
+                $in: candidates.map((c) => new Types.ObjectId(c.id)),
+              },
+            }),
+          })
+          .lean(),
+      ),
     ])
-    const history = needsHistory ? await this.historyOf(states, candidates) : {}
+    const history =
+      states && needsHistory
+        ? await lookup('history', () => this.historyOf(states, candidates))
+        : undefined
 
     const { served, filtered } = selectNotifications({
       candidates,
-      states: states.map((state: any) => ({
-        notificationId: String(state.notification),
-        impressions: state.impressions,
-        lastSeenAt: state.lastSeenAt,
-        clickedAt: state.clickedAt,
-        dismissedAt: state.dismissedAt,
-        snoozedUntil: state.snoozedUntil,
-        doneAt: state.doneAt,
-      })),
+      states:
+        states?.map((state: any) => ({
+          notificationId: String(state.notification),
+          impressions: state.impressions,
+          lastSeenAt: state.lastSeenAt,
+          clickedAt: state.clickedAt,
+          dismissedAt: state.dismissedAt,
+          snoozedUntil: state.snoozedUntil,
+          doneAt: state.doneAt,
+        })) ?? null,
       settings: { systemBypassesCap: settings.systemBypassesCap },
-      baseContext: { ...facts.context, ...history },
+      baseContext: { ...facts.context, ...(history ?? UNKNOWN_HISTORY) },
       now,
       // Stable per account and page load, so the chosen copy does not change
       // under the reader between refetches.
@@ -466,6 +496,7 @@ export class NotificationsService implements OnModuleInit {
       latencyMs: Date.now() - startedAt,
       served,
       filtered,
+      failedLookups: [...failed, ...facts.failed],
       at: now,
     })
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { evaluateWhen } from './condition-evaluator'
+import { evaluateCondition, evaluateWhen } from './condition-evaluator'
 import { coversEveryCase, validateCondition } from './condition-validator'
 import {
   appVersionLabel,
@@ -30,6 +30,7 @@ import {
   unknownValueNames,
   usesVolatileValue,
 } from './text-values'
+import { EvaluationContext, UNKNOWN_FACT } from './types'
 
 // Shared with the mirrored copy; both must agree.
 const fixture = JSON.parse(
@@ -330,6 +331,56 @@ describe('pages and limits', () => {
   })
 })
 
+describe('a fact that could not be read', () => {
+  const context: EvaluationContext = { 'promo.proActive': UNKNOWN_FACT }
+
+  it.each([
+    ['eq', true],
+    ['eq', false],
+    ['exists', true],
+    ['exists', false],
+  ] as const)('matches no audience with %s %p', (op, value) => {
+    const node = { attr: 'promo.proActive', op, value }
+    expect(evaluateCondition(node, context).result).toBe('unknown')
+    expect(evaluateCondition({ not: node }, context).result).toBe('unknown')
+  })
+
+  it('counts as false in a variant condition', () => {
+    const when = (value: boolean) =>
+      evaluateWhen({ attr: 'promo.proActive', op: 'eq', value }, context)
+    expect(when(true)).toBe(false)
+    expect(when(false)).toBe(true)
+  })
+
+  it('hides a record that asks for the history when that is not known', () => {
+    const result = selectNotifications({
+      candidates: [
+        candidate({ id: '1', key: 'plain' }),
+        candidate({
+          id: '2',
+          key: 'seen-often',
+          frequency: { maxImpressionsPerUser: 3 },
+        }),
+        candidate({
+          id: '3',
+          key: 'asks',
+          audience: { attr: 'state.wasClicked', op: 'eq', value: false },
+        }),
+      ],
+      states: null,
+      settings: {},
+      baseContext: {},
+      now,
+      seed: 's',
+      accountId: 'account',
+    })
+    expect(result.served.map((each) => each.key)).toEqual(['plain'])
+    expect(
+      Object.fromEntries(result.filtered.map((f) => [f.key, f.reason])),
+    ).toEqual({ 'seen-often': 'state_unknown', asks: 'audience_failed' })
+  })
+})
+
 describe('what a set of records needs', () => {
   it('collects from audiences, conditions, texts and links', () => {
     const needs = requiredFacts([
@@ -352,7 +403,6 @@ describe('what a set of records needs', () => {
       }),
     ])
 
-    expect([...needs.audience]).toEqual(['usage.limitReached'])
     expect([...needs.attributes].sort()).toEqual([
       'promo.proActive',
       'subscription.paymentHold',

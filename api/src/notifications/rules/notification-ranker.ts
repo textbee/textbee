@@ -16,6 +16,7 @@ import {
   EvaluationContext,
   FilterReason,
   NodeTrace,
+  UNKNOWN_FACT,
 } from './types'
 
 // Pure. The single entry point for turning a set of candidate notifications plus
@@ -134,7 +135,11 @@ export interface SelectionSettings {
 
 export interface SelectionInput {
   candidates: Candidate[]
-  states: AccountState[]
+  /**
+   * Null when they could not be read. Then only a record on screen now, or one
+   * that no close or view can hide, is served.
+   */
+  states: AccountState[] | null
   settings: SelectionSettings
   /** Account-level attributes. The state group is added per candidate. */
   baseContext: EvaluationContext
@@ -208,19 +213,15 @@ export const MAX_SERVED = 20
 export interface RequiredFacts {
   /** Attributes of audiences and variant conditions. */
   attributes: Set<string>
-  /** The ones of audiences only. Without them a record cannot show. */
-  audience: Set<string>
   /** Names of the live values in texts and links. */
   values: Set<string>
 }
 
 export function requiredFacts(candidates: Candidate[]): RequiredFacts {
   const attributes = new Set<string>()
-  const audience = new Set<string>()
   const values = new Set<string>()
   for (const candidate of candidates) {
     for (const key of referencedAttributes(candidate.audience)) {
-      audience.add(key)
       attributes.add(key)
     }
     const texts = [candidate.embedUrl]
@@ -240,7 +241,20 @@ export function requiredFacts(candidates: Candidate[]): RequiredFacts {
       for (const name of textValueNames(text)) values.add(name)
     }
   }
-  return { attributes, audience, values }
+  return { attributes, values }
+}
+
+const UNKNOWN_STATE: EvaluationContext = {
+  'state.impressions': UNKNOWN_FACT,
+  'state.daysSinceLastImpression': UNKNOWN_FACT,
+  'state.wasDismissed': UNKNOWN_FACT,
+  'state.wasClicked': UNKNOWN_FACT,
+}
+
+/** noticeHistory of an account whose states could not be read. */
+export const UNKNOWN_HISTORY: EvaluationContext = {
+  'notices.dismissed': UNKNOWN_FACT,
+  'notices.clicked': UNKNOWN_FACT,
 }
 
 /** The notices.* attributes: what this account did with any notification. */
@@ -404,6 +418,12 @@ function imageUrl(candidate: Candidate): string | undefined {
     : undefined
 }
 
+/** Whether a close or an earlier view can hide the record. */
+const dependsOnState = (candidate: Candidate): boolean =>
+  isClosable(candidate) ||
+  typeof candidate.frequency?.maxImpressionsPerUser === 'number' ||
+  typeof candidate.frequency?.minHoursBetweenImpressions === 'number'
+
 type Block = { reason: FilterReason; detail?: string } | null
 
 /** Record-level: applies to every account, so it is reported before audience. */
@@ -515,7 +535,9 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     // already-loaded context, so this costs nothing worth saving.
     const context: EvaluationContext = {
       ...input.baseContext,
-      ...stateContext(candidate, state, now),
+      ...(input.states
+        ? stateContext(candidate, state, now)
+        : UNKNOWN_STATE),
     }
     const audience = evaluateCondition(candidate.audience, context)
 
@@ -541,6 +563,21 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
           audience.result === 'unknown'
             ? 'Some conditions could not be judged for this account.'
             : undefined,
+        trace: audience.trace,
+      })
+      continue
+    }
+
+    if (
+      !input.states &&
+      dependsOnState(candidate) &&
+      !showing.has(String(candidate.id))
+    ) {
+      filtered.push({
+        id: candidate.id,
+        key: candidate.key,
+        reason: 'state_unknown',
+        detail: 'Could not read whether this account closed or saw it.',
         trace: audience.trace,
       })
       continue

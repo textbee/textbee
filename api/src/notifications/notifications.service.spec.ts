@@ -71,7 +71,9 @@ const build = (settingsOver: Record<string, any> = {}, records: any[] = []) => {
     findOneAndUpdate: jest.fn().mockResolvedValue(settings),
   }
   const contextLoader: any = {
-    build: jest.fn().mockResolvedValue({ context: {}, values: {} }),
+    build: jest
+      .fn()
+      .mockResolvedValue({ context: {}, values: {}, failed: [] }),
   }
   const metrics: any = {
     recordFeed: jest.fn(),
@@ -365,6 +367,69 @@ describe('NotificationsService feed metrics', () => {
     await t.service.getFeed(user(), V2)
 
     expect(t.metrics.recordFeed.mock.calls[0][0].outcome).toBe('zero_served')
+  })
+
+  describe('when a read fails', () => {
+    const OPEN_ID = new Types.ObjectId('507f1f77bcf86cd7994390bb')
+    const CLOSABLE_ID = new Types.ObjectId('507f1f77bcf86cd7994390cc')
+    const setup = () => {
+      const closable = { dismiss: { enabled: true, mode: 'permanent' } }
+      const t = build({ engineEnabled: true }, [
+        activeRecord({ key: 'past-due', dismiss: null }),
+        activeRecord({ _id: OPEN_ID, key: 'on-screen', ...closable }),
+        activeRecord({ _id: CLOSABLE_ID, key: 'closable', ...closable }),
+      ])
+      jest
+        .spyOn((t.service as any).logger, 'error')
+        .mockImplementation(() => undefined)
+      const keys = async () =>
+        (
+          await t.service.getFeed(user(), {
+            ...V2,
+            showing: [String(OPEN_ID)],
+          })
+        ).notifications.map((notice) => notice.key)
+      const failed = () =>
+        t.metrics.recordFeed.mock.calls.at(-1)[0].failedLookups
+      return { ...t, keys, failed }
+    }
+
+    it('serves what no close can hide, and what is on screen', async () => {
+      const t = setup()
+      t.stateModel.find.mockImplementation(() => {
+        throw new Error('db down')
+      })
+
+      expect((await t.keys()).sort()).toEqual(['on-screen', 'past-due'])
+      expect(t.failed()).toEqual(['states'])
+      expect(t.metrics.recordFeedError).not.toHaveBeenCalled()
+    })
+
+    it('counts the failed lookups of the account', async () => {
+      const t = setup()
+      t.contextLoader.build.mockResolvedValue({
+        context: {},
+        values: {},
+        failed: ['devices'],
+      })
+
+      expect(await t.keys()).toHaveLength(3)
+      expect(t.failed()).toEqual(['devices'])
+    })
+
+    it('serves the last known notifications', async () => {
+      const t = setup()
+      expect(await t.keys()).toHaveLength(3)
+
+      ;(t.service as any).candidateCache.loadedAt = 0
+      ;(t.service as any).migrationCache.loadedAt = 0
+      t.notificationModel.find.mockImplementation(() => {
+        throw new Error('db down')
+      })
+
+      expect(await t.keys()).toHaveLength(3)
+      expect(t.failed()).toEqual(['migrations'])
+    })
   })
 
   it('counts and logs a failed feed, then rethrows', async () => {
@@ -1039,7 +1104,6 @@ describe('NotificationsService feed request', () => {
       'promo.proActive',
       'usage.limitReached',
     ])
-    expect([...input.required]).toEqual(['usage.limitReached'])
     expect([...input.values]).toEqual(['usage.used'])
   })
 

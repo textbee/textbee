@@ -111,6 +111,13 @@ export class NotificationDailyStats {
   @Prop({ type: SchemaTypes.Mixed, default: () => ({}) })
   filteredByReason?: Record<string, number>
 
+  /**
+   * Feeds in which one lookup failed, by its name. The feed was still served,
+   * without the notifications that need it.
+   */
+  @Prop({ type: SchemaTypes.Mixed, default: () => ({}) })
+  failedLookups?: Record<string, number>
+
   /** Attribute keys with dots replaced by underscores, so they are writable. */
   @Prop({ type: SchemaTypes.Mixed, default: () => ({}) })
   unknownAttrs?: Record<string, number>

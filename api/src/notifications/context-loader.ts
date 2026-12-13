@@ -30,7 +30,7 @@ import {
 } from './rules/notice-values'
 import { planUsage } from './rules/plan-usage'
 import { cleanText, TextValues } from './rules/text-values'
-import { EvaluationContext } from './rules/types'
+import { EvaluationContext, UNKNOWN_FACT } from './rules/types'
 import { allowancePercent } from './rules/usage-window'
 import { NotificationSettings } from './schemas/notification-settings.schema'
 
@@ -67,11 +67,6 @@ export interface BuildContextInput {
   now: Date
   /** Attribute keys mentioned by the candidates being evaluated. */
   referenced: Iterable<string>
-  /**
-   * The ones an audience needs. A failed lookup of another one is logged, and
-   * the fact then counts as false. Defaults to all of them.
-   */
-  required?: Iterable<string>
   /** Names of the live values in their texts and links. */
   values?: Iterable<string>
 }
@@ -80,6 +75,8 @@ export interface AccountFacts
   extends Pick<SelectionInput, 'checkoutIntervals'> {
   context: EvaluationContext
   values: TextValues
+  /** Names of the lookups that failed. Their facts are UNKNOWN_FACT. */
+  failed: string[]
 }
 
 type UsageSummary = Awaited<ReturnType<BillingService['usageSummary']>>
@@ -103,7 +100,6 @@ export class NotificationContextLoader {
   async build(input: BuildContextInput): Promise<AccountFacts> {
     const { user, settings, now } = input
     const referenced = new Set(input.referenced)
-    const required = [...(input.required ?? referenced)]
     const names = new Set(input.values ?? [])
     const groups = new Set([...referenced, ...names].map(groupOf))
 
@@ -117,18 +113,24 @@ export class NotificationContextLoader {
     const needsDevices =
       groups.has('devices') || referenced.has('stats.hasOutdatedApp')
 
-    // Without a fact of an audience the feed fails, and the dashboard keeps what
-    // it shows. Any other lookup may fail on its own.
+    // Each lookup fails alone: the notifications that need its facts do not
+    // show, and all others do.
+    const failed: string[] = []
+    const unknown: EvaluationContext = {}
     const lookup = async <T>(
+      name: string,
       load: () => Promise<T>,
       serves: (key: string) => boolean,
     ): Promise<T | undefined> => {
       try {
         return await load()
       } catch (error) {
-        if (required.some(serves)) throw error
+        failed.push(name)
+        for (const key of referenced) {
+          if (serves(key)) unknown[key] = UNKNOWN_FACT
+        }
         this.logger.error(
-          `Notification facts failed for ${user._id}: ${error?.message ?? error}`,
+          `Notification lookup ${name} failed for ${user._id}: ${error?.message ?? error}`,
         )
         return undefined
       }
@@ -136,13 +138,16 @@ export class NotificationContextLoader {
 
     const billing = async () => {
       const found = await lookup(
+        'subscription',
         () => this.subscription(user),
-        (key) => groupOf(key) === 'subscription' || isUsage(key),
+        (key) =>
+          ['subscription', 'promo'].includes(groupOf(key)) || isUsage(key),
       )
       if (!found) return {}
       const [usage, promotion] = await Promise.all([
         needsUsage && found.plan
           ? lookup(
+              'usage',
               () =>
                 this.billingService.usageSummary(
                   user,
@@ -152,7 +157,13 @@ export class NotificationContextLoader {
               isUsage,
             )
           : undefined,
-        needsPromotion ? this.promotion(found) : undefined,
+        needsPromotion
+          ? lookup(
+              'promotion',
+              () => this.promotion(found),
+              (key) => groupOf(key) === 'promo',
+            )
+          : undefined,
       ])
       return { found, usage, promotion }
     }
@@ -160,16 +171,22 @@ export class NotificationContextLoader {
     const [waived, sending, devices, { found, usage, promotion }] =
       await Promise.all([
         referenced.has('user.verificationWaived')
-          ? this.verificationWaived(user._id)
+          ? lookup(
+              'verification',
+              () => this.verificationWaived(user._id),
+              (key) => key === 'user.verificationWaived',
+            )
           : undefined,
         needsSending
           ? lookup(
+              'sending',
               () => this.smsPermission(user._id, now),
               (key) => groupOf(key) === 'sending',
             )
           : undefined,
         needsDevices
           ? lookup(
+              'devices',
               () => this.outdatedDevices(user._id, settings),
               (key) => key === 'stats.hasOutdatedApp',
             )
@@ -197,10 +214,13 @@ export class NotificationContextLoader {
       context['sending.permissionSource'] = sending?.source ?? 'failure'
     }
 
+    Object.assign(context, unknown)
+
     const deviceOnName = cleanText(sending?.deviceName)
 
     return {
       context,
+      failed,
       values: {
         ...this.accountValues(user, settings, now),
         ...this.usageValues(usage),
@@ -250,7 +270,8 @@ export class NotificationContextLoader {
     }
   }
 
-  // Always a text, so a notice with an optional promotion line still shows.
+  // Always a text, also after a failed lookup, so a notice with an optional
+  // promotion line still shows.
   private promotionValues(promotion: PromotionTexts | undefined): TextValues {
     return {
       'promo.headline': promotion?.headline ?? '',
@@ -424,7 +445,7 @@ export class NotificationContextLoader {
   }
 
   // Only a new checkout from the free plan is sure to get the promotion, so any
-  // subscription with a status counts as not eligible. A failure means none.
+  // subscription with a status counts as not eligible.
   private async promotion({
     subscription,
     plan,
@@ -434,20 +455,15 @@ export class NotificationContextLoader {
     if (subscription?.status || (plan?.name && plan.name !== 'free')) {
       return undefined
     }
-    try {
-      const [live, pro] = await Promise.all([
-        this.checkoutPromotion.getLivePromotionWithin(PROMOTION_WAIT_MS),
-        this.planModel.findOne({ name: 'pro', isActive: true }).lean(),
-      ])
-      if (!live || !pro) return undefined
-      return (
-        promotionTexts({ ...pro, promotion: planPromotion(pro, live) }) ??
-        undefined
-      )
-    } catch (error) {
-      this.logger.error(`Promotion lookup failed: ${error?.message ?? error}`)
-      return undefined
-    }
+    const [live, pro] = await Promise.all([
+      this.checkoutPromotion.getLivePromotionWithin(PROMOTION_WAIT_MS),
+      this.planModel.findOne({ name: 'pro', isActive: true }).lean(),
+    ])
+    if (!live || !pro) return undefined
+    return (
+      promotionTexts({ ...pro, promotion: planPromotion(pro, live) }) ??
+      undefined
+    )
   }
 
   // Same options as GatewayService.getSmsPermissionStatus, so the engine and

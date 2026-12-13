@@ -40,6 +40,8 @@ export interface FeedMetricsInput {
   latencyMs: number
   served?: ServedNotification[]
   filtered?: FilteredNotification[]
+  /** Names of the lookups that failed for this feed. */
+  failedLookups?: string[]
   at?: Date
 }
 
@@ -152,6 +154,10 @@ export class NotificationMetricsService implements OnModuleDestroy {
 
       for (const entry of served) {
         this.add(bucket, `servedById.${entry.id}`)
+      }
+
+      for (const name of input.failedLookups ?? []) {
+        this.add(bucket, `failedLookups.${name}`)
       }
 
       const unknown = new Set<string>()
