@@ -201,22 +201,26 @@ export class CheckoutPromotionService {
 
   /**
    * The live promotion for a caller that cannot wait for a slow lookup, or null
-   * when there is none for sure. When the lookup fails or takes longer than `ms`,
-   * the last known promotion counts while it is live. Without one this throws.
+   * when there is none for sure. After `ms` the last known promotion counts while
+   * it is live, and without one this throws. A failed lookup always throws: until
+   * the next one a checkout gives no discount, so nobody may promise it.
    */
   async getLivePromotionWithin(ms: number): Promise<LivePromotion | null> {
     let timer: NodeJS.Timeout
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), ms)
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), ms)
     })
-    const found = await Promise.race([this.resolve().catch(() => null), late])
-    clearTimeout(timer)
-    const certain = found && !found.failed
-    const known: Resolved | undefined = certain ? found : this.lastKnown
+    const found = await Promise.race([this.resolve(), late]).finally(() =>
+      clearTimeout(timer),
+    )
+    if (found !== 'late' && found.failed) {
+      throw new Error('the checkout promotion could not be read')
+    }
+    const known = found === 'late' ? this.lastKnown : found
     if (known && isPromotionLive(known.discount, known.activeFrom, new Date())) {
       return { discount: known.discount }
     }
-    if (certain) return null
+    if (found !== 'late') return null
     throw new Error('the checkout promotion could not be read in time')
   }
 

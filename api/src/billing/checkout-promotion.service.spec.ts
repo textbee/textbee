@@ -377,7 +377,7 @@ describe('CheckoutPromotionService', () => {
       expect(await ask(service)).toBe('unknown')
     })
 
-    it('uses the last known promotion after a failed lookup', async () => {
+    it('promises nothing after a failed lookup, as a checkout gives nothing', async () => {
       jest.spyOn(console, 'error').mockImplementation(() => undefined)
       const { get, service } = setup()
       get.mockResolvedValue(discount(open))
@@ -385,8 +385,15 @@ describe('CheckoutPromotionService', () => {
 
       await jest.advanceTimersByTimeAsync(60_000)
       get.mockRejectedValue(new Error('timeout'))
-      expect(await ask(service)).toEqual({ discount: discount(open) })
+      expect(await ask(service)).toBe('unknown')
       expect(await service.getLivePromotion()).toBeNull()
+
+      // The same while the failure is cached, then the next lookup counts.
+      expect(await ask(service)).toBe('unknown')
+      expect(get).toHaveBeenCalledTimes(2)
+      await jest.advanceTimersByTimeAsync(60_000)
+      get.mockResolvedValue(discount(open))
+      expect(await ask(service)).toEqual({ discount: discount(open) })
     })
 
     it('uses the last known promotion while the lookup is slow', async () => {
