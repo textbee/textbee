@@ -243,6 +243,7 @@ describe('connect page, decisions', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Allow' }))
     await waitFor(() => expect(screen.getByRole('button', { name: /Allow/ })).toBeDisabled())
+    expect(screen.getByRole('button', { name: /Allow/ })).not.toHaveClass('disabled:bg-muted')
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     act(() => release())
 
@@ -250,6 +251,30 @@ describe('connect page, decisions', () => {
     expect(screen.getByText('Returning to Claude…')).toBeInTheDocument()
     expect(calls.approvals).toEqual([{}])
     expect(loadPage).toHaveBeenCalledWith(RETURN_URL)
+  })
+
+  it('keeps one card, and the colour only on the button that runs', async () => {
+    let release: () => void = () => {}
+    mockApi({
+      deny: async () => {
+        await new Promise<void>((resolve) => (release = resolve))
+        return HttpResponse.json({ status: 'denied', returnUrl: RETURN_URL })
+      },
+    })
+    const { container } = renderPanel()
+    const card = () => container.querySelector('.rounded-2xl.w-full')?.className
+    const look = card()
+    expect(look).toContain('max-w-[440px]')
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(card()).toBe(look)
+    const allow = screen.getByRole('button', { name: 'Allow' })
+    expect(allow).toBeDisabled()
+    expect(allow).toHaveClass('disabled:bg-muted')
+    act(() => release())
+    await screen.findByRole('heading', { name: 'Cancelled' })
+    expect(card()).toBe(look)
   })
 
   it('adds a next step when the app does not open', async () => {

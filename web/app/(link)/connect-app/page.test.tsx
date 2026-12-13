@@ -27,6 +27,7 @@ describe('connect page on the server', () => {
       title: 'Log in or create a free account to connect your app',
       returnTo: `/connect-app?id=${ID}`,
       framedText: 'Open this page in its own browser tab to connect your app.',
+      icon: expect.anything(),
     })
   })
 

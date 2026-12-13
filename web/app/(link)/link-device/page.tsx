@@ -1,4 +1,5 @@
 import { getServerSession, Session } from 'next-auth'
+import { Smartphone } from 'lucide-react'
 import { authOptions } from '@/lib/auth'
 import { Routes } from '@/config/routes'
 import { appReturnUrl, cleanDeviceId } from '@/lib/device-link-params'
@@ -35,7 +36,7 @@ export default async function LinkDevicePage({
         returnTo={back}
         framedText={FRAMED_TEXT}
         clearTypedCode
-        forDevice
+        icon={<Smartphone strokeWidth={1.5} />}
       />
     )
   }
