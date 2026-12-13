@@ -151,6 +151,29 @@ describe('every default notice', () => {
     },
   )
 
+  it('can store monthly or yearly for a checkout, and nothing else', () => {
+    const stored = (interval: string) => {
+      const notice = new Notice({
+        ...DEFAULT_NOTICES[0],
+        variants: [
+          {
+            id: 'v1',
+            title: 'a',
+            actions: [{ label: 'a', type: 'checkout', plan: 'pro', interval }],
+          },
+        ],
+      })
+      return notice.validateSync()
+        ? 'refused'
+        : notice.toObject().variants[0].actions[0].interval
+    }
+    expect(['monthly', 'yearly', 'weekly'].map(stored)).toEqual([
+      'monthly',
+      'yearly',
+      'refused',
+    ])
+  })
+
   it('closes on a click only where the built-in message did', () => {
     const closing = DEFAULT_NOTICES.flatMap((notice) =>
       notice.variants.flatMap((variant) =>

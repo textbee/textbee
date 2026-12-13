@@ -40,6 +40,7 @@ export type ActionType =
 export type Rotation = 'load' | 'day' | 'account'
 export type CheckoutPlan = 'pro' | 'scale'
 export type CheckoutInterval = 'monthly' | 'yearly'
+export const CHECKOUT_INTERVALS: CheckoutInterval[] = ['monthly', 'yearly']
 
 export interface VariantAction {
   label: string
@@ -52,14 +53,11 @@ export interface VariantAction {
   icon?: string
   /** For checkout. */
   plan?: CheckoutPlan
+  /** For checkout. A live promotion for the plan decides before it. */
+  interval?: CheckoutInterval
   /** For snooze. */
   hours?: number
   closeOnClick?: boolean
-}
-
-export interface ServedAction extends VariantAction {
-  /** For checkout, set only while a promotion decides it. */
-  interval?: CheckoutInterval
 }
 
 export interface Variant {
@@ -175,7 +173,7 @@ export interface ServedNotification {
   variantId: string
   title: string
   body?: string
-  actions: ServedAction[]
+  actions: VariantAction[]
   dismissible: boolean
   dismissAfterSeconds?: number
   /** ISO dates for the {{name}} tokens the dashboard prints. */
@@ -370,7 +368,7 @@ function pickVariant<T extends Variant>(
 }
 
 interface FilledVariant extends Variant {
-  actions: ServedAction[]
+  actions: VariantAction[]
   values: Record<string, string>
   volatile: boolean
 }
@@ -394,15 +392,18 @@ function fillVariant(
   const title = text(variant.title)
   const body = variant.body ? text(variant.body, true) : variant.body
   // Never drop one: the dashboard sends back its position.
-  const actions = (variant.actions || []).map((action): ServedAction => {
-    const served: ServedAction = { ...action, label: text(action.label) }
+  const actions = (variant.actions || []).map((action): VariantAction => {
+    const served: VariantAction = { ...action, label: text(action.label) }
     if (action.href) {
       served.href = fillLink(action.href, known) ?? undefined
       if (served.href === undefined) missing = true
     }
     const interval =
-      action.type === 'checkout' && input.checkoutIntervals?.[action.plan]
-    if (interval) served.interval = interval
+      action.type === 'checkout'
+        ? (input.checkoutIntervals?.[action.plan] ?? action.interval)
+        : undefined
+    if (CHECKOUT_INTERVALS.includes(interval)) served.interval = interval
+    else delete served.interval
     return served
   })
 

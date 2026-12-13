@@ -3,6 +3,8 @@ import { Document, SchemaTypes, Types } from 'mongoose'
 import { NOTIFICATION_ICONS } from '../rules/icons'
 import {
   ActionType,
+  CHECKOUT_INTERVALS,
+  CheckoutInterval,
   CheckoutPlan,
   DismissMode,
   NotificationKind,
@@ -85,6 +87,13 @@ export class NotificationAction {
   /** For checkout. */
   @Prop({ type: String, enum: CHECKOUT_PLANS })
   plan?: CheckoutPlan
+
+  /**
+   * For checkout. A live promotion for the plan decides before it. Absent means
+   * the default of the dashboard.
+   */
+  @Prop({ type: String, enum: CHECKOUT_INTERVALS })
+  interval?: CheckoutInterval
 
   /** For snooze: when the notification comes back. */
   @Prop({ type: Number, min: 1, max: MAX_SNOOZE_HOURS })

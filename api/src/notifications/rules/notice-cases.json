@@ -412,6 +412,22 @@
       "expected": [{ "key": "a", "actions": [{ "label": "Get 20% off", "type": "checkout", "plan": "pro", "interval": "yearly" }, { "label": "Scale", "type": "checkout", "plan": "scale" }, { "label": "Learn More", "href": "https://x.example/pricing" }] }]
     },
     {
+      "name": "a live promotion decides before the stored interval, for its plan only",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "monthly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "monthly" }] }] }],
+      "checkoutIntervals": { "pro": "yearly" },
+      "expected": [{ "key": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "yearly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "monthly" }] }]
+    },
+    {
+      "name": "the stored interval counts without a promotion",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "monthly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "yearly" }] }] }],
+      "expected": [{ "key": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "monthly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "yearly" }] }]
+    },
+    {
+      "name": "no interval, an unknown one, and one on a link are not served",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "None", "type": "checkout", "plan": "pro" }, { "label": "Unknown", "type": "checkout", "plan": "pro", "interval": "weekly" }, { "label": "Link", "href": "/x", "interval": "yearly" }] }] }],
+      "expected": [{ "key": "a", "actions": [{ "label": "None", "type": "checkout", "plan": "pro" }, { "label": "Unknown", "type": "checkout", "plan": "pro" }, { "label": "Link", "href": "/x" }] }]
+    },
+    {
       "name": "the condition picks the variant",
       "candidates": [{ "id": "1", "key": "past-due", "variants": [
         { "id": "v1", "title": "no hold", "when": { "attr": "subscription.paymentHold", "op": "eq", "value": false } },

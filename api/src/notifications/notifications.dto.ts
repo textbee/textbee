@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { NOTIFICATION_ICONS } from './rules/icons'
+import { CHECKOUT_INTERVALS } from './rules/notification-ranker'
 import {
   ACTION_TYPES,
   CHECKOUT_PLANS,
@@ -51,10 +52,10 @@ export class NotificationActionDTO {
   plan?: string
 
   @ApiProperty({
-    enum: ['monthly', 'yearly'],
+    enum: CHECKOUT_INTERVALS,
     required: false,
     description:
-      'Only for checkout, and only while a promotion decides the billing interval. Absent means the default interval of the dashboard.',
+      'Only for checkout: the billing interval to select. A live promotion for the plan decides it first, then the notification. Absent means the default interval of the dashboard.',
   })
   interval?: string
 
