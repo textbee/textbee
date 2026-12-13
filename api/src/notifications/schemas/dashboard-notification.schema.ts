@@ -6,6 +6,7 @@ import {
   DismissMode,
   NotificationKind,
   Placement,
+  Rotation,
 } from '../rules/notification-ranker'
 
 export type DashboardNotificationDocument = DashboardNotification & Document
@@ -39,6 +40,7 @@ export const ACTION_TYPES: ActionType[] = [
   'snooze',
   'done',
 ]
+export const ROTATIONS: Rotation[] = ['load', 'day', 'account']
 export const CHECKOUT_PLANS: CheckoutPlan[] = ['pro', 'scale']
 export const NOTIFICATION_SIZES = ['regular', 'compact'] as const
 /** For a notification and for its actions. The dashboard maps each to an icon. */
@@ -56,6 +58,13 @@ export const NOTIFICATION_ICONS = [
   'sparkles',
 ] as const
 export const MAX_SNOOZE_HOURS = 8760
+export const MAX_ACTIONS = 4
+export const MAX_VARIANTS = 10
+
+const atMost = (max: number) => ({
+  validator: (list: unknown[]) => (list?.length ?? 0) <= max,
+  message: `At most ${max}.`,
+})
 
 export type NotificationTone = (typeof NOTIFICATION_TONES)[number]
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number]
@@ -117,7 +126,11 @@ export class NotificationVariant {
   @Prop({ type: String })
   body?: string
 
-  @Prop({ type: [NotificationActionSchema], default: [] })
+  @Prop({
+    type: [NotificationActionSchema],
+    default: [],
+    validate: atMost(MAX_ACTIONS),
+  })
   actions?: NotificationAction[]
 
   /** The same condition tree as the audience. Absent means always allowed. */
@@ -252,8 +265,16 @@ export class DashboardNotification {
   @Prop({ type: String, default: 'standard' })
   renderer?: string
 
-  @Prop({ type: [NotificationVariantSchema], default: [] })
+  @Prop({
+    type: [NotificationVariantSchema],
+    default: [],
+    validate: atMost(MAX_VARIANTS),
+  })
   variants: NotificationVariant[]
+
+  /** When another variant can be picked. Absent means per page load. */
+  @Prop({ type: String, enum: ROTATIONS })
+  rotate?: Rotation
 
   // Condition tree. Mixed because its shape is recursive; it is validated by
   // hand against the attribute registry before use, since this app has no
@@ -261,6 +282,13 @@ export class DashboardNotification {
   // query unchecked.
   @Prop({ type: SchemaTypes.Mixed, default: null })
   audience?: Record<string, any> | null
+
+  /**
+   * Share of the matching accounts that see it. The same accounts each time, and
+   * a higher percent only adds some. Absent means all.
+   */
+  @Prop({ type: Number, min: 0, max: 100 })
+  audiencePercent?: number
 
   @Prop({ type: NotificationScheduleSchema })
   schedule?: NotificationSchedule

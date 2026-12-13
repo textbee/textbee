@@ -117,7 +117,7 @@ export class ServedNotificationDTO {
   @ApiProperty({
     required: false,
     description:
-      'Can hold a {{name}} date token, see values. A line break starts a new line.',
+      'Can hold a {{name}} date token, see values. Accepts **bold**, [label](link), lines that start with "- " for a list, and line breaks. No HTML. A backslash before a character means that character as plain text.',
   })
   body?: string
 
@@ -189,6 +189,21 @@ export class ServedNotificationDTO {
       'True for a tile that shows even when maxTilesAtOnce is reached. It still takes a place.',
   })
   skipsLimit?: boolean
+
+  @ApiProperty({
+    required: false,
+    example: 'quota',
+    description:
+      'One page shows only the first message of a group. Apply it after the pages filter.',
+  })
+  group?: string
+
+  @ApiProperty({
+    required: false,
+    description:
+      'True when the text holds a value that gets old fast, such as a message count. Do not show it from a stored answer.',
+  })
+  volatile?: boolean
 
   @ApiProperty({
     type: [NotificationActionDTO],
@@ -304,7 +319,7 @@ export class DismissNotificationInputDTO {
     minimum: 1,
     maximum: MAX_SNOOZE_HOURS,
     description:
-      'Only used with source migration: the hours left of the stored snooze. Otherwise the hours come from the notification.',
+      'Only used with source migration: the hours left of the stored snooze. Leave it out for a stored flag without a time, which closes the message for good. Otherwise the hours come from the notification.',
   })
   snoozeHours?: number
 

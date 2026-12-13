@@ -12,6 +12,8 @@ export interface TextValueDescriptor {
   kind: TextValueKind
   /** Only for links. A text cannot use it. */
   linksOnly?: boolean
+  /** Gets old fast, so a stored answer must not show it. */
+  volatile?: boolean
 }
 
 export const TEXT_VALUES: ReadonlyArray<TextValueDescriptor> = [
@@ -19,17 +21,25 @@ export const TEXT_VALUES: ReadonlyArray<TextValueDescriptor> = [
     name: 'usage.used',
     label: 'Messages in this billing period',
     kind: 'text',
+    volatile: true,
   },
-  { name: 'usage.limit', label: 'Monthly message limit', kind: 'text' },
+  {
+    name: 'usage.limit',
+    label: 'Monthly message limit',
+    kind: 'text',
+    volatile: true,
+  },
   {
     name: 'usage.percent',
     label: 'Percent of the monthly limit',
     kind: 'text',
+    volatile: true,
   },
   {
     name: 'usage.resetAt',
     label: 'When the monthly limit resets',
     kind: 'date',
+    volatile: true,
   },
   {
     name: 'device.onName',
@@ -103,6 +113,17 @@ const asPlainText = (value: string | number): string =>
       : token,
   )
 
+/** Whether a text uses a value that gets old fast. */
+export const usesVolatileValue = (
+  template: string | null | undefined,
+): boolean =>
+  textValueNames(template).some((name) => BY_NAME.get(name)?.volatile === true)
+
+// The body accepts bold, links, lists and line breaks. A device name or a
+// promotion label must never be read as one of them.
+const escapeFormatting = (value: string): string =>
+  value.replace(/\s*[\r\n]+\s*/g, ' ').replace(/[\\*[\]()-]/g, '\\$&')
+
 export interface FilledText {
   text: string
   /** ISO dates for the date tokens that are still in the text. */
@@ -112,10 +133,12 @@ export interface FilledText {
 /**
  * Fills in a title, body or label. Null when a value is missing and has no
  * fallback: the variant cannot be used. A date stays in the text as {{name}}.
+ * With `formatted`, as for a body, a backslash keeps a value plain text.
  */
 export function fillText(
   template: string | null | undefined,
   values: TextValues,
+  { formatted = false } = {},
 ): FilledText | null {
   const source = String(template ?? '')
   const dates: Record<string, string> = {}
@@ -136,12 +159,14 @@ export function fillText(
         dates[name] = String(value)
         return `{{${name}}}`
       }
-      return asPlainText(value)
+      const plain = asPlainText(value)
+      return formatted ? escapeFormatting(plain) : plain
     },
   )
   if (missing) return null
   // An optional last line, such as a promotion, leaves no gap when it is empty.
-  return { text: text.replace(/(?:\r?\n[ \t]*)+$/, ''), dates }
+  const kept = formatted ? text.replace(/\*{4}/g, '') : text
+  return { text: kept.replace(/(?:\r?\n[ \t]*)+$/, ''), dates }
 }
 
 /**

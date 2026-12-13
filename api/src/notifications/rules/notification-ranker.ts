@@ -3,7 +3,14 @@ import {
   evaluateWhen,
   referencedAttributes,
 } from './condition-evaluator'
-import { fillLink, fillText, TextValues, textValueNames } from './text-values'
+import { isInAudienceShare } from './rollout'
+import {
+  fillLink,
+  fillText,
+  TextValues,
+  textValueNames,
+  usesVolatileValue,
+} from './text-values'
 import {
   ConditionNode,
   EvaluationContext,
@@ -12,8 +19,8 @@ import {
 } from './types'
 
 // Pure. The single entry point for turning a set of candidate notifications plus
-// one account's history into the finished, ordered, capped list the dashboard
-// renders. Mirrored outside this repository so a preview and this feed can
+// one account's history into the finished, ordered list the dashboard renders.
+// page-limits.ts then decides what one page shows. Mirrored outside this repository so a preview and this feed can
 // never disagree, and covered end to end by conformance-cases.ts.
 
 export type NotificationKind = 'system' | 'campaign'
@@ -26,6 +33,8 @@ export type ActionType =
   | 'verify_email'
   | 'snooze'
   | 'done'
+/** When another variant can be picked: per page load, per UTC day, or never. */
+export type Rotation = 'load' | 'day' | 'account'
 export type CheckoutPlan = 'pro' | 'scale'
 export type CheckoutInterval = 'monthly' | 'yearly'
 
@@ -86,10 +95,14 @@ export interface Candidate {
   weight?: number
   group?: string | null
   audience?: ConditionNode | null
+  /** Share of the matching accounts, 0 to 100. Absent means all. */
+  audiencePercent?: number
   schedule?: { startsAt?: Date | null; endsAt?: Date | null } | null
   dismiss?: DismissRule | null
   frequency?: FrequencyRule | null
   variants: Variant[]
+  /** Absent means load. */
+  rotate?: Rotation
   icon?: string
   size?: string
   sticky?: boolean
@@ -115,8 +128,7 @@ export interface AccountState {
 }
 
 export interface SelectionSettings {
-  maxTilesAtOnce: number
-  maxModalsPerLoad: number
+  /** System tiles show also when the limit of tiles is reached. */
   systemBypassesCap?: boolean
 }
 
@@ -124,16 +136,13 @@ export interface SelectionInput {
   candidates: Candidate[]
   states: AccountState[]
   settings: SelectionSettings
-  /**
-   * True serves every match, up to MAX_SERVED. The dashboard then drops what is
-   * for other pages and applies the limits itself.
-   */
-  limitsPerPage?: boolean
   /** Account-level attributes. The state group is added per candidate. */
   baseContext: EvaluationContext
   now: Date
   /** Stable per account and page load, so a refetch never changes the copy. */
   seed: string
+  /** For audiencePercent, and for a rotation per day or per account. */
+  accountId: string
   /** Values for the tokens in texts and links. See text-values.ts. */
   values?: TextValues
   /** Ids on screen now. The frequency rules do not apply to them. */
@@ -167,6 +176,10 @@ export interface ServedNotification {
   showAfterSeconds?: number
   /** Shows also when the limit of tiles is reached. */
   skipsLimit?: boolean
+  /** One page shows only the first of a group. */
+  group?: string
+  /** Holds a value that gets old fast, so do not show a stored copy. */
+  volatile?: boolean
 }
 
 export interface FilteredNotification {
@@ -327,6 +340,7 @@ function pickVariant<T extends Variant>(
 interface FilledVariant extends Variant {
   actions: ServedAction[]
   values: Record<string, string>
+  volatile: boolean
 }
 
 /** Null when a live value is missing, so the variant cannot be used. */
@@ -338,15 +352,15 @@ function fillVariant(
   const dates: Record<string, string> = {}
   let missing = false
 
-  const text = (template: string): string => {
-    const filled = fillText(template, known)
+  const text = (template: string, formatted = false): string => {
+    const filled = fillText(template, known, { formatted })
     if (!filled) missing = true
     Object.assign(dates, filled?.dates)
     return filled?.text ?? ''
   }
 
   const title = text(variant.title)
-  const body = variant.body ? text(variant.body) : variant.body
+  const body = variant.body ? text(variant.body, true) : variant.body
   // Never drop one: the dashboard sends back its position.
   const actions = (variant.actions || []).map((action): ServedAction => {
     const served: ServedAction = { ...action, label: text(action.label) }
@@ -360,7 +374,21 @@ function fillVariant(
     return served
   })
 
-  return missing ? null : { ...variant, title, body, actions, values: dates }
+  if (missing) return null
+  const volatile = [
+    variant.title,
+    variant.body,
+    ...(variant.actions || []).flatMap((each) => [each.label, each.href]),
+  ].some(usesVolatileValue)
+  return { ...variant, title, body, actions, values: dates, volatile }
+}
+
+function rotationSeed(candidate: Candidate, input: SelectionInput): string {
+  if (candidate.rotate === 'account') return input.accountId
+  if (candidate.rotate === 'day') {
+    return `${input.accountId}:${input.now.toISOString().slice(0, 10)}`
+  }
+  return input.seed
 }
 
 function embedUrl(candidate: Candidate, values?: TextValues): string | undefined {
@@ -518,6 +546,21 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       continue
     }
 
+    const percent = candidate.audiencePercent
+    if (
+      typeof percent === 'number' &&
+      !isInAudienceShare(candidate.key, input.accountId, percent)
+    ) {
+      filtered.push({
+        id: candidate.id,
+        key: candidate.key,
+        reason: 'audience_failed',
+        detail: `Not in the share of ${percent} percent.`,
+        trace: audience.trace,
+      })
+      continue
+    }
+
     const block =
       closedReason(candidate, state, now) ??
       (showing.has(String(candidate.id))
@@ -539,7 +582,11 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     const usable = allowed
       .map((each) => fillVariant(each, input))
       .filter((each) => each !== null)
-    const variant = pickVariant(candidate, usable, input.seed)
+    const variant = pickVariant(
+      candidate,
+      usable,
+      rotationSeed(candidate, input),
+    )
     if (!variant) {
       filtered.push({
         id: candidate.id,
@@ -597,16 +644,11 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
 
   const served: ServedNotification[] = []
   const usedGroups = new Set<string>()
-  const shown: Record<Placement, number> = { tile: 0, modal: 0 }
-  const capFor = (placement: Placement) =>
-    placement === 'tile'
-      ? input.settings.maxTilesAtOnce
-      : Math.min(input.settings.maxModalsPerLoad, 1)
 
   for (const item of ordered) {
     const { candidate, variant } = item
 
-    const group = candidate.group || ''
+    const group = candidate.group || undefined
     if (group && usedGroups.has(group)) {
       filtered.push({
         id: candidate.id,
@@ -617,34 +659,19 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       continue
     }
 
-    const isSystem = candidate.kind === 'system'
-    const skipsLimit = isSystem && Boolean(input.settings.systemBypassesCap)
-    if (input.limitsPerPage) {
-      if (served.length >= MAX_SERVED) {
-        filtered.push({
-          id: candidate.id,
-          key: candidate.key,
-          reason: 'capped',
-          detail: `Over the limit of ${MAX_SERVED} in one feed.`,
-        })
-        continue
-      }
-    } else if (
-      // Two pop-ups never open together.
-      !(skipsLimit && (candidate.placement === 'tile' || !shown.modal)) &&
-      shown[candidate.placement] >= capFor(candidate.placement)
-    ) {
+    if (served.length >= MAX_SERVED) {
       filtered.push({
         id: candidate.id,
         key: candidate.key,
         reason: 'capped',
-        detail: `Over the limit of ${capFor(candidate.placement)} ${candidate.placement}s.`,
+        detail: `Over the limit of ${MAX_SERVED} in one feed.`,
       })
       continue
     }
 
-    if (group) usedGroups.add(group)
-    shown[candidate.placement] += 1
+    // One that shows on some pages only must not hide the rest of its group on
+    // the others.
+    if (group && !candidate.pages?.length) usedGroups.add(group)
 
     served.push({
       id: candidate.id,
@@ -672,7 +699,12 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       pages: candidate.pages?.length ? candidate.pages : undefined,
       showAfterSeconds: candidate.showAfterSeconds,
       skipsLimit:
-        (candidate.placement === 'tile' && skipsLimit) || undefined,
+        (candidate.placement === 'tile' &&
+          candidate.kind === 'system' &&
+          Boolean(input.settings.systemBypassesCap)) ||
+        undefined,
+      group,
+      volatile: variant.volatile || undefined,
     })
   }
 

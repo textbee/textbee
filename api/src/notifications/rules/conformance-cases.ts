@@ -1,5 +1,6 @@
 import { ConditionNode, EvaluationContext, TriState } from './types'
 import { AccountState, Candidate, SelectionSettings } from './notification-ranker'
+import { PageLimits } from './page-limits'
 import { TextValues } from './text-values'
 
 // THE SHARED CONTRACT. This file is mirrored outside this repository and
@@ -334,7 +335,7 @@ export interface SelectionCase {
   name: string
   candidates: Candidate[]
   states?: AccountState[]
-  settings?: Partial<SelectionSettings>
+  settings?: Partial<SelectionSettings & PageLimits>
   baseContext?: EvaluationContext
   nowIso?: string
   seed?: string

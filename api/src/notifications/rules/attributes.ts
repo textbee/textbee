@@ -26,6 +26,14 @@ const LIST: Operator[] = ['contains', 'exists']
 export const ATTRIBUTES: ReadonlyArray<AttributeDescriptor> = [
   // ---------- user ----------
   {
+    key: 'user.id',
+    label: 'Account id',
+    type: 'string',
+    group: 'user',
+    operators: TEXT,
+    hint: 'For a list of accounts.',
+  },
+  {
     key: 'user.accountAgeDays',
     label: 'Account age (days)',
     type: 'number',

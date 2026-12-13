@@ -23,6 +23,15 @@
     { "name": "a value that looks like a date token is not a date token", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "{{usage.resetAt}}", "usage.resetAt": "2030-04-17T09:30:00.000Z" }, "expected": "{\u2060{usage.resetAt}}" }
   ],
 
+  "bodies": [
+    { "name": "a value is never formatting", "template": "**{{devices.outdatedNames}}** is old", "values": {"devices.outdatedNames": "**x** [a](https://x.example) - \\ b"}, "expected": "**\\*\\*x\\*\\* \\[a\\]\\(https://x.example\\) \\- \\\\ b** is old" },
+    { "name": "a line break in a value becomes a space", "template": "{{devices.outdatedNames}}", "values": {"devices.outdatedNames": "a \r\n b\nc"}, "expected": "a b c" },
+    { "name": "the text of the author keeps its formatting, also in a fallback", "template": "[x](https://x.example) {{app.latestVersion|**new**}}", "values": {}, "expected": "[x](https://x.example) **new**" },
+    { "name": "a date token stays", "template": "{{usage.resetAt}}", "values": {"usage.resetAt": "2030-04-17T09:30:00.000Z"}, "expected": "{{usage.resetAt}}" },
+    { "name": "an empty bold last line is removed", "template": "240 of 300\n**{{promo.line}}**", "values": {"promo.line": ""}, "expected": "240 of 300" },
+    { "name": "a bold last line stays", "template": "240 of 300\n**{{promo.line}}**", "values": {"promo.line": "Spring offer"}, "expected": "240 of 300\n**Spring offer**" }
+  ],
+
   "links": [
     { "name": "a value is percent-encoded", "template": "https://x.example/?v={{app.latestVersion}}", "values": { "app.latestVersion": "2.9.0 (build 20)" }, "expected": "https://x.example/?v=2.9.0%20(build%2020)" },
     { "name": "a fallback is percent-encoded", "template": "https://x.example/?v={{app.latestVersion|not known}}", "values": {}, "expected": "https://x.example/?v=not%20known" },
@@ -278,7 +287,60 @@
 
   "perPage": [
     {
+      "name": "the page filter comes before the limit",
+      "candidates": [
+        { "id": "1", "key": "other-page", "priority": 9, "pages": ["/dashboard/webhooks"] },
+        { "id": "2", "key": "first", "priority": 5 },
+        { "id": "3", "key": "second", "priority": 4 }
+      ],
+      "page": "/dashboard",
+      "settings": { "maxTilesAtOnce": 1 },
+      "expected": [{ "key": "first" }],
+      "reasons": { "other-page": "other_page", "second": "capped" }
+    },
+    {
+      "name": "a notice for another page does not hide its group",
+      "candidates": [
+        { "id": "1", "key": "webhooks", "priority": 9, "group": "g", "pages": ["/dashboard/webhooks"] },
+        { "id": "2", "key": "everywhere", "priority": 5, "group": "g" }
+      ],
+      "page": "/dashboard",
+      "expected": [{ "key": "everywhere", "group": "g" }]
+    },
+    {
+      "name": "one page shows the first of a group",
+      "candidates": [
+        { "id": "1", "key": "webhooks", "priority": 9, "group": "g", "pages": ["/dashboard/webhooks"] },
+        { "id": "2", "key": "everywhere", "priority": 5, "group": "g" }
+      ],
+      "page": "/dashboard/webhooks",
+      "expected": [{ "key": "webhooks" }],
+      "reasons": { "everywhere": "group_collapsed" }
+    },
+    {
+      "name": "a system tile skips the limit and still takes a place",
+      "candidates": [
+        { "id": "1", "key": "system-a", "kind": "system", "priority": 2 },
+        { "id": "2", "key": "system-b", "kind": "system", "priority": 1 },
+        { "id": "3", "key": "campaign" }
+      ],
+      "settings": { "maxTilesAtOnce": 1 },
+      "expected": [{ "key": "system-a" }, { "key": "system-b" }],
+      "reasons": { "campaign": "capped" }
+    },
+    {
+      "name": "only a text with a usage value is volatile",
+      "candidates": [
+        { "id": "1", "key": "count", "priority": 3, "variants": [{ "id": "v1", "title": "a", "body": "{{usage.used}}" }] },
+        { "id": "2", "key": "date", "priority": 2, "variants": [{ "id": "v1", "title": "{{usage.resetAt|later}}" }] },
+        { "id": "3", "key": "version", "priority": 1, "variants": [{ "id": "v1", "title": "{{app.latestVersion}}" }] }
+      ],
+      "values": { "usage.used": 0, "app.latestVersion": "2.9.0" },
+      "expected": [{ "key": "count", "volatile": true }, { "key": "date", "volatile": true }, { "key": "version", "volatile": null }]
+    },
+    {
       "name": "every match is served, with what the dashboard needs for its limits",
+      "wholeFeed": true,
       "candidates": [
         { "id": "1", "key": "system", "kind": "system" },
         { "id": "2", "key": "messages-only", "priority": 2, "pages": ["/dashboard/messaging/*"], "showAfterSeconds": 5 },
@@ -286,7 +348,6 @@
         { "id": "4", "key": "modal-a", "placement": "modal", "priority": -1, "imageUrl": "https://x.example/a.png" },
         { "id": "5", "key": "modal-b", "placement": "modal", "priority": -2, "imageUrl": "http://x.example/b.png" }
       ],
-      "limitsPerPage": true,
       "settings": { "maxTilesAtOnce": 1 },
       "expected": [
         { "key": "system", "rank": 1, "skipsLimit": true, "pages": null },
@@ -298,8 +359,8 @@
     },
     {
       "name": "an open pop-up comes first, so the dashboard keeps it",
+      "wholeFeed": true,
       "candidates": [{ "id": "1", "key": "high", "placement": "modal", "priority": 60 }, { "id": "2", "key": "open", "placement": "modal", "priority": 5 }],
-      "limitsPerPage": true,
       "showing": ["2"],
       "expected": [{ "key": "open" }, { "key": "high" }]
     },
@@ -309,6 +370,15 @@
       "expected": [{ "key": "high" }],
       "reasons": { "low": "capped" }
     }
+  ],
+
+  "pages": [
+    { "name": "no page is every page", "pages": [], "path": "/dashboard", "expected": true },
+    { "name": "one page", "pages": ["/dashboard"], "path": "/dashboard/", "expected": true },
+    { "name": "one page is not the pages below", "pages": ["/dashboard"], "path": "/dashboard/account", "expected": false },
+    { "name": "a star is the page itself", "pages": ["/dashboard/messaging/*"], "path": "/dashboard/messaging", "expected": true },
+    { "name": "a star is everything below", "pages": ["/x", "/dashboard/messaging/*"], "path": "/dashboard/messaging/history/1", "expected": true },
+    { "name": "a star is not a page that starts the same", "pages": ["/dashboard/messaging/*"], "path": "/dashboard/messaging-old", "expected": false }
   ],
 
   "percentGroups": [

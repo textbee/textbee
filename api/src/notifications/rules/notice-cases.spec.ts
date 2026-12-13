@@ -15,8 +15,14 @@ import {
   requiredFacts,
   selectNotifications,
 } from './notification-ranker'
+import { feedLimits, isOnPage, limitForPage } from './page-limits'
 import { holdLimit, isOnPaymentHold, planUsage } from './plan-usage'
-import { accountGroup, checkoutGroup, rolloutBucket } from './rollout'
+import {
+  accountGroup,
+  checkoutGroup,
+  isInAudienceShare,
+  rolloutBucket,
+} from './rollout'
 import { fillLink, fillText, unknownValueNames } from './text-values'
 
 // Shared with the mirrored copy; both must agree.
@@ -36,6 +42,12 @@ describe('texts', () => {
 
   it.each(named(fixture.links))('link: %s', (_name, c: any) => {
     expect(fillLink(c.template, c.values)).toBe(c.expected)
+  })
+
+  it.each(named(fixture.bodies))('body: %s', (_name, c: any) => {
+    expect(fillText(c.template, c.values, { formatted: true }).text).toBe(
+      c.expected,
+    )
   })
 
   it.each(named(fixture.unknownNames))('unknown names, %s', (_name, c: any) => {
@@ -90,33 +102,40 @@ describe('selection', () => {
   it.each(named([...fixture.showing, ...fixture.variants, ...fixture.perPage]))(
     '%s',
     (_name, c: any) => {
+      const settings = {
+        maxTilesAtOnce: 7,
+        maxModalsPerLoad: 1,
+        systemBypassesCap: true,
+        ...c.settings,
+      }
       const result = selectNotifications({
         candidates: c.candidates.map(candidate),
         states: c.states ?? [],
-        settings: {
-          maxTilesAtOnce: 7,
-          maxModalsPerLoad: 1,
-          systemBypassesCap: true,
-          ...c.settings,
-        },
+        settings,
         baseContext: c.facts ?? {},
         values: c.values,
         showing: c.showing,
-        limitsPerPage: c.limitsPerPage,
         checkoutIntervals: c.checkoutIntervals,
         now,
         seed: 'account:load',
+        accountId: 'account',
       })
+      const { shown, hidden } = c.wholeFeed
+        ? { shown: result.served, hidden: [] }
+        : limitForPage(result.served, settings, c.page)
 
-      expect(result.served).toHaveLength(c.expected.length)
+      expect(shown.map((each) => each.key)).toEqual(
+        c.expected.map((each: any) => each.key),
+      )
       c.expected.forEach((expected: any, index: number) => {
-        const served: any = result.served[index]
+        const served: any = shown[index]
         for (const [field, value] of Object.entries(expected)) {
           expect(served[field] ?? null).toEqual(value)
         }
       })
+      const filtered = [...result.filtered, ...hidden]
       for (const [key, reason] of Object.entries(c.reasons ?? {})) {
-        expect(result.filtered.find((f) => f.key === key)?.reason).toBe(reason)
+        expect(filtered.find((f) => f.key === key)?.reason).toBe(reason)
       }
     },
   )
@@ -125,7 +144,8 @@ describe('selection', () => {
     selectNotifications({
       candidates: [candidate({ id: '1', key: 'a', frequency: { chance } })],
       states: [],
-      settings: { maxTilesAtOnce: 7, maxModalsPerLoad: 1 },
+      settings: {},
+      accountId: 'account',
       baseContext: {},
       now,
       seed,
@@ -146,18 +166,97 @@ it('serves at most 20 records, system ones too', () => {
       candidate({ id: String(i), key: `k${i}`, kind: 'system' }),
     ),
     states: [],
-    settings: {
-      maxTilesAtOnce: 1,
-      maxModalsPerLoad: 1,
-      systemBypassesCap: true,
-    },
-    limitsPerPage: true,
+    settings: { systemBypassesCap: true },
+    accountId: 'account',
     baseContext: {},
     now,
     seed: 's',
   })
   expect(result.served).toHaveLength(20)
   expect(result.filtered.map((f) => f.reason)).toEqual(Array(3).fill('capped'))
+})
+
+describe('rotation', () => {
+  const variants = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, title: id }))
+  const pick = (rotate: any, load: string, day: number, accountId = 'x') =>
+    selectNotifications({
+      candidates: [candidate({ id: '1', key: 'a', rotate, variants })],
+      states: [],
+      settings: {},
+      baseContext: {},
+      now: new Date(Date.UTC(2030, 3, day, 12)),
+      seed: `${accountId}:${load}`,
+      accountId,
+    }).served[0].variantId
+  const different = (get: (i: number) => string) =>
+    new Set(Array.from({ length: 28 }, (_, i) => get(i + 1))).size
+
+  it.each([undefined, 'load'])('changes per page load with %p', (rotate) => {
+    expect(different((i) => pick(rotate, `${i}`, 1))).toBeGreaterThan(1)
+    expect(different((i) => pick(rotate, 'same', i))).toBe(1)
+  })
+
+  it('changes per day', () => {
+    expect(different((i) => pick('day', `${i}`, 1))).toBe(1)
+    expect(different((i) => pick('day', 'same', i))).toBeGreaterThan(1)
+  })
+
+  it('never changes for an account', () => {
+    expect(different((i) => pick('account', `${i}`, i))).toBe(1)
+    expect(
+      different((i) => pick('account', '1', 1, `account-${i}`)),
+    ).toBeGreaterThan(1)
+  })
+})
+
+describe('share of the matching accounts', () => {
+  const ids = Array.from({ length: 1000 }, (_, i) => `account-${i}`)
+  const share = (key: string, percent: number) =>
+    ids.filter((id) => isInAudienceShare(key, id, percent))
+
+  it('is none at 0, all at 100 and about the percent between', () => {
+    expect(share('a', 0)).toEqual([])
+    expect(share('a', 100)).toEqual(ids)
+    expect(share('a', 20).length).toBeGreaterThan(150)
+    expect(share('a', 20).length).toBeLessThan(250)
+  })
+
+  it('only adds accounts, and differs between notifications', () => {
+    expect(share('a', 50)).toEqual(expect.arrayContaining(share('a', 20)))
+    expect(share('b', 20)).not.toEqual(share('a', 20))
+  })
+
+  it('leaves the other accounts out', () => {
+    const inside = share('a', 20)[0]
+    const outside = ids.find((id) => !isInAudienceShare('a', id, 20))
+    const run = (accountId: string) =>
+      selectNotifications({
+        candidates: [candidate({ id: '1', key: 'a', audiencePercent: 20 })],
+        states: [],
+        settings: {},
+        baseContext: {},
+        now,
+        seed: 's',
+        accountId,
+      })
+    expect(run(inside).served).toHaveLength(1)
+    expect(run(outside).filtered[0].reason).toBe('audience_failed')
+  })
+})
+
+describe('pages and limits', () => {
+  it.each(named(fixture.pages))('%s', (_name, c: any) => {
+    expect(isOnPage(c.pages, c.path)).toBe(c.expected)
+  })
+
+  it.each([
+    [{}, 1, 1],
+    [{ maxTilesAtOnce: 0, maxModalsPerLoad: 0 }, 1, 0],
+    [{ maxTilesAtOnce: 7, maxModalsPerLoad: 3 }, 7, 1],
+    [{ maxTilesAtOnce: 50, maxModalsPerLoad: null }, 20, 1],
+  ])('%p gives %p and %p', (settings, maxTilesAtOnce, maxModalsPerLoad) => {
+    expect(feedLimits(settings)).toEqual({ maxTilesAtOnce, maxModalsPerLoad })
+  })
 })
 
 describe('what a set of records needs', () => {

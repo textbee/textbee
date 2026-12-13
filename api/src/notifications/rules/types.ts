@@ -98,3 +98,5 @@ export type FilterReason =
   | 'missing_value'
   /** frequency.chance did not pick it on this page load. */
   | 'not_drawn'
+  /** Shows on other dashboard pages only. */
+  | 'other_page'

@@ -12,13 +12,25 @@ export interface RolloutSettings {
   rollout?: { percent?: number } | null
 }
 
-/** 0 to 99, always the same for one account. */
-export function rolloutBucket(accountId: string): number {
-  const hash = createHash('sha256')
-    .update(`notices-v1:${accountId}`)
-    .digest('hex')
+/** 0 to 99, always the same for one text. */
+function bucketOf(text: string): number {
+  const hash = createHash('sha256').update(text).digest('hex')
   return parseInt(hash.slice(0, 8), 16) % 100
 }
+
+/** 0 to 99, always the same for one account. */
+export const rolloutBucket = (accountId: string): number =>
+  bucketOf(`notices-v1:${accountId}`)
+
+/**
+ * Whether an account is in the share of one notification. Each notification
+ * has its own split, and a higher percent only adds accounts.
+ */
+export const isInAudienceShare = (
+  key: string,
+  accountId: string,
+  percent: number,
+): boolean => bucketOf(`${key}:${accountId}`) < percent
 
 const percentOf = (settings: RolloutSettings): number => {
   const percent = settings.rollout?.percent

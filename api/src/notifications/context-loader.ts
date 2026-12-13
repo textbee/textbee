@@ -258,6 +258,7 @@ export class NotificationContextLoader {
 
   private userContext(user: UserDocument, now: Date): EvaluationContext {
     return {
+      'user.id': String(user._id),
       'user.accountAgeDays': daysSince((user as any).createdAt, now),
       // A real boolean, not the raw date. Unverified accounts have no date at
       // all rather than a null one, which is exactly why the original

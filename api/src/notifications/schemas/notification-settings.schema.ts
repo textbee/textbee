@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document, Types } from 'mongoose'
+import { MAX_TILES } from '../rules/page-limits'
 
 export type NotificationSettingsDocument = NotificationSettings & Document
 
@@ -52,7 +53,8 @@ export class NotificationSettings {
   @Prop({ type: Boolean, default: true })
   globalEnabled: boolean
 
-  @Prop({ type: Number, default: 2 })
+  /** On one page. As many as the default notifications can need. */
+  @Prop({ type: Number, default: 7, min: 1, max: MAX_TILES })
   maxTilesAtOnce: number
 
   @Prop({ type: Number, default: 1 })
