@@ -39,9 +39,9 @@ type CodeInputProps = {
   className?: string
 }
 
-// A submit button that waits for a complete code: neutral, so it does not
-// read as a button that is loading
-export const incompleteCodeButtonClass =
+// A main button that waits for something, such as a complete code or a choice:
+// grey, so it does not read as a button that is loading or broken
+export const waitingButtonClass =
   'disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none'
 
 // The caret in the shown value after n code characters: past the hyphen

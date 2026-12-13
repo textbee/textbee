@@ -35,6 +35,7 @@ export default async function LinkDevicePage({
         returnTo={back}
         framedText={FRAMED_TEXT}
         clearTypedCode
+        forDevice
       />
     )
   }

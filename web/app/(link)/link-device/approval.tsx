@@ -12,12 +12,11 @@ import {
 import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, Info, Smartphone } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
-import CodeInput, { incompleteCodeButtonClass } from '@/components/shared/code-input'
+import CodeInput, { waitingButtonClass } from '@/components/shared/code-input'
 import { HintPopover } from '@/components/shared/hint-popover'
 import { ApiEndpoints } from '@/config/api'
 import { Routes } from '@/config/routes'
@@ -36,6 +35,13 @@ import type {
   DeviceLinkLookup,
 } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import {
+  LinkCard,
+  LinkFoot,
+  LinkHead,
+  LinkTopBar,
+  mainButtonClass,
+} from '../(components)/link-card'
 import {
   Ltr,
   PRESS_GAP_MS,
@@ -94,8 +100,6 @@ type Target =
   | { action: 'new'; turnOff?: string[] }
   | { action: 'reconnect'; deviceId: string; turnOn?: boolean; turnOff?: string[] }
 
-const mainButtonClass =
-  'h-auto min-h-12 w-full whitespace-normal text-balance py-2.5 text-center text-base [overflow-wrap:anywhere] sm:min-h-11 sm:text-sm'
 const quietButtonClass =
   'rounded-sm text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
 const listClass = 'w-full divide-y overflow-hidden rounded-xl border bg-card text-left'
@@ -605,7 +609,11 @@ export default function Approval({
     <Button
       type='button'
       variant={variant}
-      className={cn(mainButtonClass, codeMissing && !variant && incompleteCodeButtonClass)}
+      className={cn(
+        mainButtonClass,
+        // Grey while it waits for something; only the button that runs keeps its colour
+        !variant && !(busy === 'approve' && pressed === id) && waitingButtonClass
+      )}
       disabled={off || expired || busy !== null || codeMissing}
       aria-describedby={describedBy}
       onClick={() => {
@@ -622,7 +630,7 @@ export default function Approval({
   const nextButton = (label: ReactNode, onClick: () => void, off = false) => (
     <Button
       type='button'
-      className={mainButtonClass}
+      className={cn(mainButtonClass, waitingButtonClass)}
       disabled={off || busy !== null}
       onClick={onClick}
     >
@@ -1206,8 +1214,8 @@ export default function Approval({
       text: !blocked && data.message && (
         <HintPopover
           hint={data.message}
-          contentLabel='About this request'
-          triggerLabel='About this request'
+          contentLabel='Help with this choice'
+          triggerLabel='Help with this choice'
           className='text-muted-foreground hover:text-foreground'
         >
           <Info aria-hidden className='h-4 w-4' />
@@ -1363,218 +1371,198 @@ export default function Approval({
   const short = remaining !== null && !expired && remaining <= COUNTDOWN_FROM_MS
 
   return (
-    <Card className='w-full max-w-[440px] rounded-2xl shadow-[0_16px_40px_-20px_rgb(28_27_26/0.18)]'>
-      <CardContent className='rounded-xl px-5 pb-6 pt-4 sm:px-7 sm:pb-7'>
-        <form
-          onSubmit={(event) => event.preventDefault()}
-          // Enter in a field approves only where nothing is turned off; with
-          // the code not complete it explains and goes to the code instead
-          onKeyDown={(event) => {
-            const field = event.target as HTMLElement
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-            if (field.tagName !== 'INPUT' || busy !== null) return
-            event.preventDefault()
-            if (codeMissing) askForCode()
-            else {
-              setPressed('main')
-              shown.onEnter?.()
-            }
-          }}
-          noValidate
-          className='flex flex-col gap-5'
-        >
-          <div className='-mx-1 flex min-h-8 items-center justify-between text-sm'>
-            {steps.length > 1 ? (
-              <button
-                type='button'
-                className={cn(quietButtonClass, 'inline-flex items-center gap-1 px-1')}
-                disabled={busy !== null}
-                onClick={goBack}
-              >
-                <ArrowLeft aria-hidden className='h-4 w-4' />
-                {TEXT.back}
-              </button>
-            ) : (
-              <span />
-            )}
+    <LinkCard>
+      <form
+        onSubmit={(event) => event.preventDefault()}
+        // Enter in a field approves only where nothing is turned off; with
+        // the code not complete it explains and goes to the code instead
+        onKeyDown={(event) => {
+          const field = event.target as HTMLElement
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          if (field.tagName !== 'INPUT' || busy !== null) return
+          event.preventDefault()
+          if (codeMissing) askForCode()
+          else {
+            setPressed('main')
+            shown.onEnter?.()
+          }
+        }}
+        noValidate
+        className='flex flex-col gap-5'
+      >
+        <LinkTopBar>
+          {steps.length > 1 ? (
             <button
               type='button'
-              className={cn(quietButtonClass, 'px-1')}
+              className={cn(quietButtonClass, 'inline-flex items-center gap-1 px-1')}
               disabled={busy !== null}
-              onClick={() => void cancel()}
+              onClick={goBack}
             >
-              Cancel
+              <ArrowLeft aria-hidden className='h-4 w-4' />
+              {TEXT.back}
             </button>
-          </div>
+          ) : (
+            <span />
+          )}
+          <button
+            type='button'
+            className={cn(quietButtonClass, 'px-1')}
+            disabled={busy !== null}
+            onClick={() => void cancel()}
+          >
+            Cancel
+          </button>
+        </LinkTopBar>
 
-          <div className='flex flex-col items-center gap-2 text-center'>
-            {(shown.icon || blocked) && (
-              <span
-                aria-hidden
-                className='mb-2 grid h-14 w-14 place-items-center rounded-2xl border bg-background'
-              >
-                <Smartphone className='h-6 w-6' strokeWidth={1.5} />
-              </span>
-            )}
-            <h1
-              ref={headingRef}
-              tabIndex={-1}
-              className='max-w-full break-words text-balance text-[24px] font-semibold leading-8 tracking-tight [overflow-wrap:anywhere] focus:outline-none sm:text-2xl'
-            >
-              {shown.title}
-            </h1>
-            {shown.text && (
-              <div className='max-w-full break-words text-pretty text-[15px] leading-[22px] text-muted-foreground [overflow-wrap:anywhere] sm:text-sm'>
-                {shown.text}
-              </div>
-            )}
-            {showSentName && (
-              <p className='max-w-full break-words text-sm [overflow-wrap:anywhere]'>
-                <bdi>{phoneName}</bdi>{' '}
-                <span className='text-muted-foreground'>{TEXT.sentName}</span>
-              </p>
-            )}
-            {!askCode && !blocked && (
-              <p className='text-[15px] leading-[22px] text-muted-foreground sm:text-sm'>
-                {strong && phoneModel && shown.key !== 'add' ? (
-                  <>
-                    Your <bdi>{phoneModel}</bdi>
-                  </>
-                ) : (
-                  'Your phone'
-                )}{' '}
-                should show{' '}
-                <span className='whitespace-nowrap font-mono font-medium text-foreground'>
-                  <Ltr>{displayCode(source.code)}</Ltr>
-                </span>
-              </p>
-            )}
-            {countries && (
-              <p className='text-sm text-muted-foreground'>
-                The phone: {data.requestedFrom}. This browser: {data.browserFrom}.
-              </p>
-            )}
-            {short && (
-              <p className='text-sm text-muted-foreground'>
-                <span role='timer'>{remainingLabel(remaining)}</span> left
-              </p>
-            )}
-            <span role='status' className='sr-only'>
-              {short ? TEXT.oneMinute : ''}
-            </span>
-          </div>
-
-          {data.emailVerified === false && (
-            <p className='text-center text-sm text-muted-foreground'>
-              {TEXT.unverified}{' '}
-              <button type='button' onClick={() => void resend()} className={textLinkClass}>
-                Resend verification email
-              </button>
+        <LinkHead
+          icon={(shown.icon || blocked) && <Smartphone strokeWidth={1.5} />}
+          title={shown.title}
+          text={shown.text}
+          headingRef={headingRef}
+        >
+          {showSentName && (
+            <p className='max-w-full break-words text-sm [overflow-wrap:anywhere]'>
+              <bdi>{phoneName}</bdi>{' '}
+              <span className='text-muted-foreground'>{TEXT.sentName}</span>
             </p>
           )}
-
-          {blocked && data.message && (
-            <Alert variant='warning'>
-              <AlertTriangle className='h-4 w-4 text-warning' />
-              <AlertDescription>{data.message}</AlertDescription>
-            </Alert>
-          )}
-
-          {askCode && !blocked && (
-            <div className='flex flex-col gap-1.5'>
-              <div className='flex items-center gap-1.5'>
-                <Label htmlFor={typedId}>{TEXT.codeLabel}</Label>
-                <HintPopover
-                  hint={TEXT.typeCode}
-                  contentLabel='Why type the code'
-                  triggerLabel='Why type the code'
-                  className='text-muted-foreground hover:text-foreground'
-                >
-                  <Info aria-hidden className='h-3.5 w-3.5' />
-                </HintPopover>
-              </div>
-              <CodeInput
-                id={typedId}
-                chars={typed}
-                // Only a code typed from the app counts here, never a link
-                acceptLinks={false}
-                onChars={(next) => {
-                  changed()
-                  setTyped(next)
-                  setTypedBad(false)
-                  setTypedError(null)
-                }}
-                readOnly={busy !== null}
-                invalid={typedBad || !!typedError}
-                describedBy={[
-                  typedHelpId,
-                  typedBad ? typedErrorId : typedError ? typedServerErrorId : null,
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              />
-              <p id={typedHelpId} className='text-xs text-muted-foreground'>
-                {TEXT.codeWhere}
-              </p>
-              {typedBad && (
-                <p id={typedErrorId} role='alert' className='text-sm text-destructive'>
-                  {BAD_CODE_TEXT}
-                </p>
-              )}
-              {typedError && !typedBad && (
-                <p id={typedServerErrorId} role='alert' className='text-sm text-destructive'>
-                  {typedError}
-                </p>
-              )}
-            </div>
-          )}
-
-          {shown.body && (
-            <div className='flex flex-col items-center gap-4 empty:hidden'>{shown.body}</div>
-          )}
-
-          {actionError && (
-            <Alert variant='destructive'>
-              <AlertDescription className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2'>
-                <span>{actionError}</span>
-                {failedAction && (
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    className='shrink-0'
-                    disabled={busy !== null}
-                    onClick={() => {
-                      if (failedAction === 'deny') void cancel()
-                      else if (sent) void send(sent)
-                    }}
-                  >
-                    Try again
-                  </Button>
-                )}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {!blocked && (
-            <div key={shown.key} className='flex flex-col items-center gap-3'>
-              {shown.above}
-              {shown.buttons}
-            </div>
-          )}
-
-          <div className='space-y-1 text-center text-xs leading-5 text-muted-foreground'>
-            {!blocked &&
-              (strong && !source.typed && !askCode ? (
-                <p>{TEXT.shortSafety}</p>
+          {!askCode && !blocked && (
+            <p className='text-[15px] leading-[22px] text-muted-foreground sm:text-sm'>
+              {strong && phoneModel && shown.key !== 'add' ? (
+                <>
+                  Your <bdi>{phoneModel}</bdi>
+                </>
               ) : (
-                // The network or the way the code came here leaves a doubt
-                <p className='text-sm text-foreground'>{TEXT.safety}</p>
-              ))}
-            {account}
+                'Your phone'
+              )}{' '}
+              should show{' '}
+              <span className='whitespace-nowrap font-mono font-medium text-foreground'>
+                <Ltr>{displayCode(source.code)}</Ltr>
+              </span>
+            </p>
+          )}
+          {countries && (
+            <p className='text-sm text-muted-foreground'>
+              The phone: {data.requestedFrom}. This browser: {data.browserFrom}.
+            </p>
+          )}
+          {short && (
+            <p className='text-sm text-muted-foreground'>
+              <span role='timer'>{remainingLabel(remaining)}</span> left
+            </p>
+          )}
+          <span role='status' className='sr-only'>
+            {short ? TEXT.oneMinute : ''}
+          </span>
+        </LinkHead>
+
+        {data.emailVerified === false && (
+          <p className='text-center text-sm text-muted-foreground'>
+            {TEXT.unverified}{' '}
+            <button type='button' onClick={() => void resend()} className={textLinkClass}>
+              Resend verification email
+            </button>
+          </p>
+        )}
+
+        {blocked && data.message && (
+          <Alert variant='warning'>
+            <AlertTriangle className='h-4 w-4 text-warning' />
+            <AlertDescription>{data.message}</AlertDescription>
+          </Alert>
+        )}
+
+        {askCode && !blocked && (
+          <div className='flex flex-col gap-1.5'>
+            <div className='flex items-center gap-1.5'>
+              <Label htmlFor={typedId}>{TEXT.codeLabel}</Label>
+              <HintPopover
+                hint={TEXT.typeCode}
+                contentLabel='Why type the code'
+                triggerLabel='Why type the code'
+                className='text-muted-foreground hover:text-foreground'
+              >
+                <Info aria-hidden className='h-3.5 w-3.5' />
+              </HintPopover>
+            </div>
+            <CodeInput
+              id={typedId}
+              chars={typed}
+              // Only a code typed from the app counts here, never a link
+              acceptLinks={false}
+              onChars={(next) => {
+                changed()
+                setTyped(next)
+                setTypedBad(false)
+                setTypedError(null)
+              }}
+              readOnly={busy !== null}
+              invalid={typedBad || !!typedError}
+              describedBy={[
+                typedHelpId,
+                typedBad ? typedErrorId : typedError ? typedServerErrorId : null,
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            />
+            <p id={typedHelpId} className='text-xs text-muted-foreground'>
+              {TEXT.codeWhere}
+            </p>
+            {typedBad && (
+              <p id={typedErrorId} role='alert' className='text-sm text-destructive'>
+                {BAD_CODE_TEXT}
+              </p>
+            )}
+            {typedError && !typedBad && (
+              <p id={typedServerErrorId} role='alert' className='text-sm text-destructive'>
+                {typedError}
+              </p>
+            )}
           </div>
-        </form>
-      </CardContent>
-    </Card>
+        )}
+
+        {shown.body && (
+          <div className='flex flex-col items-center gap-4 empty:hidden'>{shown.body}</div>
+        )}
+
+        {actionError && (
+          <Alert variant='destructive'>
+            <AlertDescription className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2'>
+              <span>{actionError}</span>
+              {failedAction && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='shrink-0'
+                  disabled={busy !== null}
+                  onClick={() => {
+                    if (failedAction === 'deny') void cancel()
+                    else if (sent) void send(sent)
+                  }}
+                >
+                  Try again
+                </Button>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {!blocked && (
+          <div key={shown.key} className='flex flex-col items-center gap-3'>
+            {shown.above}
+            {shown.buttons}
+          </div>
+        )}
+
+        <LinkFoot>
+          {/* The long text when the network or the way the code came here leaves a doubt */}
+          {!blocked && (
+            <p>{strong && !source.typed && !askCode ? TEXT.shortSafety : TEXT.safety}</p>
+          )}
+          {account}
+        </LinkFoot>
+      </form>
+    </LinkCard>
   )
 }

@@ -248,7 +248,7 @@ describe('the request names a Device ID', () => {
     })
     expect(result.mode).toBe('reconnect-only')
     expect(result.suggested).toBeNull()
-    expect(result.message).toBe(TEXTS.differentNetwork)
+    expect(result.message).toBe(TEXTS.differentNetworkOwn)
     expect(result.options).toHaveLength(1)
   })
 
@@ -737,7 +737,10 @@ describe('texts', () => {
       'If another phone uses this device now, both phones share it. Disconnect the other phone first.',
     )
     expect(TEXTS.differentNetwork).toBe(
-      'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.',
+      'Choose a device only if it is this same phone. If you are not sure, choose Add as a new device.',
+    )
+    expect(TEXTS.differentNetworkOwn).toBe(
+      'Choose the device only if it is this same phone. If not, click Cancel.',
     )
   })
 
