@@ -332,6 +332,23 @@ describe('what shows on a page', () => {
     expect(screen.queryByText('Bar new')).toBeNull()
   })
 
+  it('names everything on screen, also with the most bars and a pop-up', async () => {
+    limit = 20
+    const bars = Array.from({ length: 21 }, (_, i) => bar(`bar-${i}`))
+    feed = [...bars, serveNotice('join-community-modal')]
+    load()
+    await dialog()
+    await act(() =>
+      queryClient.refetchQueries({
+        queryKey: queryKeys.notificationFeed(mockUser.id),
+      }),
+    )
+    expect(requests.at(-1)!.get('showing')!.split(',')).toEqual([
+      'join-community-modal',
+      ...bars.slice(0, 20).map(({ id }) => id),
+    ])
+  })
+
   it('waits the seconds of the notice', async () => {
     feed = [bar('slow', { showAfterSeconds: 1 }), bar('fast')]
     load()

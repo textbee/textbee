@@ -53,7 +53,8 @@ const VIEW_RETRIES_MS = [3000, 15_000]
 const ASK_AGAIN_MS = 3000
 const MAX_ASK_AGAIN = 2
 
-const MAX_SHOWING = 20
+// The most the server reads.
+const MAX_SHOWING = 50
 
 // Which implementation should render. The dashboard has two: the engine, and the
 // built-in messages that predate it. Exactly one is mounted.
