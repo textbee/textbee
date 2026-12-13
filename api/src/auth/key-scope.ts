@@ -6,6 +6,11 @@ export const KEY_SCOPE_ERROR = {
   code: 'KEY_SCOPE',
 } as const
 
+export const REPLACED_KEY_SEND_ERROR = {
+  error: 'This device now runs in the new textbee app. Send your messages from there.',
+  code: 'DEVICE_MOVED',
+} as const
+
 export const APP_CONNECTION_SCOPE_ERROR = {
   error: 'This key works only for SMS, messages, devices, plan usage and webhooks.',
   code: 'KEY_SCOPE',
@@ -37,8 +42,14 @@ const VERSION_PREFIX = /^\/api\/v\d+(?=\/)/i
 const DEVICE_ROUTE = '/gateway/devices/:id'
 // A phone key must not make its device the one that sends without a deviceId
 const REFUSED_DEVICE_ROUTES = new Set([`${DEVICE_ROUTE}/set-default`])
+// A key revoked by a takeover must not send from the device it lost
+const REPLACED_KEY_REFUSED_ROUTES = new Set([
+  `${DEVICE_ROUTE}/send-sms`,
+  `${DEVICE_ROUTE}/sendSMS`,
+  `${DEVICE_ROUTE}/send-bulk-sms`,
+])
 
-type ScopedKey = { source?: string; linkedDevice?: unknown }
+type ScopedKey = { source?: string; linkedDevice?: unknown; revokedAt?: unknown }
 
 type RoutedRequest = {
   method?: string
@@ -78,11 +89,18 @@ export function appConnectionKeyAllows(request: RoutedRequest): boolean {
   return APP_CONNECTION_ROUTES.has(`${method} ${path}`)
 }
 
-/** Throws 403 KEY_SCOPE when a server-made key calls a route outside its list. */
+/**
+ * Throws 403 KEY_SCOPE when a server-made key calls a route outside its list,
+ * and 403 DEVICE_MOVED when a sign-in key revoked by a takeover sends.
+ */
 export function assertKeyScope(request: RoutedRequest, apiKey: ScopedKey): void {
   if (apiKey?.source === DEVICE_LINK_KEY_SOURCE) {
     if (!signInKeyAllows(request, apiKey.linkedDevice)) {
       throw new HttpException(KEY_SCOPE_ERROR, HttpStatus.FORBIDDEN)
+    }
+    const path = String(request.route?.path).replace(VERSION_PREFIX, '')
+    if (apiKey.revokedAt && REPLACED_KEY_REFUSED_ROUTES.has(path)) {
+      throw new HttpException(REPLACED_KEY_SEND_ERROR, HttpStatus.FORBIDDEN)
     }
     return
   }

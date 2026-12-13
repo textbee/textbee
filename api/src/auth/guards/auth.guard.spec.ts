@@ -29,6 +29,7 @@ describe('AuthGuard', () => {
   let authService: {
     verifyApiKey: jest.Mock
     trackAccessLog: jest.Mock
+    replacedKeyDeviceExists: jest.Mock
   }
 
   const user = { _id: 'user_1', id: 'user_1' }
@@ -39,6 +40,7 @@ describe('AuthGuard', () => {
     authService = {
       verifyApiKey: jest.fn(),
       trackAccessLog: jest.fn(),
+      replacedKeyDeviceExists: jest.fn().mockResolvedValue(true),
     }
     guard = new AuthGuard(
       jwtService as unknown as JwtService,
@@ -79,7 +81,7 @@ describe('AuthGuard', () => {
       const request: any = { headers: { 'x-api-key': 'raw-key' }, query: {} }
 
       await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
-      expect(authService.verifyApiKey).toHaveBeenCalledWith('raw-key')
+      expect(authService.verifyApiKey).toHaveBeenCalledWith('raw-key', { allowReplaced: true })
       expect(request.apiKey).toBe(apiKey)
       expect(request.user).toBe(user)
     })
@@ -91,7 +93,7 @@ describe('AuthGuard', () => {
       const request: any = { headers: {}, query: { apiKey: 'raw-key' } }
 
       await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
-      expect(authService.verifyApiKey).toHaveBeenCalledWith('raw-key')
+      expect(authService.verifyApiKey).toHaveBeenCalledWith('raw-key', { allowReplaced: true })
       expect(request.user).toBe(user)
     })
 
@@ -187,6 +189,26 @@ describe('AuthGuard', () => {
       expect(request.user).toBe(user)
     })
 
+    it('never marks a live sign-in key as replaced', async () => {
+      authService.verifyApiKey.mockResolvedValue({
+        user: 'user_1',
+        source: 'device-link',
+        linkedDevice: '665f1c2ab3d4e5f6a7b8c9d0',
+      })
+      usersService.findOne.mockResolvedValue(user)
+      const request: any = {
+        method: 'POST',
+        route: { path: '/api/v1/gateway/devices/:id/send-sms' },
+        params: { id: '665f1c2ab3d4e5f6a7b8c9d0' },
+        headers: { 'x-api-key': 'raw-key' },
+        query: {},
+      }
+
+      await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
+      expect(request.replacedSignInKey).toBeUndefined()
+      expect(authService.replacedKeyDeviceExists).not.toHaveBeenCalled()
+    })
+
     it('throws 401 when the key verifies but the user no longer exists', async () => {
       authService.verifyApiKey.mockResolvedValue({ user: 'ghost' })
       usersService.findOne.mockResolvedValue(null)
@@ -195,6 +217,100 @@ describe('AuthGuard', () => {
       await expect(guard.canActivate(contextFor(request))).rejects.toThrow(
         HttpException,
       )
+    })
+  })
+
+  describe('sign-in key revoked by a takeover', () => {
+    const DEVICE = '665f1c2ab3d4e5f6a7b8c9d0'
+    const replacedKey = {
+      user: 'user_1',
+      source: 'device-link',
+      linkedDevice: DEVICE,
+      revokedAt: new Date('2026-12-01T00:00:00Z'),
+      revokedFor: 'replaced-install',
+    }
+    const call = (method: string, path: string, id?: string): any => ({
+      method,
+      route: { path: `/api/v1${path}` },
+      params: id ? { id } : {},
+      headers: { 'x-api-key': 'raw-key' },
+      query: {},
+    })
+
+    beforeEach(() => {
+      authService.verifyApiKey.mockResolvedValue(replacedKey)
+      usersService.findOne.mockResolvedValue(user)
+    })
+
+    it.each([
+      ['POST', '/gateway/devices/:id/heartbeat'],
+      ['PATCH', '/gateway/devices/:id'],
+      ['GET', '/gateway/devices/:id/messages/pending'],
+      ['POST', '/gateway/devices/:id/messages/claim'],
+      ['POST', '/gateway/devices/:id/receive-sms'],
+      ['PATCH', '/gateway/devices/:id/sms-status'],
+      ['GET', '/gateway/devices/:id/messages'],
+      ['POST', '/gateway/devices/:id/disconnect'],
+    ])('accepts it on %s %s of its own device, flagged as replaced', async (method, path) => {
+      const request = call(method, path, DEVICE)
+
+      await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
+      expect(request.apiKey).toBe(replacedKey)
+      expect(request.replacedSignInKey).toBe(true)
+      expect(authService.replacedKeyDeviceExists).toHaveBeenCalledWith(replacedKey)
+    })
+
+    it.each([
+      ['GET', '/auth/who-am-i'],
+      ['GET', '/gateway/stats'],
+      ['GET', '/billing/current-subscription'],
+    ])('answers the account route %s %s, never 401', async (method, path) => {
+      const request = call(method, path)
+
+      await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
+      expect(request.replacedSignInKey).toBe(true)
+    })
+
+    it.each([
+      '/gateway/devices/:id/send-sms',
+      '/gateway/devices/:id/sendSMS',
+      '/gateway/devices/:id/send-bulk-sms',
+    ])('refuses a send on its own device with 403 DEVICE_MOVED: %s', async (path) => {
+      const request = call('POST', path, DEVICE)
+
+      await expect(guard.canActivate(contextFor(request))).rejects.toMatchObject({
+        status: 403,
+        response: { code: 'DEVICE_MOVED' },
+      })
+      expect(request.apiKey).toBeUndefined()
+    })
+
+    it.each([
+      ['POST', '/gateway/devices/:id/heartbeat', '665f1c2ab3d4e5f6a7b8c9d1'],
+      ['POST', '/gateway/send-sms', undefined],
+      ['GET', '/gateway/devices', undefined],
+      ['POST', '/gateway/devices', undefined],
+      ['DELETE', '/gateway/devices/:id', DEVICE],
+      ['POST', '/gateway/devices/:id/set-default', DEVICE],
+      ['POST', '/webhooks', undefined],
+    ])('answers 401 on %s %s (device %s)', async (method, path, id) => {
+      const request = call(method, path, id)
+
+      await expect(guard.canActivate(contextFor(request))).rejects.toMatchObject({
+        status: 401,
+      })
+      expect(authService.replacedKeyDeviceExists).not.toHaveBeenCalled()
+      expect(usersService.findOne).not.toHaveBeenCalled()
+    })
+
+    it('answers 401 once its device is gone from the account', async () => {
+      authService.replacedKeyDeviceExists.mockResolvedValue(false)
+      const request = call('POST', '/gateway/devices/:id/heartbeat', DEVICE)
+
+      await expect(guard.canActivate(contextFor(request))).rejects.toMatchObject({
+        status: 401,
+      })
+      expect(request.apiKey).toBeUndefined()
     })
   })
 

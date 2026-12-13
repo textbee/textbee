@@ -26,6 +26,7 @@ import {
   APP_CONNECTION_ROUTES,
   APP_CONNECTION_SCOPE_ERROR,
   KEY_SCOPE_ERROR,
+  REPLACED_KEY_SEND_ERROR,
   appConnectionKeyAllows,
   assertKeyScope,
   signInKeyAllows,
@@ -187,6 +188,15 @@ describe('sign-in key scope on every route', () => {
       linkedDevice: new Types.ObjectId(LINKED),
     },
     'txb_handmade': { _id: new Types.ObjectId(), user: userId },
+    // Revoked when another install took its device over
+    'txb_replaced': {
+      _id: new Types.ObjectId(),
+      user: userId,
+      source: 'device-link',
+      linkedDevice: new Types.ObjectId(LINKED),
+      revokedAt: new Date('2026-12-01T00:00:00Z'),
+      revokedFor: 'replaced-install',
+    },
     'txb_app': { _id: new Types.ObjectId(), user: userId, source: 'app-connection' },
   }
   // Any service call answers with an empty object, so a handler runs past the guards
@@ -244,6 +254,7 @@ describe('sign-in key scope on every route', () => {
       findApiKeyById: jest.fn(async () => ({ user: userId })),
       verifyApiKey: jest.fn(async (key: string) => keys[key] ?? null),
       trackAccessLog: jest.fn(),
+      replacedKeyDeviceExists: jest.fn(async () => true),
       getUserApiKeysWithDevices: jest.fn().mockResolvedValue([]),
       generateApiKey: jest.fn().mockResolvedValue({ apiKey: 'x', message: '' }),
     }))
@@ -400,6 +411,41 @@ describe('sign-in key scope on every route', () => {
       const res = await call(method, path, 'txb_app')
       expect([method, path, res.status, res.body]).toEqual([method, path, 403, APP_CONNECTION_SCOPE_ERROR])
     }
+  })
+
+  it('serves a sign-in key revoked by a takeover on its device and account routes only', async () => {
+    const SENDS = new Set([
+      '/gateway/devices/:id/send-sms',
+      '/gateway/devices/:id/sendSMS',
+      '/gateway/devices/:id/send-bulk-sms',
+    ])
+    const results: string[] = []
+    for (const route of routes) {
+      const own = route.path.startsWith('/gateway/devices/:id')
+      const allowed =
+        ALLOWED.has(`${route.method} ${route.path}`) ||
+        (own &&
+          route.path !== '/gateway/devices/:id' &&
+          route.path !== '/gateway/devices/:id/set-default')
+      const res = await call(route.method, fill(route.path, LINKED), 'txb_replaced')
+      const moved = res.status === 403 && res.body?.code === 'DEVICE_MOVED'
+      const outcome =
+        res.status === 401 ? 'unauthorized' : moved ? 'moved' : res.status >= 400 ? `${res.status}` : 'pass'
+      const expected =
+        route.session || !allowed ? 'unauthorized' : SENDS.has(route.path) ? 'moved' : 'pass'
+      if (outcome !== expected) results.push(`${route.method} ${route.path}: ${res.status}`)
+      if (moved) expect(res.body).toEqual(REPLACED_KEY_SEND_ERROR)
+    }
+    expect(results).toEqual([])
+  })
+
+  it('answers 401 to a sign-in key revoked by a takeover on another device', async () => {
+    const results: string[] = []
+    for (const route of routes.filter((r) => r.path.startsWith('/gateway/devices/:id'))) {
+      const res = await call(route.method, fill(route.path, OTHER), 'txb_replaced')
+      if (res.status !== 401) results.push(`${route.method} ${route.path}: ${res.status}`)
+    }
+    expect(results).toEqual([])
   })
 
   it('lets a hand-made key through every route as before', async () => {

@@ -13,6 +13,8 @@ export type ApiKeySource = (typeof API_KEY_SOURCES)[number]
 // Keys the server made, not keys for the user's own code. They do not count
 // as the account's API keys.
 export const SERVER_MADE_KEY_SOURCES: readonly string[] = API_KEY_SOURCES
+// A sign-in key revoked because another install took its device over
+export const REPLACED_INSTALL_REVOKE = 'replaced-install'
 
 @Schema({ timestamps: true })
 export class ApiKey {
@@ -47,6 +49,11 @@ export class ApiKey {
 
   @Prop({ type: Date })
   revokedAt?: Date
+
+  // Set only with revokedAt, when another install took the key's device over.
+  // The key then still serves its device as a replaced install.
+  @Prop({ type: String, enum: [REPLACED_INSTALL_REVOKE] })
+  revokedFor?: typeof REPLACED_INSTALL_REVOKE
 
   // Missing for a key made in the dashboard
   @Prop({ type: String, enum: API_KEY_SOURCES })

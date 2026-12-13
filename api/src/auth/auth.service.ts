@@ -12,6 +12,7 @@ import {
   ApiKeyDocument,
   APP_CONNECTION_KEY_SOURCE,
   DEVICE_LINK_KEY_SOURCE,
+  REPLACED_INSTALL_REVOKE,
 } from './schemas/api-key.schema'
 import {
   AppConnection,
@@ -819,14 +820,37 @@ export class AuthService {
     }
   }
 
-  /** Revokes the device's sign-in keys made before keepId. */
-  async revokeOtherSignInKeys(deviceId: Types.ObjectId, keepId: Types.ObjectId): Promise<void> {
+  /**
+   * Revokes the device's sign-in keys made before keepId. replacedInstall:
+   * another install takes the device over, so the keys go on serving it as
+   * a replaced install.
+   */
+  async revokeOtherSignInKeys(
+    deviceId: Types.ObjectId,
+    keepId: Types.ObjectId,
+    replacedInstall = false,
+  ): Promise<void> {
     const older = await this.liveOlderThan(keepId)
     if (!older) return
     await this.apiKeyModel.updateMany(
       { source: DEVICE_LINK_KEY_SOURCE, linkedDevice: deviceId, ...older },
-      { $set: { revokedAt: new Date() } },
+      {
+        $set: {
+          revokedAt: new Date(),
+          ...(replacedInstall && { revokedFor: REPLACED_INSTALL_REVOKE }),
+        },
+      },
     )
+  }
+
+  /** True while the device of a key revoked by a takeover still exists on the key's user. */
+  async replacedKeyDeviceExists(apiKey: { user?: unknown; linkedDevice?: unknown }): Promise<boolean> {
+    if (!apiKey?.user || !Types.ObjectId.isValid(String(apiKey.linkedDevice))) return false
+    const device = await this.deviceModel.exists({
+      _id: new Types.ObjectId(String(apiKey.linkedDevice)),
+      user: apiKey.user,
+    })
+    return !!device
   }
 
   /** Revokes every sign-in key of the device. */
@@ -920,7 +944,11 @@ export class AuthService {
    * migration fall back to bcrypt once, then backfill themselves. The
    * fallback runs only for a key that starts like a stored legacy key.
    */
-  async verifyApiKey(apiKeyString: string): Promise<ApiKeyDocument | null> {
+  // allowReplaced: also return a sign-in key revoked by a takeover; it keeps revokedAt
+  async verifyApiKey(
+    apiKeyString: string,
+    { allowReplaced = false }: { allowReplaced?: boolean } = {},
+  ): Promise<ApiKeyDocument | null> {
     if (!apiKeyString || typeof apiKeyString !== 'string') {
       return null
     }
@@ -929,7 +957,14 @@ export class AuthService {
     const byHash = await this.apiKeyModel.findOne({ hashedApiKeySha256 })
     if (byHash) {
       // A hash match identifies the key outright, so a revoked hit is final.
-      if (byHash.revokedAt) return null
+      if (byHash.revokedAt) {
+        const replaced =
+          allowReplaced &&
+          byHash.revokedFor === REPLACED_INSTALL_REVOKE &&
+          byHash.source === DEVICE_LINK_KEY_SOURCE &&
+          !!byHash.linkedDevice
+        return replaced ? byHash : null
+      }
       this.backfillKeyTail(byHash, apiKeyString)
       return byHash
     }
@@ -1010,7 +1045,7 @@ export class AuthService {
     }
 
     // Never ship credential digests, or the request a key came from, to the client.
-    return this.apiKeyModel.find(filter, '-hashedApiKey -hashedApiKeySha256 -deviceLink -appConnection', {
+    return this.apiKeyModel.find(filter, '-hashedApiKey -hashedApiKeySha256 -deviceLink -appConnection -revokedFor', {
       sort: { createdAt: -1 },
     })
   }
@@ -1236,6 +1271,8 @@ export class AuthService {
       )
     }
     apiKey.revokedAt = new Date()
+    // The account's own revoke ends a key revoked by a takeover too
+    apiKey.revokedFor = undefined
     await apiKey.save()
     if (apiKey.source === DEVICE_LINK_KEY_SOURCE) {
       await this.lowerPhoneIdSource(apiKey.linkedDevice)

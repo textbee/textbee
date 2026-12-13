@@ -237,6 +237,38 @@ describe('AuthService', () => {
   describe('verifyApiKey', () => {
     const raw = 'txb_' + 'a'.repeat(32)
 
+    describe('sign-in key revoked by a takeover', () => {
+      const marked = () => ({
+        _id: 'key_1',
+        user: 'user_1',
+        source: 'device-link',
+        linkedDevice: 'device_1',
+        revokedAt: new Date(),
+        revokedFor: 'replaced-install',
+      })
+
+      it('is returned only when the caller allows replaced keys', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = marked()
+        apiKeyModel.findOne.mockResolvedValueOnce(stored).mockResolvedValueOnce(stored)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBeNull()
+        await expect(service.verifyApiKey(raw, { allowReplaced: true })).resolves.toBe(stored)
+        expect(apiKeyModel.updateOne).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['without the mark', { revokedFor: undefined }],
+        ['of another source', { source: undefined }],
+        ['without a device', { linkedDevice: undefined }],
+      ])('stays refused for a revoked key %s', async (_name, change) => {
+        const { service, apiKeyModel } = build()
+        apiKeyModel.findOne.mockResolvedValueOnce({ ...marked(), ...change })
+
+        await expect(service.verifyApiKey(raw, { allowReplaced: true })).resolves.toBeNull()
+      })
+    })
+
     it('resolves through the sha256 index without touching bcrypt', async () => {
       const { service, apiKeyModel } = build()
       const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
@@ -1132,9 +1164,57 @@ describe('AuthService', () => {
         ],
       })
       expect(update.$set.revokedAt).toBeInstanceOf(Date)
+      expect(update.$set).not.toHaveProperty('revokedFor')
       expect(allFilter).not.toHaveProperty('_id')
       expect(allFilter).not.toHaveProperty('createdAt')
       expect(allFilter).toMatchObject({ source: 'device-link', linkedDevice: deviceId })
+      expect(apiKeyModel.updateMany.mock.calls[1][1].$set).not.toHaveProperty('revokedFor')
+    })
+
+    it('marks the older keys only when another install takes the device over', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.updateMany = jest.fn().mockResolvedValue({})
+      apiKeyModel.findById = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ createdAt: new Date() }),
+      })
+
+      await service.revokeOtherSignInKeys(new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId(), true)
+
+      const [filter, update] = apiKeyModel.updateMany.mock.calls[0]
+      expect(filter.$and[0]).toEqual({ $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }] })
+      expect(update.$set).toEqual({ revokedAt: expect.any(Date), revokedFor: 'replaced-install' })
+    })
+
+    it('removes the takeover mark when the account revokes the key itself', async () => {
+      const { service, apiKeyModel, deviceModel } = build()
+      deviceModel.updateOne = jest.fn().mockResolvedValue({})
+      const signInKey: any = {
+        user: 'user_1',
+        source: 'device-link',
+        linkedDevice: new mongoose.Types.ObjectId(),
+        revokedAt: new Date('2026-12-01T00:00:00Z'),
+        revokedFor: 'replaced-install',
+        save: jest.fn().mockResolvedValue(undefined),
+      }
+      apiKeyModel.findById = jest.fn().mockResolvedValueOnce(signInKey)
+
+      await service.revokeApiKey(String(new mongoose.Types.ObjectId()))
+
+      expect(signInKey.revokedFor).toBeUndefined()
+      expect(signInKey.revokedAt).toBeInstanceOf(Date)
+      expect(signInKey.save).toHaveBeenCalled()
+    })
+
+    it('tells whether the device of a replaced key is still on its user', async () => {
+      const { service, deviceModel } = build()
+      const deviceId = new mongoose.Types.ObjectId()
+      deviceModel.exists = jest.fn().mockResolvedValueOnce({ _id: deviceId }).mockResolvedValueOnce(null)
+
+      await expect(service.replacedKeyDeviceExists({ user: 'user_1', linkedDevice: deviceId })).resolves.toBe(true)
+      await expect(service.replacedKeyDeviceExists({ user: 'user_1', linkedDevice: deviceId })).resolves.toBe(false)
+      await expect(service.replacedKeyDeviceExists({ user: 'user_1', linkedDevice: 'bad' })).resolves.toBe(false)
+      expect(deviceModel.exists).toHaveBeenCalledTimes(2)
+      expect(deviceModel.exists).toHaveBeenCalledWith({ _id: deviceId, user: 'user_1' })
     })
   })
 
