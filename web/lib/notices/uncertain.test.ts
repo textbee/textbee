@@ -56,12 +56,12 @@ describe('withUncertain', () => {
     expect(withUncertain(off, feed(['a']))).toBe(off)
   })
 
-  it('marks two first answers as unsure, and not the third one', () => {
+  it('stays unsure until an answer is complete', () => {
     const answer = feed(['a'], { uncertain: ['b'] })
     const first = withUncertain(answer, undefined)
     const second = withUncertain(answer, first)
     expect([first, second, withUncertain(answer, second)].map((f) => f.unsure)).toEqual(
-      [1, 2, undefined],
+      [1, 2, 3],
     )
     expect(withUncertain(feed(['a', 'b']), first).unsure).toBeUndefined()
   })

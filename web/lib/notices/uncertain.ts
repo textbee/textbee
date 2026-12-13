@@ -3,13 +3,10 @@ import type { NotificationFeed, ServedNotification } from '@/lib/api/types'
 // The server names the notices it could not judge, because one of its lookups
 // failed. That is no reason to take one off the screen.
 
-/** Answers in a row that can leave a page undecided. The next one decides. */
-export const MAX_UNSURE_ANSWERS = 2
-
 /**
  * Keeps the uncertain notices of the answer before, with their text and their
  * place. One the reader closed is no longer in that answer. With no decided
- * answer before, the result is marked as unsure while one is still missing.
+ * answer before, the result is unsure as long as one is still missing.
  */
 export function withUncertain(
   feed: NotificationFeed,
@@ -37,6 +34,6 @@ export function withUncertain(
   return {
     ...feed,
     notifications,
-    ...(unsure && unsure <= MAX_UNSURE_ANSWERS && { unsure }),
+    ...(unsure && { unsure }),
   }
 }

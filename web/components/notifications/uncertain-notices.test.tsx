@@ -119,15 +119,32 @@ describe('the first answer of a page', () => {
     expect(screen.getByText(DISCORD)).toBeInTheDocument()
   }, 12_000)
 
-  it('asks at most twice more, then decides', async () => {
-    answers = [{ shown: [discord], uncertain: [limitReached] }]
+  it('asks twice more, then waits for the next complete answer', async () => {
+    const incomplete = { shown: [discord], uncertain: [limitReached] }
+    answers = [
+      ...Array.from({ length: 5 }, () => incomplete),
+      { shown: [limitReached, discord] },
+    ]
     load()
     await alwaysAnUpgradeBar(() => asked === 3)
-    await screen.findByText(DISCORD)
-    expect(screen.queryByText(OLD)).toBeNull()
-    await pause(3300)
+    const end = Date.now() + 3300
+    await alwaysAnUpgradeBar(() => Date.now() > end)
     expect(asked).toBe(3)
-  }, 15_000)
+
+    // The reader comes back to the tab.
+    for (const count of [4, 5]) {
+      await ask()
+      await alwaysAnUpgradeBar(() => asked === count)
+      expect(screen.getByText(OLD)).toBeInTheDocument()
+      expect(screen.queryByText(DISCORD)).toBeNull()
+    }
+    expect(window.localStorage.getItem(feedCopyKey(mockUser.id))).toBeNull()
+
+    await ask()
+    await alwaysAnUpgradeBar(() => screen.queryByText(NEW) !== null)
+    expect(asked).toBe(6)
+    expect(screen.queryByText(OLD)).toBeNull()
+  }, 20_000)
 
   it('stores nothing and keeps the old bar when asking again fails', async () => {
     answers = [{ shown: [discord], uncertain: [limitReached] }, { fails: true }]

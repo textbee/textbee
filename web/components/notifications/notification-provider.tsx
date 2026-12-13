@@ -26,7 +26,6 @@ import {
 } from '@/lib/api'
 import type { NoticeAction } from '@/lib/notices/actions'
 import { saveFeedCopy } from '@/lib/notices/feed-copy'
-import { MAX_UNSURE_ANSWERS } from '@/lib/notices/uncertain'
 import {
   limitTiles,
   noticesForPage,
@@ -52,6 +51,7 @@ const VIEW_RETRIES_MS = [3000, 15_000]
 
 // After an answer with notices the server could not judge.
 const ASK_AGAIN_MS = 3000
+const MAX_ASK_AGAIN = 2
 
 const MAX_SHOWING = 20
 
@@ -187,12 +187,13 @@ function AccountNotifications({
   useFeedRefresh(userId, asks)
 
   // A first answer that misses notices decides nothing: a sales notice could be
-  // gone while the built-in one is gone too. The server is asked again first.
+  // gone while the built-in one is gone too. The page asks twice more, then
+  // waits for the next answer that is complete.
   const unsure = feed?.unsure
   const data = unsure ? undefined : feed
   const askedAgain = useRef(0)
   useEffect(() => {
-    if (!unsure || askedAgain.current >= MAX_UNSURE_ANSWERS) return
+    if (!unsure || askedAgain.current >= MAX_ASK_AGAIN) return
     const timer = setTimeout(() => {
       askedAgain.current += 1
       void refetch()
