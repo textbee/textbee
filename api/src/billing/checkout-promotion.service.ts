@@ -155,7 +155,12 @@ export function planPromotion(
   }
 }
 
-type Resolved = { discount: PromotionDiscount | null; activeFrom: Date | null }
+type Resolved = {
+  discount: PromotionDiscount | null
+  activeFrom: Date | null
+  /** The lookup failed, so "no discount" is a guess. */
+  failed?: boolean
+}
 
 /**
  * Resolves the checkout discount: the billing setting, else
@@ -195,22 +200,24 @@ export class CheckoutPromotionService {
   }
 
   /**
-   * The live promotion for a caller that cannot wait for a slow lookup. After
-   * `ms` it answers from the last known promotion, if that is still live, and
-   * the lookup goes on for the next caller. Never throws.
+   * The live promotion for a caller that cannot wait for a slow lookup, or null
+   * when there is none for sure. When the lookup fails or takes longer than `ms`,
+   * the last known promotion counts while it is live. Without one this throws.
    */
   async getLivePromotionWithin(ms: number): Promise<LivePromotion | null> {
     let timer: NodeJS.Timeout
-    const late = new Promise<'late'>((resolve) => {
-      timer = setTimeout(() => resolve('late'), ms)
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ms)
     })
-    const first = await Promise.race([this.getLivePromotion(), late])
+    const found = await Promise.race([this.resolve().catch(() => null), late])
     clearTimeout(timer)
-    if (first !== 'late') return first
-    const known = this.lastKnown
-    return known && isPromotionLive(known.discount, known.activeFrom, new Date())
-      ? { discount: known.discount }
-      : null
+    const certain = found && !found.failed
+    const known: Resolved | undefined = certain ? found : this.lastKnown
+    if (known && isPromotionLive(known.discount, known.activeFrom, new Date())) {
+      return { discount: known.discount }
+    }
+    if (certain) return null
+    throw new Error('the checkout promotion could not be read in time')
   }
 
   private resolve(): Promise<Resolved> {
@@ -236,7 +243,7 @@ export class CheckoutPromotionService {
     } catch (error) {
       // Without the setting its start time is unknown, so nothing applies.
       console.error('failed to read billing settings', error?.message)
-      return none
+      return { ...none, failed: true }
     }
     const stored = setting?.checkoutDiscountId
     const id =
@@ -255,7 +262,7 @@ export class CheckoutPromotionService {
       return this.lastKnown
     } catch (error) {
       console.error('failed to fetch the checkout discount', error?.message)
-      return none
+      return { ...none, failed: true }
     }
   }
 }

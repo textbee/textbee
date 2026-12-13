@@ -949,6 +949,61 @@ describe('promotion', () => {
     expect(values['promo.headline']).toBe('')
     expect(failed).toEqual(['promotion'])
   })
+
+  it('keeps the upgrade notice with its normal text when the lookup fails', async () => {
+    const t = build()
+    t.checkoutPromotion.getLivePromotionWithin.mockRejectedValue(new Error('x'))
+    t.smsModel.countDocuments.mockResolvedValue(45)
+    jest
+      .spyOn((t.loader as any).logger, 'error')
+      .mockImplementation(() => undefined)
+    const upgrades = DEFAULT_NOTICES.filter((notice) =>
+      JSON.stringify(notice.variants).includes('promo.proActive'),
+    ).map((notice) => ({
+      ...notice,
+      id: notice.key,
+      audience: null,
+      frequency: null,
+    }))
+    const sale = {
+      ...upgrades[0],
+      id: 'sale',
+      key: 'sale',
+      group: null,
+      audience: { attr: 'promo.proActive', op: 'eq' as const, value: true },
+    }
+    const candidates = [...upgrades, sale]
+    const needs = requiredFacts(candidates)
+    const facts = await t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced: needs.attributes,
+      values: needs.values,
+    })
+
+    const { served, uncertain } = selectNotifications({
+      candidates,
+      states: [],
+      settings: {},
+      baseContext: facts.context,
+      values: facts.values,
+      failedValues: facts.failedValues,
+      now: NOW,
+      seed: 'a',
+      accountId: 'a',
+    })
+
+    expect(upgrades.length).toBeGreaterThan(0)
+    expect(served.map((notice) => notice.key).sort()).toEqual(
+      upgrades.map((notice) => notice.key).sort(),
+    )
+    for (const notice of served) {
+      expect(notice.title).not.toBe('')
+      expect(notice.title).not.toContain('% off')
+    }
+    expect(uncertain).toEqual(['sale'])
+  })
 })
 
 describe('live values', () => {
