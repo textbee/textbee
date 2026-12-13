@@ -73,6 +73,9 @@ export const TEXT = {
   replaceEffect:
     'Not recommended. This phone takes over the device ID and message history of the device you choose.',
   replaceWarning: 'If another phone uses this device now, disconnect that phone first.',
+  replaceKeepOff: 'Replace and keep it off',
+  noChange: 'No change yet.',
+  listChanged: 'Your devices changed. Check your choice and try again.',
   activeList: 'Active devices',
   noActivity: 'Last activity unknown.',
   goToDashboard: 'Go to dashboard',
@@ -147,6 +150,10 @@ const APPROVE_WINDOW_MS = 10 * 60 * 1000
 // A request with no answer by then counts as a lost connection, so no
 // state waits forever
 const REQUEST_LIMIT_MS = 15_000
+// A press this soon after another screen or list came is the rest of a double
+// press, meant for the button that was there before
+export const PRESS_GAP_MS = 500
+
 export const REQUEST_TIMEOUT = { timeout: REQUEST_LIMIT_MS }
 
 // A quiet next step under the main button

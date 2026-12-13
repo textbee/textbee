@@ -38,6 +38,15 @@ vi.mock('@/lib/device-link', async (importOriginal) => ({
   loadPage,
 }))
 
+// Tests press faster than a person; the test of the rule sets the real gap
+const pressGap = vi.hoisted(() => ({ ms: 0 }))
+vi.mock('./shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./shared')>()),
+  get PRESS_GAP_MS() {
+    return pressGap.ms
+  },
+}))
+
 const STORE_KEY = 'textbee.linkDevice.typedCode'
 
 // An element whose whole text is this, also when a name inside it sits in a <bdi>
@@ -168,6 +177,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  pressGap.ms = 0
   vi.useRealTimers()
 })
 
@@ -515,6 +525,42 @@ describe('link page with a code in the address', () => {
       expect(calls.approvals[0]).toMatchObject({ turnOff: [idOf(1)], makeDefault: true })
     })
 
+    it('the default device leaves and the user says no: the new one does not take over', async () => {
+      const devices = [active(1, 900, { isDefault: true }), active(2, 5)]
+      const calls = mockApi({ lookup: () => full(devices) })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('radio', { name: /Phone 1/ }))
+      await userEvent.click(screen.getByRole('checkbox', { name: TEXT.makeDefault }))
+      await userEvent.click(screen.getByRole('button', { name: 'Turn off Phone 1 and connect' }))
+      await screen.findByText(TEXT.done)
+      expect(calls.approvals).toEqual([
+        { action: 'new', name: 'Google Pixel 8', turnOff: [idOf(1)] },
+      ])
+    })
+
+    it('names the phone beside its code when the title does not', async () => {
+      mockApi({ lookup: () => full(one) })
+      renderPanel('K7QX-2M9P')
+      await screen.findByRole('heading', { name: 'Your plan covers 1 active device' })
+      expect(screen.getByText('K7QX-2M9P').closest('p')).toHaveTextContent(
+        'Your Google Pixel 8 should show K7QX-2M9P'
+      )
+    })
+
+    it('says what "Check again" found when nothing on the screen changes', async () => {
+      let lookups = 0
+      const text = 'Too many checks. Try again later.'
+      mockApi({
+        lookup: () =>
+          ++lookups <= 2 ? full(one) : HttpResponse.json({ error: text }, { status: 429 }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: TEXT.checkAgain }))
+      expect(await screen.findByText(TEXT.noChange)).toHaveAttribute('role', 'status')
+      await userEvent.click(screen.getByRole('button', { name: TEXT.checkAgain }))
+      expect(await screen.findByText(text)).toHaveAttribute('role', 'status')
+    })
+
     it('the only device is the default: the new one takes over, with no question', async () => {
       const calls = mockApi({ lookup: () => full([active(1, 1, { isDefault: true })]) })
       renderPanel('K7QX-2M9P')
@@ -620,7 +666,117 @@ describe('link page with a code in the address', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Turn off Phone 2 and connect' }))
       expect(await screen.findByRole('radio', { name: /Phone 4/ })).not.toBeChecked()
       expect(screen.queryByRole('radio', { name: /Phone 2/ })).toBeNull()
+      // Why the press did nothing stays on screen
+      expect(screen.getByRole('alert')).toHaveTextContent(TEXT.listChanged)
       expect(screen.getByRole('button', { name: 'Turn off a device and connect' })).toBeDisabled()
+    })
+
+    it('the only device is another one now: that one can go, with its name on the button', async () => {
+      let lookups = 0
+      mockApi({ lookup: () => (++lookups === 1 ? full(one) : full([active(2, 1)])) })
+      renderPanel('K7QX-2M9P')
+      await screen.findByRole('button', { name: 'Turn off Phone 1 and connect' })
+      await userEvent.click(screen.getByRole('button', { name: TEXT.checkAgain }))
+      expect(
+        await screen.findByRole('button', { name: 'Turn off Phone 2 and connect' })
+      ).toBeEnabled()
+    })
+
+    it('never chooses another device after a fresh list, and keeps what the user chose', async () => {
+      let lookups = 0
+      mockApi({
+        lookup: () =>
+          ++lookups === 1
+            ? full([active(1, 1), active(2, 400), active(3, 9)], { limit: 2 })
+            : lookups === 2
+              ? full([active(1, 1), active(2, 400)], { limit: 2 })
+              : full([active(1, 1), active(4, 400)], { limit: 2 }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('checkbox', { name: /Phone 2/ }))
+      await userEvent.click(screen.getByRole('checkbox', { name: /Phone 3/ }))
+      await userEvent.click(screen.getByRole('button', { name: TEXT.checkAgain }))
+      expect(await screen.findByRole('radio', { name: /Phone 2/ })).toBeChecked()
+      // Another number to turn off is another question, read from its title
+      expect(
+        screen.getByRole('heading', { name: 'All 2 active devices are in use' })
+      ).toHaveFocus()
+      await userEvent.click(screen.getByRole('button', { name: TEXT.checkAgain }))
+      expect(await screen.findByRole('radio', { name: /Phone 4/ })).not.toBeChecked()
+      expect(screen.getByRole('button', { name: 'Turn off a device and connect' })).toBeDisabled()
+    })
+
+    it('takes the second press of a double press for nothing', async () => {
+      pressGap.ms = 60_000
+      const mine = { ...lookupData().options[0], name: 'Mine' } as never
+      const calls = mockApi({
+        lookup: () => full(one, { suggested: DEVICE_ID, options: [closedNew, mine] }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: TEXT.addNew }))
+      await userEvent.click(screen.getByRole('button', { name: 'Turn off Phone 1 and connect' }))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(calls.approvals).toEqual([])
+    })
+
+    it('a tick for the default device that is no longer asked about is not sent', async () => {
+      const devices = [active(1, 900, { isDefault: true }), active(2, 5)]
+      const calls = mockApi({
+        lookup: () => full(devices, { defaultChoice: { currentDefaultName: 'Phone 1' } }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('radio', { name: /Phone 1/ }))
+      const box = screen.getByRole('checkbox', { name: TEXT.makeDefault })
+      await userEvent.click(box)
+      await userEvent.click(box)
+      await userEvent.click(screen.getByRole('radio', { name: /Phone 2/ }))
+      await userEvent.click(screen.getByRole('button', { name: 'Turn off Phone 2 and connect' }))
+      await screen.findByText(TEXT.done)
+      expect(calls.approvals).toEqual([
+        { action: 'new', name: 'Google Pixel 8', turnOff: [idOf(2)] },
+      ])
+    })
+
+    it('replacing a device that is off never reads as a welcome back', async () => {
+      let lookups = 0
+      const off = (allowed: boolean) =>
+        ({
+          ...lookupData().options[2],
+          enabled: false,
+          turnOn: { default: allowed, allowed, disconnectedAt: null },
+        }) as never
+      const calls = mockApi({
+        lookup: () =>
+          ++lookups === 1
+            ? full(one, { options: [closedNew, off(false)] })
+            : HttpResponse.json({
+                data: lookupData({
+                  suggested: 'new',
+                  activeDevices: [],
+                  options: [{ type: 'new', allowed: true, warning: null, group: 'main' }, off(true)],
+                }),
+              }),
+      })
+      renderPanel('K7QX-2M9P')
+      await screen.findByRole('heading', { name: 'Your plan covers 1 active device' })
+      await openOptions()
+      await userEvent.click(screen.getByRole('button', { name: /^Replace another device/ }))
+      await userEvent.click(screen.getByRole('radio', { name: /Shop phone/ }))
+      await userEvent.click(screen.getByRole('button', { name: TEXT.carryOn }))
+      expect(
+        screen.getByRole('button', { name: 'Turn off Phone 1 and replace Shop phone' })
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: TEXT.replaceKeepOff })).toBeInTheDocument()
+      expect(screen.getByText(/That phone stops sending/)).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: TEXT.checkAgain }))
+      await screen.findByRole('heading', { name: 'Replace Shop phone?' })
+      expect(screen.getByText(/That phone stops sending/)).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Replace Shop phone' }))
+      await screen.findByText(TEXT.done)
+      expect(calls.approvals).toEqual([
+        { action: 'reconnect', deviceId: OTHER_ID, turnOn: true },
+      ])
     })
 
     it('shows the fitting screen when the device asked about was deleted in the other tab', async () => {
@@ -1196,6 +1352,42 @@ describe('link page review fixes', () => {
     expect(screen.getByText('K7QX-2M9P')).toBeInTheDocument()
   })
 
+  it('reads the choices again after a refusal and keeps the reason on screen', async () => {
+    let lookups = 0
+    const text = 'This choice is not available. Reload the page.'
+    mockApi({
+      lookup: () =>
+        HttpResponse.json({
+          data:
+            ++lookups === 1
+              ? lookupData()
+              : lookupData({
+                  suggested: 'new',
+                  options: [{ type: 'new', allowed: true, warning: null, group: 'main' }],
+                }),
+        }),
+      approve: () => HttpResponse.json({ error: text }, { status: 400 }),
+    })
+    renderPanel('K7QX-2M9P')
+    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
+    // Its device was deleted in another tab
+    await screen.findByRole('heading', { name: 'Connect Google Pixel 8?' })
+    expect(screen.getByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('keeps the typed code when the user goes to another screen and back', async () => {
+    mockApi({
+      lookup: () => HttpResponse.json({ data: lookupData({ mustTypeCode: true }) }),
+    })
+    renderPanel('K7QX-2M9P')
+    await userEvent.type(await screen.findByLabelText(TEXT.codeLabel), 'k7qx2m9p')
+    await userEvent.click(screen.getByRole('button', { name: TEXT.addNew }))
+    expect(screen.getByLabelText(TEXT.codeLabel)).toHaveValue('K7QX-2M9P')
+    await userEvent.click(screen.getByRole('button', { name: TEXT.back }))
+    expect(screen.getByLabelText(TEXT.codeLabel)).toHaveValue('K7QX-2M9P')
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled()
+  })
+
   it('sends no lookup in a frame from the first render after hydration', async () => {
     const calls = mockApi()
     const panel = (
@@ -1502,11 +1694,26 @@ describe('turn this device on', () => {
     ).toHaveAccessibleDescription(
       'Shop phone stops sending and receiving SMS. Its waiting and scheduled messages fail. If your code uses its device ID, change it.'
     )
+    // A new device, its name, the default and a replace stay one press away
+    await userEvent.click(screen.getByRole('button', { name: TEXT.addNew }))
+    expect(screen.getByRole('button', { name: TEXT.options })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: TEXT.back }))
     await userEvent.click(screen.getByRole('button', { name: TEXT.keepOff }))
     await screen.findByText(TEXT.done)
     expect(calls.approvals).toEqual([
       { action: 'reconnect', deviceId: DEVICE_ID, turnOn: false },
     ])
+  })
+
+  it('spins only the button that was pressed', async () => {
+    mockApi({ lookup: lockedAndFreed().locked, approve: () => new Promise(() => {}) })
+    renderPanel('K7QX-2M9P')
+    await userEvent.click(await screen.findByRole('button', { name: TEXT.keepOff }))
+    const buttons = screen
+      .getAllByRole('button')
+      .filter((button) => button.querySelector('.animate-spin'))
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toHaveTextContent(TEXT.keepOff)
   })
 
   it('at the limit: turns the other device off and this one on', async () => {
@@ -1946,7 +2153,7 @@ describe('approval layout', () => {
     })
     renderPanel('K7QX-2M9P')
     await screen.findByLabelText(TEXT.codeLabel)
-    expect(screen.queryByText(/Your phone should show/)).toBeNull()
+    expect(screen.queryByText(/should show/)).toBeNull()
   })
 
   it('shows a warning as a line of text, with no box', async () => {

@@ -38,6 +38,7 @@ import type {
 import { cn } from '@/lib/utils'
 import {
   Ltr,
+  PRESS_GAP_MS,
   REQUEST_TIMEOUT,
   TEXT,
   clearAddressCode,
@@ -47,6 +48,7 @@ import {
   errorText,
   inTime,
   modelName,
+  monotonicNow,
   remainingLabel,
   responseOf,
   sessionEnded,
@@ -63,6 +65,7 @@ import {
   devicesOf,
   firstScreen,
   firstToTurnOff,
+  keptPicks,
   likelyDevices,
   needsRoom,
   newOptionOf,
@@ -173,8 +176,10 @@ export default function Approval({
   const [listPick, setListPick] = useState<Partial<Record<Screen['kind'], string>>>({})
   const [name, setName] = useState(data.defaultName ?? '')
   const [optionsOpen, setOptionsOpen] = useState(false)
-  // Null until the user touches the box
-  const [defaultPick, setDefaultPick] = useState<boolean | null>(null)
+  // The box in the options, and the one beside a default device that leaves.
+  // Apart, so a tick never counts for a question the user does not see.
+  const [makeDefault, setMakeDefault] = useState(false)
+  const [takeOver, setTakeOver] = useState(true)
   // The user's ticks of the turn-on box, per device; the server's default until then
   const [turnOnPicks, setTurnOnPicks] = useState<Record<string, boolean>>({})
   // The devices to turn off; null until the user picks
@@ -188,6 +193,8 @@ export default function Approval({
   const [forceAsk, setForceAsk] = useState(false)
   const [typedError, setTypedError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null)
+  // The approving button that was pressed last, for its spinner
+  const [pressed, setPressed] = useState<'main' | 'keep-off'>('main')
   const [actionError, setActionError] = useState<string | null>(null)
   // A failure the same action may get past, such as a lost connection
   const [failedAction, setFailedAction] = useState<'approve' | 'deny' | null>(null)
@@ -216,7 +223,7 @@ export default function Approval({
   const phoneModel = modelName(data.phone ?? {})
   const phoneName = data.phone?.name?.trim() ?? ''
   const showSentName =
-    !!phoneName && (!strong || phoneName.toLowerCase() !== phoneModel.toLowerCase())
+    !!phoneName && (!strong || askCode || phoneName.toLowerCase() !== phoneModel.toLowerCase())
 
   // ---- Room on the plan
 
@@ -245,34 +252,41 @@ export default function Approval({
       : null
   // Without a default, sends that name no device would change phones
   const losesDefault = leaving.find((device) => device.isDefault)
-  const makeDefault = defaultPick ?? false
   // With no other device left on, every send goes to this phone anyway
   const onlyDevice = leaving.length === room.length
-  const takesDefault = onlyDevice || (defaultPick ?? true)
+  const takesDefault = onlyDevice || takeOver
 
   // ---- Messages of the last action
 
   // The approval that was sent last; "Try again" sends it unchanged
   const [sent, setSent] = useState<ApproveBody | null>(null)
   // The error on screen is the device limit's: 'new' until one read after it
-  const [limitError, setLimitError] = useState<'new' | 'read' | null>(null)
+  // 'keep': another refusal, which stays until the user changes something.
+  const limitError = useRef<'new' | 'read' | 'keep' | null>(null)
 
   // A change on the page ends the last error, so "Try again" never sends
   // something other than what is on screen
   const changed = () => {
     setSent(null)
-    setLimitError(null)
+    limitError.current = null
     setActionError(null)
     setFailedAction(null)
   }
 
+  // When the buttons last changed by something else than a choice on the screen
+  const movedAt = useRef(-PRESS_GAP_MS)
+  // An approve or cancel waits for its answer
+  const acting = useRef(false)
+
   const goTo = (next: Screen) => {
     changed()
+    movedAt.current = monotonicNow()
     setOptionsOpen(false)
     setSteps((all) => [...all, next])
   }
   const goBack = () => {
     changed()
+    movedAt.current = monotonicNow()
     setSteps((all) => (all.length > 1 ? all.slice(0, -1) : all))
   }
 
@@ -294,7 +308,8 @@ export default function Approval({
   // Quietly: no spinner over the form, and an answer that is not a pending
   // request changes nothing (approve tells how it ended)
   const [rechecking, setRechecking] = useState(false)
-  const [recheckFailed, setRecheckFailed] = useState(false)
+  // What "Check again" found, when the screen does not show it
+  const [checkNote, setCheckNote] = useState<string | null>(null)
   const lastRecheck = useRef(0)
   // One check at a time, and only the answer of the latest one is used
   const recheckRunning = useRef(false)
@@ -319,42 +334,49 @@ export default function Approval({
       ]),
       roomList(from).map((device) => device.deviceId),
     ])
-  const apply = useRef<(fresh: DeviceLinkLookup) => void>(() => undefined)
+  // Answers whether the choices changed
+  const apply = useRef<(fresh: DeviceLinkLookup) => boolean>(() => true)
   useEffect(() => {
     apply.current = (fresh) => {
+      // The answer of a running approval decides first
+      if (acting.current) return true
       const same = meaning(fresh) === meaning(data)
+      if (!same) movedAt.current = monotonicNow()
       setData(fresh)
       // The limit's error goes once the page shows the limit itself, or a
       // later read finds room
-      if (limitError) {
-        if (fresh.deviceLimit?.reached === true || limitError === 'read') {
+      const keep = limitError.current === 'keep'
+      if (keep) {
+        // Stays until the user changes something
+      } else if (limitError.current) {
+        if (fresh.deviceLimit?.reached === true || limitError.current === 'read') {
           changed()
         } else {
-          setLimitError('read')
+          limitError.current = 'read'
         }
       } else if (!same) {
         changed()
       }
-      // A fresh list never moves the choice to another device by itself
-      if (room.length > 0) setRoomPicks(roomNeeded(fresh) === need ? turnOff : null)
+      if (room.length > 0) setRoomPicks(keptPicks(turnOff, fresh))
       const fitting = steps.filter((step) => screenStillFits(step, fresh))
       if (fitting.length < steps.length) {
-        changed()
+        if (!keep) changed()
         setSteps(fitting.length > 0 ? fitting : [firstScreen(fresh, preferredDevice)])
       }
       if (
         answer !== null &&
         !(answer === 'new'
           ? newOptionOf(fresh)
-          : devicesOf(fresh).some((option) => option.deviceId === answer))
+          : likelyDevices(fresh).some((option) => option.deviceId === answer))
       ) {
         setAnswer(null)
       }
+      return !same
     }
   })
 
   // atOnce: also when another read runs or just ended
-  const recheck = useCallback(async (atOnce = false) => {
+  const recheck = useCallback(async (atOnce = false, asked = false) => {
     if (atOnce) {
       recheckRunning.current = false
       lastRecheck.current = 0
@@ -365,7 +387,7 @@ export default function Approval({
     recheckRunning.current = true
     const mine = ++recheckCount.current
     setRechecking(true)
-    setRecheckFailed(false)
+    setCheckNote(null)
     try {
       const response = await inTime(
         httpBrowserClient.get(ApiEndpoints.auth.deviceLink(source.code, preferredDevice), {
@@ -380,7 +402,7 @@ export default function Approval({
         typeof fresh === 'object' &&
         fresh.status === 'pending'
       ) {
-        apply.current(fresh)
+        if (!apply.current(fresh) && asked) setCheckNote(TEXT.noChange)
       }
     } catch (error) {
       const status = responseOf(error)?.status
@@ -389,7 +411,7 @@ export default function Approval({
       // Too many checks: only "Check again" asks after this
       if (status === 429) autoRecheck.current = false
       // Otherwise the choices on screen stay
-      if (mine === recheckCount.current) setRecheckFailed(true)
+      if (mine === recheckCount.current) setCheckNote(errorText(error))
     } finally {
       if (mine === recheckCount.current) {
         recheckRunning.current = false
@@ -425,6 +447,7 @@ export default function Approval({
 
   const approve = async (target: Target) => {
     if (busy || expired || isFramed()) return
+    if (monotonicNow() - movedAt.current < PRESS_GAP_MS) return
     let typedCode: string | undefined = source.typed ? source.code : undefined
     if (askCode) {
       const code = normalizeCode(typed)
@@ -455,7 +478,8 @@ export default function Approval({
   const send = async (body: ApproveBody) => {
     if (busy || expired || isFramed()) return
     setSent(body)
-    setLimitError(null)
+    limitError.current = null
+    acting.current = true
     setBusy('approve')
     setActionError(null)
     setFailedAction(null)
@@ -484,22 +508,24 @@ export default function Approval({
       } else if (status === 400 || status === 409) {
         // A choice that is no longer there, or the plan limit: the fresh
         // choices show what is possible now
-        setActionError(errorText(error))
-        if (reason === 'DEVICE_LIMIT' || body.turnOff) {
-          setLimitError(reason === 'DEVICE_LIMIT' ? 'new' : null)
-          void recheck(true)
-        }
+        const full = reason === 'DEVICE_LIMIT'
+        setActionError(body.turnOff && !full ? TEXT.listChanged : errorText(error))
+        limitError.current = full ? 'new' : 'keep'
+        acting.current = false
+        void recheck(true)
       } else {
         await failed(error, 'approve')
       }
     } finally {
+      acting.current = false
       setBusy(null)
     }
   }
 
   const cancel = async () => {
     if (busy || isFramed()) return
-    setLimitError(null)
+    limitError.current = null
+    acting.current = true
     setBusy('deny')
     setActionError(null)
     setFailedAction(null)
@@ -516,6 +542,7 @@ export default function Approval({
       if (sessionEnded(error)) return
       await failed(error, 'deny')
     } finally {
+      acting.current = false
       setBusy(null)
     }
   }
@@ -536,11 +563,15 @@ export default function Approval({
 
   // ---- Parts of a screen
 
+  // The rule follows the button handlers to the refs they use; none of them
+  // runs while the page renders
+  /* eslint-disable react-hooks/refs */
+
   // A device goes on at once when it is on, or off with room on the plan.
   // Without room the next screen asks what to turn off.
-  const connectDevice = (option: DeviceLinkDeviceOption) =>
+  const connectDevice = (option: DeviceLinkDeviceOption, replacing = false) =>
     needsRoom(option)
-      ? goTo({ kind: 'device', deviceId: option.deviceId })
+      ? goTo({ kind: 'device', deviceId: option.deviceId, replacing })
       : void approve({
           action: 'reconnect',
           deviceId: option.deviceId,
@@ -550,8 +581,9 @@ export default function Approval({
   const approveButton = (
     label: ReactNode,
     onClick: () => void,
-    { off = false, variant, describedBy }: {
+    { off = false, variant, describedBy, id = 'main' }: {
       off?: boolean
+      id?: 'main' | 'keep-off'
       variant?: 'outline'
       describedBy?: string
     } = {}
@@ -562,9 +594,12 @@ export default function Approval({
       className={cn(mainButtonClass, codeMissing && !variant && incompleteCodeButtonClass)}
       disabled={off || expired || busy !== null || codeMissing}
       aria-describedby={describedBy}
-      onClick={onClick}
+      onClick={() => {
+        setPressed(id)
+        onClick()
+      }}
     >
-      {busy === 'approve' && <Spinner size='sm' color={variant ? 'muted' : 'white'} />}
+      {busy === 'approve' && pressed === id && <Spinner size='sm' color={variant ? 'muted' : 'white'} />}
       <span>{label}</span>
     </Button>
   )
@@ -586,6 +621,8 @@ export default function Approval({
       {label}
     </button>
   )
+
+  const addNewLink = newOption && quietButton(TEXT.addNew, () => goTo({ kind: 'add' }))
 
   const turnOnBox = (option: DeviceLinkDeviceOption) => {
     const box = turnOnBoxOf(option)
@@ -664,21 +701,38 @@ export default function Approval({
     </div>
   )
 
+  // On a replace the server's reminder that it must be the same phone is wrong
+  const warningOf = (option: DeviceLinkDeviceOption, replacing: boolean) => {
+    const warning =
+      replacing && option.warning?.code !== 'W2'
+        ? { code: 'W2', text: TEXT.replaceWarning }
+        : option.warning
+    return warning?.text ? warning : null
+  }
+
+  const warningPart = (option: DeviceLinkDeviceOption, replacing = false) => {
+    const warning = warningOf(option, replacing)
+    return (
+      warning && (
+        <Warning
+          id={`${idBase}-w-${option.deviceId}`}
+          text={warning.text}
+          code={warning.code}
+        />
+      )
+    )
+  }
+
   const deviceRadio = (
     group: string,
     option: DeviceLinkDeviceOption,
     checked: boolean,
     onPick: () => void,
     label: ReactNode,
-    // In place of the server's reminder that this must be the same phone
-    otherPhoneText?: string
+    replacing = false
   ) => {
     const warningId = `${idBase}-w-${option.deviceId}`
-    const warning =
-      otherPhoneText && option.warning?.code !== 'W2'
-        ? { code: 'W2', text: otherPhoneText }
-        : option.warning
-    const shown = checked && warning?.text ? warning : null
+    const shown = checked ? warningOf(option, replacing) : null
     const box = checked ? turnOnBox(option) : null
     return radio({
       group,
@@ -698,14 +752,18 @@ export default function Approval({
     })
   }
 
-  const defaultBox = (checked: boolean, note: ReactNode) => (
+  const defaultBox = (
+    checked: boolean,
+    onTick: (next: boolean) => void,
+    note: ReactNode
+  ) => (
     <div className='flex items-start gap-2.5 text-left'>
       <Checkbox
         id={`${idBase}-default`}
         checked={checked}
         onCheckedChange={(next) => {
           changed()
-          setDefaultPick(next === true)
+          onTick(next === true)
         }}
         disabled={busy !== null}
         aria-describedby={`${idBase}-default-help`}
@@ -782,6 +840,7 @@ export default function Approval({
             {defaultChoice && !(newOption?.allowed === false && losesDefault) &&
               defaultBox(
                 makeDefault,
+                setMakeDefault,
                 currentDefaultName !== null ? (
                   <>
                     Sends without a device ID go to the default device. Now:{' '}
@@ -826,7 +885,7 @@ export default function Approval({
       <button
         type='button'
         onClick={() => {
-          if (!rechecking) void recheck(true)
+          if (!rechecking) void recheck(true, true)
         }}
         // Stays in place while it runs, so the focus is kept
         aria-disabled={rechecking || undefined}
@@ -835,11 +894,9 @@ export default function Approval({
       >
         {rechecking ? TEXT.checking : TEXT.checkAgain}
       </button>
-      {recheckFailed && !rechecking && (
-        <p role='status' className='text-xs text-muted-foreground'>
-          {TEXT.failed}
-        </p>
-      )}
+      <p role='status' className='text-center text-xs text-muted-foreground empty:hidden'>
+        {checkNote}
+      </p>
     </div>
   )
 
@@ -915,6 +972,7 @@ export default function Approval({
           !onlyDevice &&
           defaultBox(
             takesDefault,
+            setTakeOver,
             <>
               <bdi>{deviceTitle(losesDefault)}</bdi> is your default device now.
             </>
@@ -942,32 +1000,36 @@ export default function Approval({
     key: string,
     title: ReactNode,
     text: ReactNode,
-    verb: 'connect' | 'reconnect',
+    verb: ReactNode,
     target: (turnOff: string[]) => Target,
-    extra?: ReactNode
+    { newDevice = false, above, extra }: { newDevice?: boolean; above?: ReactNode; extra?: ReactNode } = {}
   ): Shown => {
     const label =
       need > 1 ? (
-        `Turn off ${need} devices and ${verb}`
+        <>
+          Turn off {need} devices and {verb}
+        </>
       ) : leaving.length === 1 ? (
         <>
           Turn off <bdi>{deviceTitle(leaving[0])}</bdi> and {verb}
         </>
       ) : (
-        `Turn off a device and ${verb}`
+        <>Turn off a device and {verb}</>
       )
     return {
-      key,
+      // Another number is another question: the title is read again
+      key: `${key}-${need}`,
       title,
       text,
       icon: room.length <= 1,
       body: (
         <>
+          {above}
           {roomPart}
-          {canPickRoom && effectPart(verb === 'connect')}
+          {canPickRoom && effectPart(newDevice)}
         </>
       ),
-      above: verb === 'connect' ? optionsPart : undefined,
+      above: newDevice ? optionsPart : undefined,
       buttons: (
         <>
           {upgradeFirst && upgradeLink(true)}
@@ -1036,11 +1098,12 @@ export default function Approval({
         roomText
       ),
       'connect',
-      (ids) => ({ action: 'new', turnOff: ids })
+      (ids) => ({ action: 'new', turnOff: ids }),
+      { newDevice: true }
     )
   }
 
-  const deviceScreen = (option: DeviceLinkDeviceOption): Shown => {
+  const deviceScreen = (option: DeviceLinkDeviceOption, replacing: boolean): Shown => {
     const title = <bdi>{deviceTitle(option)}</bdi>
     const { deviceId } = option
     if (needsRoom(option)) {
@@ -1056,14 +1119,37 @@ export default function Approval({
         ) : (
           roomText
         ),
-        'reconnect',
+        replacing ? <>replace {title}</> : 'reconnect',
         (ids) => ({ action: 'reconnect', deviceId, turnOn: true, turnOff: ids }),
-        approveButton(
-          TEXT.keepOff,
-          () => void approve({ action: 'reconnect', deviceId, turnOn: false }),
-          { variant: 'outline' }
-        )
+        {
+          above: warningPart(option, replacing),
+          extra: (
+            <>
+              {approveButton(
+                replacing ? TEXT.replaceKeepOff : TEXT.keepOff,
+                () => void approve({ action: 'reconnect', deviceId, turnOn: false }),
+                { variant: 'outline', id: 'keep-off' }
+              )}
+              {addNewLink}
+            </>
+          ),
+        }
       )
+    }
+    // Room came while the user was replacing
+    if (replacing) {
+      return {
+        key: `replace-${deviceId}`,
+        title: <>Replace {title}?</>,
+        text: TEXT.replaceEffect,
+        body: (
+          <>
+            {warningPart(option, true)}
+            {turnOnBox(option)}
+          </>
+        ),
+        buttons: approveButton(<>Replace {title}</>, () => connectDevice(option, true)),
+      }
     }
     return {
       key: `device-${deviceId}`,
@@ -1072,20 +1158,14 @@ export default function Approval({
       icon: true,
       body: (
         <>
-          {option.warning?.text && (
-            <Warning
-              id={`${idBase}-w-${deviceId}`}
-              text={option.warning.text}
-              code={option.warning.code}
-            />
-          )}
+          {warningPart(option)}
           {turnOnBox(option)}
         </>
       ),
       buttons: (
         <>
           {approveButton(TEXT.reconnect, () => connectDevice(option))}
-          {newOption && quietButton(TEXT.addNew, () => goTo({ kind: 'add' }))}
+          {addNewLink}
         </>
       ),
       onEnter: () => connectDevice(option),
@@ -1164,13 +1244,7 @@ export default function Approval({
     icon: true,
     body: (
       <>
-        {option.warning?.text && (
-          <Warning
-            id={`${idBase}-w-${option.deviceId}`}
-            text={option.warning.text}
-            code={option.warning.code}
-          />
-        )}
+        {warningPart(option)}
         {turnOnBox(option)}
       </>
     ),
@@ -1226,7 +1300,7 @@ export default function Approval({
                   setListPick((picks) => ({ ...picks, [kind]: option.deviceId }))
                 },
                 <bdi>{deviceTitle(option)}</bdi>,
-                replacing ? TEXT.replaceWarning : undefined
+                replacing
               )
             )}
           </div>
@@ -1234,14 +1308,11 @@ export default function Approval({
       ),
       buttons:
         picked && needsRoom(picked)
-          ? nextButton(TEXT.carryOn, () => connectDevice(picked))
+          ? nextButton(TEXT.carryOn, () => connectDevice(picked, replacing))
           : approveButton(label, () => picked && connectDevice(picked), { off: !picked }),
     }
   }
 
-  // The rule follows the button handlers to the refs of recheck; none of them
-  // runs while the page renders
-  /* eslint-disable react-hooks/refs */
   const shown: Shown = (() => {
     switch (screen.kind) {
       case 'blocked':
@@ -1254,7 +1325,9 @@ export default function Approval({
       case 'named':
         return screenDevice ? namedScreen(screenDevice) : addScreen()
       case 'device':
-        return screenDevice ? deviceScreen(screenDevice) : addScreen()
+        return screenDevice
+          ? deviceScreen(screenDevice, screen.replacing === true)
+          : addScreen()
       default:
         return addScreen()
     }
@@ -1288,7 +1361,10 @@ export default function Approval({
             if (field.tagName !== 'INPUT' || busy !== null) return
             event.preventDefault()
             if (codeMissing) askForCode()
-            else shown.onEnter?.()
+            else {
+              setPressed('main')
+              shown.onEnter?.()
+            }
           }}
           noValidate
           className='flex flex-col gap-5'
@@ -1346,7 +1422,14 @@ export default function Approval({
             )}
             {!askCode && !blocked && (
               <p className='text-[15px] leading-[22px] text-muted-foreground sm:text-sm'>
-                Your phone should show{' '}
+                {strong && phoneModel && shown.key !== 'add' ? (
+                  <>
+                    Your <bdi>{phoneModel}</bdi>
+                  </>
+                ) : (
+                  'Your phone'
+                )}{' '}
+                should show{' '}
                 <span className='whitespace-nowrap font-mono font-medium text-foreground'>
                   <Ltr>{displayCode(source.code)}</Ltr>
                 </span>
@@ -1460,7 +1543,7 @@ export default function Approval({
           )}
 
           {!blocked && (
-            <div className='flex flex-col items-center gap-3'>
+            <div key={shown.key} className='flex flex-col items-center gap-3'>
               {shown.above}
               {shown.buttons}
             </div>

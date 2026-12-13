@@ -78,6 +78,9 @@ function applyUpdate(row: Row, update: Row, inserting: boolean) {
   for (const [key, value] of Object.entries(ops.$set ?? {})) row[key] = value
   for (const [key, value] of Object.entries(ops.$inc ?? {})) row[key] = (row[key] ?? 0) + value
   for (const key of Object.keys(ops.$unset ?? {})) delete row[key]
+  for (const [key, value] of Object.entries(ops.$min ?? {}) as Array<[string, any]>) {
+    if (row[key] === undefined || value < row[key]) row[key] = value
+  }
   for (const [key, value] of Object.entries(ops.$push ?? {}) as Array<[string, any]>) {
     let list = [...(row[key] ?? []), ...(value?.$each ?? [value])]
     if (value?.$slice !== undefined) {
@@ -2668,6 +2671,18 @@ describe('DeviceLinksService', () => {
       expect([shop.enabled, office.enabled]).toEqual([false, false])
     })
 
+    it('refuses more devices than the choice needs', async () => {
+      const created = await start()
+      const both = add(String(shop._id), String(office._id))
+      expect((await failure(approve(created.displayCode, both))).status).toBe(400)
+      // After an upgrade nothing has to go
+      for (const now of [3, -1]) {
+        limit = now
+        expect((await failure(approve(created.displayCode, add(String(shop._id))))).status).toBe(400)
+      }
+      expect(linkOf(created.displayCode).status).toBe('pending')
+    })
+
     it('turns nothing off when the plan has no room any more at the delivery', async () => {
       const created = await start()
       await approve(created.displayCode, add(String(shop._id)))
@@ -2699,9 +2714,88 @@ describe('DeviceLinksService', () => {
       stop.mockImplementation(create)
       backdate(linkOf(created.displayCode), 'deliveringAt', 60_000)
       expect((await poll(created.pollToken)).status).toBe('approved')
-      // The repeat runs the turn-off again, which finishes a stopped one
-      expect(turnOffForLinkPage).toHaveBeenCalledTimes(2)
+      expect(turnOffForLinkPage).toHaveBeenCalledTimes(1)
       expect(devices.rows.filter((row) => row.name === 'Pixel')).toHaveLength(1)
+      // The email still names what the first run turned off
+      await new Promise(setImmediate)
+      expect(sendTemplated.mock.calls[0][0].vars.action).toBe('added as a new device. Turned off: Shop')
+    })
+
+    const silence = () =>
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+
+    it('repeats a turn-off that stopped halfway, measured from the approval', async () => {
+      silence()
+      const created = await start()
+      await approve(created.displayCode, add(String(shop._id)))
+      const { approvedAt } = linkOf(created.displayCode)
+      turnOffForLinkPage.mockRejectedValueOnce(new Error('stopped'))
+      expect((await poll(created.pollToken)).status).toBe('pending')
+      backdate(linkOf(created.displayCode), 'deliveringAt', 60_000)
+      expect((await poll(created.pollToken)).status).toBe('approved')
+      expect(turnOffForLinkPage).toHaveBeenCalledTimes(2)
+      for (const [userId, ids, since] of turnOffForLinkPage.mock.calls) {
+        expect([String(userId), ids.map(String), since]).toEqual([
+          String(alice._id), [String(shop._id)], approvedAt,
+        ])
+      }
+    })
+
+    it('does not turn a device off twice when the user turned it on again in between', async () => {
+      silence()
+      limit = 3
+      const created = await start()
+      devices.seed({ user: alice._id, name: 'Third', enabled: true })
+      await approve(created.displayCode, add(String(shop._id)))
+      jest.spyOn(devices, 'updateOne').mockRejectedValueOnce(new Error('stopped'))
+      expect((await poll(created.pollToken)).status).toBe('pending')
+      shop.enabled = true
+      backdate(linkOf(created.displayCode), 'deliveringAt', 60_000)
+      // The place is taken again, so the phone hears why; nothing else goes off
+      expect((await poll(created.pollToken)).status).toBe('denied')
+      expect(shop.enabled).toBe(true)
+      expect(turnOffForLinkPage).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops a slow delivery that another poll took over', async () => {
+      const created = await start()
+      limit = 1
+      await approve(created.displayCode, add(String(shop._id), String(office._id)))
+      const turn = turnOffForLinkPage.getMockImplementation()
+      turnOffForLinkPage.mockImplementationOnce(async (...args: unknown[]) => {
+        linkOf(created.displayCode).deliveringAt = new Date(Date.now() + 1)
+        return turn(...args)
+      })
+      expect((await poll(created.pollToken)).status).toBe('pending')
+      expect(turnOffForLinkPage).toHaveBeenCalledTimes(1)
+      expect(office.enabled).toBe(true)
+    })
+
+    it('finishes a delivery that started in time also after the collect time', async () => {
+      silence()
+      const created = await start()
+      await approve(created.displayCode, add(String(shop._id)))
+      const row = linkOf(created.displayCode)
+      backdate(row, 'approvedAt', 29 * 60_000)
+      jest.spyOn(devices, 'updateOne').mockRejectedValueOnce(new Error('stopped'))
+      expect((await poll(created.pollToken)).status).toBe('pending')
+      expect(shop.enabled).toBe(false)
+      backdate(row, 'approvedAt', 5 * 60_000)
+      backdate(row, 'deliveringAt', 5 * 60_000)
+      backdate(row, 'deliveryStartedAt', 5 * 60_000)
+      expect((await poll(created.pollToken)).status).toBe('approved')
+    })
+
+    it('ends a delivery that could not finish for a long time', async () => {
+      const created = await start()
+      await approve(created.displayCode, add(String(shop._id)))
+      const row = linkOf(created.displayCode)
+      const at = (minutes: number) => new Date(Date.now() - minutes * 60_000)
+      Object.assign(row, {
+        status: 'delivering', approvedAt: at(45), deliveryStartedAt: at(16), deliveringAt: at(1),
+      })
+      expect((await poll(created.pollToken)).status).toBe('expired')
+      expect(turnOffForLinkPage).not.toHaveBeenCalled()
     })
 
     describe('for a device that is off', () => {
@@ -2724,6 +2818,28 @@ describe('DeviceLinksService', () => {
         expect(shop.enabled).toBe(false)
         expect(old.enabled).toBe(true)
         expect(old.turnedOffBy).toBeUndefined()
+      })
+
+      it('finds no room at the delivery: both devices stay as they are', async () => {
+        const created = await start()
+        await approve(created.displayCode, reconnect())
+        limit = 1
+        expect((await poll(created.pollToken)).status).toBe('denied')
+        expect([shop.enabled, old.enabled]).toEqual([true, false])
+        expect(turnOffForLinkPage).not.toHaveBeenCalled()
+      })
+
+      it('finishes after a stop between the turn-off and the turn-on', async () => {
+        silence()
+        const created = await start()
+        await approve(created.displayCode, reconnect())
+        jest.spyOn(devices, 'updateOne').mockRejectedValueOnce(new Error('stopped'))
+        expect((await poll(created.pollToken)).status).toBe('pending')
+        expect([shop.enabled, old.enabled]).toEqual([false, false])
+        backdate(linkOf(created.displayCode), 'deliveringAt', 60_000)
+        expect((await poll(created.pollToken)).status).toBe('approved')
+        expect([shop.enabled, old.enabled]).toEqual([false, true])
+        expect(turnOffForLinkPage).toHaveBeenCalledTimes(1)
       })
 
       it('refuses a list that makes no sense for the choice', async () => {

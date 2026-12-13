@@ -12,7 +12,8 @@ export type Screen =
   | { kind: 'blocked' }
   // Connect this one device. When it is off and the plan is full, the screen
   // asks which other device to turn off.
-  | { kind: 'device'; deviceId: string }
+  // replacing: the user said it is another phone's device.
+  | { kind: 'device'; deviceId: string; replacing?: boolean }
   // Was this phone used before? A list of devices that may be this phone.
   | { kind: 'question' }
   // The dashboard's Reconnect named this device, but the phone looks different
@@ -129,6 +130,17 @@ export function roomNeeded(data: DeviceLinkLookup): number {
   const { limit, active } = data.deviceLimit ?? {}
   if (typeof limit !== 'number' || typeof active !== 'number') return 1
   return Math.max(1, active - limit + 1)
+}
+
+/**
+ * What stays chosen after a fresh list: the user's devices that are still
+ * there. No other device is chosen for the user, except the only one left.
+ */
+export function keptPicks(picks: string[], fresh: DeviceLinkLookup): string[] | null {
+  const list = roomList(fresh)
+  if (list.length === 1) return null
+  const kept = picks.filter((id) => list.some((device) => device.deviceId === id))
+  return kept.length <= roomNeeded(fresh) ? kept : []
 }
 
 /**

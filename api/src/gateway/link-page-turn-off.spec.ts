@@ -166,12 +166,35 @@ describe('turned off on the link page', () => {
     })
     const app = { requestKeyId: () => own._id, phone: { installId: 'install-a' } }
 
-    it('gets no messages', async () => {
-      Object.assign(device, { pullInfo: { pullCapable: true }, appVersionCode: 99, configOverrides: { pullEnabled: true } })
-      const dispatched = sms.seed({ device: device._id, status: 'dispatched' })
-      const answer = await gateway.claimMessages(id(), { installId: 'install-a' } as any)
-      expect(answer).toMatchObject({ data: [], more: false })
-      expect(dispatched.status).toBe('dispatched')
+    describe('asks for messages', () => {
+      let take: jest.SpyInstance
+      const ask = {
+        claim: () => gateway.claimMessages(id(), { installId: 'install-a' } as any, app.phone as any),
+        recovery: () => gateway.claimPendingMessages(id(), app.phone as any),
+      }
+      beforeEach(() => {
+        Object.assign(device, {
+          pullInfo: { pullCapable: true },
+          appVersionCode: 99,
+          configOverrides: { pullEnabled: true, recoveryPollEnabled: true },
+        })
+        take = jest.spyOn(gateway as any, 'takeClaimableMessages').mockResolvedValue([{ smsId: 's' }])
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      })
+      afterEach(() => jest.restoreAllMocks())
+
+      it.each(['claim', 'recovery'] as const)('gets none (%s)', async (route) => {
+        const answer: any = await ask[route]()
+        expect(answer.data ?? answer).toEqual([])
+        expect(take).not.toHaveBeenCalled()
+      })
+
+      // Shows that only the record stops the two above
+      it.each(['claim', 'recovery'] as const)('gets them without the record (%s)', async (route) => {
+        delete device.turnedOffBy
+        const answer: any = await ask[route]()
+        expect(answer.data ?? answer).toHaveLength(1)
+      })
     })
 
     it('does not turn itself on when it reports its push address', async () => {
@@ -179,6 +202,16 @@ describe('turned off on the link page', () => {
         requestKeyId: app.requestKeyId() as any,
         phone: app.phone,
       })
+      expect(device.enabled).toBe(false)
+      expect(device.turnedOffBy).toBe('link-page')
+    })
+
+    it('takes no push address from another install', async () => {
+      await gateway.updateDevice(id(), { fcmToken: 'other' } as any, {
+        requestKeyId: app.requestKeyId() as any,
+        phone: { installId: 'install-b' },
+      })
+      expect(device.fcmToken).toBeUndefined()
       expect(device.enabled).toBe(false)
       expect(device.turnedOffBy).toBe('link-page')
     })

@@ -78,6 +78,9 @@ export const RECEIVE_SMS_LOOKUP_MAX_MS = 2000
 export const APPROVE_WINDOW_MS = 10 * MINUTE_MS
 export const COLLECT_WINDOW_MS = 30 * MINUTE_MS
 export const DELIVERING_STALE_MS = 30 * 1000
+// A delivery that started in time may finish this long after its start, also
+// past COLLECT_WINDOW_MS: it may have turned a device off already
+export const FINISH_WINDOW_MS = 15 * MINUTE_MS
 export const REPEAT_WINDOW_MS = 2 * MINUTE_MS
 export const MAX_REPEATS = 3
 export const POLL_MIN_GAP_MS = 1500
@@ -415,7 +418,12 @@ export class DeviceLinksService {
         if (now.getTime() - link.approvedAt.getTime() > COLLECT_WINDOW_MS) return this.expired()
         return this.deliver(link, now)
       case 'delivering':
-        if (now.getTime() - link.approvedAt.getTime() > COLLECT_WINDOW_MS) return this.expired()
+        if (
+          now.getTime() - link.approvedAt.getTime() > COLLECT_WINDOW_MS &&
+          now.getTime() - (link.deliveryStartedAt ?? link.approvedAt).getTime() > FINISH_WINDOW_MS
+        ) {
+          return this.expired()
+        }
         if (now.getTime() - link.deliveringAt.getTime() < DELIVERING_STALE_MS) {
           return this.pendingAnswer()
         }
@@ -477,12 +485,15 @@ export class DeviceLinksService {
             },
             {
               status: 'delivering',
-              approvedAt: { $gte: new Date(now.getTime() - COLLECT_WINDOW_MS) },
+              $or: [
+                { approvedAt: { $gte: new Date(now.getTime() - COLLECT_WINDOW_MS) } },
+                { deliveryStartedAt: { $gte: new Date(now.getTime() - FINISH_WINDOW_MS) } },
+              ],
               deliveringAt: { $lte: new Date(now.getTime() - DELIVERING_STALE_MS) },
             },
           ],
         },
-        { $set: { status: 'delivering', deliveringAt: now } },
+        { $set: { status: 'delivering', deliveringAt: now }, $min: { deliveryStartedAt: now } },
         { returnDocument: 'after' },
       )
       .lean()
@@ -521,7 +532,8 @@ export class DeviceLinksService {
         const full = await this.deniedByLimit(link, mine, user._id)
         if (full) return full
       }
-      turnedOff = await this.makeRoom(link, user._id)
+      turnedOff = await this.makeRoom(link, mine, user._id)
+      if (!turnedOff) return this.pendingAnswer()
       if (!deviceId) {
         deviceId = new Types.ObjectId()
         const saved = await this.deviceLinkModel.updateOne(
@@ -547,7 +559,8 @@ export class DeviceLinksService {
       if (link.turnOff?.length) {
         const full = await this.deniedByLimit(link, mine, user._id, deviceId)
         if (full) return full
-        turnedOff = await this.makeRoom(link, user._id)
+        turnedOff = await this.makeRoom(link, mine, user._id)
+        if (!turnedOff) return this.pendingAnswer()
         // On now, not when the phone asks for it: the place it was given
         // cannot go to another device in between
         await this.deviceModel.updateOne(
@@ -601,7 +614,7 @@ export class DeviceLinksService {
   ): Promise<PollAnswer | null> {
     const limit = await this.deviceLimit(userId)
     if (limit === null) return null
-    const leaving = [...(link.turnOff ?? []), ...(chosenDeviceId ? [chosenDeviceId] : [])]
+    const leaving = [...this.stillToTurnOff(link), ...(chosenDeviceId ? [chosenDeviceId] : [])]
     const active = await this.deviceModel.countDocuments({
       user: userId,
       enabled: true,
@@ -620,13 +633,32 @@ export class DeviceLinksService {
     }
   }
 
-  // Turns off the devices the user chose at approval. Runs again on a
-  // repeated delivery, which finishes what a stopped one began.
-  private async makeRoom(link: DeviceLink, userId: Types.ObjectId): Promise<string[]> {
-    if (!link.turnOff?.length) return []
-    return this.moduleRef
-      .get(GatewayService, { strict: false })
-      .turnOffForLinkPage(userId, link.turnOff, link.approvedAt)
+  private stillToTurnOff(link: DeviceLink): Types.ObjectId[] {
+    const done = new Set((link.turnedOff ?? []).map((entry) => String(entry.device)))
+    return (link.turnOff ?? []).filter((id) => !done.has(String(id)))
+  }
+
+  // Turns off the devices the user chose at approval, and answers their
+  // names. A repeated delivery finishes what a stopped one began. Null when
+  // another poll took the delivery over.
+  private async makeRoom(
+    link: DeviceLink,
+    mine: { _id: Types.ObjectId; status: 'delivering'; deliveringAt: Date },
+    userId: Types.ObjectId,
+  ): Promise<string[] | null> {
+    const names = (link.turnedOff ?? []).flatMap((entry) => (entry.name ? [entry.name] : []))
+    for (const device of this.stillToTurnOff(link)) {
+      if (!(await this.deviceLinkModel.exists(mine))) return null
+      const [name] = await this.moduleRef
+        .get(GatewayService, { strict: false })
+        .turnOffForLinkPage(userId, [device], link.approvedAt)
+      const saved = await this.deviceLinkModel.updateOne(mine, {
+        $push: { turnedOff: { device, ...(name && { name }) } },
+      })
+      if (saved.matchedCount === 0) return null
+      if (name) names.push(name)
+    }
+    return names
   }
 
   private approvedAnswer(
@@ -1285,10 +1317,15 @@ export class DeviceLinksService {
     }
     const limit = choices.deviceLimit.limit
     const staying = active.filter((device) => !turnOff.includes(String(device._id))).length
+    // Not more devices than the choice needs, for example after an upgrade in
+    // another tab
+    if (turnOff.length > 0 && (limit === null || staying < limit - 1)) {
+      throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.choice })
+    }
     const chosen = checkChoice(
       choices,
       input,
-      turnOff.length > 0 && (limit === null || staying < limit),
+      turnOff.length > 0 && staying < limit,
     )
     if (chosen.ok === false) {
       if (chosen.reason === 'limit' && choices.deviceLimit.limit !== null) {
@@ -1334,8 +1371,7 @@ export class DeviceLinksService {
     return { status: 'approved' }
   }
 
-  // Only active devices of this account, never the chosen one, and only for a
-  // choice that needs a place. Every refusal reads the same, so it tells
+  // Only active devices of this account, and never the chosen one. Every refusal reads the same, so it tells
   // nothing about a device of another account.
   private canTurnOff(
     turnOff: string[],

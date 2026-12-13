@@ -103,6 +103,44 @@ describe('SmsQueueProcessor.handleSendSms', () => {
     ])
   })
 
+  describe('a job that was queued before the account turned the device off', () => {
+    const turnedOff = (device: Record<string, unknown>) =>
+      mockDeviceModel.findById.mockReturnValue({
+        populate: () => ({
+          exec: jest.fn().mockResolvedValue({ _id: deviceId, user: { _id: userId }, ...device }),
+        }),
+      })
+
+    it.each([['link-page'], ['dashboard-disconnect']])(
+      'pushes nothing and fails what still waits (%s)',
+      async (turnedOffBy) => {
+        turnedOff({ enabled: false, turnedOffBy })
+        const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+        await processor.handleSendSms(job)
+
+        expect(sendEach).not.toHaveBeenCalled()
+        expect(mockSmsModel.updateMany).toHaveBeenCalledTimes(1)
+        const [filter, update] = mockSmsModel.updateMany.mock.calls[0]
+        // A message that failed at the turn-off, or that the phone reported, stays as it is
+        expect(filter).toEqual({ _id: { $in: ['sms-1'] }, status: 'pending' })
+        expect(update[0].$set.status).toEqual({ $literal: 'failed' })
+        expect(mockBatchStatus.refresh).toHaveBeenCalledWith([smsBatchId])
+      },
+    )
+
+    it('pushes as before when the device is off for another reason', async () => {
+      turnedOff({ enabled: false })
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        responses: [{ success: true, messageId: 'fcm-1' }],
+      } as any)
+      await processor.handleSendSms(job)
+      expect(sendEach).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('records the failure and its history when the push is rejected', async () => {
     jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
       successCount: 0,

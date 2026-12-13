@@ -173,6 +173,11 @@ export class DeviceLink {
   @Prop({ type: [SchemaTypes.ObjectId], default: undefined })
   turnOff?: Types.ObjectId[]
 
+  // The ones a delivery is done with, with the name for the email. A repeated
+  // delivery skips them, so a device the user turned on again stays on.
+  @Prop({ type: [{ _id: false, device: SchemaTypes.ObjectId, name: String }], default: undefined })
+  turnedOff?: { device: Types.ObjectId; name?: string }[]
+
   // The network rule at approval, and whether the user typed the code
   @Prop({ type: String, enum: NETWORK_MATCHES })
   approveMatch?: NetworkMatch
@@ -186,6 +191,10 @@ export class DeviceLink {
   // Set when a poll claims the delivery, so a stopped delivery can be taken over
   @Prop({ type: Date })
   deliveringAt?: Date
+
+  // The first claim of the delivery. Repeats keep it.
+  @Prop({ type: Date })
+  deliveryStartedAt?: Date
 
   @Prop({ type: Date })
   deliveredAt?: Date
