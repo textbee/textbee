@@ -16,6 +16,7 @@ import { BillingNotificationType } from './schemas/billing-notification.schema'
 import { UsersService } from '../users/users.service'
 import { AnalyticsService } from '../analytics/analytics.service'
 import { CheckoutPromotionService } from './checkout-promotion.service'
+import { NotificationSettings } from '../notifications/schemas/notification-settings.schema'
 
 const noPromotion = { getLivePromotion: async () => null }
 
@@ -49,6 +50,7 @@ describe('BillingService - checkout guards', () => {
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -148,6 +150,7 @@ describe('BillingService - syncCheckoutSessionStatus', () => {
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -338,6 +341,7 @@ describe('BillingService - canPerformAction account checks', () => {
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -1544,6 +1548,7 @@ describe('BillingService - first payment reporting', () => {
         { provide: UsersService, useValue: mockUsersService },
         { provide: AnalyticsService, useValue: mockAnalyticsService },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -1654,6 +1659,7 @@ describe('BillingService - reads raise no usage notices', () => {
       {} as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
 
     const result = await service.getCurrentSubscription({
@@ -1682,6 +1688,7 @@ describe('BillingService - current subscription reply', () => {
       { findOne: () => ({ populate: async () => doc }) } as any,
       {} as any,
       { countDocuments: async () => 0 } as any,
+      {} as any,
       {} as any,
       {} as any,
       {} as any,
@@ -1734,6 +1741,7 @@ describe('BillingService - payment retry state and end cause', () => {
       {} as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
     return { service, subscriptionModel, payloadModel }
   }
@@ -1857,6 +1865,7 @@ describe('BillingService - new checkout session', () => {
       { checkoutStarted: jest.fn() } as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
     ;(service as any).polarApi = {
       checkouts: {
@@ -1929,6 +1938,7 @@ describe('BillingService - Polar SDK calls', () => {
       {} as any,
       checkoutAttemptModel as any,
       { getLivePromotion: async () => promotion } as any,
+      {} as any,
     )
     return { service, subscriptionModel, checkoutAttemptModel }
   }
@@ -2517,6 +2527,7 @@ describe('BillingService - checkout attempts', () => {
       { checkoutStarted: jest.fn() } as any,
       checkoutAttemptModel as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
     const create = jest.fn().mockResolvedValue({
       id: 'co_9',
@@ -2620,6 +2631,72 @@ describe('BillingService - checkout attempts', () => {
       checkoutSessionId: 'co_cached',
       reusedCheckout: true,
       discountId: null,
+    })
+  })
+
+  describe('the notice group', () => {
+    const withSettings = (service: BillingService, lean: () => Promise<any>) => {
+      const findOne = jest.fn(() => ({ lean }))
+      ;(service as any).notificationSettingsModel = { findOne }
+      return findOne
+    }
+
+    const withAttempts = () => {
+      const t = build()
+      t.checkoutAttemptModel.create.mockResolvedValue({ _id: 'attempt_1' })
+      const updateOne = jest.fn().mockResolvedValue(undefined)
+      ;(t.checkoutAttemptModel as any).updateOne = updateOne
+      return { ...t, updateOne }
+    }
+
+    it('is added to the stored attempt while a rollout runs', async () => {
+      const { service, checkoutAttemptModel, updateOne } = withAttempts()
+      const findOne = withSettings(service, async () => ({
+        engineEnabledForUserIds: [String(userId)],
+        rollout: { percent: 10 },
+      }))
+
+      await checkout(service, { noticeGroup: 'new' })
+      await flush()
+
+      expect(findOne).toHaveBeenCalledWith({ scope: 'default' })
+      expect(checkoutAttemptModel.create.mock.calls[0][0]).not.toHaveProperty(
+        'noticeGroup',
+      )
+      expect(updateOne).toHaveBeenCalledTimes(1)
+      expect(updateOne).toHaveBeenCalledWith(
+        { _id: 'attempt_1' },
+        { $set: { noticeGroup: 'own' } },
+      )
+    })
+
+    it.each([
+      ['no rollout runs', async () => ({ rollout: { percent: 0 } })],
+      ['there are no settings', async () => null],
+      ['the settings cannot be read', () => Promise.reject(new Error('db down'))],
+    ])('is empty when %s', async (_name, lean: () => Promise<any>) => {
+      const { service, checkoutAttemptModel, updateOne } = withAttempts()
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      withSettings(service, lean)
+
+      await expect(checkout(service)).resolves.toEqual({
+        redirectUrl: 'https://pay.test/co_9',
+      })
+      await flush()
+
+      expect(checkoutAttemptModel.create).toHaveBeenCalledTimes(1)
+      expect(updateOne).not.toHaveBeenCalled()
+    })
+
+    it('never holds up the checkout or the insert of the attempt', async () => {
+      const { service, checkoutAttemptModel } = withAttempts()
+      withSettings(service, () => new Promise(() => undefined))
+
+      await expect(checkout(service)).resolves.toEqual({
+        redirectUrl: 'https://pay.test/co_9',
+      })
+      await flush()
+      expect(checkoutAttemptModel.create).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -2759,6 +2836,7 @@ describe('BillingService - webhook limit', () => {
         { provide: UsersService, useValue: {} },
         { provide: AnalyticsService, useValue: {} },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -2902,6 +2980,7 @@ describe('BillingService - checkout promotion', () => {
       { checkoutStarted: jest.fn() } as any,
       checkoutAttemptModel as any,
       { getLivePromotion: async () => promotion } as any,
+      {} as any,
     )
     const create = jest.fn().mockResolvedValue({
       id: 'co_new',

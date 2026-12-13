@@ -238,6 +238,7 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
       { purchase: jest.fn() } as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
   })
 

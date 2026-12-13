@@ -37,7 +37,14 @@ export interface AttributeDescriptor {
   hint?: string
 }
 
+/**
+ * The value of a fact whose lookup failed. Unlike an absent value, no operator
+ * can judge it, not even exists.
+ */
+export const UNKNOWN_FACT = Symbol('unknown fact')
+
 export type AttributeValue =
+  | typeof UNKNOWN_FACT
   | string
   | number
   | boolean
@@ -72,6 +79,10 @@ export type NodeTrace =
       op: Operator
       value?: unknown
       actual?: AttributeValue
+      /** The lookup of this fact failed, so the result says nothing. */
+      lookupFailed?: boolean
+      /** Unknown fact or operator: a mistake, whatever the account. */
+      invalid?: boolean
       /** Why a leaf could not be judged on its merits. */
       note?: string
     }
@@ -94,3 +105,11 @@ export type FilterReason =
   | 'group_collapsed'
   | 'capped'
   | 'disabled'
+  /** A live value is missing in every text that fits this account. */
+  | 'missing_value'
+  /** frequency.chance did not pick it on this page load. */
+  | 'not_drawn'
+  /** Shows on other dashboard pages only. */
+  | 'other_page'
+  /** What the account did with it could not be read. */
+  | 'state_unknown'

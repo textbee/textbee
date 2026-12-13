@@ -155,7 +155,12 @@ export function planPromotion(
   }
 }
 
-type Resolved = { discount: PromotionDiscount | null; activeFrom: Date | null }
+type Resolved = {
+  discount: PromotionDiscount | null
+  activeFrom: Date | null
+  /** The lookup failed, so "no discount" is a guess. */
+  failed?: boolean
+}
 
 /**
  * Resolves the checkout discount: the billing setting, else
@@ -166,6 +171,8 @@ type Resolved = { discount: PromotionDiscount | null; activeFrom: Date | null }
 export class CheckoutPromotionService {
   private polarApi: Polar
   private cached?: { at: number; result: Promise<Resolved> }
+  /** The answer of the last lookup that ended. Unset after a failed one. */
+  private lastKnown?: Resolved
 
   constructor(
     @InjectModel(BillingSetting.name)
@@ -192,6 +199,31 @@ export class CheckoutPromotionService {
     }
   }
 
+  /**
+   * The live promotion for a caller that cannot wait for a slow lookup, or null
+   * when there is none for sure. After `ms` the last known promotion counts while
+   * it is live, and without one this throws. A failed lookup always throws: until
+   * the next one a checkout gives no discount, so nobody may promise it.
+   */
+  async getLivePromotionWithin(ms: number): Promise<LivePromotion | null> {
+    let timer: NodeJS.Timeout
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), ms)
+    })
+    const found = await Promise.race([this.resolve(), late]).finally(() =>
+      clearTimeout(timer),
+    )
+    if (found !== 'late' && found.failed) {
+      throw new Error('the checkout promotion could not be read')
+    }
+    const known = found === 'late' ? this.lastKnown : found
+    if (known && isPromotionLive(known.discount, known.activeFrom, new Date())) {
+      return { discount: known.discount }
+    }
+    if (found !== 'late') return null
+    throw new Error('the checkout promotion could not be read in time')
+  }
+
   private resolve(): Promise<Resolved> {
     const at = Date.now()
     if (!this.cached || at - this.cached.at >= PROMOTION_CACHE_MS) {
@@ -215,19 +247,28 @@ export class CheckoutPromotionService {
     } catch (error) {
       // Without the setting its start time is unknown, so nothing applies.
       console.error('failed to read billing settings', error?.message)
-      return none
+      this.lastKnown = undefined
+      return { ...none, failed: true }
     }
     const stored = setting?.checkoutDiscountId
     const id =
       (typeof stored === 'string' && stored.trim()) ||
       process.env.POLAR_DEFAULT_DISCOUNT_ID?.trim()
-    if (!id) return none
+    if (!id) {
+      this.lastKnown = none
+      return none
+    }
     try {
       const discount = (await this.polarApi.discounts.get(id)) as PromotionDiscount
-      return { discount: discount ?? null, activeFrom: setting?.checkoutDiscountActiveFrom ?? null }
+      this.lastKnown = {
+        discount: discount ?? null,
+        activeFrom: setting?.checkoutDiscountActiveFrom ?? null,
+      }
+      return this.lastKnown
     } catch (error) {
       console.error('failed to fetch the checkout discount', error?.message)
-      return none
+      this.lastKnown = undefined
+      return { ...none, failed: true }
     }
   }
 }

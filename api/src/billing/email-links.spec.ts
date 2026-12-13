@@ -27,6 +27,7 @@ describe('BillingService - signed email links', () => {
       {} as any,
       {} as any,
       { getLivePromotion: async () => promotion } as any,
+      {} as any,
     )
     const create = jest.fn().mockResolvedValue({
       customer_portal_url: 'https://polar.test/portal/abc',

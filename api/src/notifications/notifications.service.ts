@@ -1,21 +1,34 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common'
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
+import { createHash } from 'crypto'
 import { AnyBulkWriteOperation, Model, Types } from 'mongoose'
 import { UserDocument } from '../users/schemas/user.schema'
 import { NotificationContextLoader } from './context-loader'
+import { DEFAULT_NOTICES } from './default-notices'
 import {
   FeedOutcome,
   NotificationMetricsService,
 } from './notification-metrics.service'
-import { referencedAttributes } from './rules/condition-evaluator'
 import {
   Candidate,
+  noticeHistory,
+  requiredFacts,
   selectNotifications,
   ServedNotification,
+  UNKNOWN_HISTORY,
 } from './rules/notification-ranker'
+import { feedLimits } from './rules/page-limits'
+import { accountGroup } from './rules/rollout'
 import {
   DashboardNotification,
   DashboardNotificationDocument,
+  MAX_SNOOZE_HOURS,
+  NotificationAction,
 } from './schemas/dashboard-notification.schema'
 import {
   NotificationSettings,
@@ -36,6 +49,24 @@ export interface NotificationEventInput {
 
 export type DismissSource = 'migration'
 
+export interface DismissInput {
+  /** Position of the pressed action in the variant. Absent for the X button. */
+  actionIndex?: number
+  variantId?: string
+  source?: DismissSource
+  /** Only for a migration. */
+  snoozeHours?: number
+}
+
+export interface FeedRequest {
+  /** What the dashboard can render. Below 2 it shows its built-in messages. */
+  version?: number
+  /** Random per page load. */
+  load?: string
+  /** Ids on screen now. */
+  showing?: string[]
+}
+
 export interface DismissalMigration {
   storageKey: string
   notificationId: string
@@ -53,6 +84,8 @@ export interface FeedResponse {
    * served or not, so the dashboard can carry those dismissals over.
    */
   dismissalMigrations?: DismissalMigration[]
+  /** Ids that only a failed lookup left out. See the DTO. */
+  uncertain?: string[]
 }
 
 // Active records change rarely and every dashboard load would otherwise read
@@ -63,18 +96,48 @@ const CANDIDATE_CACHE_MS = 60_000
 
 const MAX_EVENTS_PER_REQUEST = 20
 
+const FEED_VERSION = 2
+
+const HOUR_MS = 60 * 60 * 1000
+
+const DUPLICATE_KEY = 11000
+
+const snoozeUntil = (now: Date, hours: number | undefined): Date | null =>
+  typeof hours === 'number' && Number.isFinite(hours) && hours > 0
+    ? new Date(
+        now.getTime() +
+          Math.min(Math.max(hours, 1), MAX_SNOOZE_HOURS) * HOUR_MS,
+      )
+    : null
+
+/**
+ * What the X button of a record writes. Null when the record may not be closed,
+ * or has no time to come back.
+ */
+const closeMarks = (
+  rule: { enabled?: boolean; mode?: string; snoozeHours?: number } | null,
+  now: Date,
+): { dismissedAt: Date; snoozedUntil?: Date } | null => {
+  if (rule?.enabled !== true) return null
+  if (rule.mode !== 'snooze') return { dismissedAt: now }
+  const snoozedUntil = snoozeUntil(now, rule.snoozeHours)
+  return snoozedUntil && { dismissedAt: now, snoozedUntil }
+}
+
 // Variant ids reach a Mongo update path (stats.byVariant.<id>), so they are
 // restricted rather than trusted. A dot or a dollar in an operator-authored id
 // would otherwise rewrite an unintended part of the document.
 const SAFE_VARIANT_ID = /^[A-Za-z0-9_-]{1,40}$/
 
 @Injectable()
-export class NotificationsService {
+export class NotificationsService implements OnModuleInit {
   private readonly logger = new Logger(NotificationsService.name)
 
   private candidateCache: {
     loadedAt: number
     candidates: Candidate[]
+    /** Closable ones that also have a close mark in some browsers. */
+    withBrowserMark: string[]
   } | null = null
 
   private migrationCache: {
@@ -93,6 +156,59 @@ export class NotificationsService {
     private readonly metrics: NotificationMetricsService,
   ) {}
 
+  // Not awaited: the API starts without it.
+  onModuleInit(): void {
+    void this.insertDefaultNotices()
+  }
+
+  /**
+   * Gives a new install its notifications, once. One record of somebody else is
+   * enough to get none, and the settings remember it, so nothing an operator
+   * wrote, changed or deleted is touched. An insert that stored only some of them
+   * goes on at the next start.
+   */
+  async insertDefaultNotices(): Promise<void> {
+    try {
+      const settings = await this.getSettings()
+      if (settings.defaultNoticesAt) return
+      // The id comes from the key, so processes that start together cannot store
+      // one twice, also before the unique index exists.
+      const records = DEFAULT_NOTICES.map((notice) => ({
+        ...notice,
+        _id: new Types.ObjectId(
+          createHash('sha256').update(notice.key).digest('hex').slice(0, 24),
+        ),
+      }))
+      const inUse = await this.notificationModel.exists({
+        _id: { $nin: records.map((record) => record._id) },
+      })
+      if (!inUse) await this.storeDefaultNotices(records)
+      await this.settingsModel.updateOne(
+        { scope: 'default' },
+        { $set: { defaultNoticesAt: new Date() } },
+      )
+    } catch (error) {
+      this.logger.error(
+        `Could not store the default notifications: ${error?.message ?? error}`,
+      )
+    }
+  }
+
+  private async storeDefaultNotices(records: object[]): Promise<void> {
+    try {
+      await this.notificationModel.insertMany(records, { ordered: false })
+      this.clearCandidateCache()
+      this.logger.log(`Stored ${records.length} default notifications`)
+    } catch (error) {
+      // One that is there already is fine. The code of the error is only the one
+      // of the first record that failed.
+      const errors: any[] = error?.writeErrors?.length
+        ? error.writeErrors
+        : [error]
+      if (errors.some((each) => each?.code !== DUPLICATE_KEY)) throw error
+    }
+  }
+
   /** Read every time, never cached. See CANDIDATE_CACHE_MS. */
   async getSettings(): Promise<NotificationSettingsDocument> {
     const existing = await this.settingsModel.findOne({ scope: 'default' })
@@ -100,24 +216,18 @@ export class NotificationsService {
 
     // Born with the engine off, so a fresh deploy or the dev environment keeps
     // rendering the original banners until someone turns this on deliberately.
-    return this.settingsModel.findOneAndUpdate(
-      { scope: 'default' },
-      { $setOnInsert: { scope: 'default', engineEnabled: false } },
-      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+    return this.retryUpsert(() =>
+      this.settingsModel.findOneAndUpdate(
+        { scope: 'default' },
+        { $setOnInsert: { scope: 'default', engineEnabled: false } },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+      ),
     )
   }
 
-  private engineEnabledFor(
-    settings: NotificationSettingsDocument,
-    userId: Types.ObjectId,
-  ): boolean {
-    if (settings.engineEnabled) return true
-    // The allowlist is how the engine gets proven against production data with
-    // an audience of one. It only matters while the flag is off.
-    return (settings.engineEnabledForUserIds || []).includes(String(userId))
-  }
-
-  private async loadCandidates(): Promise<Candidate[]> {
+  // Throws only when the read fails and there is no last list. A failure that the
+  // last list covers is added to `failed`.
+  private async loadCandidates(failed: string[]): Promise<Candidate[]> {
     const now = Date.now()
     if (
       this.candidateCache &&
@@ -130,9 +240,17 @@ export class NotificationsService {
 
     // Schedule is applied per request by the ranker rather than here, so one
     // cached list serves every account regardless of when it is read.
-    const records = await this.notificationModel
-      .find({ status: 'active' })
-      .lean()
+    let records: any[]
+    try {
+      records = await this.notificationModel.find({ status: 'active' }).lean()
+    } catch (error) {
+      if (!this.candidateCache) throw error
+      failed.push('candidates')
+      this.logger.error(
+        `Could not read the notifications, using the last ones: ${error?.message ?? error}`,
+      )
+      return this.candidateCache.candidates
+    }
 
     const candidates: Candidate[] = records.map((record: any) => ({
       id: String(record._id),
@@ -145,15 +263,30 @@ export class NotificationsService {
       weight: record.weight,
       group: record.group ?? null,
       audience: record.audience ?? null,
+      audiencePercent: record.audiencePercent,
+      rotate: record.rotate,
       schedule: record.schedule ?? null,
       dismiss: record.dismiss ?? null,
       frequency: record.frequency ?? null,
       variants: record.variants ?? [],
+      icon: record.icon,
+      size: record.size,
+      sticky: record.sticky,
+      embedUrl: record.embedUrl,
+      imageUrl: record.imageUrl,
+      pages: record.pages,
+      showAfterSeconds: record.showAfterSeconds,
       stats: record.stats ?? null,
       createdAt: record.createdAt ?? null,
     }))
 
-    this.candidateCache = { loadedAt: now, candidates }
+    const withBrowserMark = records
+      .filter(
+        (record) => record.dismiss?.enabled && this.legacyKeys(record).length,
+      )
+      .map((record) => String(record._id))
+
+    this.candidateCache = { loadedAt: now, candidates, withBrowserMark }
     return candidates
   }
 
@@ -172,27 +305,37 @@ export class NotificationsService {
     const records = await this.notificationModel
       .find({
         status: { $ne: 'archived' },
-        legacyDismissalKey: { $exists: true, $nin: [null, ''] },
+        $or: [
+          { legacyDismissalKey: { $exists: true, $nin: [null, ''] } },
+          { 'legacyDismissalKeys.0': { $exists: true } },
+        ],
         // A post for an undismissable record always fails, so the browser
         // would never set its marker.
         'dismiss.enabled': true,
       })
-      .select('_id legacyDismissalKey')
+      .select('_id legacyDismissalKey legacyDismissalKeys')
       .lean()
 
-    const migrations: DismissalMigration[] = records
-      .filter(
-        (record: any) =>
-          typeof record.legacyDismissalKey === 'string' &&
-          record.legacyDismissalKey.length > 0,
-      )
-      .map((record: any) => ({
-        storageKey: record.legacyDismissalKey,
+    const migrations: DismissalMigration[] = records.flatMap((record: any) =>
+      this.legacyKeys(record).map((storageKey) => ({
+        storageKey,
         notificationId: String(record._id),
-      }))
+      })),
+    )
 
     this.migrationCache = { loadedAt: now, migrations }
     return migrations
+  }
+
+  private legacyKeys(record: {
+    legacyDismissalKey?: string
+    legacyDismissalKeys?: string[]
+  }): string[] {
+    const keys = [
+      record.legacyDismissalKey,
+      ...(record.legacyDismissalKeys ?? []),
+    ].filter((key) => typeof key === 'string' && key.length > 0)
+    return [...new Set(keys)]
   }
 
   /** Drops the cache so an edit shows up at once in a dev loop. */
@@ -201,10 +344,14 @@ export class NotificationsService {
     this.migrationCache = null
   }
 
-  async getFeed(user: UserDocument, now = new Date()): Promise<FeedResponse> {
+  async getFeed(
+    user: UserDocument,
+    request: FeedRequest = {},
+    now = new Date(),
+  ): Promise<FeedResponse> {
     const startedAt = Date.now()
     try {
-      return await this.buildFeed(user, now, startedAt)
+      return await this.buildFeed(user, request, now, startedAt)
     } catch (error) {
       this.metrics.recordFeedError(now)
       this.logger.error(
@@ -218,120 +365,183 @@ export class NotificationsService {
     outcome: FeedOutcome,
     startedAt: number,
     now: Date,
+    failedLookups: string[] = [],
   ): void {
     this.metrics.recordFeed({
       outcome,
       latencyMs: Date.now() - startedAt,
+      failedLookups,
       at: now,
     })
   }
 
+  // Every record this account has a state for, also one that is not active now.
+  private async historyOf(
+    states: any[],
+    candidates: Candidate[],
+  ): Promise<ReturnType<typeof noticeHistory>> {
+    const keys = new Map(candidates.map((c) => [c.id, c.key]))
+    const others = states
+      .map((state) => state.notification)
+      .filter((id) => !keys.has(String(id)))
+    if (others.length) {
+      const records = await this.notificationModel
+        .find({ _id: { $in: others } })
+        .select('_id key')
+        .lean()
+      for (const record of records) keys.set(String(record._id), record.key)
+    }
+    return noticeHistory(
+      states
+        .filter((state) => keys.has(String(state.notification)))
+        .map((state) => ({
+          ...state,
+          key: keys.get(String(state.notification)),
+        })),
+    )
+  }
+
   private async buildFeed(
     user: UserDocument,
+    request: FeedRequest,
     now: Date,
     startedAt: number,
   ): Promise<FeedResponse> {
-    const settings = await this.getSettings()
+    // A dashboard from before version 2 does not know the new fields, so it
+    // always keeps its built-in messages.
+    const settings =
+      request.version >= FEED_VERSION ? await this.getSettings() : null
 
-    if (!this.engineEnabledFor(settings, user._id)) {
+    if (!settings || accountGroup(settings, String(user._id)) === 'old') {
       // The dashboard reads this and renders the original banners instead. No
       // other work is done, so the flag being off costs one document read.
       this.recordOutcome('engine_off', startedAt, now)
       return { engineEnabled: false, settings: null, notifications: [] }
     }
 
+    const limits = feedLimits(settings)
+
     if (!settings.globalEnabled) {
       this.recordOutcome('global_off', startedAt, now)
-      return {
-        engineEnabled: true,
-        settings: {
-          maxTilesAtOnce: settings.maxTilesAtOnce,
-          maxModalsPerLoad: settings.maxModalsPerLoad,
-        },
-        notifications: [],
+      return { engineEnabled: true, settings: limits, notifications: [] }
+    }
+
+    // What this account adds fails alone: the rest of the feed is still served.
+    const failed: string[] = []
+    const lookup = async <T>(
+      name: string,
+      load: () => Promise<T>,
+    ): Promise<T | undefined> => {
+      try {
+        return await load()
+      } catch (error) {
+        failed.push(name)
+        this.logger.error(
+          `Notification lookup ${name} failed for ${user._id}: ${error?.message ?? error}`,
+        )
+        return undefined
       }
     }
 
-    const [candidates, dismissalMigrations] = await Promise.all([
-      this.loadCandidates(),
-      this.loadDismissalMigrations(),
+    const [candidates, freshMigrations] = await Promise.all([
+      this.loadCandidates(failed),
+      lookup('migrations', () => this.loadDismissalMigrations()),
     ])
+    // After a failed read the last list still works. A notice that is not in it
+    // may be closed in this browser only, and nobody could tell the server.
+    const dismissalMigrations =
+      freshMigrations ?? this.migrationCache?.migrations
+    const maybeClosed = freshMigrations
+      ? []
+      : (this.candidateCache?.withBrowserMark ?? []).filter(
+          (id) =>
+            !dismissalMigrations?.some((each) => each.notificationId === id),
+        )
     if (!candidates.length) {
-      this.recordOutcome('no_candidates', startedAt, now)
+      this.recordOutcome('no_candidates', startedAt, now, failed)
       return {
         engineEnabled: true,
-        settings: {
-          maxTilesAtOnce: settings.maxTilesAtOnce,
-          maxModalsPerLoad: settings.maxModalsPerLoad,
-        },
+        settings: limits,
         notifications: [],
         dismissalMigrations,
       }
     }
 
-    const referenced = new Set<string>()
-    for (const candidate of candidates) {
-      for (const key of referencedAttributes(candidate.audience as any)) {
-        referenced.add(key)
-      }
-    }
+    const needs = requiredFacts(candidates)
+    const needsHistory =
+      needs.attributes.has('notices.dismissed') ||
+      needs.attributes.has('notices.clicked')
 
-    const [context, states] = await Promise.all([
-      this.contextLoader.build({ user, settings, now, referenced }),
-      this.stateModel
-        .find({
-          user: user._id,
-          notification: { $in: candidates.map((c) => new Types.ObjectId(c.id)) },
-        })
-        .lean(),
+    const [facts, states] = await Promise.all([
+      this.contextLoader.build({
+        user,
+        settings,
+        now,
+        referenced: needs.attributes,
+        values: needs.values,
+      }),
+      lookup('states', () =>
+        this.stateModel
+          .find({
+            user: user._id,
+            ...(!needsHistory && {
+              notification: {
+                $in: candidates.map((c) => new Types.ObjectId(c.id)),
+              },
+            }),
+          })
+          .lean(),
+      ),
     ])
+    const history =
+      states && needsHistory
+        ? await lookup('history', () => this.historyOf(states, candidates))
+        : undefined
 
-    const { served, filtered } = selectNotifications({
+    const { served, filtered, uncertain } = selectNotifications({
       candidates,
-      states: states.map((state: any) => ({
-        notificationId: String(state.notification),
-        impressions: state.impressions,
-        lastSeenAt: state.lastSeenAt,
-        clickedAt: state.clickedAt,
-        dismissedAt: state.dismissedAt,
-        snoozedUntil: state.snoozedUntil,
-      })),
+      states:
+        states?.map((state: any) => ({
+          notificationId: String(state.notification),
+          impressions: state.impressions,
+          lastSeenAt: state.lastSeenAt,
+          clickedAt: state.clickedAt,
+          dismissedAt: state.dismissedAt,
+          snoozedUntil: state.snoozedUntil,
+          doneAt: state.doneAt,
+        })) ?? null,
+      maybeClosed,
       settings: {
-        maxTilesAtOnce: settings.maxTilesAtOnce,
-        maxModalsPerLoad: settings.maxModalsPerLoad,
         systemBypassesCap: settings.systemBypassesCap,
+        maxModalsPerLoad: limits.maxModalsPerLoad,
       },
-      baseContext: context,
+      baseContext: { ...facts.context, ...(history ?? UNKNOWN_HISTORY) },
       now,
-      // Stable per account per day, so the chosen copy does not change under
-      // the reader between refetches.
-      seed: `${user._id}:${now.toISOString().slice(0, 10)}`,
-      // Lets an authored link carry who is clicking, which is how the feedback
-      // form prefills its name and email fields.
-      tokens: {
-        'user.id': String(user._id),
-        'user.name': (user as any).name,
-        'user.email': (user as any).email,
-      },
+      // Stable per account and page load, so the chosen copy does not change
+      // under the reader between refetches.
+      seed: `${user._id}:${request.load || now.toISOString().slice(0, 10)}`,
+      accountId: String(user._id),
+      values: facts.values,
+      failedValues: facts.failedValues,
+      showing: request.showing,
+      checkoutIntervals: facts.checkoutIntervals,
     })
 
     this.metrics.recordFeed({
       outcome: served.length ? 'served' : 'zero_served',
       latencyMs: Date.now() - startedAt,
-      userId: String(user._id),
       served,
       filtered,
+      failedLookups: [...failed, ...facts.failed],
       at: now,
     })
 
     return {
       engineEnabled: true,
-      settings: {
-        maxTilesAtOnce: settings.maxTilesAtOnce,
-        maxModalsPerLoad: settings.maxModalsPerLoad,
-      },
+      settings: limits,
       notifications: served,
       dismissalMigrations,
+      ...(uncertain.length && { uncertain }),
     }
   }
 
@@ -380,11 +590,12 @@ export class NotificationsService {
     )
 
     const stateOps: AnyBulkWriteOperation[] = []
+    const views: Array<{ notificationId: string; variantId?: string }> = []
     const counted: Array<{
       notificationId: string
       type: NotificationEventType
     }> = []
-    const notificationOps: AnyBulkWriteOperation[] = []
+    const statsById = new Map<string, Record<string, number>>()
     const now = new Date()
     let recorded = 0
 
@@ -393,8 +604,8 @@ export class NotificationsService {
       const notificationId = new Types.ObjectId(id)
 
       const stateSet: Record<string, unknown> = {}
-      const stateInc: Record<string, number> = {}
       const statsInc: Record<string, number> = {}
+      statsById.set(id, statsInc)
 
       for (const event of group) {
         const variantId =
@@ -405,56 +616,38 @@ export class NotificationsService {
             : undefined
 
         if (event.type === 'impression') {
-          stateInc['impressions'] = (stateInc['impressions'] ?? 0) + 1
+          if (!stateSet['lastSeenAt']) {
+            views.push({ notificationId: id, variantId })
+          }
           stateSet['lastSeenAt'] = now
           if (variantId) stateSet['lastVariantId'] = variantId
-          statsInc['stats.impressions'] = (statsInc['stats.impressions'] ?? 0) + 1
-          if (variantId) {
-            const path = `stats.byVariant.${variantId}.impressions`
-            statsInc[path] = (statsInc[path] ?? 0) + 1
-          }
         } else if (event.type === 'click') {
           stateSet['clickedAt'] = now
-          statsInc['stats.clicks'] = (statsInc['stats.clicks'] ?? 0) + 1
-          if (variantId) {
-            const path = `stats.byVariant.${variantId}.clicks`
-            statsInc[path] = (statsInc[path] ?? 0) + 1
-          }
+          this.addToStats(statsInc, 'clicks', variantId)
+          counted.push({ notificationId: id, type: 'click' })
         } else {
           // A dismissal has to be permitted before it is honoured. Without this
           // check one request could set dismissedAt on an operational alert,
           // which the ranker then treats as permanently cleared, and a past-due
           // or verification warning would never be shown to that account again.
-          const rule = dismissRules.get(id)
-          if (rule?.enabled !== true) continue
-          stateSet['dismissedAt'] = now
-          // Mirrors the dismiss endpoint. For a snooze-mode record the ranker
-          // reads snoozedUntil, not dismissedAt, so writing only the latter
-          // would record a dismissal that changed nothing. That is the path the
-          // legacy migration uses, so it would have quietly failed to carry over
-          // the dismissals it exists to carry.
-          const snoozeFrom = this.snoozeUntil(rule, now)
-          if (snoozeFrom) stateSet['snoozedUntil'] = snoozeFrom
-          statsInc['stats.dismisses'] = (statsInc['stats.dismisses'] ?? 0) + 1
-          if (variantId) {
-            const path = `stats.byVariant.${variantId}.dismisses`
-            statsInc[path] = (statsInc[path] ?? 0) + 1
-          }
+          const marks = closeMarks(dismissRules.get(id), now)
+          if (!marks) continue
+          Object.assign(stateSet, marks)
+          this.addToStats(statsInc, 'dismisses', variantId)
+          counted.push({ notificationId: id, type: 'dismiss' })
         }
-        counted.push({ notificationId: id, type: event.type })
         recorded += 1
       }
 
       // Nothing to write means nothing to upsert. Without this a skipped event,
       // such as a dismissal of something that cannot be dismissed, would still
       // create an empty state row.
-      if (Object.keys(stateSet).length || Object.keys(stateInc).length) {
+      if (Object.keys(stateSet).length) {
         stateOps.push({
           updateOne: {
             filter: { user: user._id, notification: notificationId },
             update: {
-              ...(Object.keys(stateSet).length ? { $set: stateSet } : {}),
-              ...(Object.keys(stateInc).length ? { $inc: stateInc } : {}),
+              $set: stateSet,
               $setOnInsert: {
                 user: user._id,
                 notification: notificationId,
@@ -465,15 +658,30 @@ export class NotificationsService {
           },
         })
       }
-
-      if (Object.keys(statsInc).length) {
-        notificationOps.push({
-          updateOne: { filter: { _id: notificationId }, update: { $inc: statsInc } },
-        })
-      }
     }
 
-    if (stateOps.length) await this.stateModel.bulkWrite(stateOps)
+    if (stateOps.length) {
+      // Unordered, so one collision does not stop the writes after it.
+      await this.retryUpsert(() =>
+        this.stateModel.bulkWrite(stateOps, { ordered: false }),
+      )
+    }
+
+    const countedViews = await Promise.all(
+      views.map((view) => this.countView(user._id, view.notificationId, now)),
+    )
+    views.forEach(({ notificationId, variantId }, index) => {
+      if (!countedViews[index]) return
+      this.addToStats(statsById.get(notificationId), 'impressions', variantId)
+      counted.push({ notificationId, type: 'impression' })
+    })
+
+    const notificationOps: AnyBulkWriteOperation[] = [...statsById]
+      .filter(([, inc]) => Object.keys(inc).length)
+      .map(([id, $inc]) => ({
+        updateOne: { filter: { _id: new Types.ObjectId(id) }, update: { $inc } },
+      }))
+
     // Counted only once the account state is saved.
     for (const event of counted) {
       this.metrics.recordEvent({ ...event, at: now })
@@ -485,96 +693,159 @@ export class NotificationsService {
     return { recorded }
   }
 
-  /**
-   * When a dismissal should hide a record until a later time rather than for
-   * good. Null for permanent and session modes, which the ranker reads from
-   * dismissedAt instead.
-   */
-  private snoozeUntil(
-    rule: { mode?: string; snoozeHours?: number } | undefined | null,
-    now: Date,
-    requestedHours?: number,
-  ): Date | null {
-    if ((rule?.mode ?? 'permanent') !== 'snooze') return null
-    const hours =
-      typeof requestedHours === 'number' && Number.isFinite(requestedHours)
-        ? Math.min(Math.max(requestedHours, 1), 24 * 365)
-        : rule?.snoozeHours
-    if (!hours) return null
-    return new Date(now.getTime() + hours * 60 * 60 * 1000)
+  private addToStats(
+    inc: Record<string, number>,
+    counter: 'impressions' | 'clicks' | 'dismisses' | 'migratedDismisses',
+    variantId?: string,
+  ): void {
+    const paths = [`stats.${counter}`]
+    if (variantId) paths.push(`stats.byVariant.${variantId}.${counter}`)
+    for (const path of paths) inc[path] = (inc[path] ?? 0) + 1
+  }
+
+  // Two first writes of one row can meet. The second then fails on the unique
+  // index, and finds the row when it runs again.
+  private async retryUpsert<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write()
+    } catch (error) {
+      if (error?.code !== DUPLICATE_KEY) throw error
+      return write()
+    }
   }
 
   /**
+   * One view per account, record and UTC day goes into the totals. True when
+   * this call is the one that counts. The row exists already.
+   */
+  private async countView(
+    userId: Types.ObjectId,
+    notificationId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const today = now.toISOString().slice(0, 10)
+    const result = await this.stateModel.updateOne(
+      {
+        user: userId,
+        notification: new Types.ObjectId(notificationId),
+        countedDay: { $ne: today },
+      },
+      { $set: { countedDay: today }, $inc: { impressions: 1 } },
+    )
+    return result.modifiedCount === 1
+  }
+
+  /**
+   * Closes a record for one account. The hours always come from the record. A
+   * 'done' action closes it for good and 'snooze' for its hours, whatever the
+   * close mode. The X button, and a link that closes the record, follow the
+   * mode; the link also stores the click.
+   *
    * A 'migration' source carries over a dismissal the legacy banner stored in
-   * the browser. It may target any non-archived record with a
-   * legacyDismissalKey, including one that was never served, and the caller's
-   * snoozeHours wins over the record's own period unless the record is
-   * permanent.
+   * the browser. It may target any non-archived record with a legacy key,
+   * including one that was never served. The caller's snoozeHours wins over the
+   * record's own period unless the record is permanent. Without it the record is
+   * closed for good.
    */
   async dismiss(
     user: UserDocument,
     notificationId: string,
-    snoozeHours?: number,
-    source?: DismissSource,
+    input: DismissInput = {},
   ): Promise<{ success: true }> {
     if (!Types.ObjectId.isValid(notificationId)) {
       throw new BadRequestException('Unknown notification.')
     }
 
-    const migration = source === 'migration'
+    const migration = input.source === 'migration'
 
-    const notification = await this.notificationModel
+    const notification: any = await this.notificationModel
       .findById(notificationId)
-      .select('dismiss status legacyDismissalKey')
+      .select(
+        'dismiss status legacyDismissalKey legacyDismissalKeys variants.id variants.actions',
+      )
       .lean()
     if (!notification) throw new BadRequestException('Unknown notification.')
-    if (migration && (notification as any).status === 'archived') {
+    if (migration && notification.status === 'archived') {
       throw new BadRequestException('Unknown notification.')
     }
-    if (migration && !(notification as any).legacyDismissalKey) {
+    if (migration && !this.legacyKeys(notification).length) {
       throw new BadRequestException(
         'That notification replaces no stored dismissal.',
       )
     }
 
-    const rule = (notification as any).dismiss
+    const rule = notification.dismiss
     if (rule?.enabled !== true) {
       throw new BadRequestException('That notification cannot be dismissed.')
     }
 
     const now = new Date()
-    const update: Record<string, unknown> = { dismissedAt: now }
-    const mode = rule?.mode ?? 'permanent'
-    const snoozedUntil = this.snoozeUntil(
-      migration && mode !== 'permanent' ? { ...rule, mode: 'snooze' } : rule,
-      now,
-      snoozeHours,
+    const variant = (notification.variants ?? []).find(
+      (each: any) =>
+        each?.id === input.variantId && SAFE_VARIANT_ID.test(each?.id),
     )
+    let action: NotificationAction | undefined
+    if (!migration && input.actionIndex !== undefined) {
+      action = variant?.actions?.[input.actionIndex]
+      if (!action) throw new BadRequestException('Unknown action.')
+    }
+    const clicked = action && !['snooze', 'done'].includes(action.type)
+
+    let marks: { snoozedUntil?: Date; dismissedAt?: Date; doneAt?: Date } | null
+    if (action?.type === 'done') {
+      marks = { doneAt: now }
+    } else if (action?.type === 'snooze') {
+      const snoozedUntil = snoozeUntil(now, action.hours)
+      marks = snoozedUntil && { snoozedUntil }
+    } else if (migration && input.snoozeHours === undefined) {
+      // The browser stored a flag without a time, so it never comes back.
+      marks = { dismissedAt: now, doneAt: now }
+    } else {
+      marks = closeMarks(
+        migration ? { ...rule, snoozeHours: input.snoozeHours } : rule,
+        now,
+      )
+    }
+    if (!marks) {
+      throw new BadRequestException(
+        'That notification has no time to come back.',
+      )
+    }
+
     // A carry-over never shortens a snooze the account already has.
+    const { snoozedUntil, ...rest } = marks
     const keepLater = migration && Boolean(snoozedUntil)
-    if (snoozedUntil && !keepLater) update.snoozedUntil = snoozedUntil
+    const set = {
+      ...(keepLater ? rest : marks),
+      ...(clicked && { clickedAt: now }),
+    }
 
-    await this.stateModel.updateOne(
-      { user: user._id, notification: new Types.ObjectId(notificationId) },
-      {
-        $set: update,
-        ...(keepLater ? { $max: { snoozedUntil } } : {}),
-        $setOnInsert: {
-          user: user._id,
-          notification: new Types.ObjectId(notificationId),
-          firstSeenAt: now,
+    await this.retryUpsert(() =>
+      this.stateModel.updateOne(
+        { user: user._id, notification: new Types.ObjectId(notificationId) },
+        {
+          $set: set,
+          ...(keepLater ? { $max: { snoozedUntil } } : {}),
+          $setOnInsert: {
+            user: user._id,
+            notification: new Types.ObjectId(notificationId),
+            firstSeenAt: now,
+          },
         },
-      },
-      { upsert: true },
+        { upsert: true },
+      ),
     )
 
+    const stats: Record<string, number> = {}
+    this.addToStats(
+      stats,
+      migration ? 'migratedDismisses' : 'dismisses',
+      migration ? undefined : variant?.id,
+    )
+    if (clicked) this.addToStats(stats, 'clicks', variant.id)
     await this.notificationModel.updateOne(
       { _id: notificationId },
-      {
-        $inc: {
-          [migration ? 'stats.migratedDismisses' : 'stats.dismisses']: 1,
-        },
-      },
+      { $inc: stats },
     )
     this.metrics.recordEvent({
       notificationId,
@@ -582,6 +853,9 @@ export class NotificationsService {
       migrated: migration,
       at: now,
     })
+    if (clicked) {
+      this.metrics.recordEvent({ notificationId, type: 'click', at: now })
+    }
 
     return { success: true }
   }

@@ -1,0 +1,640 @@
+{
+  "now": "2030-04-10T12:00:00.000Z",
+
+  "texts": [
+    { "name": "a text without a token is untouched", "template": "Hello\n", "values": {}, "expected": "Hello\n" },
+    { "name": "a value is filled in", "template": "You've used {{usage.used}} of {{ usage.limit }} SMS this month.", "values": { "usage.used": 240, "usage.limit": 300 }, "expected": "You've used 240 of 300 SMS this month." },
+    { "name": "0 is a value", "template": "{{usage.used}} used", "values": { "usage.used": 0 }, "expected": "0 used" },
+    { "name": "an empty text is a value, so a fallback is not used", "template": "The app{{device.onName| on a phone}} is off.", "values": { "device.onName": "" }, "expected": "The app is off." },
+    { "name": "undefined is missing, so the text cannot be used", "template": "{{usage.used}} used", "values": {}, "expected": null },
+    { "name": "null is missing, so the text cannot be used", "template": "{{usage.used}} used", "values": { "usage.used": null }, "expected": null },
+    { "name": "a missing value with a fallback uses it", "template": "Update to {{app.latestVersion|the latest version}}.", "values": {}, "expected": "Update to the latest version." },
+    { "name": "a fallback can be empty", "template": "Sent{{app.latestVersion|}}.", "values": {}, "expected": "Sent." },
+    { "name": "an unknown name is missing", "template": "Hi {{user.secret}}", "values": { "user.secret": "x" }, "expected": null },
+    { "name": "an account value cannot be used in a text", "template": "Hi {{user.email}}", "values": { "user.email": "ada@example.com" }, "expected": null },
+    { "name": "a broken token is never shown", "template": "Hi {{user name}}", "values": {}, "expected": null },
+    { "name": "an empty last line is removed", "template": "240 of 300\n{{promo.line}}", "values": { "promo.line": "" }, "expected": "240 of 300" },
+    { "name": "a last line with a value stays", "template": "240 of 300\n{{promo.line}}", "values": { "promo.line": "Spring offer" }, "expected": "240 of 300\nSpring offer" },
+    { "name": "an empty line in the middle stays", "template": "A\n{{promo.line}}\nB", "values": { "promo.line": "" }, "expected": "A\n\nB" },
+    { "name": "a date stays as a token, with its value next to it", "template": "Stopped until {{ usage.resetAt | your limit resets}}.", "values": { "usage.resetAt": "2030-04-17T09:30:00.000Z" }, "expected": "Stopped until {{usage.resetAt}}.", "dates": { "usage.resetAt": "2030-04-17T09:30:00.000Z" } },
+    { "name": "a missing date uses its fallback", "template": "Stopped until {{usage.resetAt|your limit resets}}.", "values": {}, "expected": "Stopped until your limit resets." },
+    { "name": "a value is plain text", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "<b>$& $1</b>" }, "expected": "<b>$& $1</b>" },
+    { "name": "a value with braces is not filled in again", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "{{usage.used}}", "usage.used": 5 }, "expected": "{{usage.used}}" },
+    { "name": "a value that looks like a date token is not a date token", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "{{usage.resetAt}}", "usage.resetAt": "2030-04-17T09:30:00.000Z" }, "expected": "{\u2060{usage.resetAt}}" }
+  ],
+
+  "bodies": [
+    { "name": "a value is never formatting", "template": "**{{devices.outdatedNames}}** is old", "values": {"devices.outdatedNames": "**x** [a](https://x.example) - \\ b"}, "expected": "**\\*\\*x\\*\\* \\[a\\]\\(https://x.example\\) \\- \\\\ b** is old" },
+    { "name": "a line break in a value becomes a space", "template": "{{devices.outdatedNames}}", "values": {"devices.outdatedNames": "a \r\n b\nc"}, "expected": "a b c" },
+    { "name": "the text of the author keeps its formatting, also in a fallback", "template": "[x](https://x.example) {{app.latestVersion|**new**}}", "values": {}, "expected": "[x](https://x.example) **new**" },
+    { "name": "a date token stays", "template": "{{usage.resetAt}}", "values": {"usage.resetAt": "2030-04-17T09:30:00.000Z"}, "expected": "{{usage.resetAt}}" },
+    { "name": "an empty bold last line is removed", "template": "240 of 300\n**{{promo.line}}**", "values": {"promo.line": ""}, "expected": "240 of 300" },
+    { "name": "a bold last line stays", "template": "240 of 300\n**{{promo.line}}**", "values": {"promo.line": "Spring offer"}, "expected": "240 of 300\n**Spring offer**" }
+  ],
+
+  "links": [
+    { "name": "a value is percent-encoded", "template": "https://x.example/?v={{app.latestVersion}}", "values": { "app.latestVersion": "2.9.0 (build 20)" }, "expected": "https://x.example/?v=2.9.0%20(build%2020)" },
+    { "name": "a fallback is percent-encoded", "template": "https://x.example/?v={{app.latestVersion|not known}}", "values": {}, "expected": "https://x.example/?v=not%20known" },
+    { "name": "a missing value without a fallback cannot be used", "template": "https://x.example/?v={{app.latestVersion}}", "values": {}, "expected": null },
+    { "name": "a missing account value becomes empty", "template": "https://x.example/?n={{user.name}}", "values": {}, "expected": "https://x.example/?n=" }
+  ],
+
+  "unknownNames": [
+    { "template": "{{usage.used}} {{usage.resetAt|later}}", "place": "text", "expected": [] },
+    { "template": "{{usage.usd}}", "place": "text", "expected": ["usage.usd"] },
+    { "template": "{{user.email}}", "place": "text", "expected": ["user.email"] },
+    { "template": "{{user.email}}", "place": "link", "expected": [] },
+    { "template": "{{usage used}}", "place": "text", "expected": ["{{"] }
+  ],
+
+  "devices": [
+    { "name": "one device", "latest": 23, "devices": [{ "name": "Office", "brand": "Google", "model": "Pixel 8", "appVersionCode": 20 }], "expected": "Office (Google Pixel 8)" },
+    { "name": "a name equal to the hardware is not repeated", "latest": 23, "devices": [{ "name": "Google Pixel 8", "brand": "Google", "model": "Pixel 8", "appVersionCode": 20 }], "expected": "Google Pixel 8" },
+    { "name": "two devices", "latest": 23, "devices": [{ "brand": "A", "model": "1", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 21 }], "expected": "A 1 and B" },
+    { "name": "a device without a name, brand and model", "latest": 23, "devices": [{ "appVersionCode": 20 }], "expected": "Your device" },
+    { "name": "empty names", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": " ", "brand": "", "model": null, "appVersionCode": 20 }], "expected": "A and Your device" },
+    { "name": "three devices", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 20 }, { "name": "C", "appVersionCode": 20 }], "expected": "A, B and C" },
+    { "name": "four devices", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 20 }, { "name": "C", "appVersionCode": 20 }, { "name": "D", "appVersionCode": 20 }], "expected": "A, B and C and 1 more device" },
+    { "name": "five devices", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20 }, { "name": "B", "appVersionCode": 20 }, { "name": "C", "appVersionCode": 20 }, { "name": "D", "appVersionCode": 20 }, { "name": "E", "appVersionCode": 20 }], "expected": "A, B and C and 2 more devices" },
+    { "name": "the last reported build wins, and an unknown build is not old", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20, "appVersionInfo": { "versionCode": 23 } }, { "name": "B" }, { "name": "C", "appVersionCode": 23, "appVersionInfo": { "versionCode": 22 } }], "expected": "C" }
+  ],
+
+  "appVersions": [
+    { "versionName": "2.11.0", "versionCode": 23, "expected": "2.11.0 (build 23)" },
+    { "versionName": " ", "versionCode": 23, "expected": "build 23" },
+    { "versionName": null, "versionCode": 23, "expected": "build 23" },
+    { "versionName": "2.11.0", "versionCode": null, "expected": "2.11.0" },
+    { "versionName": null, "versionCode": null, "expected": null }
+  ],
+
+  "deletions": [
+    { "requestedAt": "2030-04-10T12:00:00.000Z", "expected": "in 30 days." },
+    { "requestedAt": "2030-03-16T11:00:00.000Z", "expected": "in 5 days." },
+    { "requestedAt": "2030-03-11T13:00:00.000Z", "expected": "in 1 day." },
+    { "requestedAt": "2030-03-11T12:00:00.000Z", "expected": "very soon." },
+    { "requestedAt": "2029-01-01T00:00:00.000Z", "expected": "very soon." }
+  ],
+
+  "promotions": [
+    {
+      "name": "forever, yearly and monthly, with an end in Pacific time",
+      "plan": { "monthlyPrice": 1900, "yearlyPrice": 12000, "promotion": { "label": "Spring offer", "percentOff": 20, "endsAt": "2030-04-01T06:59:59.000Z", "duration": "forever", "durationInMonths": null, "monthlyPrice": 1520, "yearlyPrice": 9600 } },
+      "expected": {
+        "headline": "Spring offer: 20% off Pro until March 31",
+        "detail": "Pro is $96.00 a year instead of $120.00, for as long as you stay subscribed. Applied at checkout.",
+        "line": "Spring offer: 20% off Pro until March 31.",
+        "button": "Get 20% off",
+        "interval": "yearly"
+      }
+    },
+    {
+      "name": "repeating, monthly only",
+      "plan": { "monthlyPrice": 1900, "yearlyPrice": 12000, "promotion": { "label": "Spring offer", "percentOff": 20, "endsAt": "2030-04-01T06:59:59.000Z", "duration": "repeating", "durationInMonths": 3, "monthlyPrice": 1520, "yearlyPrice": null } },
+      "expected": {
+        "headline": "Spring offer: 20% off Pro, for 3 months",
+        "detail": "Pro is $15.20 a month instead of $19.00, for 3 months. Applied at checkout. Ends March 31.",
+        "line": "Spring offer: 20% off Pro, for 3 months. Ends March 31.",
+        "button": "Get 20% off",
+        "interval": "monthly"
+      }
+    },
+    {
+      "name": "once, without an end",
+      "plan": { "monthlyPrice": 1900, "yearlyPrice": 12000, "promotion": { "label": "Offer", "percentOff": 12.5, "endsAt": null, "duration": "once", "durationInMonths": null, "monthlyPrice": 1663, "yearlyPrice": 10500 } },
+      "expected": {
+        "headline": "Offer: 12.5% off Pro, on the first payment",
+        "detail": "Pro is $105.00 a year instead of $120.00, on the first payment. Applied at checkout.",
+        "line": "Offer: 12.5% off Pro, on the first payment.",
+        "button": "Get 12.5% off",
+        "interval": "yearly"
+      }
+    },
+    {
+      "name": "no list price to compare with",
+      "plan": { "promotion": { "label": "Offer", "percentOff": 20, "endsAt": null, "duration": "forever", "durationInMonths": null, "monthlyPrice": 1520, "yearlyPrice": null } },
+      "expected": { "headline": "Offer: 20% off Pro", "detail": "Applied at checkout.", "line": "Offer: 20% off Pro.", "button": "Get 20% off", "interval": "monthly" }
+    },
+    {
+      "name": "a price of 0",
+      "plan": { "monthlyPrice": 1900, "yearlyPrice": 12000, "promotion": { "label": "Offer", "percentOff": 100, "endsAt": null, "duration": "repeating", "durationInMonths": 1, "monthlyPrice": 0, "yearlyPrice": null } },
+      "expected": {
+        "headline": "Offer: 100% off Pro, for 1 month",
+        "detail": "Pro is $0.00 a month instead of $19.00, for 1 month. Applied at checkout.",
+        "line": "Offer: 100% off Pro, for 1 month.",
+        "button": "Get 100% off",
+        "interval": "monthly"
+      }
+    },
+    { "name": "no promotion", "plan": { "monthlyPrice": 1900, "promotion": null }, "expected": null },
+    { "name": "a promotion that covers no interval", "plan": { "monthlyPrice": 1900, "promotion": { "label": "Offer", "percentOff": 20, "endsAt": null, "duration": "forever", "durationInMonths": null, "monthlyPrice": null, "yearlyPrice": null } }, "expected": null }
+  ],
+
+  "when": [
+    { "name": "no condition is always true", "when": null, "facts": {}, "expected": true },
+    { "name": "a true fact", "when": { "attr": "promo.proActive", "op": "eq", "value": true }, "facts": { "promo.proActive": true }, "expected": true },
+    { "name": "a missing fact is false", "when": { "attr": "promo.proActive", "op": "eq", "value": true }, "facts": {}, "expected": false },
+    { "name": "a missing fact equals false", "when": { "attr": "promo.proActive", "op": "eq", "value": false }, "facts": {}, "expected": true },
+    { "name": "not of a missing fact is true", "when": { "not": { "attr": "promo.proActive", "op": "eq", "value": true } }, "facts": {}, "expected": true },
+    { "name": "a missing text is not equal", "when": { "attr": "sending.permissionSource", "op": "eq", "value": "heartbeat" }, "facts": {}, "expected": false },
+    { "name": "a missing text is different", "when": { "attr": "sending.permissionSource", "op": "ne", "value": "heartbeat" }, "facts": {}, "expected": true },
+    { "name": "a missing number is not above a limit", "when": { "attr": "usage.planPercent", "op": "gte", "value": 80 }, "facts": {}, "expected": false },
+    { "name": "all needs every part", "when": { "all": [{ "attr": "promo.proActive", "op": "eq", "value": false }, { "attr": "usage.limitReached", "op": "eq", "value": true }] }, "facts": { "usage.limitReached": false }, "expected": false },
+    { "name": "any needs one part", "when": { "any": [{ "attr": "promo.proActive", "op": "eq", "value": true }, { "attr": "usage.limitReached", "op": "eq", "value": true }] }, "facts": { "usage.limitReached": true }, "expected": true },
+    { "name": "a broken condition is false", "when": { "not": {} }, "facts": {}, "expected": false },
+    { "name": "an unknown fact never passes", "when": { "attr": "promo.future", "op": "eq", "value": false }, "facts": {}, "expected": false },
+    { "name": "not of an unknown fact never passes", "when": { "not": { "attr": "promo.future", "op": "eq", "value": true } }, "facts": {}, "expected": false },
+    { "name": "an operator the fact does not have never passes", "when": { "not": { "attr": "promo.proActive", "op": "gt", "value": 1 } }, "facts": { "promo.proActive": true }, "expected": false },
+    { "name": "an unknown operator never passes", "when": { "not": { "attr": "promo.proActive", "op": "like", "value": true } }, "facts": {}, "expected": false }
+  ],
+
+  "coverage": [
+    { "name": "one without a condition", "whens": [{ "attr": "promo.proActive", "op": "eq", "value": true }, null], "expected": true },
+    { "name": "an empty all is no condition", "whens": [{ "all": [] }], "expected": true },
+    { "name": "true and false", "whens": [{ "attr": "promo.proActive", "op": "eq", "value": true }, { "attr": "promo.proActive", "op": "eq", "value": false }], "expected": true },
+    { "name": "eq and ne with the same value", "whens": [{ "attr": "sending.permissionSource", "op": "ne", "value": "heartbeat" }, { "attr": "sending.permissionSource", "op": "eq", "value": "heartbeat" }], "expected": true },
+    { "name": "eq and ne with another value", "whens": [{ "attr": "sending.permissionSource", "op": "ne", "value": "heartbeat" }, { "attr": "sending.permissionSource", "op": "eq", "value": "failure" }], "expected": false },
+    { "name": "a group of one is that condition", "whens": [{ "all": [{ "attr": "promo.proActive", "op": "eq", "value": true }] }, { "not": { "attr": "promo.proActive", "op": "eq", "value": true } }], "expected": true },
+    { "name": "all against any of the opposites, in another order", "whens": [{ "all": [{ "attr": "promo.proActive", "op": "eq", "value": true }, { "attr": "usage.limitReached", "op": "eq", "value": true }] }, { "any": [{ "attr": "usage.limitReached", "op": "eq", "value": false }, { "attr": "promo.proActive", "op": "eq", "value": false }] }], "expected": true },
+    { "name": "gt and lte leave out an account without the number", "whens": [{ "attr": "usage.planPercent", "op": "gt", "value": 80 }, { "attr": "usage.planPercent", "op": "lte", "value": 80 }], "expected": false },
+    { "name": "only one case", "whens": [{ "attr": "promo.proActive", "op": "eq", "value": true }], "expected": false },
+    { "name": "no variant", "whens": [], "expected": false }
+  ],
+
+  "uncertain": [
+    {
+      "name": "a fact of the audience could not be read",
+      "failed": ["usage.limitReached"],
+      "facts": {"subscription.planName": "free"},
+      "candidates": [
+        {"id": "1", "key": "limit", "audience": {"all": [{"attr": "subscription.planName", "op": "eq", "value": "free"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "2", "key": "not-at-limit", "audience": {"not": {"attr": "usage.limitReached", "op": "eq", "value": true}}},
+        {"id": "3", "key": "either", "audience": {"any": [{"attr": "user.country", "op": "eq", "value": "US"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "4", "key": "other"}
+      ],
+      "expected": ["4"],
+      "uncertain": ["1", "2", "3"]
+    },
+    {
+      "name": "every fact could be read",
+      "failed": [],
+      "facts": {"usage.limitReached": false, "subscription.planName": "free"},
+      "candidates": [
+        {"id": "1", "key": "limit", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}},
+        {"id": "2", "key": "other"}
+      ],
+      "expected": ["2"],
+      "uncertain": []
+    },
+    {
+      "name": "another part of the audience is false",
+      "failed": ["usage.limitReached"],
+      "facts": {"subscription.planName": "pro"},
+      "candidates": [
+        {"id": "1", "key": "all", "audience": {"all": [{"attr": "subscription.planName", "op": "eq", "value": "free"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "2", "key": "not-any", "audience": {"not": {"any": [{"attr": "usage.limitReached", "op": "eq", "value": true}, {"not": {"attr": "subscription.planName", "op": "eq", "value": "free"}}]}}}
+      ],
+      "expected": [],
+      "uncertain": []
+    },
+    {
+      "name": "another part of the audience is true, so it shows",
+      "failed": ["usage.limitReached"],
+      "facts": {"subscription.planName": "free"},
+      "candidates": [
+        {"id": "1", "key": "a", "audience": {"any": [{"attr": "subscription.planName", "op": "eq", "value": "free"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}}
+      ],
+      "expected": ["1"],
+      "uncertain": []
+    },
+    {
+      "name": "a fact this account does not have is not a failed lookup",
+      "failed": ["usage.limitReached"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "absent", "audience": {"attr": "user.country", "op": "eq", "value": "US"}},
+        {"id": "2", "key": "both", "audience": {"all": [{"attr": "user.country", "op": "eq", "value": "US"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "3", "key": "unknown-to-this-build", "audience": {"all": [{"attr": "user.future", "op": "eq", "value": 1}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}}
+      ],
+      "expected": [],
+      "uncertain": []
+    },
+    {
+      "name": "closed, snoozed, out of schedule, seen enough, not in the share",
+      "failed": ["usage.limitReached"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "closed", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "2", "key": "snoozed", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "dismiss": {"enabled": true, "mode": "snooze", "snoozeHours": 24}},
+        {"id": "3", "key": "ended", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "schedule": {"endsAt": "2030-04-10T11:00:00.000Z"}},
+        {"id": "4", "key": "later", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "schedule": {"startsAt": "2030-04-11T00:00:00.000Z"}},
+        {"id": "5", "key": "seen", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "frequency": {"maxImpressionsPerUser": 1}},
+        {"id": "6", "key": "share", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "audiencePercent": 0}
+      ],
+      "states": [{"notificationId": "1", "dismissedAt": "2030-04-10T11:00:00.000Z"}, {"notificationId": "2", "snoozedUntil": "2030-04-11T00:00:00.000Z"}, {"notificationId": "5", "impressions": 1}],
+      "expected": [],
+      "uncertain": []
+    },
+    {
+      "name": "a view limit does not count for what is on screen",
+      "failed": ["usage.limitReached"],
+      "facts": {},
+      "showing": ["1"],
+      "candidates": [
+        {"id": "1", "key": "seen", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "frequency": {"maxImpressionsPerUser": 1}}
+      ],
+      "states": [{"notificationId": "1", "impressions": 1}],
+      "expected": [],
+      "uncertain": ["1"]
+    },
+    {
+      "name": "a value of the text could not be read",
+      "failedValues": ["usage.used"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "failed", "variants": [{"id": "v1", "title": "{{usage.used}} used"}]},
+        {"id": "2", "key": "no-value", "variants": [{"id": "v1", "title": "{{app.latestVersion}}"}]},
+        {"id": "3", "key": "both", "variants": [{"id": "v1", "title": "{{usage.used}} {{app.latestVersion}}"}]},
+        {"id": "4", "key": "fallback", "variants": [{"id": "v1", "title": "{{usage.used|many}} used"}]}
+      ],
+      "expected": ["4"],
+      "uncertain": ["1"]
+    },
+    {
+      "name": "the only variant depends on a failed fact",
+      "failed": ["promo.proActive"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "failed", "variants": [{"id": "v1", "title": "Sale", "when": {"attr": "promo.proActive", "op": "eq", "value": true}}]},
+        {"id": "2", "key": "false", "variants": [{"id": "v1", "title": "Hi", "when": {"all": [{"attr": "user.country", "op": "eq", "value": "US"}, {"attr": "promo.proActive", "op": "eq", "value": true}]}}]},
+        {"id": "3", "key": "normal-text", "variants": [{"id": "v1", "title": "Hi", "when": {"attr": "promo.proActive", "op": "eq", "value": false}}]}
+      ],
+      "expected": ["3"],
+      "uncertain": ["1"]
+    },
+    {
+      "name": "the states could not be read",
+      "states": null,
+      "facts": {},
+      "showing": ["2"],
+      "candidates": [
+        {"id": "1", "key": "closable", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "2", "key": "on-screen", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "3", "key": "plain"},
+        {"id": "4", "key": "ended", "dismiss": {"enabled": true, "mode": "permanent"}, "schedule": {"endsAt": "2030-04-10T11:00:00.000Z"}},
+        {"id": "5", "key": "view-limit", "frequency": {"maxImpressionsPerUser": 3}}
+      ],
+      "expected": ["2", "3"],
+      "uncertain": ["1", "5"],
+      "reasons": {"closable": "state_unknown"}
+    },
+    {
+      "name": "this account may have closed it in the browser",
+      "facts": {},
+      "maybeClosed": ["1", "2", "3"],
+      "showing": ["2"],
+      "candidates": [
+        {"id": "1", "key": "a", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "2", "key": "on-screen", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "3", "key": "closed", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "4", "key": "b", "dismiss": {"enabled": true, "mode": "permanent"}}
+      ],
+      "states": [{"notificationId": "3", "dismissedAt": "2030-04-10T11:00:00.000Z"}],
+      "expected": ["2", "4"],
+      "uncertain": ["1"],
+      "reasons": {"a": "state_unknown", "closed": "dismissed"}
+    },
+    {
+      "name": "another record of the group took the place",
+      "failed": [],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "a", "group": "g", "priority": 2},
+        {"id": "2", "key": "b", "group": "g", "priority": 1}
+      ],
+      "expected": ["1"],
+      "uncertain": []
+    }
+  ],
+
+  "showing": [
+    {
+      "name": "the time between views does not hide what is on screen",
+      "candidates": [{ "id": "1", "key": "a", "frequency": { "minHoursBetweenImpressions": 24 } }, { "id": "2", "key": "b", "frequency": { "minHoursBetweenImpressions": 24 } }],
+      "states": [{ "notificationId": "1", "impressions": 1, "lastSeenAt": "2030-04-10T11:00:00.000Z" }, { "notificationId": "2", "impressions": 1, "lastSeenAt": "2030-04-10T11:00:00.000Z" }],
+      "showing": ["1"],
+      "expected": [{ "key": "a" }],
+      "reasons": { "b": "frequency_exhausted" }
+    },
+    {
+      "name": "no frequency limit counts for what is on screen",
+      "candidates": [{ "id": "1", "key": "a", "stats": { "impressions": 9 }, "frequency": { "maxImpressionsPerUser": 1, "maxImpressionsTotal": 5, "chance": 0 } }],
+      "states": [{ "notificationId": "1", "impressions": 1 }],
+      "showing": ["1"],
+      "expected": [{ "key": "a" }]
+    },
+    {
+      "name": "the audience, the schedule and a close still count on screen",
+      "candidates": [
+        { "id": "1", "key": "audience", "audience": { "attr": "usage.limitReached", "op": "eq", "value": true } },
+        { "id": "2", "key": "schedule", "schedule": { "endsAt": "2030-04-10T11:59:00.000Z" } },
+        { "id": "3", "key": "closed", "dismiss": { "enabled": true, "mode": "permanent" } },
+        { "id": "4", "key": "snoozed", "dismiss": { "enabled": true, "mode": "permanent" } }
+      ],
+      "states": [{ "notificationId": "3", "dismissedAt": "2030-04-10T11:59:00.000Z" }, { "notificationId": "4", "snoozedUntil": "2030-04-10T12:01:00.000Z" }],
+      "facts": { "usage.limitReached": false },
+      "showing": ["1", "2", "3", "4"],
+      "expected": [],
+      "reasons": { "audience": "audience_failed", "schedule": "out_of_schedule", "closed": "dismissed", "snoozed": "snoozed" }
+    },
+    {
+      "name": "an open pop-up keeps its place under a higher one",
+      "candidates": [{ "id": "1", "key": "high", "placement": "modal", "priority": 60 }, { "id": "2", "key": "open", "placement": "modal", "priority": 5 }],
+      "showing": ["2"],
+      "expected": [{ "key": "open" }],
+      "reasons": { "high": "capped" }
+    },
+    {
+      "name": "one pop-up shows, also when the setting asks for more",
+      "candidates": [{ "id": "1", "key": "high", "placement": "modal", "priority": 60 }, { "id": "2", "key": "low", "placement": "modal", "priority": 5 }],
+      "settings": { "maxModalsPerLoad": 3 },
+      "expected": [{ "key": "high" }],
+      "reasons": { "low": "capped" }
+    },
+    {
+      "name": "a record that cannot be closed ignores old marks",
+      "candidates": [{ "id": "1", "key": "sales", "audience": { "attr": "state.wasDismissed", "op": "eq", "value": false } }],
+      "states": [{ "notificationId": "1", "dismissedAt": "2030-04-01T00:00:00.000Z", "snoozedUntil": "2031-01-01T00:00:00.000Z", "doneAt": "2030-04-01T00:00:00.000Z" }],
+      "expected": [{ "key": "sales", "dismissible": false }]
+    },
+    {
+      "name": "done blocks a record that comes back after a close",
+      "candidates": [{ "id": "1", "key": "survey", "dismiss": { "enabled": true, "mode": "snooze", "snoozeHours": 1 } }, { "id": "2", "key": "other", "dismiss": { "enabled": true, "mode": "snooze", "snoozeHours": 1 } }],
+      "states": [{ "notificationId": "1", "doneAt": "2030-01-01T00:00:00.000Z" }, { "notificationId": "2", "dismissedAt": "2030-04-10T10:00:00.000Z", "snoozedUntil": "2030-04-10T11:00:00.000Z" }],
+      "expected": [{ "key": "other", "dismissible": true }],
+      "reasons": { "survey": "dismissed" }
+    },
+    {
+      "name": "chance 1 always shows and chance 0 never",
+      "candidates": [{ "id": "1", "key": "always", "frequency": { "chance": 1 } }, { "id": "2", "key": "never", "frequency": { "chance": 0 } }],
+      "expected": [{ "key": "always" }],
+      "reasons": { "never": "not_drawn" }
+    }
+  ],
+
+  "variants": [
+    {
+      "name": "a limit notice shows without a promotion",
+      "candidates": [{
+        "id": "1", "key": "quota-exceeded-pro",
+        "audience": { "attr": "usage.limitReached", "op": "eq", "value": true },
+        "variants": [{
+          "id": "v1",
+          "title": "Monthly limit reached! Sending is stopped until {{usage.resetAt|your limit resets}}.",
+          "body": "You've used {{usage.used}} of {{usage.limit}} SMS this month.\n{{promo.line}}",
+          "actions": [{ "label": "Upgrade Now!", "type": "checkout", "plan": "pro" }]
+        }]
+      }],
+      "facts": { "usage.limitReached": true, "promo.proActive": false },
+      "values": { "usage.used": 300, "usage.limit": 300, "usage.resetAt": "2030-04-17T09:30:00.000Z", "promo.line": "" },
+      "expected": [{
+        "key": "quota-exceeded-pro",
+        "title": "Monthly limit reached! Sending is stopped until {{usage.resetAt}}.",
+        "body": "You've used 300 of 300 SMS this month.",
+        "values": { "usage.resetAt": "2030-04-17T09:30:00.000Z" },
+        "actions": [{ "label": "Upgrade Now!", "type": "checkout", "plan": "pro" }]
+      }]
+    },
+    {
+      "name": "a promotion sets its interval on a Pro checkout only",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "{{promo.button}}", "type": "checkout", "plan": "pro" }, { "label": "Scale", "type": "checkout", "plan": "scale" }, { "label": "Learn More", "href": "https://x.example/pricing" }] }] }],
+      "values": { "promo.button": "Get 20% off" },
+      "checkoutIntervals": { "pro": "yearly" },
+      "expected": [{ "key": "a", "actions": [{ "label": "Get 20% off", "type": "checkout", "plan": "pro", "interval": "yearly" }, { "label": "Scale", "type": "checkout", "plan": "scale" }, { "label": "Learn More", "href": "https://x.example/pricing" }] }]
+    },
+    {
+      "name": "a live promotion decides before the stored interval, for its plan only",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "monthly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "monthly" }] }] }],
+      "checkoutIntervals": { "pro": "yearly" },
+      "expected": [{ "key": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "yearly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "monthly" }] }]
+    },
+    {
+      "name": "the stored interval counts without a promotion",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "monthly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "yearly" }] }] }],
+      "expected": [{ "key": "a", "actions": [{ "label": "Pro", "type": "checkout", "plan": "pro", "interval": "monthly" }, { "label": "Scale", "type": "checkout", "plan": "scale", "interval": "yearly" }] }]
+    },
+    {
+      "name": "no interval, an unknown one, and one on a link are not served",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "None", "type": "checkout", "plan": "pro" }, { "label": "Unknown", "type": "checkout", "plan": "pro", "interval": "weekly" }, { "label": "Link", "href": "/x", "interval": "yearly" }] }] }],
+      "expected": [{ "key": "a", "actions": [{ "label": "None", "type": "checkout", "plan": "pro" }, { "label": "Unknown", "type": "checkout", "plan": "pro" }, { "label": "Link", "href": "/x" }] }]
+    },
+    {
+      "name": "the condition picks the variant",
+      "candidates": [{ "id": "1", "key": "past-due", "variants": [
+        { "id": "v1", "title": "no hold", "when": { "attr": "subscription.paymentHold", "op": "eq", "value": false } },
+        { "id": "v2", "title": "hold", "when": { "attr": "subscription.paymentHold", "op": "eq", "value": true } }
+      ] }],
+      "facts": { "subscription.paymentHold": true },
+      "expected": [{ "key": "past-due", "variantId": "v2", "title": "hold" }]
+    },
+    {
+      "name": "the normal text shows when a fact could not be read",
+      "candidates": [{ "id": "1", "key": "past-due", "variants": [
+        { "id": "v1", "title": "no hold", "when": { "attr": "subscription.paymentHold", "op": "eq", "value": false } },
+        { "id": "v2", "title": "hold", "when": { "attr": "subscription.paymentHold", "op": "eq", "value": true } }
+      ] }],
+      "expected": [{ "key": "past-due", "variantId": "v1" }]
+    },
+    {
+      "name": "a variant with a missing value gives way to another",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "{{usage.used}}", "weight": 1000000 }, { "id": "v2", "title": "plain" }] }],
+      "expected": [{ "key": "a", "variantId": "v2" }]
+    },
+    {
+      "name": "no variant left is a missing value, also from a label",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "actions": [{ "label": "{{usage.used}}", "href": "/" }] }] }],
+      "expected": [],
+      "reasons": { "a": "missing_value" }
+    },
+    {
+      "name": "no variant for this case is no content",
+      "candidates": [{ "id": "1", "key": "a", "variants": [{ "id": "v1", "title": "a", "when": { "attr": "promo.proActive", "op": "eq", "value": true } }] }],
+      "expected": [],
+      "reasons": { "a": "disabled" }
+    },
+    {
+      "name": "a pop-up shows a Google Form with the account filled in",
+      "candidates": [{ "id": "1", "key": "survey", "placement": "modal", "embedUrl": "https://docs.google.com/forms/d/e/x/viewform?n={{user.name}}" }],
+      "values": { "user.name": "Ada L" },
+      "expected": [{ "key": "survey", "embedUrl": "https://docs.google.com/forms/d/e/x/viewform?n=Ada%20L" }]
+    },
+    {
+      "name": "another site is never embedded",
+      "candidates": [{ "id": "1", "key": "survey", "placement": "modal", "embedUrl": "https://docs.google.com.x.example/forms/" }],
+      "expected": [{ "key": "survey", "embedUrl": null }]
+    }
+  ],
+
+  "perPage": [
+    {
+      "name": "the page filter comes before the limit",
+      "candidates": [
+        { "id": "1", "key": "other-page", "priority": 9, "pages": ["/dashboard/webhooks"] },
+        { "id": "2", "key": "first", "priority": 5 },
+        { "id": "3", "key": "second", "priority": 4 }
+      ],
+      "page": "/dashboard",
+      "settings": { "maxTilesAtOnce": 1 },
+      "expected": [{ "key": "first" }],
+      "reasons": { "other-page": "other_page", "second": "capped" }
+    },
+    {
+      "name": "a notice for another page does not hide its group",
+      "candidates": [
+        { "id": "1", "key": "webhooks", "priority": 9, "group": "g", "pages": ["/dashboard/webhooks"] },
+        { "id": "2", "key": "everywhere", "priority": 5, "group": "g" }
+      ],
+      "page": "/dashboard",
+      "expected": [{ "key": "everywhere", "group": "g" }]
+    },
+    {
+      "name": "one page shows the first of a group",
+      "candidates": [
+        { "id": "1", "key": "webhooks", "priority": 9, "group": "g", "pages": ["/dashboard/webhooks"] },
+        { "id": "2", "key": "everywhere", "priority": 5, "group": "g" }
+      ],
+      "page": "/dashboard/webhooks",
+      "expected": [{ "key": "webhooks" }],
+      "reasons": { "everywhere": "group_collapsed" }
+    },
+    {
+      "name": "a system tile skips the limit and still takes a place",
+      "candidates": [
+        { "id": "1", "key": "system-a", "kind": "system", "priority": 2 },
+        { "id": "2", "key": "system-b", "kind": "system", "priority": 1 },
+        { "id": "3", "key": "campaign" }
+      ],
+      "settings": { "maxTilesAtOnce": 1 },
+      "expected": [{ "key": "system-a" }, { "key": "system-b" }],
+      "reasons": { "campaign": "capped" }
+    },
+    {
+      "name": "only a text with a usage value is volatile",
+      "candidates": [
+        { "id": "1", "key": "count", "priority": 3, "variants": [{ "id": "v1", "title": "a", "body": "{{usage.used}}" }] },
+        { "id": "2", "key": "date", "priority": 2, "variants": [{ "id": "v1", "title": "{{usage.resetAt|later}}" }] },
+        { "id": "3", "key": "version", "priority": 1, "variants": [{ "id": "v1", "title": "{{app.latestVersion}}" }] }
+      ],
+      "values": { "usage.used": 0, "app.latestVersion": "2.9.0" },
+      "expected": [{ "key": "count", "volatile": true }, { "key": "date", "volatile": true }, { "key": "version", "volatile": null }]
+    },
+    {
+      "name": "a form address with a usage value is volatile too",
+      "wholeFeed": true,
+      "candidates": [
+        { "id": "1", "key": "usage", "placement": "modal", "priority": 3, "embedUrl": "https://docs.google.com/forms/?used={{usage.used}}" },
+        { "id": "2", "key": "account", "placement": "modal", "priority": 2, "embedUrl": "https://docs.google.com/forms/?id={{user.id}}" },
+        { "id": "3", "key": "not-shown", "priority": 1, "embedUrl": "https://docs.google.com/forms/?used={{usage.used}}" }
+      ],
+      "values": { "usage.used": 240, "user.id": "a" },
+      "expected": [
+        { "key": "usage", "volatile": true, "embedUrl": "https://docs.google.com/forms/?used=240" },
+        { "key": "account", "volatile": null },
+        { "key": "not-shown", "volatile": null, "embedUrl": null }
+      ]
+    },
+    {
+      "name": "every match is served, with what the dashboard needs for its limits",
+      "wholeFeed": true,
+      "candidates": [
+        { "id": "1", "key": "system", "kind": "system" },
+        { "id": "2", "key": "messages-only", "priority": 2, "pages": ["/dashboard/messaging/*"], "showAfterSeconds": 5 },
+        { "id": "3", "key": "everywhere", "priority": 1, "pages": [] },
+        { "id": "4", "key": "modal-a", "placement": "modal", "priority": -1, "imageUrl": "https://x.example/a.png" },
+        { "id": "5", "key": "modal-b", "placement": "modal", "priority": -2, "imageUrl": "http://x.example/b.png" }
+      ],
+      "settings": { "maxTilesAtOnce": 1 },
+      "expected": [
+        { "key": "system", "rank": 1, "skipsLimit": true, "pages": null },
+        { "key": "messages-only", "rank": 2, "skipsLimit": null, "pages": ["/dashboard/messaging/*"], "showAfterSeconds": 5 },
+        { "key": "everywhere", "pages": null, "imageUrl": null },
+        { "key": "modal-a", "imageUrl": "https://x.example/a.png" },
+        { "key": "modal-b", "imageUrl": null }
+      ]
+    },
+    {
+      "name": "an open pop-up comes first, so the dashboard keeps it",
+      "wholeFeed": true,
+      "candidates": [{ "id": "1", "key": "high", "placement": "modal", "priority": 60 }, { "id": "2", "key": "open", "placement": "modal", "priority": 5 }],
+      "showing": ["2"],
+      "expected": [{ "key": "open" }, { "key": "high" }]
+    },
+    {
+      "name": "a pop-up takes no group while pop-ups are off",
+      "wholeFeed": true,
+      "candidates": [
+        { "id": "1", "key": "pop-up", "placement": "modal", "priority": 9, "group": "g" },
+        { "id": "2", "key": "tile", "priority": 5, "group": "g" }
+      ],
+      "settings": { "maxModalsPerLoad": 0 },
+      "expected": [{ "key": "tile", "rank": 1 }],
+      "reasons": { "pop-up": "capped" }
+    },
+    {
+      "name": "two system pop-ups never show together",
+      "candidates": [{ "id": "1", "key": "high", "kind": "system", "placement": "modal", "priority": 60 }, { "id": "2", "key": "low", "kind": "system", "placement": "modal" }],
+      "expected": [{ "key": "high" }],
+      "reasons": { "low": "capped" }
+    }
+  ],
+
+  "pages": [
+    { "name": "no page is every page", "pages": [], "path": "/dashboard", "expected": true },
+    { "name": "one page", "pages": ["/dashboard"], "path": "/dashboard/", "expected": true },
+    { "name": "one page is not the pages below", "pages": ["/dashboard"], "path": "/dashboard/account", "expected": false },
+    { "name": "a star is the page itself", "pages": ["/dashboard/messaging/*"], "path": "/dashboard/messaging", "expected": true },
+    { "name": "a star is everything below", "pages": ["/x", "/dashboard/messaging/*"], "path": "/dashboard/messaging/history/1", "expected": true },
+    { "name": "a star is not a page that starts the same", "pages": ["/dashboard/messaging/*"], "path": "/dashboard/messaging-old", "expected": false }
+  ],
+
+  "percentGroups": [
+    { "accountId": "000000000000000000000027", "bucket": 49, "percent": 50, "group": "new", "checkout": "new" },
+    { "accountId": "000000000000000000000014", "bucket": 50, "percent": 50, "group": "old", "checkout": "old" },
+    { "accountId": "000000000000000000000049", "bucket": 0, "percent": 1, "group": "new", "checkout": "new" },
+    { "accountId": "000000000000000000000049", "bucket": 0, "percent": 0, "group": "old", "checkout": null },
+    { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 99, "group": "old", "checkout": "old" },
+    { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 100, "group": "new", "checkout": "new" },
+    { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 10, "ownAccounts": ["00000000000000000000016b"], "group": "own", "checkout": "own" },
+    { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 0, "ownAccounts": ["00000000000000000000016b"], "group": "own", "checkout": "own" },
+    { "accountId": "507f1f77bcf86cd799439011", "bucket": 97, "percent": 0, "ownAccounts": ["00000000000000000000016b"], "group": "old", "checkout": null },
+    { "accountId": "00000000000000000000016b", "bucket": 99, "percent": 0, "engineEnabled": true, "group": "new", "checkout": "new" },
+    { "accountId": "507f1f77bcf86cd799439011", "bucket": 97, "percent": null, "group": "old", "checkout": null }
+  ],
+
+  "paymentHold": [
+    { "name": "past the grace period", "status": "past_due", "pastDueAt": "2030-04-07T12:00:00.000Z", "planName": "pro", "graceDays": 3, "expected": true },
+    { "name": "inside the grace period", "status": "past_due", "pastDueAt": "2030-04-07T12:00:01.000Z", "planName": "pro", "graceDays": 3, "expected": false },
+    { "name": "no grace period set", "status": "past_due", "pastDueAt": "2030-01-01T00:00:00.000Z", "planName": "pro", "graceDays": null, "expected": false },
+    { "name": "paid again", "status": "active", "pastDueAt": "2030-01-01T00:00:00.000Z", "planName": "pro", "graceDays": 3, "expected": false },
+    { "name": "no date", "status": "past_due", "pastDueAt": null, "planName": "pro", "graceDays": 3, "expected": false },
+    { "name": "the free plan", "status": "past_due", "pastDueAt": "2030-01-01T00:00:00.000Z", "planName": "free", "graceDays": 3, "expected": false },
+    { "name": "a custom plan", "status": "past_due", "pastDueAt": "2030-01-01T00:00:00.000Z", "planName": "custom-a", "graceDays": 3, "expected": false }
+  ],
+
+  "holdLimits": [
+    { "own": 5000, "free": 300, "expected": 300 },
+    { "own": 100, "free": 300, "expected": 100 },
+    { "own": -1, "free": 50, "expected": 50 },
+    { "own": 5000, "free": -1, "expected": 5000 }
+  ],
+
+  "planPercent": [
+    { "limit": 300, "used": 0, "planPercent": 0, "limitReached": false, "shownPercent": 0 },
+    { "limit": 300, "used": 240, "planPercent": 80, "limitReached": false, "shownPercent": 80 },
+    { "limit": 300, "used": 299, "planPercent": 100, "limitReached": false, "shownPercent": 99 },
+    { "limit": 300, "used": 300, "planPercent": 100, "limitReached": true, "shownPercent": 100 },
+    { "limit": 5000, "used": 5200, "planPercent": 104, "limitReached": true, "shownPercent": 104 },
+    { "limit": -1, "used": 900, "planPercent": 0, "limitReached": false, "shownPercent": 0 },
+    { "limit": 0, "used": 0, "planPercent": 100, "limitReached": true, "shownPercent": 100 },
+    { "limit": 0, "used": 5, "planPercent": 100, "limitReached": true, "shownPercent": 100 }
+  ]
+}
