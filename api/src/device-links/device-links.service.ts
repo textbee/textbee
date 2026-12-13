@@ -1,5 +1,6 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
+import { Cron, CronExpression } from '@nestjs/schedule'
 import { InjectThrottlerStorage, ThrottlerStorage } from '@nestjs/throttler'
 import { Model, Types } from 'mongoose'
 import { AuthService } from '../auth/auth.service'
@@ -11,6 +12,7 @@ import {
 import { BillingService } from '../billing/billing.service'
 import { canonicalAddress, resolveClientAddress } from '../common/client-address'
 import { resolveSetting } from '../gateway/app-settings'
+import { installSourceFor } from '../gateway/install-source'
 import { normalizeOsFields } from '../gateway/os-version'
 import { deviceVersionCode } from '../gateway/push-ownership'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
@@ -24,9 +26,12 @@ import {
   BrowserDevice,
   ChoiceDevice,
   Choices,
+  DeviceUpgrade,
   NetworkFacts,
   checkChoice,
+  limitBlocks,
   m2Text,
+  phoneLimitText,
   networkFacts,
   networkMatch,
   emailDeviceNames,
@@ -91,6 +96,12 @@ const NEVER_APPROVED_KEEP_MS = 7 * DAY_MS
 export const SIGN_IN_MIN_VERSION_CODE = 23
 const RECENT_DEVICE_MS = 30 * DAY_MS
 const THROTTLER_NAME = 'device-link'
+// The limit notice waits this long after a code expires, so a second try that
+// works sends none
+export const LIMIT_NOTICE_WAIT_MS = 5 * MINUTE_MS
+// Older requests are left alone, for example after a long stop of the server
+export const LIMIT_NOTICE_MAX_AGE_MS = DAY_MS
+const LIMIT_NOTICE_BATCH = 200
 export const EMAIL_TEMPLATE_KEY = 'T4'
 
 export const ERRORS = {
@@ -113,7 +124,8 @@ const BROWSER_HEADERS = ['origin', 'sec-fetch-mode', 'sec-fetch-site']
 
 export const POLL_TEXTS = {
   denied: 'The request was cancelled.',
-  limit: 'Your plan has no room for another active device. Start again and choose a device to replace.',
+  limit:
+    'This phone was not connected. Your plan has no room for another active device. Start again and choose the device this phone replaces, or turn off a device in the textbee dashboard first.',
   expired: 'The code expired. Tap "Sign in with textbee" to try again.',
 }
 
@@ -369,10 +381,10 @@ export class DeviceLinksService {
           { _id: link._id, status: 'pending' },
           { $set: { status: 'expired' } },
         )
-        if (ended.matchedCount > 0) return this.expired()
+        if (ended.matchedCount > 0) return this.expired(link)
         // An approval or a cancel came first: answer from the state it left
         const fresh = await this.deviceLinkModel.findOne({ _id: link._id }).lean()
-        return fresh && fresh.status !== 'pending' ? this.answerFor(fresh, now) : this.expired()
+        return fresh && fresh.status !== 'pending' ? this.answerFor(fresh, now) : this.expired(link)
       }
       case 'denied':
         return this.deniedAnswer(link)
@@ -399,8 +411,17 @@ export class DeviceLinksService {
     }
   }
 
-  private expired(): PollAnswer {
-    return { status: 'expired', message: POLL_TEXTS.expired }
+  private async expired(link?: DeviceLink): Promise<PollAnswer> {
+    const limit = link?.limitReachedBy ? await this.limitAnswer(link) : null
+    return { status: 'expired', message: limit ?? POLL_TEXTS.expired }
+  }
+
+  // Why the device limit stopped this request, or null when the account has no limit
+  private async limitAnswer(link: DeviceLink): Promise<string | null> {
+    const owner = link.limitReachedBy ?? link.user
+    const limit = owner ? await this.deviceLimit(owner) : null
+    if (limit === null) return null
+    return phoneLimitText(limit, !!(await this.deviceUpgrade(link, owner, limit)))
   }
 
   private async deniedAnswer(link: DeviceLink): Promise<PollAnswer> {
@@ -408,10 +429,10 @@ export class DeviceLinksService {
       return { status: 'denied', message: ERRORS.cannotConnect }
     }
     if (link.deniedReason === 'device-limit') {
-      const limit = link.user ? await this.deviceLimit(link.user) : null
-      return { status: 'denied', message: limit !== null ? m2Text(limit) : POLL_TEXTS.limit }
+      return { status: 'denied', message: (await this.limitAnswer(link)) ?? POLL_TEXTS.limit }
     }
-    return { status: 'denied', message: POLL_TEXTS.denied }
+    const limit = link.limitReachedBy ? await this.limitAnswer(link) : null
+    return { status: 'denied', message: limit ?? POLL_TEXTS.denied }
   }
 
   private pendingAnswer(): PollAnswer {
@@ -476,9 +497,19 @@ export class DeviceLinksService {
           const active = await this.deviceModel.countDocuments({ user: user._id, enabled: true })
           if (active >= limit) {
             await this.deviceLinkModel.updateOne(mine, {
-              $set: { status: 'denied', deniedReason: 'device-limit' },
+              $set: {
+                status: 'denied',
+                deniedReason: 'device-limit',
+                limitReachedBy: user._id,
+              },
             })
-            return { status: 'denied', message: m2Text(limit) }
+            return {
+              status: 'denied',
+              message: phoneLimitText(
+                limit,
+                !!(await this.deviceUpgrade(link, user._id, limit)),
+              ),
+            }
           }
         }
       }
@@ -741,6 +772,84 @@ export class DeviceLinksService {
     }
   }
 
+  // The plan the page may offer at the limit. None when the app came from a
+  // store whose rules forbid a way to buy from inside the app.
+  private async deviceUpgrade(
+    link: DeviceLink,
+    userId: Types.ObjectId,
+    limit: number,
+  ): Promise<DeviceUpgrade | null> {
+    if (installSourceFor(link.installerPackage) === 'play_store') return null
+    try {
+      return (await this.billingService.deviceUpgradeFor(String(userId), limit)) ?? null
+    } catch (error) {
+      this.logger.error(`device upgrade lookup failed: ${error?.message ?? error}`)
+      return null
+    }
+  }
+
+  /**
+   * Tells accounts the device limit kept a phone out, by the same notice and
+   * email as the API key setup. It runs after the code expired, so a user who
+   * replaced a device, made room or got in on a second try hears nothing.
+   */
+  @Cron(CronExpression.EVERY_5_MINUTES, { waitForCompletion: true })
+  async runLimitNotices(): Promise<void> {
+    await this.sendLimitNotices(new Date())
+  }
+
+  async sendLimitNotices(now: Date): Promise<void> {
+    try {
+      const links = await this.deviceLinkModel
+        .find({
+          status: { $in: ['pending', 'expired', 'denied'] },
+          expiresAt: {
+            $gt: new Date(now.getTime() - LIMIT_NOTICE_MAX_AGE_MS),
+            $lte: new Date(now.getTime() - LIMIT_NOTICE_WAIT_MS),
+          },
+          limitReachedBy: { $exists: true },
+          limitCheckedAt: { $exists: false },
+        })
+        .limit(LIMIT_NOTICE_BATCH)
+        .lean()
+      for (const link of links) {
+        try {
+          await this.sendLimitNotice(link, now)
+        } catch (error) {
+          this.logger.error(`device limit notice failed: ${error?.message ?? error}`)
+        }
+      }
+    } catch (error) {
+      this.logger.error(`device limit notices failed: ${error?.message ?? error}`)
+    }
+  }
+
+  private async sendLimitNotice(link: DeviceLink, now: Date): Promise<void> {
+    // Claimed first, so two servers never both send
+    const claimed = await this.deviceLinkModel.updateOne(
+      { _id: link._id, limitCheckedAt: { $exists: false } },
+      { $set: { limitCheckedAt: now } },
+    )
+    if (claimed.matchedCount === 0) return
+    const userId = link.limitReachedBy
+    const user = (await this.usersService.findOne({ _id: userId })) as AccountUser | null
+    if (!user || user.isBanned || user.accountDeletionRequestedAt) return
+
+    const limit = await this.deviceLimit(userId)
+    if (limit === null) return
+    const active = await this.deviceModel.countDocuments({ user: userId, enabled: true })
+    if (active < limit) return
+    const connectedSince =
+      (await this.deviceLinkModel.exists({
+        user: userId,
+        createdAt: { $gte: link.createdAt },
+        status: { $in: APPROVED_STATES },
+      })) ||
+      (await this.deviceModel.exists({ user: userId, createdAt: { $gte: link.createdAt } }))
+    if (connectedSince) return
+    await this.billingService.notifyDeviceLimitReached(userId, limit, active)
+  }
+
   // Each lookup, approve and deny counts before the code is read, in one
   // increment, so a parallel burst cannot pass the cap. A user who reached
   // the wrong-code limit is refused before the code is read as well.
@@ -869,6 +978,8 @@ export class DeviceLinksService {
     const match = networkMatch(link, browser)
     const strong = match === 'exact' || match === 'seen'
     const same = match !== 'none'
+    const limit = await this.deviceLimit(user._id)
+    const activeCount = devices.filter((device) => device.enabled === true).length
     const choices = buildChoices({
       request: {
         brand: link.brand,
@@ -879,8 +990,12 @@ export class DeviceLinksService {
       },
       devices: choiceDevices,
       otherAccountDevice,
-      limit: await this.deviceLimit(user._id),
-      activeCount: devices.filter((device) => device.enabled === true).length,
+      limit,
+      activeCount,
+      upgrade:
+        limit !== null && activeCount >= limit
+          ? await this.deviceUpgrade(link, user._id, limit)
+          : null,
       strongSameNetwork: strong,
       now,
       preferredDeviceId,
@@ -932,7 +1047,15 @@ export class DeviceLinksService {
         cleanObjectId(preferredDevice),
         parseBrowserDevice(browser),
       )
-    if (view === 'pending') await this.recordLookup(link, match, browserNetwork, modelMatch)
+    if (view === 'pending') {
+      await this.recordLookup(
+        link,
+        match,
+        browserNetwork,
+        modelMatch,
+        limitBlocks(choices) ? user._id : undefined,
+      )
+    }
     return {
       mode: choices.mode,
       status: view,
@@ -961,6 +1084,7 @@ export class DeviceLinksService {
     match: NetworkMatch,
     browser: NetworkFacts,
     modelMatch: boolean,
+    limitReachedBy: Types.ObjectId | undefined,
   ): Promise<void> {
     const fields: Record<string, unknown> = {
       browserMatch: match,
@@ -968,6 +1092,7 @@ export class DeviceLinksService {
       browserNetKind: browser.netKind,
       browserAsn: browser.asn,
       browserCountry: browser.country,
+      limitReachedBy,
     }
     const $set: Record<string, unknown> = {}
     const $unset: Record<string, ''> = {}
@@ -1024,7 +1149,7 @@ export class DeviceLinksService {
     if (chosen.ok === false) {
       if (chosen.reason === 'limit' && choices.deviceLimit.limit !== null) {
         throw fail(HttpStatus.CONFLICT, {
-          error: m2Text(choices.deviceLimit.limit),
+          error: m2Text(choices.deviceLimit.limit, !!choices.deviceLimit.upgrade),
           code: 'DEVICE_LIMIT',
         })
       }

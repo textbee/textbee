@@ -408,7 +408,14 @@ export interface DeviceLinkLookup {
   defaultChoice?: { currentDefaultName: string | null } | null
   defaultName?: string
   // limit is null on a plan without a device limit
-  deviceLimit?: { limit: number | null; active: number; reached: boolean }
+  deviceLimit?: {
+    limit: number | null
+    active: number
+    reached: boolean
+    // The next plan with room for more devices, when the page may offer it;
+    // its deviceLimit is null for no limit
+    upgrade?: { plan: string; name: string; deviceLimit: number | null } | null
+  }
   // A Device ID, 'new', or null
   suggested: string | null
   message: string | null

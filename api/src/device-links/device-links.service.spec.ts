@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common'
 import { ThrottlerStorageService } from '@nestjs/throttler'
 import { Types } from 'mongoose'
 import { setPlatformValues } from '../gateway/app-settings'
-import { TEXTS, m2Text } from './device-link-choices'
+import { TEXTS, m2Text, phoneLimitText } from './device-link-choices'
 import * as input from './device-link-input'
 import {
   DeviceLinksService,
@@ -89,6 +89,9 @@ function applyUpdate(row: Row, update: Row, inserting: boolean) {
 
 class Query<T> implements PromiseLike<T> {
   constructor(private readonly run: () => T) {}
+  limit() {
+    return this
+  }
   lean() {
     return Promise.resolve(this.run())
   }
@@ -218,6 +221,8 @@ describe('DeviceLinksService', () => {
   let storage: ThrottlerStorageService
   let limit: number
   let sendTemplated: jest.Mock
+  let notifyDeviceLimitReached: jest.Mock
+  let deviceUpgradeFor: jest.Mock
   let users: Map<string, Row>
   let service: DeviceLinksService
   let authService: {
@@ -282,6 +287,8 @@ describe('DeviceLinksService', () => {
     storage = new ThrottlerStorageService()
     limit = -1
     sendTemplated = jest.fn().mockResolvedValue('sent')
+    notifyDeviceLimitReached = jest.fn().mockResolvedValue(undefined)
+    deviceUpgradeFor = jest.fn().mockResolvedValue(null)
     alice = { _id: new Types.ObjectId(), email: 'alice@example.com', emailVerifiedAt: new Date() }
     bob = { _id: new Types.ObjectId(), email: 'bob@example.com' }
     users = new Map([alice, bob].map((user) => [String(user._id), user]))
@@ -332,7 +339,11 @@ describe('DeviceLinksService', () => {
       smsRows as any,
       storage,
       authService as any,
-      { getUserLimits: jest.fn(async () => ({ deviceLimit: limit })) } as any,
+      {
+        getUserLimits: jest.fn(async () => ({ deviceLimit: limit })),
+        notifyDeviceLimitReached,
+        deviceUpgradeFor,
+      } as any,
       {
         findOne: jest.fn(async ({ _id }) => users.get(String(_id)) ?? null),
         markMilestone: jest.fn().mockResolvedValue(true),
@@ -867,14 +878,188 @@ describe('DeviceLinksService', () => {
     })
   })
 
+  describe('at the device limit', () => {
+    const MINUTE = 60 * 1000
+    const pro = { plan: 'pro', name: 'Pro', deviceLimit: 5 }
+    const later = (minutes: number) => new Date(Date.now() + minutes * MINUTE)
+    let used: Row
+
+    beforeEach(() => {
+      limit = 1
+      used = devices.seed({
+        user: alice._id,
+        brand: 'samsung',
+        model: 'A34',
+        enabled: true,
+        createdAt: new Date(Date.now() - 60 * MINUTE),
+      })
+    })
+
+    const openPage = async (body: Row = createBody) => {
+      const created = await start(body)
+      const data = await service.lookup(alice as any, created.displayCode, browser())
+      return { created, data, row: linkOf(created.displayCode) }
+    }
+
+    it('offers the bigger plan on the page and names it in the text', async () => {
+      deviceUpgradeFor.mockResolvedValue(pro)
+      const { data } = await openPage()
+      expect(deviceUpgradeFor).toHaveBeenCalledWith(String(alice._id), 1)
+      expect(data.deviceLimit).toEqual({ limit: 1, active: 1, reached: true, upgrade: pro })
+      const add = data.options.find((option) => option.type === 'new')
+      expect(add.warning.text).toBe(m2Text(1, true))
+    })
+
+    it('offers no plan to an app from the store, on the page and on the phone', async () => {
+      deviceUpgradeFor.mockResolvedValue(pro)
+      const { created, data } = await openPage({
+        ...createBody,
+        installerPackage: 'com.android.vending',
+      })
+      expect(data.deviceLimit.upgrade).toBeNull()
+      expect(JSON.stringify(data)).not.toMatch(/upgrade your plan/i)
+      await service.deny(alice as any, created.displayCode)
+      const { message } = await poll(created.pollToken)
+      expect(message).toBe(phoneLimitText(1))
+      expect(message).not.toMatch(/upgrade/i)
+    })
+
+    it('still answers the page when the plan lookup fails', async () => {
+      deviceUpgradeFor.mockRejectedValue(new Error('down'))
+      const { data } = await openPage()
+      expect(data.deviceLimit.upgrade).toBeNull()
+      expect(data.options.find((option) => option.type === 'new').warning.text).toBe(m2Text(1))
+    })
+
+    it('tells the phone the reason after a cancel and after the code expired', async () => {
+      deviceUpgradeFor.mockResolvedValue(pro)
+      const first = await openPage()
+      await service.deny(alice as any, first.created.displayCode)
+      expect(await poll(first.created.pollToken)).toEqual({
+        status: 'denied',
+        message: phoneLimitText(1, true),
+      })
+      const second = await openPage()
+      backdate(second.row, 'expiresAt', 11 * MINUTE)
+      expect(await poll(second.created.pollToken)).toEqual({
+        status: 'expired',
+        message: phoneLimitText(1, true),
+      })
+    })
+
+    it('keeps the plain texts for a request the limit did not stop', async () => {
+      limit = 2
+      const { created, row } = await openPage()
+      expect(row.limitReachedBy).toBeUndefined()
+      await service.deny(alice as any, created.displayCode)
+      expect((await poll(created.pollToken)).message).toBe(POLL_TEXTS.denied)
+    })
+
+    it('sends one notice after the code expired, and not before', async () => {
+      const { row } = await openPage()
+      expect(String(row.limitReachedBy)).toBe(String(alice._id))
+      await service.sendLimitNotices(later(14))
+      expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
+      await service.sendLimitNotices(later(16))
+      await service.sendLimitNotices(later(21))
+      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(1)
+      expect(notifyDeviceLimitReached).toHaveBeenCalledWith(alice._id, 1, 1)
+    })
+
+    it('sends a notice after a cancel and after a limit reached at delivery', async () => {
+      const { created } = await openPage()
+      await service.deny(alice as any, created.displayCode)
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(1)
+
+      used.enabled = false
+      const next = await start()
+      await service.approve(alice as any, next.displayCode, { action: 'new' }, browser())
+      used.enabled = true
+      expect((await poll(next.pollToken)).status).toBe('denied')
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(2)
+    })
+
+    it('sends nothing to a user who replaced a device', async () => {
+      const { created } = await openPage()
+      await service.approve(
+        alice as any,
+        created.displayCode,
+        { action: 'reconnect', deviceId: String(used._id) },
+        browser(),
+      )
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
+    })
+
+    it('sends nothing to a user who got in on a second try', async () => {
+      const first = await openPage()
+      await service.deny(alice as any, first.created.displayCode)
+      const second = await start()
+      await service.approve(
+        alice as any,
+        second.displayCode,
+        { action: 'reconnect', deviceId: String(used._id) },
+        browser(),
+      )
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
+    })
+
+    it('sends nothing once the account has room, by a device turned off or a bigger plan', async () => {
+      await openPage()
+      used.enabled = false
+      await service.sendLimitNotices(later(16))
+      used.enabled = true
+      await openPage()
+      limit = 5
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
+    })
+
+    it('clears the mark when a second look finds room', async () => {
+      const { created, row } = await openPage()
+      used.enabled = false
+      await service.lookup(alice as any, created.displayCode, browser())
+      expect(row.limitReachedBy).toBeUndefined()
+    })
+
+    it('does not mark a phone the account has already', async () => {
+      Object.assign(used, {
+        brand: 'Google',
+        model: 'Pixel 8',
+        phoneIdSource: 'sign-in',
+        phoneSigner: 'S1',
+      })
+      const probe = await start()
+      used.phoneId = linkOf(probe.displayCode).phoneId
+      const { row } = await openPage()
+      expect(row.limitReachedBy).toBeUndefined()
+    })
+
+    it('sends nothing to a banned account, and one failure does not stop the rest', async () => {
+      await openPage()
+      alice.isBanned = true
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
+      alice.isBanned = false
+      await openPage()
+      await openPage()
+      notifyDeviceLimitReached.mockRejectedValueOnce(new Error('down'))
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(2)
+    })
+  })
+
   describe('key delivery', () => {
     it('denies a new device when the limit was reached after approval', async () => {
       limit = 1
       const created = await start()
       await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
       devices.seed({ user: alice._id, enabled: true, brand: 'x', model: 'y' })
-      expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: m2Text(1) })
-      expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: m2Text(1) })
+      expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: phoneLimitText(1) })
+      expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: phoneLimitText(1) })
       expect(apiKeys.rows).toHaveLength(0)
       expect(devices.rows).toHaveLength(1)
       // Denied after approval, so it stays like any approved request
@@ -1136,7 +1321,7 @@ describe('DeviceLinksService', () => {
       const created = await start()
       await service.approve(alice as any, created.displayCode, { action: 'new' }, browser())
       devices.seed({ user: alice._id, enabled: true, brand: 'x', model: 'y' })
-      expect((await poll(created.pollToken)).message).toBe(m2Text(1))
+      expect((await poll(created.pollToken)).message).toBe(phoneLimitText(1))
       limit = -1
       expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: POLL_TEXTS.limit })
     })
@@ -1258,7 +1443,7 @@ describe('DeviceLinksService', () => {
         deviceId: new Types.ObjectId(),
       })
       devices.seed({ user: alice._id, enabled: true, brand: 'x', model: 'y' })
-      expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: m2Text(1) })
+      expect(await poll(created.pollToken)).toEqual({ status: 'denied', message: phoneLimitText(1) })
       expect(devices.rows).toHaveLength(1)
       expect(apiKeys.rows).toHaveLength(0)
     })

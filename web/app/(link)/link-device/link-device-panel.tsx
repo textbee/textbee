@@ -35,6 +35,7 @@ import { ApiEndpoints } from '@/config/api'
 import { Routes } from '@/config/routes'
 import { toast } from '@/hooks/use-toast'
 import httpBrowserClient from '@/lib/httpBrowserClient'
+import { checkoutPath, findPlanTier } from '@/lib/plans'
 import { signOutTo } from '@/lib/sign-out'
 import CodeInput, { incompleteCodeButtonClass } from '@/components/shared/code-input'
 import { HintPopover } from '@/components/shared/hint-popover'
@@ -124,6 +125,26 @@ export function turnOnLimitText(
   const on =
     typeof active === 'number' ? `, and ${active} ${active === 1 ? 'is' : 'are'} on` : ''
   return `Your plan allows ${devices}${on}. Turn one off first.`
+}
+
+export const DEVICE_LIMIT_CHECKOUT_SOURCE = 'app_device_limit'
+
+/** The upgrade link at the device limit, or null when the server offers none. */
+export function upgradeOffer(
+  deviceLimit: DeviceLinkLookup['deviceLimit']
+): { href: string; label: string } | null {
+  const upgrade = deviceLimit?.upgrade
+  if (!upgrade || typeof upgrade !== 'object' || !findPlanTier(upgrade.plan)) {
+    return null
+  }
+  const room =
+    typeof upgrade.deviceLimit === 'number'
+      ? ` for up to ${upgrade.deviceLimit} devices`
+      : ''
+  return {
+    href: checkoutPath(upgrade.plan, undefined, DEVICE_LIMIT_CHECKOUT_SOURCE),
+    label: `Upgrade to ${upgrade.name}${room}`,
+  }
 }
 
 type TurnOnBox = { default: boolean; allowed: boolean; disconnectedAt: string | null }
@@ -1229,6 +1250,14 @@ function Approval({
           sent.current = null
         }
         setData(fresh)
+        // Room was made for this phone, so the way that was closed is picked
+        if (
+          shown.choice === null &&
+          fresh.suggested === 'new' &&
+          fresh.options?.some((option) => option.type === 'new' && option.allowed)
+        ) {
+          setChoice('new')
+        }
       }
     } catch {
       // The choices on screen stay; the link lets the user try again
@@ -1238,9 +1267,11 @@ function Approval({
     }
   }, [source.code, preferredDevice, browserDevice])
 
-  // Only while a box is locked by the device limit: coming back from Devices
-  // in another tab reads the choices again
-  const limitLocked = devices.some((option) => turnOnBoxOf(option)?.allowed === false)
+  // Only while the device limit closes a choice: coming back from Devices or
+  // the checkout in another tab reads the choices again
+  const limitLocked =
+    newOption?.allowed === false ||
+    devices.some((option) => turnOnBoxOf(option)?.allowed === false)
   useEffect(() => {
     if (!limitLocked) return
     const onReturn = () => {
@@ -1394,30 +1425,9 @@ function Approval({
         >
           {!box.allowed ? (
             <>
-              {turnOnLimitText(data.deviceLimit?.limit, data.deviceLimit?.active)}{' '}
-              <a
-                href={Routes.dashboard}
-                target='_blank'
-                rel='noopener noreferrer'
-                className='rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-              >
-                {TEXT.openDevices}
-              </a>{' '}
-              {rechecking ? (
-                <span className='text-muted-foreground'>{TEXT.checking}</span>
-              ) : (
-                <button
-                  type='button'
-                  onClick={() => {
-                    lastRecheck.current = 0
-                    void recheck()
-                  }}
-                  disabled={busy !== null}
-                  className='rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-                >
-                  {TEXT.checkAgain}
-                </button>
-              )}
+              {turnOnLimitText(data.deviceLimit?.limit, data.deviceLimit?.active)}
+              {/* The links show once: on the add line when that is closed too */}
+              {newOption?.allowed !== false && <> {limitActions}</>}
             </>
           ) : box.disconnectedAt !== null ? (
             disconnectedText(box.disconnectedAt)
@@ -1542,6 +1552,49 @@ function Approval({
     </div>
   )
 
+  // The ways out of the device limit. The links open in a new tab, so the
+  // code on this page stays.
+  const offer = upgradeOffer(data.deviceLimit)
+  const limitActions = (
+    <>
+      <a
+        href={Routes.dashboard}
+        target='_blank'
+        rel='noopener noreferrer'
+        className={textLinkClass}
+      >
+        {TEXT.openDevices}
+      </a>{' '}
+      {offer && (
+        <>
+          <a
+            href={offer.href}
+            target='_blank'
+            rel='noopener noreferrer'
+            className={textLinkClass}
+          >
+            {offer.label}
+          </a>{' '}
+        </>
+      )}
+      {rechecking ? (
+        <span className='text-muted-foreground'>{TEXT.checking}</span>
+      ) : (
+        <button
+          type='button'
+          onClick={() => {
+            lastRecheck.current = 0
+            void recheck()
+          }}
+          disabled={busy !== null}
+          className={textLinkClass}
+        >
+          {TEXT.checkAgain}
+        </button>
+      )}
+    </>
+  )
+
   const newRow = (option: DeviceLinkNewOption) => {
     const warningId = `${idBase}-w-new`
     return (
@@ -1575,6 +1628,11 @@ function Approval({
         {option.warning?.text && (
           <div className='pl-7'>
             <Warning id={warningId} text={option.warning.text} code={option.warning.code} />
+            {option.warning.code === 'M2' && (
+              <p className='mt-1 flex flex-wrap gap-x-4 gap-y-1 pl-[18px] text-xs leading-5'>
+                {limitActions}
+              </p>
+            )}
           </div>
         )}
         {choice === 'new' && <div className='mt-3 pl-7'>{nameField}</div>}

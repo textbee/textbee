@@ -326,6 +326,77 @@ describe('link page with a code in the address', () => {
     expect(connect).toBeEnabled()
   })
 
+  describe('when the plan has no room for the phone', () => {
+    const limitText =
+      'Your plan allows 1 active device, and it is in use. Choose the device this phone replaces, turn off a device, or upgrade your plan.'
+    const full = (upgrade: unknown = { plan: 'pro', name: 'Pro', deviceLimit: 5 }) =>
+      HttpResponse.json({
+        data: lookupData({
+          suggested: null,
+          deviceLimit: { limit: 1, active: 1, reached: true, upgrade } as never,
+          options: [
+            {
+              type: 'new',
+              allowed: false,
+              warning: { code: 'M2', text: limitText },
+              group: 'main',
+            },
+          ],
+        }),
+      })
+    const room = () =>
+      HttpResponse.json({
+        data: lookupData({
+          suggested: 'new',
+          deviceLimit: { limit: 5, active: 1, reached: false, upgrade: null },
+          options: [{ type: 'new', allowed: true, warning: null, group: 'main' }],
+        }),
+      })
+
+    it('says why and offers Devices and the bigger plan in a new tab', async () => {
+      mockApi({ lookup: () => full() })
+      renderPanel('K7QX-2M9P')
+      expect(await screen.findByText(limitText)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: TEXT.openDevices })).toHaveAttribute(
+        'target',
+        '_blank'
+      )
+      const upgrade = screen.getByRole('link', { name: 'Upgrade to Pro for up to 5 devices' })
+      expect(upgrade).toHaveAttribute('target', '_blank')
+      expect(upgrade).toHaveAttribute(
+        'href',
+        '/checkout/pro?billingInterval=yearly&from=app_device_limit'
+      )
+    })
+
+    it.each([
+      ['none', null],
+      ['an unknown plan', { plan: 'gold', name: 'Gold', deviceLimit: 9 }],
+    ])('shows no upgrade link when the server offers %s', async (_, upgrade) => {
+      mockApi({ lookup: () => full(upgrade) })
+      renderPanel('K7QX-2M9P')
+      await screen.findByRole('link', { name: TEXT.openDevices })
+      expect(screen.queryByRole('link', { name: /Upgrade/ })).toBeNull()
+    })
+
+    it('reads the choices again on return and picks the new device once there is room', async () => {
+      let lookups = 0
+      const calls = mockApi({ lookup: () => (++lookups === 1 ? full() : room()) })
+      renderPanel('K7QX-2M9P')
+      await screen.findByText(limitText)
+      expect(screen.getByRole('button', { name: 'Connect device' })).toBeDisabled()
+      window.dispatchEvent(new Event('focus'))
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Connect device' })).toBeEnabled()
+      )
+      expect(screen.queryByText(limitText)).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+      await screen.findByText(TEXT.done)
+      expect(calls.approvals).toHaveLength(1)
+      expect(calls.approvals[0]).toMatchObject({ action: 'new' })
+    })
+  })
+
   it('shows the same-phone reminder as plain text and keeps real warnings amber', async () => {
     const w1 = 'Choose this only if it is the same phone.'
     const base = lookupData()

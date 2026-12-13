@@ -193,6 +193,15 @@ export class DeviceLink {
   @Prop({ type: String, enum: ['device-limit', 'account'] })
   deniedReason?: 'device-limit' | 'account'
 
+  // The account the device limit stopped in this request; unset again when
+  // the account has room
+  @Prop({ type: SchemaTypes.ObjectId })
+  limitReachedBy?: Types.ObjectId
+
+  // When the limit notice of this request was decided, so it happens once
+  @Prop({ type: Date })
+  limitCheckedAt?: Date
+
   @Prop({ type: Number, default: 0 })
   repeatCount: number
 

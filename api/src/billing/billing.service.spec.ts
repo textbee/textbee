@@ -2850,6 +2850,42 @@ describe('BillingService - webhook limit', () => {
     else process.env.MAX_WEBHOOKS_PER_USER = originalEnv
   })
 
+  describe('the next plan for more devices', () => {
+    const plans = [
+      { name: 'scale', deviceLimit: 15 },
+      { name: 'pro', deviceLimit: 5 },
+    ]
+    const onSale = (rows: Array<{ name: string; deviceLimit?: number }>) => {
+      ;(mockPlanModel as any).find = jest.fn(async (filter: any) =>
+        rows.filter((row) => filter.name.$in.includes(row.name)),
+      )
+    }
+    beforeEach(() => onSale(plans))
+
+    it.each([
+      ['no subscription', null, 1, { plan: 'pro', name: 'Pro', deviceLimit: 5 }],
+      ['free with a raised limit', { plan: { name: 'free' } }, 5, { plan: 'scale', name: 'Scale', deviceLimit: 15 }],
+      ['Pro', { status: 'active', plan: { name: 'pro' } }, 5, { plan: 'scale', name: 'Scale', deviceLimit: 15 }],
+      ['Pro with a higher own limit', { status: 'active', plan: { name: 'pro' } }, 20, null],
+      ['the biggest plan', { status: 'active', plan: { name: 'scale' } }, 15, null],
+      ['a custom plan', { status: 'active', plan: { name: 'custom-acme' } }, 3, null],
+      ['a payment that is due', { status: 'past_due', plan: { name: 'pro' } }, 5, null],
+    ])('%s', async (_, subscription, limit, expected) => {
+      subscribed(subscription as any)
+      expect(await service.deviceUpgradeFor(userId, limit as number)).toEqual(expected)
+    })
+
+    it('reads a plan without a device limit as unlimited', async () => {
+      onSale([{ name: 'pro' }])
+      subscribed(null)
+      expect(await service.deviceUpgradeFor(userId, 1)).toEqual({
+        plan: 'pro',
+        name: 'Pro',
+        deviceLimit: null,
+      })
+    })
+  })
+
   it('uses the subscription override over the plan value', async () => {
     subscribed({
       customWebhookLimit: 40,

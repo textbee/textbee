@@ -23,10 +23,24 @@ export const TEXTS = {
     'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.',
 }
 
-export function m2Text(limit: number): string {
-  return limit === 1
-    ? 'Your plan allows 1 active device. To connect this phone, choose a device below. This phone takes its place.'
-    : `Your plan allows ${limit} active devices. To connect this phone, choose a device below. This phone takes its place.`
+const limitReason = (limit: number) =>
+  limit === 1
+    ? 'Your plan allows 1 active device, and it is in use.'
+    : `Your plan allows ${limit} active devices, and all of them are in use.`
+
+/** The link page's text at the device limit: the reason and each way to go on. */
+export function m2Text(limit: number, canUpgrade = false): string {
+  return canUpgrade
+    ? `${limitReason(limit)} Choose the device this phone replaces, turn off a device, or upgrade your plan.`
+    : `${limitReason(limit)} Choose the device this phone replaces, or turn off a device.`
+}
+
+/** The phone's text when the device limit stopped a sign-in. */
+export function phoneLimitText(limit: number, canUpgrade = false): string {
+  const fix = canUpgrade
+    ? 'turn off a device or upgrade your plan in the textbee dashboard first.'
+    : 'turn off a device in the textbee dashboard first.'
+  return `This phone was not connected. ${limitReason(limit)} Start again and choose the device this phone replaces, or ${fix}`
 }
 
 export type ChoiceDevice = {
@@ -88,7 +102,16 @@ export type NewOption = {
   group: 'main'
 }
 
-export type DeviceLimitInfo = { limit: number | null; active: number; reached: boolean }
+// The next plan with room for more devices; its deviceLimit is null for no limit
+export type DeviceUpgrade = { plan: string; name: string; deviceLimit: number | null }
+
+export type DeviceLimitInfo = {
+  limit: number | null
+  active: number
+  reached: boolean
+  // Set only at the limit, when the page may offer a bigger plan
+  upgrade: DeviceUpgrade | null
+}
 
 export type Choices = {
   mode: DeviceLinkMode
@@ -107,6 +130,7 @@ export type ChoiceInput = {
   // null: no limit
   limit: number | null
   activeCount: number
+  upgrade?: DeviceUpgrade | null
   // Same address kind and address (IPv6: same first 64 bits). A looser match
   // only spares the typed code; everything else needs this one.
   strongSameNetwork: boolean
@@ -174,7 +198,12 @@ export function buildChoices(input: ChoiceInput): Choices {
   const { request, devices, limit, activeCount, now } = input
   const strong = input.strongSameNetwork
   const limitReached = limit !== null && activeCount >= limit
-  const deviceLimit: DeviceLimitInfo = { limit, active: activeCount, reached: limitReached }
+  const deviceLimit: DeviceLimitInfo = {
+    limit,
+    active: activeCount,
+    reached: limitReached,
+    upgrade: limitReached ? (input.upgrade ?? null) : null,
+  }
   const defaultName = defaultDeviceName(request.brand, request.model, devices)
   const match = new Map(devices.map((device) => [idOf(device), classify(device, request)]))
 
@@ -311,7 +340,7 @@ export function buildChoices(input: ChoiceInput): Choices {
   const newOption: NewOption = {
     type: 'new',
     allowed: !limitReached,
-    warning: limitReached ? { code: 'M2', text: m2Text(limit as number) } : null,
+    warning: limitReached ? { code: 'M2', text: m2Text(limit as number, !!deviceLimit.upgrade) } : null,
     group: 'main',
   }
 
@@ -353,6 +382,21 @@ export function buildChoices(input: ChoiceInput): Choices {
   }
 
   return { mode: 'choose', suggested, message, defaultName, deviceLimit, options }
+}
+
+/**
+ * True when the device limit keeps this phone out: it cannot be added, it is
+ * not a phone the account has already, and no device fits it. A message means
+ * one does fit and only the network stops the suggestion.
+ */
+export function limitBlocks(choices: Choices): boolean {
+  return (
+    choices.mode === 'choose' &&
+    choices.deviceLimit.reached &&
+    choices.suggested === null &&
+    choices.message === null &&
+    !choices.options.some((entry) => entry.type === 'reconnect' && entry.match === 'same-phone')
+  )
 }
 
 export type ChosenOption =
