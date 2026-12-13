@@ -166,6 +166,7 @@ function evaluateLeaf(
       attr: node.attr,
       op: node.op,
       value: node.value,
+      invalid: true,
       note: 'This build does not know that attribute.',
     }
   }
@@ -178,6 +179,7 @@ function evaluateLeaf(
       op: node.op,
       value: node.value,
       actual: context[node.attr],
+      invalid: true,
       note: `"${node.op}" cannot be used with ${descriptor.label}.`,
     }
   }
@@ -280,7 +282,7 @@ const decideLeaf = (trace: LeafTrace): boolean =>
       (trace.op === 'eq' && trace.value === false)
     : trace.result === 'true'
 
-// Null for a broken tree.
+// Null for a broken tree, which one wrong leaf is enough for.
 function decide(trace: NodeTrace): boolean | null {
   if (trace.kind === 'all' || trace.kind === 'any') {
     const parts = trace.children.map(decide)
@@ -291,7 +293,7 @@ function decide(trace: NodeTrace): boolean | null {
     const child = decide(trace.child)
     return child === null ? null : !child
   }
-  return trace.kind === 'leaf' ? decideLeaf(trace) : null
+  return trace.kind === 'leaf' && !trace.invalid ? decideLeaf(trace) : null
 }
 
 /**

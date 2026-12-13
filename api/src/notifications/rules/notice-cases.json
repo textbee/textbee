@@ -140,7 +140,11 @@
     { "name": "a missing number is not above a limit", "when": { "attr": "usage.planPercent", "op": "gte", "value": 80 }, "facts": {}, "expected": false },
     { "name": "all needs every part", "when": { "all": [{ "attr": "promo.proActive", "op": "eq", "value": false }, { "attr": "usage.limitReached", "op": "eq", "value": true }] }, "facts": { "usage.limitReached": false }, "expected": false },
     { "name": "any needs one part", "when": { "any": [{ "attr": "promo.proActive", "op": "eq", "value": true }, { "attr": "usage.limitReached", "op": "eq", "value": true }] }, "facts": { "usage.limitReached": true }, "expected": true },
-    { "name": "a broken condition is false", "when": { "not": {} }, "facts": {}, "expected": false }
+    { "name": "a broken condition is false", "when": { "not": {} }, "facts": {}, "expected": false },
+    { "name": "an unknown fact never passes", "when": { "attr": "promo.future", "op": "eq", "value": false }, "facts": {}, "expected": false },
+    { "name": "not of an unknown fact never passes", "when": { "not": { "attr": "promo.future", "op": "eq", "value": true } }, "facts": {}, "expected": false },
+    { "name": "an operator the fact does not have never passes", "when": { "not": { "attr": "promo.proActive", "op": "gt", "value": 1 } }, "facts": { "promo.proActive": true }, "expected": false },
+    { "name": "an unknown operator never passes", "when": { "not": { "attr": "promo.proActive", "op": "like", "value": true } }, "facts": {}, "expected": false }
   ],
 
   "coverage": [
