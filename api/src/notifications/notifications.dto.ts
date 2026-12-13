@@ -263,7 +263,7 @@ export class NotificationFeedResponseDTO {
   @ApiProperty({
     type: [ServedNotificationDTO],
     description:
-      'Every message that matches the account, in order. At most 20.',
+      'Every message that matches the account, in order, also the ones for other pages. At most 50.',
   })
   notifications: ServedNotificationDTO[]
 

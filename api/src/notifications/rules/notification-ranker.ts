@@ -214,8 +214,11 @@ const DAY_MS = 24 * HOUR_MS
 /** The only site a pop-up can show inside itself. */
 export const EMBED_URL_PREFIX = 'https://docs.google.com/forms/'
 
-/** The most records one feed holds. */
-export const MAX_SERVED = 20
+/**
+ * The most records one feed holds. Well above what one page shows, because the
+ * feed has the records of every page.
+ */
+export const MAX_SERVED = 50
 
 /** What a set of records needs to know about one account. */
 export interface RequiredFacts {

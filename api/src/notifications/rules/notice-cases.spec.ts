@@ -235,9 +235,9 @@ describe('selection', () => {
   })
 })
 
-it('serves at most 20 records, system ones too', () => {
+it('serves at most 50 records, system ones too', () => {
   const result = selectNotifications({
-    candidates: Array.from({ length: 23 }, (_, i) =>
+    candidates: Array.from({ length: 53 }, (_, i) =>
       candidate({ id: String(i), key: `k${i}`, kind: 'system' }),
     ),
     states: [],
@@ -247,7 +247,7 @@ it('serves at most 20 records, system ones too', () => {
     now,
     seed: 's',
   })
-  expect(result.served).toHaveLength(20)
+  expect(result.served).toHaveLength(50)
   expect(result.filtered.map((f) => f.reason)).toEqual(Array(3).fill('capped'))
 })
 

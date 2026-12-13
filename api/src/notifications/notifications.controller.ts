@@ -31,6 +31,7 @@ import {
   NotificationEventInput,
   NotificationsService,
 } from './notifications.service'
+import { MAX_SERVED } from './rules/notification-ranker'
 
 const UNAUTHORIZED_RESPONSE = {
   status: 401,
@@ -41,7 +42,7 @@ const EVENT_TYPES = ['impression', 'click', 'dismiss']
 
 const DISMISS_SOURCES: string[] = ['migration']
 
-const MAX_SHOWING = 20
+const MAX_SHOWING = MAX_SERVED
 const MAX_LOAD_LENGTH = 64
 
 // A wrong value never fails the feed, it is left out.
@@ -93,7 +94,7 @@ export class NotificationsController {
     type: String,
     example: '507f1f77bcf86cd799439011,507f1f77bcf86cd799439012',
     description:
-      'Ids of the messages on screen now, separated by commas, at most 20. Their frequency limits are not applied, and an open pop-up keeps its place. Targeting, schedule and dismissals still count.',
+      'Ids of the messages on screen now, separated by commas, at most 50. Their frequency limits are not applied, and an open pop-up keeps its place. Targeting, schedule and dismissals still count.',
   })
   @ApiResponse({
     status: 200,

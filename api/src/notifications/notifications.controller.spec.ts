@@ -119,9 +119,9 @@ describe('NotificationsController.getFeed', () => {
   })
 
   it('limits the number of ids and the length of the load text', async () => {
-    const many = Array.from({ length: 30 }, (_, i) => id(i + 1)).join(',')
+    const many = Array.from({ length: 60 }, (_, i) => id(i + 1)).join(',')
     const result = await request({ load: 'x'.repeat(500), showing: many })
-    expect(result.showing).toHaveLength(20)
+    expect(result.showing).toHaveLength(50)
     expect(result.load).toHaveLength(64)
   })
 })
