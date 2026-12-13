@@ -162,17 +162,30 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /**
-   * Gives a new install its notifications, once. Only an empty collection gets
-   * them, and the settings remember it, so nothing an operator wrote, changed or
-   * deleted is touched.
+   * Gives a new install its notifications, once. Only a collection that was empty
+   * at first gets them, and the settings remember it, so nothing an operator
+   * wrote, changed or deleted is touched. An insert that stored only some of them
+   * goes on at the next start.
    */
   async insertDefaultNotices(): Promise<void> {
     try {
       const settings = await this.getSettings()
       if (settings.defaultNoticesAt) return
-      if (!(await this.notificationModel.exists({}))) {
-        await this.storeDefaultNotices()
+      if (!settings.defaultNoticesStartedAt) {
+        const inUse = await this.notificationModel.exists({})
+        const { modifiedCount } = await this.settingsModel.updateOne(
+          { scope: 'default', defaultNoticesStartedAt: null },
+          {
+            $set: inUse
+              ? { defaultNoticesAt: new Date() }
+              : { defaultNoticesStartedAt: new Date() },
+          },
+        )
+        // With no match another process has just started, so the records are its
+        // own first ones.
+        if (inUse && modifiedCount) return
       }
+      await this.storeDefaultNotices()
       await this.settingsModel.updateOne(
         { scope: 'default' },
         { $set: { defaultNoticesAt: new Date() } },
@@ -198,8 +211,12 @@ export class NotificationsService implements OnModuleInit {
       this.clearCandidateCache()
       this.logger.log(`Stored ${records.length} default notifications`)
     } catch (error) {
-      // Another process stored them at the same time.
-      if (error?.code !== DUPLICATE_KEY) throw error
+      // One that is there already is fine. The code of the error is only the one
+      // of the first record that failed.
+      const errors: any[] = error?.writeErrors?.length
+        ? error.writeErrors
+        : [error]
+      if (errors.some((each) => each?.code !== DUPLICATE_KEY)) throw error
     }
   }
 

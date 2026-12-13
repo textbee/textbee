@@ -1349,23 +1349,33 @@ describe('NotificationsService default notifications', () => {
   const withCollection = () => {
     const t = build()
     const rows = new Map<string, any>()
+    /** Keys the database does not take now. */
+    const refused = new Set<string>()
     t.notificationModel.exists = jest.fn(async () =>
       rows.size ? { _id: 'x' } : null,
     )
     t.notificationModel.insertMany = jest.fn(async (records: any[]) => {
-      const twice = records.some((record) => rows.has(String(record._id)))
+      const writeErrors: any[] = []
       for (const record of records) {
         const id = String(record._id)
-        if (!rows.has(id)) rows.set(id, record)
+        if (rows.has(id)) writeErrors.push({ code: 11000 })
+        else if (refused.has(record.key)) writeErrors.push({ code: 50 })
+        else rows.set(id, record)
       }
-      if (twice) throw { code: 11000 }
+      if (writeErrors.length) throw { code: writeErrors[0].code, writeErrors }
     })
-    t.settingsModel.updateOne = jest.fn(async (_filter: any, update: any) => {
+    t.settingsModel.updateOne = jest.fn(async (filter: any, update: any) => {
+      if ('defaultNoticesStartedAt' in filter) {
+        if (t.settings.defaultNoticesStartedAt) return { modifiedCount: 0 }
+      }
       Object.assign(t.settings, update.$set)
+      return { modifiedCount: 1 }
     })
+    // As the database does: a read gives a copy.
+    t.settingsModel.findOne.mockImplementation(async () => ({ ...t.settings }))
     const error = jest.fn()
     ;(t.service as any).logger = { log: jest.fn(), error }
-    return { ...t, rows, error }
+    return { ...t, rows, refused, error }
   }
 
   it('stores them all in an empty collection', async () => {
@@ -1424,6 +1434,38 @@ describe('NotificationsService default notifications', () => {
 
     await t.service.insertDefaultNotices()
     expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
+  })
+
+  it('goes on at the next start after it stored only some', async () => {
+    const t = withCollection()
+    const last = DEFAULT_NOTICES.at(-1).key
+    t.refused.add(last)
+
+    await t.service.insertDefaultNotices()
+    expect(t.rows.size).toBe(DEFAULT_NOTICES.length - 1)
+    expect(t.error).toHaveBeenCalledTimes(1)
+
+    // Still not possible. The first error is now that a record is there already.
+    await t.service.insertDefaultNotices()
+    expect(t.settings.defaultNoticesAt).toBeUndefined()
+
+    t.refused.clear()
+    await t.service.insertDefaultNotices()
+    expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
+    expect(t.settings.defaultNoticesAt).toBeInstanceOf(Date)
+  })
+
+  it('goes on when another process has just stored the first ones', async () => {
+    const t = withCollection()
+    t.notificationModel.exists.mockImplementation(async () => {
+      t.settings.defaultNoticesStartedAt = new Date()
+      t.rows.set('first', { key: 'first' })
+      return { _id: 'first' }
+    })
+
+    await t.service.insertDefaultNotices()
+
+    expect(t.rows.size).toBe(DEFAULT_NOTICES.length + 1)
   })
 
   it('never stops the start of the API', async () => {
