@@ -4,6 +4,7 @@ import type { NotificationFeed } from '@/lib/api/types'
 // shows its bars when a request fails.
 
 const PREFIX = 'textbee.notifications.lastFeed.'
+const SIGNED_OUT_KEY = 'textbee.notifications.signedOutAt'
 
 export const FEED_COPY_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
@@ -53,13 +54,29 @@ export function readFeedCopy(
   }
 }
 
-/** For a sign-out: the next person on this browser must not find a copy. */
-export function forgetFeedCopies(): void {
+/**
+ * For a sign-out: the next person on this browser must not find a copy. The
+ * time is kept for the other tabs, see signedOutSince.
+ */
+export function forgetFeedCopies(now = Date.now()): void {
   try {
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith(PREFIX)) window.localStorage.removeItem(key)
     }
+    window.localStorage.setItem(SIGNED_OUT_KEY, String(now))
   } catch {
     // Nothing was stored.
+  }
+}
+
+/**
+ * Whether someone signed out in this browser since then. A tab that was open at
+ * that moment can still get an answer, and must not store it.
+ */
+export function signedOutSince(time: number): boolean {
+  try {
+    return Number(window.localStorage.getItem(SIGNED_OUT_KEY) ?? -1) >= time
+  } catch {
+    return false
   }
 }

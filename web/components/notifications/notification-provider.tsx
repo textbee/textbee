@@ -25,7 +25,7 @@ import {
   type ServedNotification,
 } from '@/lib/api'
 import type { NoticeAction } from '@/lib/notices/actions'
-import { saveFeedCopy } from '@/lib/notices/feed-copy'
+import { saveFeedCopy, signedOutSince } from '@/lib/notices/feed-copy'
 import {
   limitTiles,
   noticesForPage,
@@ -220,8 +220,8 @@ function AccountNotifications({
     if (answer !== undefined) rememberEngine(answer)
   }, [answer])
   useEffect(() => {
-    if (data) saveFeedCopy(userId, data)
-  }, [data, userId])
+    if (data && !signedOutSince(pageLoad.openedAt)) saveFeedCopy(userId, data)
+  }, [data, pageLoad, userId])
 
   // False on the server and for the first paint, so hydration matches.
   const waitsForFeed = useSyncExternalStore(
@@ -328,12 +328,20 @@ function AccountNotifications({
 
   // ---------- what the reader did ----------
 
-  const impressionsInFlight = useRef(new Set<string>())
-  const viewTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  // Null after the account changed or the reader left: a view is then not sent
+  // again, because the request would carry the sign-in of someone else.
+  const viewTimers = useRef<Map<string, ReturnType<typeof setTimeout>> | null>(null)
   useEffect(() => {
-    const timers = viewTimers.current
-    return () => timers.forEach(clearTimeout)
-  }, [])
+    const timers = new Map<string, ReturnType<typeof setTimeout>>()
+    viewTimers.current = timers
+    return () => {
+      viewTimers.current = null
+      timers.forEach((timer, id) => {
+        clearTimeout(timer)
+        pageLoad.sending.delete(id)
+      })
+    }
+  }, [pageLoad])
   const { mutateAsync: postEvents } = trackEvents
   // Measurement must never break the page, so a failed post is dropped.
   const track = useCallback(
@@ -352,20 +360,21 @@ function AccountNotifications({
   const recordImpression = useCallback(
     (notification: ServedNotification) => {
       const { id } = notification
-      if (pageLoad.viewed.has(id) || impressionsInFlight.current.has(id)) return
-      impressionsInFlight.current.add(id)
+      if (pageLoad.viewed.has(id) || pageLoad.sending.has(id)) return
+      pageLoad.sending.add(id)
       const send = async (tries: number) => {
         const sent = await track(notification, 'impression')
         if (sent) pageLoad.viewed.add(id)
-        if (sent || tries >= VIEW_RETRIES_MS.length) {
-          impressionsInFlight.current.delete(id)
+        const timers = viewTimers.current
+        if (sent || !timers || tries >= VIEW_RETRIES_MS.length) {
+          pageLoad.sending.delete(id)
           return
         }
         const timer = setTimeout(() => {
-          viewTimers.current.delete(timer)
+          timers.delete(id)
           void send(tries + 1)
         }, VIEW_RETRIES_MS[tries])
-        viewTimers.current.add(timer)
+        timers.set(id, timer)
       }
       void send(0)
     },

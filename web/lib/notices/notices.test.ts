@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NotificationFeed, ServedNotification } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
+import { DEFAULT_CHECKOUT_INTERVAL } from '@/lib/plans'
 import { noticeActions } from './actions'
 import {
   feedCopyKey,
   forgetFeedCopies,
   readFeedCopy,
   saveFeedCopy,
+  signedOutSince,
 } from './feed-copy'
 import { formUrl, httpsImage, noticeLink } from './links'
 import { isOnPage, limitTiles, noticesForPage, showableNotices } from './select'
@@ -181,19 +183,23 @@ describe('noticeActions', () => {
     )
 
   it('tags a checkout with the notice, and follows a promotion', () => {
-    const [plain, promotion, scale] = shown([
+    const [plain, promotion, scale, yearly] = shown([
       { label: 'a', type: 'checkout', plan: 'pro' },
       { label: 'b', type: 'checkout', plan: 'pro', interval: 'monthly' },
       { label: 'c', type: 'checkout', plan: 'scale' },
+      { label: 'd', type: 'checkout', plan: 'pro', interval: 'yearly' },
     ])
-    expect(plain.href).toBe(
+    expect(yearly.href).toBe(
       '/checkout/pro?billingInterval=yearly&from=notice&ref=n1',
+    )
+    expect(plain.href).toBe(
+      `/checkout/pro?billingInterval=${DEFAULT_CHECKOUT_INTERVAL}&from=notice&ref=n1`,
     )
     expect(promotion.href).toBe(
       '/checkout/pro?billingInterval=monthly&from=notice&ref=n1',
     )
     expect(scale.href).toBe(
-      '/checkout/scale?billingInterval=yearly&from=notice&ref=n1',
+      `/checkout/scale?billingInterval=${DEFAULT_CHECKOUT_INTERVAL}&from=notice&ref=n1`,
     )
   })
 
@@ -344,8 +350,11 @@ describe('the stored answer', () => {
     saveFeedCopy('u1', feed)
     saveFeedCopy('u2', feed)
     window.localStorage.setItem('other', '1')
-    forgetFeedCopies()
-    expect(Object.keys(window.localStorage)).toEqual(['other'])
+    forgetFeedCopies(1000)
+    expect(readFeedCopy('u1')).toBeNull()
+    expect(readFeedCopy('u2')).toBeNull()
+    expect(window.localStorage.getItem('other')).toBe('1')
+    expect([999, 1000, 1001].map(signedOutSince)).toEqual([true, true, false])
   })
 
   it('ignores a broken copy', () => {
@@ -365,6 +374,7 @@ describe('the stored answer', () => {
     expect(() => saveFeedCopy('u1', feed)).not.toThrow()
     expect(readFeedCopy('u1')).toBeNull()
     expect(() => forgetFeedCopies()).not.toThrow()
+    expect(signedOutSince(0)).toBe(false)
     spies.forEach((spy) => spy.mockRestore())
   })
 })
