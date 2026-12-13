@@ -386,13 +386,15 @@ export function buildChoices(input: ChoiceInput): Choices {
 
 /**
  * True when the device limit keeps a new phone out. A device that is or may
- * be this phone means a reconnect, so the limit is not what stops it.
+ * be this phone means a reconnect, so the limit is not what stops it. So does
+ * a message: a device was suggested and only the network took that back.
  */
 export function limitBlocks(choices: Choices): boolean {
   return (
     choices.mode === 'choose' &&
     choices.deviceLimit.reached &&
     choices.suggested === null &&
+    choices.message === null &&
     !choices.options.some(
       (entry) =>
         entry.type === 'reconnect' &&

@@ -760,6 +760,17 @@ describe('texts', () => {
       }
     })
 
+    it('a device the dashboard asked to reconnect, seen from another network', () => {
+      const result = choices({
+        devices: [device(1, otherModel)],
+        limit: 1,
+        preferredDeviceId: id(1),
+        strongSameNetwork: false,
+      })
+      expect(result.suggested).toBeNull()
+      expect(limitBlocks(result)).toBe(false)
+    })
+
     it('a phone that names its device, stored with another model', () => {
       const result = choices({
         devices: [device(1, otherModel)],

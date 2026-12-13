@@ -407,6 +407,51 @@ describe('link page with a code in the address', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
       expect(await screen.findByRole('link', { name: /Upgrade to Pro/ })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Connect device' })).toBeDisabled()
+      // Once, beside the choice, and not as an error as well
+      expect(screen.getAllByText(limitText)).toHaveLength(1)
+    })
+
+    it('drops a chosen device that was deleted in the other tab', async () => {
+      const old = {
+        type: 'reconnect' as const,
+        deviceId: OTHER_ID,
+        name: 'Shop phone',
+        brand: 'samsung',
+        model: 'SM-A346E',
+        lastSeenAt: null,
+        enabled: true,
+        warning: null,
+        allowed: true,
+        group: 'main' as const,
+      }
+      let lookups = 0
+      const calls = mockApi({
+        lookup: () =>
+          ++lookups === 1
+            ? HttpResponse.json({
+                data: lookupData({
+                  suggested: null,
+                  deviceLimit: { limit: 1, active: 1, reached: true },
+                  options: [
+                    {
+                      type: 'new',
+                      allowed: false,
+                      warning: { code: 'M2', text: limitText },
+                      group: 'main',
+                    },
+                    old,
+                  ],
+                }),
+              })
+            : room(),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('radio', { name: /Reconnect Shop phone/ }))
+      window.dispatchEvent(new Event('focus'))
+      await waitFor(() => expect(screen.queryByText(limitText)).toBeNull())
+      await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+      await screen.findByText(TEXT.done)
+      expect(calls.approvals[0]).toMatchObject({ action: 'new' })
     })
 
     it('stops when the code ended while the user was away', async () => {

@@ -1219,9 +1219,15 @@ function Approval({
   const recheckRunning = useRef(false)
   const recheckCount = useRef(0)
   const autoRecheck = useRef(true)
-  const gone = useRef(onGone)
+  // The error on screen is the device limit's
+  const limitError = useRef(false)
+  // Null once this form is gone, so a late answer changes no newer view
+  const gone = useRef<(() => Promise<void>) | null>(null)
   useEffect(() => {
     gone.current = onGone
+    return () => {
+      gone.current = null
+    }
   }, [onGone])
   // What the screen shows now, for comparing with a fresh answer
   const onScreen = useRef({ data, choice, turnOnPicks })
@@ -1259,21 +1265,31 @@ function Approval({
           sent.current = null
         }
         setData(fresh)
-        // Room was made for this phone, so the way that was closed is picked
-        if (
-          shown.choice === null &&
-          fresh.suggested === 'new' &&
-          newAllowed(fresh)
-        ) {
-          setChoice('new')
+        // The choices show the limit and its ways out themselves
+        if (limitError.current) {
+          limitError.current = false
+          setActionError(null)
         }
-        // The plan filled up since: adding is no longer a choice
-        if (shown.choice === 'new' && !newAllowed(fresh)) setChoice(null)
+        // A choice that is gone is dropped. With room made for this phone,
+        // adding it is picked unless the user chose something else.
+        const kept =
+          shown.choice === 'new'
+            ? newAllowed(fresh)
+            : shown.choice !== null &&
+              Array.isArray(fresh.options) &&
+              fresh.options.some(
+                (option) =>
+                  option.type === 'reconnect' && option.deviceId === shown.choice
+              )
+        if (!kept) {
+          sent.current = null
+          setChoice(fresh.suggested === 'new' && newAllowed(fresh) ? 'new' : null)
+        }
       }
     } catch (error) {
       const status = responseOf(error)?.status
       // The code ended, for example because the phone has a new one
-      if (status === 404) void gone.current()
+      if (status === 404) void gone.current?.()
       // Too many checks: only "Check again" asks after this
       if (status === 429) autoRecheck.current = false
       // Otherwise the choices on screen stay
@@ -1341,6 +1357,7 @@ function Approval({
 
   const send = async (body: Record<string, string | boolean>) => {
     sent.current = body
+    limitError.current = false
     setBusy('approve')
     setActionError(null)
     setFailedAction(null)
@@ -1372,6 +1389,7 @@ function Approval({
         setActionError(errorText(error))
         if (reason === 'DEVICE_LIMIT') {
           // Shows the ways out beside the choices
+          limitError.current = true
           lastRecheck.current = 0
           void recheck()
         }
@@ -1385,6 +1403,7 @@ function Approval({
 
   const cancel = async () => {
     if (busy || isFramed()) return
+    limitError.current = false
     setBusy('deny')
     setActionError(null)
     setFailedAction(null)

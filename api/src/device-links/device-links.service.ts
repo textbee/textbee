@@ -844,10 +844,10 @@ export class DeviceLinksService {
   }
 
   private async sendLimitNotice(link: DeviceLink, now: Date): Promise<void> {
-    // A newer try is still open: decided on a later run
+    // A newer try is open or inside its own wait: decided on a later run
     const tryingAgain = await this.deviceLinkModel.exists({
-      status: 'pending',
-      expiresAt: { $gt: now },
+      status: { $in: ['pending', 'expired', 'denied'] },
+      expiresAt: { $gt: new Date(now.getTime() - LIMIT_NOTICE_WAIT_MS) },
       createdAt: { $gt: link.createdAt },
       $or: [
         { limitReachedBy: link.limitReachedBy },

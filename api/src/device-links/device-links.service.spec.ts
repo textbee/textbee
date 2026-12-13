@@ -967,8 +967,10 @@ describe('DeviceLinksService', () => {
       // The page of the second code is not open yet
       await service.sendLimitNotices(later(16))
       expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
+      await service.sendLimitNotices(later(24))
+      expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
       expect(row.limitCheckedAt).toBeUndefined()
-      await service.sendLimitNotices(later(21))
+      await service.sendLimitNotices(later(26))
       expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(1)
     })
 
