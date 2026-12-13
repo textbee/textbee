@@ -2,14 +2,17 @@
 
 import type React from 'react'
 import type { ServedNotification } from '@/lib/api'
+import type { NoticeAction } from '@/lib/notices/actions'
 import { NotificationTile } from './notification-tile'
 
 export interface NotificationRendererProps {
   notification: ServedNotification
-  /** A dismissal for this id is in flight, so the close control is held. */
-  isDismissing?: boolean
+  /** For the payment portal. */
+  email?: string | null
   onImpression: (notification: ServedNotification) => void
+  /** A link in the text. */
   onClick: (notification: ServedNotification) => void
+  onPress: (notification: ServedNotification, action: NoticeAction) => void
   onDismiss: (notification: ServedNotification) => void
 }
 
@@ -17,10 +20,9 @@ export type NotificationRenderer = (
   props: NotificationRendererProps,
 ) => React.ReactElement | null
 
-// Most authored messages are a title, a body and up to two buttons, which the
-// standard tile covers. A few need markup of their own, and those register here
-// against the record's key while still going through the engine for targeting,
-// ordering, capping and measurement.
+// The standard tile covers every authored message. A message that needs markup
+// of its own registers here against the record's renderer while still going
+// through the engine for targeting, ordering, capping and measurement.
 //
 // An unrecognised key falls through to the standard renderer on purpose: the
 // record can be authored at any time, and the dashboard must never break

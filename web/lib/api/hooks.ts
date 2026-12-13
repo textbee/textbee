@@ -13,6 +13,7 @@ import httpBrowserClient from '@/lib/httpBrowserClient'
 import { toast } from '@/hooks/use-toast'
 import { ApiEndpoints } from '@/config/api'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
+import { readFeedCopy } from '@/lib/notices/feed-copy'
 import { queryKeys } from './query-keys'
 import type {
   ApiKey,
@@ -122,6 +123,7 @@ export function useDevices(options?: ListQueryOpts<Device>) {
 // Polled so the alert clears within a minute of the fix on the phone.
 export function useSmsPermissionStatus(options?: {
   refetchInterval?: QueryOpts<SmsPermissionStatus>['refetchInterval']
+  enabled?: boolean
 }) {
   return useQuery({
     queryKey: queryKeys.smsPermissionStatus,
@@ -130,6 +132,7 @@ export function useSmsPermissionStatus(options?: {
         .get(ApiEndpoints.gateway.smsPermissionStatus())
         .then(unwrapData<SmsPermissionStatus>),
     refetchInterval: options?.refetchInterval ?? 60_000,
+    enabled: options?.enabled ?? true,
   })
 }
 
@@ -701,18 +704,61 @@ export function useDeviceMessages(
 // messages instead of leaving the slot empty.
 export const NOTIFICATION_FEED_TIMEOUT_MS = 8000
 
-export function useNotificationFeed(options?: QueryOpts<NotificationFeed>) {
+/** What this dashboard can render. An older one sends none. */
+const NOTIFICATION_FEED_VERSION = 2
+
+export interface NotificationFeedRequest {
+  /** Random per page load. The server draws texts and pop-ups with it. */
+  load: string
+  /** Ids on screen now. The server does not apply frequency limits to them. */
+  showing: string[]
+}
+
+/**
+ * `request` is read for each call and is not part of the key, so what is on
+ * screen never starts a second cache entry.
+ */
+export function useNotificationFeed({
+  request,
+  ...options
+}: QueryOpts<NotificationFeed> & { request: () => NotificationFeedRequest }) {
+  const { data: session } = useSession()
+  const userId = session?.user?.id
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: queryKeys.notificationFeed,
-    queryFn: () =>
-      httpBrowserClient
-        .get(ApiEndpoints.notifications.feed(), {
-          timeout: NOTIFICATION_FEED_TIMEOUT_MS,
-        })
-        .then(unwrapBody<NotificationFeed>),
+    queryFn: async () => {
+      const { load, showing } = request()
+      try {
+        const res = await httpBrowserClient.get(
+          ApiEndpoints.notifications.feed(),
+          {
+            timeout: NOTIFICATION_FEED_TIMEOUT_MS,
+            params: {
+              v: NOTIFICATION_FEED_VERSION,
+              load,
+              ...(showing.length && { showing: showing.join(',') }),
+            },
+          }
+        )
+        return res.data as NotificationFeed
+      } catch (error) {
+        // What is on screen stays. Only an empty page gets the stored answer.
+        const copy = queryClient.getQueryData(queryKeys.notificationFeed)
+          ? null
+          : readFeedCopy(userId)
+        if (copy) return copy
+        throw error
+      }
+    },
     // The feed is cheap and the flag on it decides which implementation the
     // dashboard renders, so it should not be served from a long-stale cache.
     staleTime: 30_000,
+    // The off button reaches an open tab when the reader comes back to it.
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
+    // Offline is a failed request, not a wait.
+    networkMode: 'always',
     // No retry. On failure the caller shows the built-in messages, so failing
     // fast is better than sitting on an empty slot.
     retry: 0,
@@ -736,7 +782,9 @@ export function useTrackNotificationEvents(
   })
 }
 
-type DismissVars = { id: string; snoozeHours?: number }
+// actionIndex is the pressed button. Without it this is the close control. The
+// server reads the hours from the record.
+type DismissVars = { id: string; actionIndex?: number; variantId?: string }
 /** The removed notification and its place, so a failure can put back only it. */
 type DismissContext = { removed?: ServedNotification; index?: number }
 
@@ -758,9 +806,9 @@ export function useDismissNotification(
 ) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, snoozeHours }: DismissVars) =>
+    mutationFn: ({ id, actionIndex, variantId }: DismissVars) =>
       httpBrowserClient
-        .post(ApiEndpoints.notifications.dismiss(id), { snoozeHours })
+        .post(ApiEndpoints.notifications.dismiss(id), { actionIndex, variantId })
         .then(unwrapBody<{ success: boolean }>),
     ...options,
     // Remove it on the click rather than after the refetch.
@@ -825,22 +873,18 @@ export function useDismissNotification(
 }
 
 /**
- * Carries dismissals the built-in messages stored in this browser over to the
- * account. Resolves only when every post succeeded. The caller refetches the
- * feed itself, so it can tell a failed refetch from a failed post.
+ * Carries one dismissal the built-in messages stored in this browser over to
+ * the account. The caller refetches the feed itself, so it can tell a failed
+ * refetch from a failed post.
  */
-export function useMigrateNotificationDismissals() {
+export function useMigrateNotificationDismissal() {
   return useMutation({
-    mutationFn: (items: Array<{ id: string; snoozeHours: number }>) =>
-      Promise.all(
-        items.map(({ id, snoozeHours }) =>
-          httpBrowserClient
-            .post(ApiEndpoints.notifications.dismiss(id), {
-              snoozeHours,
-              source: 'migration',
-            })
-            .then(unwrapBody<{ success: boolean }>),
-        ),
-      ),
+    mutationFn: ({ id, snoozeHours }: { id: string; snoozeHours: number }) =>
+      httpBrowserClient
+        .post(ApiEndpoints.notifications.dismiss(id), {
+          snoozeHours,
+          source: 'migration',
+        })
+        .then(unwrapBody<{ success: boolean }>),
   })
 }
