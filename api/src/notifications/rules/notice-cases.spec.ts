@@ -69,6 +69,7 @@ describe('very long texts', () => {
     ['Windows line breaks', '\r\n'],
     ['spaces', ' '],
     ['line breaks and spaces', '\n '],
+    ['lines of one letter', 'a\n'],
     ['open tokens', '{{'],
     ['open tokens with a name', '{{a'],
     ['stars', '*'],
@@ -117,6 +118,7 @@ describe('very long texts', () => {
     ['  Office \n\t phone ', 'Office phone'],
     ['a'.repeat(101), 'a'.repeat(100)],
     ['\u{1F4F1}'.repeat(101), '\u{1F4F1}'.repeat(100)],
+    [`${' '.repeat(998)}office`, 'of'],
     ['half \ud83d emoji', 'half \ufffd emoji'],
     [null, ''],
   ])('cleans %p', (value, expected) => {

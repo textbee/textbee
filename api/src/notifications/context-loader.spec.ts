@@ -1013,7 +1013,7 @@ describe('live values', () => {
   })
 
   it('cuts long names an account wrote', async () => {
-    const long = `${'\n'.repeat(1000)}${'x'.repeat(1000)}`
+    const long = `${'\n'.repeat(500)}${'x'.repeat(1000)}`
     const { values } = await ask(
       {
         reporting: [

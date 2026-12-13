@@ -105,6 +105,7 @@ export function unknownValueNames(
 }
 
 const MAX_NAME_LENGTH = 100
+const MAX_RAW_LENGTH = 1000
 
 /**
  * A value an account wrote, such as a device name: one line, and never long.
@@ -115,6 +116,7 @@ export function cleanText(
   maxLength = MAX_NAME_LENGTH,
 ): string {
   const line = String(value ?? '')
+    .slice(0, MAX_RAW_LENGTH)
     .replace(/\s+/g, ' ')
     .trim()
   // By character, so an emoji is never cut in half. Half of one cannot go into
