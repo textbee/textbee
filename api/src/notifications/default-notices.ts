@@ -76,6 +76,7 @@ const BAR = {
 const POP_UP = {
   kind: 'campaign',
   placement: 'modal',
+  size: 'regular',
   status: 'active',
 } as const
 

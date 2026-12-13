@@ -127,6 +127,7 @@ describe('every default notice', () => {
     '%s is valid',
     (_key, notice) => {
       expect(new Notice(notice).validateSync()).toBeUndefined()
+      expect(notice.size).toBe('regular')
       expect(validateCondition(notice.audience)).toEqual([])
       expect(coversEveryCase(notice.variants)).toBe(true)
       for (const variant of notice.variants) {
