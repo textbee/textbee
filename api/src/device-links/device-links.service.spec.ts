@@ -1013,6 +1013,17 @@ describe('DeviceLinksService', () => {
       expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(2)
     })
 
+    it('records a limit reached between the page and the approval', async () => {
+      used.enabled = false
+      const { created, row } = await openPage()
+      expect(row.limitReachedBy).toBeUndefined()
+      used.enabled = true
+      expect(
+        (await failure(service.approve(alice as any, created.displayCode, { action: 'new' }, browser()))).status,
+      ).toBe(409)
+      expect(String(row.limitReachedBy)).toBe(String(alice._id))
+    })
+
     it('sends nothing to a user who replaced a device', async () => {
       const { created } = await openPage()
       await service.approve(
@@ -1702,39 +1713,47 @@ describe('DeviceLinksService', () => {
       expect(after).toMatchObject({ status: 'approved', secondsLeft: 0, expiresAt: created.expiresAt })
     })
 
+    // Two devices that may be this phone, so nothing is suggested without a hint
+    const seedPixels = () => {
+      const pixel = { user: alice._id, brand: 'Google', model: 'Pixel 8', enabled: false }
+      devices.seed({ ...pixel, name: 'Desk' })
+      return devices.seed({ ...pixel, name: 'Shop' })
+    }
+
     it('suggests the device the dashboard asked to reconnect, and ignores a foreign or bad id', async () => {
-      const shop = devices.seed({ user: alice._id, name: 'Shop', brand: 'samsung', model: 'SM-A346E', enabled: false })
+      const shop = seedPixels()
       const foreign = devices.seed({ user: bob._id, name: 'Other', brand: 'Google', model: 'Pixel 8', enabled: true })
       const created = await start()
       const suggested = async (device?: unknown) =>
         (await service.lookup(alice as any, created.displayCode, browser(), device)).suggested
-      expect(await suggested()).toBe('new')
+      expect(await suggested()).toBeNull()
       expect(await suggested(String(shop._id))).toBe(String(shop._id))
       expect(await suggested(String(shop._id).toUpperCase())).toBe(String(shop._id))
-      expect(await suggested(String(foreign._id))).toBe('new')
-      expect(await suggested('not-an-id')).toBe('new')
-      expect(await suggested([String(shop._id)])).toBe('new')
+      expect(await suggested(String(foreign._id))).toBeNull()
+      expect(await suggested('not-an-id')).toBeNull()
+      expect(await suggested([String(shop._id)])).toBeNull()
     })
 
-    it('records no changed suggestion when the user approves the asked device', async () => {
+    it('suggests a new device when the asked one is another phone', async () => {
       const shop = devices.seed({ user: alice._id, name: 'Shop', brand: 'samsung', model: 'SM-A346E', enabled: true })
+      const created = await start()
+      const { suggested } = await service.lookup(alice as any, created.displayCode, browser(), String(shop._id))
+      expect(suggested).toBe('new')
+    })
+
+    it('records a changed suggestion only when the user does not approve the asked device', async () => {
+      const device = String(seedPixels()._id)
       const asked = await start()
       await service.approve(
         alice as any,
         asked.displayCode,
-        { action: 'reconnect', deviceId: String(shop._id), device: String(shop._id) },
+        { action: 'reconnect', deviceId: device, device },
         browser(),
       )
       expect(linkOf(asked.displayCode).changedSuggestion).toBe(false)
-      // Without the device the suggestion was a new device, so this one changed it
-      const plain = await start()
-      await service.approve(
-        alice as any,
-        plain.displayCode,
-        { action: 'reconnect', deviceId: String(shop._id) },
-        browser(),
-      )
-      expect(linkOf(plain.displayCode).changedSuggestion).toBe(true)
+      const other = await start()
+      await service.approve(alice as any, other.displayCode, { action: 'new', device }, browser())
+      expect(linkOf(other.displayCode).changedSuggestion).toBe(true)
     })
 
     it('does not suggest the asked device from another network', async () => {

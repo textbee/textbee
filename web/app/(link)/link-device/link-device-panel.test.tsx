@@ -235,7 +235,7 @@ describe('link page with a code in the address', () => {
     expect(screen.getByRole('radio', { name: 'Add as a new device' })).not.toBeChecked()
     // The replace group starts closed while something is suggested
     expect(
-      screen.getByText('Use this device in place of an older one').closest('details')
+      screen.getByText(TEXT.replaceGroup).closest('details')
     ).not.toHaveAttribute('open')
     expect(screen.getByText(TEXT.safety)).toBeInTheDocument()
     expect(screen.getByRole('timer')).toHaveTextContent(/^\d:\d\d$/)
@@ -312,11 +312,12 @@ describe('link page with a code in the address', () => {
     expect(
       screen.getByText(/Your plan allows 1 active device/)
     ).toBeInTheDocument()
-    // Nothing suggested and adding is off: the group is open
-    expect(
-      screen.getByText('Use this device in place of an older one').closest('details')
-    ).toHaveAttribute('open')
-    const shop = screen.getByRole('radio', { name: /Reconnect Shop phone/ })
+    // Replacing is not the way out, so the group stays closed
+    const group = screen.getByText(TEXT.replaceGroup)
+    expect(group.closest('details')).not.toHaveAttribute('open')
+    await userEvent.click(group)
+    expect(screen.getByText(TEXT.replaceHint)).toBeInTheDocument()
+    const shop = screen.getByRole('radio', { name: /Replace Shop phone/ })
     expect(shop).toHaveAccessibleDescription(
       'This device is in use on another phone. That phone stops sending and receiving SMS if you continue.'
     )
@@ -431,6 +432,107 @@ describe('link page with a code in the address', () => {
       expect(await screen.findByText(limitText)).toBeInTheDocument()
       await new Promise((resolve) => setTimeout(resolve, 100))
       expect(screen.getByText(limitText)).toBeInTheDocument()
+    })
+
+    describe('turning a device off on the page', () => {
+      const hour = 60 * 60 * 1000
+      const active = (n: number, seenHoursAgo: number | null) => ({
+        type: 'reconnect' as const,
+        deviceId: `665f1c2ab3d4e5f6a7b8c9e${n}`,
+        name: `Phone ${n}`,
+        brand: 'samsung',
+        model: 'SM-A346E',
+        lastSeenAt:
+          seenHoursAgo === null ? null : new Date(Date.now() - seenHoursAgo * hour).toISOString(),
+        enabled: true,
+        match: 'other',
+        warning: null,
+        allowed: true,
+        group: 'replace' as const,
+      })
+      const fullWith = (devices: ReturnType<typeof active>[]) =>
+        HttpResponse.json({
+          data: lookupData({
+            suggested: null,
+            deviceLimit: { limit: devices.length, active: devices.length, reached: true },
+            options: [
+              {
+                type: 'new',
+                allowed: false,
+                warning: { code: 'M2', text: limitText },
+                group: 'main',
+              },
+              ...devices,
+            ],
+          }),
+        })
+      const five = [active(1, 1), active(2, 400), active(3, null), active(4, 2), active(5, 90)]
+      const names = () =>
+        within(screen.getByRole('list', { name: 'Active devices' }))
+          .getAllByRole('listitem')
+          .map((item) => item.querySelector('bdi')?.textContent)
+
+      it('lists the quietest devices first and the rest on request', async () => {
+        mockApi({ lookup: () => fullWith(five) })
+        renderPanel('K7QX-2M9P')
+        await screen.findByRole('list', { name: 'Active devices' })
+        expect(names()).toEqual(['Phone 3', 'Phone 2', 'Phone 5'])
+        expect(screen.queryByRole('link', { name: TEXT.openDevices })).toBeNull()
+        await userEvent.click(screen.getByRole('button', { name: 'Show all 5 devices' }))
+        expect(names()).toEqual(['Phone 3', 'Phone 2', 'Phone 5', 'Phone 4', 'Phone 1'])
+      })
+
+      it('asks first, turns the device off and picks the new device', async () => {
+        const patches: unknown[] = []
+        server.use(
+          http.patch(`${API_BASE_URL}/gateway/devices/:id`, async ({ params, request }) => {
+            patches.push([params.id, await request.json()])
+            return HttpResponse.json({ data: {} })
+          })
+        )
+        let lookups = 0
+        const calls = mockApi({ lookup: () => (++lookups === 1 ? fullWith(five) : room()) })
+        renderPanel('K7QX-2M9P')
+        await userEvent.click(await screen.findByRole('button', { name: 'Turn off Phone 2' }))
+        expect(screen.getByText(TEXT.turnOffEffect)).toBeInTheDocument()
+        expect(patches).toEqual([])
+        await userEvent.click(screen.getByRole('button', { name: TEXT.keepOn }))
+        expect(screen.queryByText(TEXT.turnOffEffect)).toBeNull()
+
+        await userEvent.click(screen.getByRole('button', { name: 'Turn off Phone 2' }))
+        await userEvent.click(screen.getByRole('button', { name: TEXT.turnOff }))
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Connect device' })).toBeEnabled()
+        )
+        expect(patches).toEqual([['665f1c2ab3d4e5f6a7b8c9e2', { enabled: false }]])
+        await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
+        await screen.findByText(TEXT.done)
+        expect(calls.approvals[0]).toMatchObject({ action: 'new' })
+      })
+
+      it('says when it could not turn the device off, and can try again', async () => {
+        server.use(
+          http.patch(`${API_BASE_URL}/gateway/devices/:id`, () =>
+            HttpResponse.json({}, { status: 500 })
+          )
+        )
+        mockApi({ lookup: () => fullWith(five) })
+        renderPanel('K7QX-2M9P')
+        await userEvent.click(await screen.findByRole('button', { name: 'Turn off Phone 2' }))
+        await userEvent.click(screen.getByRole('button', { name: TEXT.turnOff }))
+        expect(await screen.findByText(TEXT.turnOffFailed)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: TEXT.turnOff })).toBeEnabled()
+      })
+
+      it('offers no device to turn off when this phone has its own here', async () => {
+        mockApi({
+          lookup: () =>
+            fullWith([{ ...active(1, 1), match: 'same-phone', group: 'main' as never }, active(2, 2)]),
+        })
+        renderPanel('K7QX-2M9P')
+        await screen.findByRole('radio', { name: /Reconnect Phone 1/ })
+        expect(screen.queryByRole('list', { name: 'Active devices' })).toBeNull()
+      })
     })
 
     it('drops a chosen device that was deleted in the other tab', async () => {
@@ -842,8 +944,8 @@ describe('link page review fixes', () => {
     renderPanel('K7QX-2M9P')
     const group = await screen.findByRole('group', { name: 'Choose a device' })
     expect(group.tagName).toBe('FIELDSET')
-    await userEvent.click(screen.getByText('Use this device in place of an older one'))
-    const shop = screen.getByRole('radio', { name: /^Reconnect Shop phone/ })
+    await userEvent.click(screen.getByText(TEXT.replaceGroup))
+    const shop = screen.getByRole('radio', { name: /^Replace Shop phone/ })
     expect(shop).not.toHaveAccessibleName(/Another phone/)
     expect(shop).toHaveAccessibleDescription(
       'This device is in use on another phone. That phone stops sending and receiving SMS if you continue.'
@@ -1702,7 +1804,7 @@ describe('approval layout', () => {
     mockApi()
     renderPanel('K7QX-2M9P')
     await userEvent.click(
-      await screen.findByText('Use this device in place of an older one')
+      await screen.findByText(TEXT.replaceGroup)
     )
     const warning = screen.getByText(text).parentElement as HTMLElement
     expect(warning.tagName).toBe('P')
@@ -1757,7 +1859,7 @@ describe('device second line', () => {
     mockApi()
     renderPanel('K7QX-2M9P')
     await userEvent.click(
-      await screen.findByText('Use this device in place of an older one')
+      await screen.findByText(TEXT.replaceGroup)
     )
     expect(screen.getByText(spanText('samsung SM-A346E. Not seen yet.'))).toBeInTheDocument()
     expect(screen.getByText(spanText('Google Pixel 8. Last active 2 hours ago.'))).toBeInTheDocument()

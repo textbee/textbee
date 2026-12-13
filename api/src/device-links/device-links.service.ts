@@ -128,7 +128,7 @@ const BROWSER_HEADERS = ['origin', 'sec-fetch-mode', 'sec-fetch-site']
 export const POLL_TEXTS = {
   denied: 'The request was cancelled.',
   limit:
-    'This phone was not connected. Your plan has no room for another active device. Start again and choose the device this phone replaces, or turn off a device in the textbee dashboard first.',
+    'This phone was not connected. Your plan has no room for another active device. Start again and turn off a device you do not use.',
   expired: 'The code expired. Tap "Sign in with textbee" to try again.',
 }
 
@@ -1152,6 +1152,18 @@ export class DeviceLinksService {
     }
   }
 
+  // The account filled up after the page opened
+  private async recordLimitReached(link: DeviceLink, userId: Types.ObjectId): Promise<void> {
+    try {
+      await this.deviceLinkModel.updateOne(
+        { _id: link._id, status: 'pending' },
+        { $set: { limitReachedBy: userId } },
+      )
+    } catch (error) {
+      this.logger.error(`device link limit record failed: ${error?.message ?? error}`)
+    }
+  }
+
   async approve(user: AccountUser, rawCode: unknown, body: unknown, req: RequestLike) {
     this.assertOn(user)
     if (user.isBanned || user.accountDeletionRequestedAt) {
@@ -1189,6 +1201,7 @@ export class DeviceLinksService {
     const chosen = checkChoice(choices, input)
     if (chosen.ok === false) {
       if (chosen.reason === 'limit' && choices.deviceLimit.limit !== null) {
+        if (limitBlocks(choices)) await this.recordLimitReached(link, user._id)
         throw fail(HttpStatus.CONFLICT, {
           error: m2Text(choices.deviceLimit.limit, !!choices.deviceLimit.upgrade),
           code: 'DEVICE_LIMIT',

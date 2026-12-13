@@ -28,19 +28,22 @@ const limitReason = (limit: number) =>
     ? 'Your plan allows 1 active device, and it is in use.'
     : `Your plan allows ${limit} active devices, and all of them are in use.`
 
-/** The link page's text at the device limit: the reason and each way to go on. */
+/**
+ * The link page's text at the device limit. Another phone belongs on a device
+ * of its own, so it names no way to take one over.
+ */
 export function m2Text(limit: number, canUpgrade = false): string {
-  return canUpgrade
-    ? `${limitReason(limit)} Choose the device this phone replaces, turn off a device, or upgrade your plan.`
-    : `${limitReason(limit)} Choose the device this phone replaces, or turn off a device.`
+  const off = limit === 1 ? 'Turn that device off' : 'Turn off one you do not use'
+  const fix = canUpgrade ? `${off} or upgrade your plan` : off
+  return `${limitReason(limit)} ${fix}, then add this phone as a new device.`
 }
 
 /** The phone's text when the device limit stopped a sign-in. */
 export function phoneLimitText(limit: number, canUpgrade = false): string {
   const fix = canUpgrade
-    ? 'turn off a device or upgrade your plan in the textbee dashboard first.'
-    : 'turn off a device in the textbee dashboard first.'
-  return `This phone was not connected. ${limitReason(limit)} Start again and choose the device this phone replaces, or ${fix}`
+    ? 'turn off a device you do not use, or upgrade your plan.'
+    : 'turn off a device you do not use.'
+  return `This phone was not connected. ${limitReason(limit)} Start again and ${fix}`
 }
 
 export type ChoiceDevice = {
@@ -356,7 +359,8 @@ export function buildChoices(input: ChoiceInput): Choices {
           entry.type === 'reconnect' && entry.deviceId === input.preferredDeviceId,
       )
     : undefined
-  if (preferred) suggested = preferred.deviceId
+  // Reconnect is for the same phone, so another phone's device is not picked
+  if (preferred?.group === 'main' && preferred.match !== 'other') suggested = preferred.deviceId
 
   if (suggested === 'new' && !newOption.allowed) suggested = null
   if (suggested && suggested !== 'new') {

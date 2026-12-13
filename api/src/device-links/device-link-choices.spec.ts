@@ -388,13 +388,19 @@ describe('another network in mode choose', () => {
 })
 
 describe('the device the dashboard asked to reconnect', () => {
-  it('is suggested in place of a new device, with W1 for an unknown match', () => {
-    const result = choices({
-      devices: [device(1, { model: 'Pixel 6' })],
-      preferredDeviceId: id(1),
-    })
+  it('is suggested with W1 for an unknown match of the same model', () => {
+    const result = choices({ devices: [device(1), device(2)], preferredDeviceId: id(1) })
     expect(result.suggested).toBe(id(1))
     expect(deviceOption(result, 1)?.warning).toMatchObject({ code: 'W1' })
+  })
+
+  it.each([
+    ['another model', { model: 'Pixel 6' }],
+    ['another phone of the same model', { phoneId: 'P2', phoneSigner: 'S1' }],
+  ])('is not suggested for %s: that phone is a new device', (_, fields) => {
+    const result = choices({ devices: [device(1, fields)], preferredDeviceId: id(1) })
+    expect(result.suggested).toBe('new')
+    expect(deviceOption(result, 1)?.allowed).toBe(true)
   })
 
   it('is suggested in place of another candidate', () => {
@@ -407,7 +413,7 @@ describe('the device the dashboard asked to reconnect', () => {
 
   it('is not suggested without a strong network match', () => {
     const result = choices({
-      devices: [device(1, { model: 'Pixel 6' })],
+      devices: [device(1)],
       preferredDeviceId: id(1),
       strongSameNetwork: false,
     })
@@ -737,13 +743,13 @@ describe('texts', () => {
 
   it('writes the device limit in singular and plural', () => {
     expect(m2Text(1)).toBe(
-      'Your plan allows 1 active device, and it is in use. Choose the device this phone replaces, or turn off a device.',
+      'Your plan allows 1 active device, and it is in use. Turn that device off, then add this phone as a new device.',
     )
     expect(m2Text(3, true)).toBe(
-      'Your plan allows 3 active devices, and all of them are in use. Choose the device this phone replaces, turn off a device, or upgrade your plan.',
+      'Your plan allows 3 active devices, and all of them are in use. Turn off one you do not use or upgrade your plan, then add this phone as a new device.',
     )
     expect(phoneLimitText(1)).not.toMatch(/upgrade/i)
-    expect(phoneLimitText(1, true)).toContain('or turn off a device or upgrade your plan')
+    expect(phoneLimitText(1, true)).toContain('or upgrade your plan')
   })
 
   describe('when the limit keeps a new phone out', () => {
@@ -760,7 +766,7 @@ describe('texts', () => {
       }
     })
 
-    it('a device the dashboard asked to reconnect, seen from another network', () => {
+    it('another phone for a device the dashboard asked to reconnect', () => {
       const result = choices({
         devices: [device(1, otherModel)],
         limit: 1,
@@ -768,7 +774,7 @@ describe('texts', () => {
         strongSameNetwork: false,
       })
       expect(result.suggested).toBeNull()
-      expect(limitBlocks(result)).toBe(false)
+      expect(limitBlocks(result)).toBe(true)
     })
 
     it('a phone that names its device, stored with another model', () => {

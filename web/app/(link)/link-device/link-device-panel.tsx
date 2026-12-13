@@ -98,6 +98,13 @@ export const TEXT = {
   turnedOffBySelf: 'You turned this device off. It stays off unless you tick this.',
   turnedOffBySelfTicked: 'You turned this device off. Untick this to keep it off.',
   openDevices: 'Open Devices',
+  turnOff: 'Turn off',
+  keepOn: 'Keep it on',
+  turnOffEffect: 'It stops sending and receiving SMS. Its message history stays.',
+  turnOffFailed: 'Could not turn the device off. Try again.',
+  replaceGroup: 'Replace another device instead',
+  replaceHint:
+    "Not recommended. This phone takes over the other phone's name, device ID and message history. Use this only if your code must keep the same device ID.",
   checkAgain: 'Check again',
   checking: 'Checking…',
   goToDashboard: 'Go to dashboard',
@@ -146,6 +153,17 @@ export function upgradeOffer(
     label: `Upgrade to ${upgrade.name}${room}`,
   }
 }
+
+// Reconnect is for the same phone. Any other phone's device is a takeover,
+// which the page keeps apart.
+const isTakeover = (option: DeviceLinkDeviceOption) =>
+  option.group === 'replace' || option.match === 'other'
+
+const lastSeen = (option: DeviceLinkDeviceOption) =>
+  option.lastSeenAt ? new Date(option.lastSeenAt).getTime() || 0 : 0
+
+// Devices to turn off shown before "Show all"
+const TURN_OFF_SHOWN = 3
 
 const newAllowed = (data: DeviceLinkLookup) =>
   Array.isArray(data.options) &&
@@ -1075,8 +1093,16 @@ function Approval({
   const newOption = options.find(
     (option): option is DeviceLinkNewOption => option.type === 'new'
   )
-  const mainDevices = devices.filter((option) => option.group !== 'replace')
-  const replaceDevices = devices.filter((option) => option.group === 'replace')
+  const mainDevices = devices.filter((option) => !isTakeover(option))
+  const replaceDevices = devices.filter(isTakeover)
+  // At the limit, the devices that can make room, the quietest first. None
+  // when this phone has its own device here already.
+  const toTurnOff =
+    newOption?.allowed === false && !devices.some((option) => option.match === 'same-phone')
+      ? devices
+          .filter((option) => option.enabled)
+          .sort((a, b) => lastSeen(a) - lastSeen(b))
+      : []
   const blocked = data.mode === 'blocked'
   // Only a blocked page needs a warning; any other note is a hint
   const networkNote = !blocked && data.message ? data.message : null
@@ -1110,8 +1136,10 @@ function Approval({
       ? defaultChoice.currentDefaultName
       : null
   const [groupOpen, setGroupOpen] = useState(
-    replaceDevices.some((option) => option.deviceId === initialChoice) ||
-      (data.suggested === null && newOption?.allowed !== true)
+    replaceDevices.some(
+      (option) =>
+        option.deviceId === initialChoice || option.deviceId === preferredDevice
+    )
   )
   const [typed, setTyped] = useState('')
   const [typedBad, setTypedBad] = useState(false)
@@ -1119,7 +1147,11 @@ function Approval({
   // the browser changed networks; its text shows under the field
   const [forceAsk, setForceAsk] = useState(false)
   const [typedError, setTypedError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<'approve' | 'deny' | null>(null)
+  const [busy, setBusy] = useState<'approve' | 'deny' | 'turnOff' | null>(null)
+  // The device whose "Turn off" waits for a yes
+  const [askTurnOff, setAskTurnOff] = useState<string | null>(null)
+  const [turnOffError, setTurnOffError] = useState(false)
+  const [showAllToTurnOff, setShowAllToTurnOff] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   // A failure the same action may get past, such as a lost connection
   const [failedAction, setFailedAction] = useState<'approve' | 'deny' | null>(
@@ -1414,6 +1446,32 @@ function Approval({
     }
   }
 
+  // Makes room for this phone, then reads the choices again, which picks
+  // "Add as a new device"
+  const turnOffDevice = async (deviceId: string) => {
+    if (busy || expired || isFramed()) return
+    setBusy('turnOff')
+    setTurnOffError(false)
+    try {
+      await inTime(
+        httpBrowserClient.patch(
+          ApiEndpoints.gateway.updateDevice(deviceId),
+          { enabled: false },
+          REQUEST_TIMEOUT
+        )
+      )
+      setAskTurnOff(null)
+      recheckCount.current += 1
+      recheckRunning.current = false
+      lastRecheck.current = 0
+      await recheck()
+    } catch (error) {
+      if (!sessionEnded(error)) setTurnOffError(true)
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const cancel = async () => {
     if (busy || isFramed()) return
     limitError.current = null
@@ -1520,7 +1578,8 @@ function Approval({
           />
           <span className='min-w-0 flex-1'>
             <span className='block break-words text-sm font-medium [overflow-wrap:anywhere]'>
-              Reconnect <bdi>{deviceTitle(option)}</bdi>
+              {isTakeover(option) ? 'Replace' : 'Reconnect'}{' '}
+              <bdi>{deviceTitle(option)}</bdi>
               {option.enabled === false && (
                 <span className='ml-1.5 inline-block rounded-full bg-muted px-[7px] py-px align-[1px] text-[11px] font-medium text-muted-foreground'>
                   {TEXT.offTag}
@@ -1612,14 +1671,18 @@ function Approval({
   const offer = upgradeOffer(data.deviceLimit)
   const limitActions = (
     <>
-      <a
-        href={Routes.dashboard}
-        target='_blank'
-        rel='noopener noreferrer'
-        className={textLinkClass}
-      >
-        {TEXT.openDevices}
-      </a>{' '}
+      {toTurnOff.length === 0 && (
+        <>
+          <a
+            href={Routes.dashboard}
+            target='_blank'
+            rel='noopener noreferrer'
+            className={textLinkClass}
+          >
+            {TEXT.openDevices}
+          </a>{' '}
+        </>
+      )}
       {offer && (
         <>
           <a
@@ -1647,6 +1710,87 @@ function Approval({
         {rechecking ? TEXT.checking : TEXT.checkAgain}
       </button>
     </>
+  )
+
+  const turnOffRow = (option: DeviceLinkDeviceOption) => {
+    const asking = askTurnOff === option.deviceId
+    const title = deviceTitle(option)
+    return (
+      <li key={option.deviceId} className='px-3 py-2.5'>
+        <div className='flex items-center justify-between gap-3'>
+          <div className='min-w-0'>
+            <p className='break-words text-sm font-medium [overflow-wrap:anywhere]'>
+              <bdi>{title}</bdi>
+            </p>
+            <p className='mt-0.5 text-xs text-muted-foreground'>{deviceLine(option)}</p>
+          </div>
+          {!asking && (
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              className='shrink-0'
+              disabled={busy !== null}
+              aria-label={`${TEXT.turnOff} ${title}`}
+              onClick={() => {
+                setTurnOffError(false)
+                setAskTurnOff(option.deviceId)
+              }}
+            >
+              {TEXT.turnOff}
+            </Button>
+          )}
+        </div>
+        {asking && (
+          <div role='group' aria-label={`${TEXT.turnOff} ${title}`} className='mt-2'>
+            <p className='text-xs leading-5 text-muted-foreground'>{TEXT.turnOffEffect}</p>
+            <div className='mt-2 flex flex-wrap gap-2'>
+              <Button
+                type='button'
+                size='sm'
+                autoFocus
+                disabled={busy !== null}
+                onClick={() => void turnOffDevice(option.deviceId)}
+              >
+                {busy === 'turnOff' && <Spinner size='sm' color='white' />}
+                {TEXT.turnOff}
+              </Button>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={busy !== null}
+                onClick={() => setAskTurnOff(null)}
+              >
+                {TEXT.keepOn}
+              </Button>
+            </div>
+            {turnOffError && (
+              <p role='alert' className='mt-2 text-xs text-destructive'>
+                {TEXT.turnOffFailed}
+              </p>
+            )}
+          </div>
+        )}
+      </li>
+    )
+  }
+
+  const turnOffList = toTurnOff.length > 0 && (
+    <div className='mt-2'>
+      <ul aria-label='Active devices' className='divide-y rounded-lg border'>
+        {(showAllToTurnOff ? toTurnOff : toTurnOff.slice(0, TURN_OFF_SHOWN)).map(turnOffRow)}
+      </ul>
+      {!showAllToTurnOff && toTurnOff.length > TURN_OFF_SHOWN && (
+        <button
+          type='button'
+          onClick={() => setShowAllToTurnOff(true)}
+          className={cn(textLinkClass, 'mt-2 text-xs')}
+        >
+          Show all {toTurnOff.length} devices
+        </button>
+      )}
+    </div>
   )
 
   const newRow = (option: DeviceLinkNewOption) => {
@@ -1682,8 +1826,9 @@ function Approval({
         {option.warning?.text && (
           <div className='pl-7'>
             <Warning id={warningId} text={option.warning.text} code={option.warning.code} />
+            {option.warning.code === 'M2' && turnOffList}
             {option.warning.code === 'M2' && (
-              <p className='mt-1 flex flex-wrap gap-x-4 gap-y-1 pl-[18px] text-xs leading-5'>
+              <p className='mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5'>
                 {limitActions}
               </p>
             )}
@@ -1852,10 +1997,11 @@ function Approval({
               onToggle={(event) => setGroupOpen(event.currentTarget.open)}
               className='mt-3'
             >
-              <summary className='cursor-pointer rounded-sm py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'>
-                Use this device in place of an older one
+              <summary className='cursor-pointer rounded-sm py-1.5 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'>
+                {TEXT.replaceGroup}
               </summary>
-              <div className='mt-1 divide-y border-y'>
+              <p className='mt-1 text-xs leading-5 text-muted-foreground'>{TEXT.replaceHint}</p>
+              <div className='mt-2 divide-y border-y'>
                 {replaceDevices.map(deviceRow)}
               </div>
             </details>
