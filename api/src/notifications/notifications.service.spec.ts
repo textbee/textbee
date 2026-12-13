@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common'
 import { Types } from 'mongoose'
 import { NotificationMetricsService } from './notification-metrics.service'
+import { DEFAULT_NOTICES } from './default-notices'
 import { NotificationsService } from './notifications.service'
 
 const USER_ID = new Types.ObjectId('507f1f77bcf86cd799439011')
@@ -812,6 +813,25 @@ describe('NotificationsService.dismiss for a migration', () => {
     expect((short.getTime() - before) / HOUR).toBeLessThan(1.1)
   })
 
+  it('closes a record for good when the browser stored no time', async () => {
+    const t = build({}, [
+      legacyRecord({
+        dismiss: { enabled: true, mode: 'snooze', snoozeHours: 1 },
+      }),
+    ])
+
+    await t.service.dismiss(user(), String(NOTIFICATION_ID), {
+      source: 'migration',
+    })
+
+    const { $set, $max } = t.stateModel.updateOne.mock.calls[0][1]
+    expect($set).toEqual({
+      dismissedAt: expect.any(Date),
+      doneAt: expect.any(Date),
+    })
+    expect($max).toBeUndefined()
+  })
+
   it('accepts a draft or paused record', async () => {
     for (const status of ['draft', 'paused']) {
       const t = build({}, [legacyRecord({ status })])
@@ -1125,6 +1145,69 @@ describe('NotificationsService feed request', () => {
       { storageKey: 'key_b', notificationId: String(NOTIFICATION_ID) },
       { storageKey: 'key_b', notificationId: String(OTHER_ID) },
     ])
+  })
+})
+
+describe('NotificationsService default notifications', () => {
+  const withCollection = () => {
+    const t = build()
+    const rows = new Map<string, any>()
+    t.notificationModel.exists = jest.fn(async () =>
+      rows.size ? { _id: 'x' } : null,
+    )
+    t.notificationModel.insertMany = jest.fn(async (records: any[]) => {
+      const twice = records.some((record) => rows.has(String(record._id)))
+      for (const record of records) {
+        const id = String(record._id)
+        if (!rows.has(id)) rows.set(id, record)
+      }
+      if (twice) throw { code: 11000 }
+    })
+    const error = jest.fn()
+    ;(t.service as any).logger = { log: jest.fn(), error }
+    return { ...t, rows, error }
+  }
+
+  it('stores them all in an empty collection', async () => {
+    const t = withCollection()
+
+    await t.service.insertDefaultNotices()
+
+    expect([...t.rows.values()].map((row) => row.key)).toEqual(
+      DEFAULT_NOTICES.map((notice) => notice.key),
+    )
+    expect(t.settingsModel.findOneAndUpdate).not.toHaveBeenCalled()
+  })
+
+  it('adds nothing to a collection that has a record', async () => {
+    const t = withCollection()
+    t.rows.set('own', { key: 'own' })
+
+    await t.service.insertDefaultNotices()
+
+    expect([...t.rows.keys()]).toEqual(['own'])
+    expect(t.notificationModel.insertMany).not.toHaveBeenCalled()
+  })
+
+  it('stores each one once when several processes start together', async () => {
+    const t = withCollection()
+
+    await Promise.all(
+      Array.from({ length: 4 }, () => t.service.insertDefaultNotices()),
+    )
+
+    expect(t.notificationModel.insertMany).toHaveBeenCalledTimes(4)
+    expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
+    expect(t.error).not.toHaveBeenCalled()
+  })
+
+  it('never stops the start of the API', async () => {
+    const t = withCollection()
+    t.notificationModel.exists.mockRejectedValue(new Error('db down'))
+
+    await expect(t.service.insertDefaultNotices()).resolves.toBeUndefined()
+    expect(() => t.service.onModuleInit()).not.toThrow()
+    expect(t.error).toHaveBeenCalled()
   })
 })
 

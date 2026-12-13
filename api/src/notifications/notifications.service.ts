@@ -1,8 +1,15 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common'
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
+import { createHash } from 'crypto'
 import { AnyBulkWriteOperation, Model, Types } from 'mongoose'
 import { UserDocument } from '../users/schemas/user.schema'
 import { NotificationContextLoader } from './context-loader'
+import { DEFAULT_NOTICES } from './default-notices'
 import {
   FeedOutcome,
   NotificationMetricsService,
@@ -14,6 +21,7 @@ import {
   selectNotifications,
   ServedNotification,
 } from './rules/notification-ranker'
+import { feedLimits } from './rules/page-limits'
 import { accountGroup } from './rules/rollout'
 import {
   DashboardNotification,
@@ -119,7 +127,7 @@ const closeMarks = (
 const SAFE_VARIANT_ID = /^[A-Za-z0-9_-]{1,40}$/
 
 @Injectable()
-export class NotificationsService {
+export class NotificationsService implements OnModuleInit {
   private readonly logger = new Logger(NotificationsService.name)
 
   private candidateCache: {
@@ -142,6 +150,37 @@ export class NotificationsService {
     private readonly contextLoader: NotificationContextLoader,
     private readonly metrics: NotificationMetricsService,
   ) {}
+
+  // Not awaited: the API starts without it.
+  onModuleInit(): void {
+    void this.insertDefaultNotices()
+  }
+
+  /**
+   * Gives a new install its notifications. Only an empty collection gets them,
+   * so nothing an operator wrote, changed or deleted is touched.
+   */
+  async insertDefaultNotices(): Promise<void> {
+    try {
+      if (await this.notificationModel.exists({})) return
+      // The id comes from the key, so processes that start together cannot store
+      // one twice, also before the unique index exists.
+      const records = DEFAULT_NOTICES.map((notice) => ({
+        ...notice,
+        _id: new Types.ObjectId(
+          createHash('sha256').update(notice.key).digest('hex').slice(0, 24),
+        ),
+      }))
+      await this.notificationModel.insertMany(records, { ordered: false })
+      this.clearCandidateCache()
+      this.logger.log(`Stored ${records.length} default notifications`)
+    } catch (error) {
+      if (error?.code === DUPLICATE_KEY) return
+      this.logger.error(
+        `Could not store the default notifications: ${error?.message ?? error}`,
+      )
+    }
+  }
 
   /** Read every time, never cached. See CANDIDATE_CACHE_MS. */
   async getSettings(): Promise<NotificationSettingsDocument> {
@@ -185,6 +224,8 @@ export class NotificationsService {
       weight: record.weight,
       group: record.group ?? null,
       audience: record.audience ?? null,
+      audiencePercent: record.audiencePercent,
+      rotate: record.rotate,
       schedule: record.schedule ?? null,
       dismiss: record.dismiss ?? null,
       frequency: record.frequency ?? null,
@@ -331,11 +372,7 @@ export class NotificationsService {
       return { engineEnabled: false, settings: null, notifications: [] }
     }
 
-    const limits = {
-      maxTilesAtOnce: settings.maxTilesAtOnce,
-      // The setting can turn pop-ups off, but never show more than one.
-      maxModalsPerLoad: Math.min(settings.maxModalsPerLoad, 1),
-    }
+    const limits = feedLimits(settings)
 
     if (!settings.globalEnabled) {
       this.recordOutcome('global_off', startedAt, now)
@@ -394,13 +431,13 @@ export class NotificationsService {
         snoozedUntil: state.snoozedUntil,
         doneAt: state.doneAt,
       })),
-      settings: { ...limits, systemBypassesCap: settings.systemBypassesCap },
-      limitsPerPage: true,
+      settings: { systemBypassesCap: settings.systemBypassesCap },
       baseContext: { ...facts.context, ...history },
       now,
       // Stable per account and page load, so the chosen copy does not change
       // under the reader between refetches.
       seed: `${user._id}:${request.load || now.toISOString().slice(0, 10)}`,
+      accountId: String(user._id),
       values: facts.values,
       showing: request.showing,
       checkoutIntervals: facts.checkoutIntervals,
@@ -618,8 +655,9 @@ export class NotificationsService {
    *
    * A 'migration' source carries over a dismissal the legacy banner stored in
    * the browser. It may target any non-archived record with a legacy key,
-   * including one that was never served, and the caller's snoozeHours wins over
-   * the record's own period unless the record is permanent.
+   * including one that was never served. The caller's snoozeHours wins over the
+   * record's own period unless the record is permanent. Without it the record is
+   * closed for good.
    */
   async dismiss(
     user: UserDocument,
@@ -671,11 +709,12 @@ export class NotificationsService {
     } else if (action?.type === 'snooze') {
       const snoozedUntil = snoozeUntil(now, action.hours)
       marks = snoozedUntil && { snoozedUntil }
+    } else if (migration && input.snoozeHours === undefined) {
+      // The browser stored a flag without a time, so it never comes back.
+      marks = { dismissedAt: now, doneAt: now }
     } else {
       marks = closeMarks(
-        migration
-          ? { ...rule, snoozeHours: input.snoozeHours ?? rule.snoozeHours }
-          : rule,
+        migration ? { ...rule, snoozeHours: input.snoozeHours } : rule,
         now,
       )
     }
