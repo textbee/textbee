@@ -2394,8 +2394,8 @@ export class GatewayService {
     deviceId: string,
     dto: UpdateSMSStatusDTO,
     sdkClient?: string,
-    // The request's key is a sign-in key revoked by a takeover
-    replacedKey = false,
+    // Set when the request's key is a sign-in key revoked by a takeover
+    replacedKey?: { revokedAt?: Date | null },
   ): Promise<any> {
 
     const device = replacedKey
@@ -2412,17 +2412,18 @@ export class GatewayService {
       );
     }
 
-    // The install that lost the device reports only messages handed to it
-    // before the takeover. Anything it cannot be shown to own is answered
-    // and left as it is.
+    // The install that lost the device reports only messages of this device
+    // handed to it before its own key was revoked. Anything it cannot be
+    // shown to own is answered and left as it is.
     if (replacedKey) {
       const own =
-        !!device.replacedInstallAt &&
+        !!replacedKey.revokedAt &&
         typeof dto.smsId === 'string' &&
         Types.ObjectId.isValid(dto.smsId) &&
         !!(await this.smsModel.exists({
           _id: new Types.ObjectId(dto.smsId),
-          dispatchedAt: { $lte: device.replacedInstallAt },
+          device: device._id,
+          dispatchedAt: { $lte: replacedKey.revokedAt },
           ...(device.replacingInstallId && {
             'metadata.handedTo': { $ne: device.replacingInstallId },
           }),

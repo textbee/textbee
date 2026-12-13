@@ -681,15 +681,19 @@ describe('a device that a newer install took over', () => {
       expect(smsCalls).toEqual([])
     })
 
-    it('reports a message handed to it before the takeover', async () => {
+    // The key's own revoke time is the cutoff, not the device's latest takeover
+    const key = { revokedAt: REPLACED_AT }
+
+    it('reports a message of this device handed to it before its key was revoked', async () => {
       const smsId = String(new Types.ObjectId())
       smsExists = { _id: smsId }
       // Past the check, the usual path runs: here the message read finds nothing
       await expect(
-        service.updateSMSStatus(DEVICE_ID, { smsId, status: 'sent' } as any, undefined, true),
+        service.updateSMSStatus(DEVICE_ID, { smsId, status: 'sent' } as any, undefined, key),
       ).rejects.toMatchObject({ status: 404 })
       expect(calls(smsCalls, 'exists')[0][1]).toEqual({
         _id: new Types.ObjectId(smsId),
+        device: stored._id,
         dispatchedAt: { $lte: REPLACED_AT },
         'metadata.handedTo': { $ne: NEW_INSTALL },
       })
@@ -698,35 +702,55 @@ describe('a device that a newer install took over', () => {
       // What the filter accepts, read with the in-memory matcher
       const filter = calls(smsCalls, 'exists')[0][1] as Record<string, unknown>
       const _id = new Types.ObjectId(smsId)
+      const device = stored._id
       const before = new Date(REPLACED_AT.getTime() - 1000)
       const after = new Date(REPLACED_AT.getTime() + 1000)
-      expect(matches({ _id, dispatchedAt: before }, filter)).toBe(true)
+      expect(matches({ _id, device, dispatchedAt: before }, filter)).toBe(true)
       // The matcher reads dotted paths as flat keys
-      expect(matches({ _id, dispatchedAt: before, 'metadata.handedTo': OLD_INSTALL }, filter)).toBe(true)
-      expect(matches({ _id, status: 'pending' }, filter)).toBe(false)
-      expect(matches({ _id, dispatchedAt: after }, filter)).toBe(false)
-      expect(matches({ _id, dispatchedAt: before, 'metadata.handedTo': NEW_INSTALL }, filter)).toBe(false)
+      expect(matches({ _id, device, dispatchedAt: before, 'metadata.handedTo': OLD_INSTALL }, filter)).toBe(true)
+      expect(matches({ _id, device, status: 'pending' }, filter)).toBe(false)
+      expect(matches({ _id, device, dispatchedAt: after }, filter)).toBe(false)
+      expect(matches({ _id, device, dispatchedAt: before, 'metadata.handedTo': NEW_INSTALL }, filter)).toBe(false)
+      expect(matches({ _id, device: new Types.ObjectId(), dispatchedAt: before }, filter)).toBe(false)
+    })
+
+    it('after takeovers A to B to C, the key of A cannot report a message B got in between', async () => {
+      const t1 = new Date('2026-11-20T00:00:00.000Z')
+      const t2 = REPLACED_AT
+      // The device names the latest takeover: C at t2
+      stored.replacedInstallAt = t2
+      stored.replacingInstallId = 'install-c'
+      const smsId = String(new Types.ObjectId())
+      await service
+        .updateSMSStatus(DEVICE_ID, { smsId, status: 'failed' } as any, undefined, { revokedAt: t1 })
+        .catch(() => undefined)
+      const filter = calls(smsCalls, 'exists')[0][1] as Record<string, unknown>
+      const _id = new Types.ObjectId(smsId)
+      const device = stored._id
+      const between = new Date(t1.getTime() + 60_000)
+      // Handed to B between t1 and t2: not the key of A's to report
+      expect(matches({ _id, device, dispatchedAt: between, 'metadata.handedTo': 'install-b' }, filter)).toBe(false)
+      // Handed to A before t1: still its own
+      expect(matches({ _id, device, dispatchedAt: new Date(t1.getTime() - 60_000), 'metadata.handedTo': 'install-a' }, filter)).toBe(true)
     })
 
     it('leaves alone a message it cannot be shown to own, such as a pending one', async () => {
-      // exists finds nothing: dispatched after the takeover, handed to the
-      // newer install, or still pending with no dispatchedAt
+      // exists finds nothing: dispatched after the cutoff, handed to the
+      // newer install, of another device, or still pending with no dispatchedAt
       const smsId = String(new Types.ObjectId())
       expect(
-        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'failed' } as any, undefined, true),
+        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'failed' } as any, undefined, key),
       ).toEqual({ ignored: true, reason: 'replaced-install' })
       expect(smsCalls.map(([name]) => name)).toEqual(['exists'])
 
-      // No takeover time on the device, or no message id: nothing is checked or changed
-      delete stored.replacedInstallAt
+      // No revoke time on the key, or no message id: nothing is checked or changed
       smsCalls.length = 0
       smsExists = { _id: smsId }
       expect(
-        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'sent' } as any, undefined, true),
+        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'sent' } as any, undefined, { revokedAt: null }),
       ).toEqual({ ignored: true, reason: 'replaced-install' })
-      stored.replacedInstallAt = REPLACED_AT
       expect(
-        await service.updateSMSStatus(DEVICE_ID, { smsId: 'bad', status: 'sent' } as any, undefined, true),
+        await service.updateSMSStatus(DEVICE_ID, { smsId: 'bad', status: 'sent' } as any, undefined, key),
       ).toEqual({ ignored: true, reason: 'replaced-install' })
       expect(smsCalls).toEqual([])
     })

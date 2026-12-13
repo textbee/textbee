@@ -184,6 +184,7 @@ describe('device config', () => {
       'deviceLinksInDashboard',
       'deviceLinksMinVersionCode',
       'deviceLinksAutoOpenBrowser',
+      'replacedKeyServeDays',
     ])
     for (const key of serverKeys) {
       expect(config).not.toHaveProperty(key)

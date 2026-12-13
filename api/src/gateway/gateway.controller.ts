@@ -993,7 +993,8 @@ export class GatewayController {
       deviceId,
       dto,
       sdkClient,
-      replacedKeyOf(req),
+      // Its own revoke time bounds the messages it may still report
+      replacedKeyOf(req) ? { revokedAt: req.apiKey?.revokedAt } : undefined,
     );
     return { data };
   }

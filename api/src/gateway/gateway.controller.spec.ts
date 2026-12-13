@@ -224,7 +224,7 @@ describe('GatewayController API key recording', () => {
       expect(service.receiveSMS).toHaveBeenCalledWith(deviceId, {}, undefined, phone, false, true)
       expect(service.claimPendingMessages).toHaveBeenCalledWith(deviceId, phone, false, true)
       expect(service.claimMessages).toHaveBeenCalledWith(deviceId, {}, phone, false, true)
-      expect(service.updateSMSStatus).toHaveBeenCalledWith(deviceId, {}, undefined, true)
+      expect(service.updateSMSStatus).toHaveBeenCalledWith(deviceId, {}, undefined, { revokedAt: replacedKey.revokedAt })
       expect(service.disconnectDevice).toHaveBeenCalledWith(deviceId, replacedKey, phone, true)
     })
   })
