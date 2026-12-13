@@ -46,6 +46,10 @@ const MIGRATION_REFETCH_DELAY_MS = 1000
 const BANNERS_WAIT_MS = 1500
 const OLD_POPUPS_WAIT_MS = 2000
 
+// A view whose post failed is sent again after these, then given up until the
+// next page.
+const VIEW_RETRIES_MS = [3000, 15_000]
+
 // After an answer with notices the server could not judge.
 const ASK_AGAIN_MS = 3000
 
@@ -322,6 +326,11 @@ function AccountNotifications({
   // ---------- what the reader did ----------
 
   const impressionsInFlight = useRef(new Set<string>())
+  const viewTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const timers = viewTimers.current
+    return () => timers.forEach(clearTimeout)
+  }, [])
   const { mutateAsync: postEvents } = trackEvents
   // Measurement must never break the page, so a failed post is dropped.
   const track = useCallback(
@@ -342,11 +351,20 @@ function AccountNotifications({
       const { id } = notification
       if (pageLoad.viewed.has(id) || impressionsInFlight.current.has(id)) return
       impressionsInFlight.current.add(id)
-      void track(notification, 'impression').then((sent) => {
-        impressionsInFlight.current.delete(id)
-        // Marked only on success, so a failed post is retried.
+      const send = async (tries: number) => {
+        const sent = await track(notification, 'impression')
         if (sent) pageLoad.viewed.add(id)
-      })
+        if (sent || tries >= VIEW_RETRIES_MS.length) {
+          impressionsInFlight.current.delete(id)
+          return
+        }
+        const timer = setTimeout(() => {
+          viewTimers.current.delete(timer)
+          void send(tries + 1)
+        }, VIEW_RETRIES_MS[tries])
+        viewTimers.current.add(timer)
+      }
+      void send(0)
     },
     [pageLoad, track],
   )

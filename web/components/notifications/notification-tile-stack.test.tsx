@@ -1,6 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
-import { cleanup, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { makeTestQueryClient, renderWithProviders } from '@/test/render'
@@ -484,46 +484,56 @@ describe('how the slot announces itself', () => {
   })
 })
 
-describe('impressions', () => {
-  it('retries an impression whose post failed on the next mount', async () => {
+describe('a view whose post failed', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const failFirst = (failures: number) => {
     const attempts: string[] = []
-    let failing = true
     server.use(
       http.post(eventsUrl, async ({ request }) => {
         const body = (await request.json()) as any
         for (const e of body.events) {
           if (e.type === 'impression') attempts.push(e.notificationId)
         }
-        return failing
+        return attempts.length <= failures
           ? HttpResponse.error()
           : HttpResponse.json({ recorded: 1 })
       }),
     )
-    const Harness = ({ show }: { show: boolean }) => (
-      <NotificationProvider>
-        {show ? <NotificationTileStack /> : null}
-      </NotificationProvider>
-    )
-
-    const queryClient = makeTestQueryClient()
-    const { rerender } = renderWithProviders(<Harness show />, { queryClient })
+    return attempts
+  }
+  const load = async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+      shouldAdvanceTime: true,
+    })
+    renderStack()
     await screen.findByText('Upgrade to Pro')
-    await waitFor(() => expect(attempts).toHaveLength(1), { timeout: 2500 })
-    // The request may still be in flight; wait for the mutation to fail.
-    await waitFor(() =>
-      expect(
-        queryClient
-          .getMutationCache()
-          .getAll()
-          .some((m) => m.state.status === 'error'),
-      ).toBe(true),
-    )
+  }
+  // In steps, so that a request can finish before the next wait starts.
+  const pass = async (seconds: number) => {
+    for (let i = 0; i < seconds; i += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      await act(() => new Promise<void>((resolve) => setImmediate(resolve)))
+    }
+  }
 
-    failing = false
-    rerender(<Harness show={false} />)
-    rerender(<Harness show />)
+  it('is sent again while the notice stays on screen, and counts once', async () => {
+    const attempts = failFirst(1)
+    await load()
+    await pass(2)
+    expect(attempts).toHaveLength(1)
+    await pass(4)
+    expect(attempts).toHaveLength(2)
+    await pass(60)
+    expect(attempts).toHaveLength(2)
+  })
 
-    await waitFor(() => expect(attempts).toHaveLength(2), { timeout: 2500 })
+  it('is given up after three times', async () => {
+    const attempts = failFirst(Infinity)
+    await load()
+    await pass(90)
+    expect(attempts).toHaveLength(3)
   })
 })
 
