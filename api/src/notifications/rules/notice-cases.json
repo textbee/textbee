@@ -536,6 +536,17 @@
       "expected": [{ "key": "open" }, { "key": "high" }]
     },
     {
+      "name": "a pop-up takes no group while pop-ups are off",
+      "wholeFeed": true,
+      "candidates": [
+        { "id": "1", "key": "pop-up", "placement": "modal", "priority": 9, "group": "g" },
+        { "id": "2", "key": "tile", "priority": 5, "group": "g" }
+      ],
+      "settings": { "maxModalsPerLoad": 0 },
+      "expected": [{ "key": "tile", "rank": 1 }],
+      "reasons": { "pop-up": "capped" }
+    },
+    {
       "name": "two system pop-ups never show together",
       "candidates": [{ "id": "1", "key": "high", "kind": "system", "placement": "modal", "priority": 60 }, { "id": "2", "key": "low", "kind": "system", "placement": "modal" }],
       "expected": [{ "key": "high" }],

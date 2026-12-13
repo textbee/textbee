@@ -522,7 +522,10 @@ export class NotificationsService implements OnModuleInit {
           doneAt: state.doneAt,
         })) ?? null,
       maybeClosed,
-      settings: { systemBypassesCap: settings.systemBypassesCap },
+      settings: {
+        systemBypassesCap: settings.systemBypassesCap,
+        maxModalsPerLoad: limits.maxModalsPerLoad,
+      },
       baseContext: { ...facts.context, ...(history ?? UNKNOWN_HISTORY) },
       now,
       // Stable per account and page load, so the chosen copy does not change

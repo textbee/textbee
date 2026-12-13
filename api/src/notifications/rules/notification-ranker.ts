@@ -133,6 +133,8 @@ export interface AccountState {
 export interface SelectionSettings {
   /** System tiles show also when the limit of tiles is reached. */
   systemBypassesCap?: boolean
+  /** 0 turns pop-ups off. Then none is served, so none takes a group. */
+  maxModalsPerLoad?: number
 }
 
 export interface SelectionInput {
@@ -729,6 +731,19 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
 
   for (const item of ordered) {
     const { candidate, variant } = item
+
+    if (
+      candidate.placement === 'modal' &&
+      input.settings.maxModalsPerLoad === 0
+    ) {
+      filtered.push({
+        id: candidate.id,
+        key: candidate.key,
+        reason: 'capped',
+        detail: 'Pop-ups are off.',
+      })
+      continue
+    }
 
     const group = candidate.group || undefined
     if (group && usedGroups.has(group)) {

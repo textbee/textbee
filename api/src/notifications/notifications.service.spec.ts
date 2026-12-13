@@ -566,6 +566,16 @@ describe('NotificationsService feed metrics', () => {
     })
   })
 
+  it('serves the bar of a group while pop-ups are off', async () => {
+    const t = build({ engineEnabled: true, maxModalsPerLoad: 0 }, [
+      activeRecord({ key: 'pop-up', placement: 'modal', priority: 9, group: 'g' }),
+      activeRecord({ key: 'bar', group: 'g' }),
+    ])
+
+    const feed = await t.service.getFeed(user(), V2)
+    expect(feed.notifications.map((notice) => notice.key)).toEqual(['bar'])
+  })
+
   it('counts and logs a failed feed, then rethrows', async () => {
     const t = build({ engineEnabled: true }, [activeRecord()])
     t.contextLoader.build.mockRejectedValue(new Error('boom'))
