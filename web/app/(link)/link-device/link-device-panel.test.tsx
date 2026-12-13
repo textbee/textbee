@@ -1495,6 +1495,50 @@ describe('link page review fixes', () => {
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
   })
 
+  it('a press right after such a change turns nothing off', async () => {
+    pressGap.ms = 60_000
+    let lookups = 0
+    const data = lookupData({
+      deviceLimit: { limit: 1, active: 1, reached: true },
+      activeDevices: [
+        {
+          deviceId: OTHER_ID,
+          name: 'Shop phone',
+          brand: 'samsung',
+          model: 'SM-A346E',
+          lastSeenAt: new Date().toISOString(),
+          isDefault: false,
+          hasOwnWebhook: false,
+        },
+      ],
+    })
+    const options = data.options.map((option) =>
+      option.type === 'new' ? { ...option, allowed: false } : option
+    )
+    const calls = mockApi({
+      lookup: () =>
+        HttpResponse.json({
+          data: {
+            ...data,
+            ...(++lookups > 1 && { suggested: null }),
+            options: options.map((option) =>
+              lookups > 1 && option.type === 'reconnect' && option.deviceId === DEVICE_ID
+                ? { ...option, match: 'other', group: 'replace' }
+                : option
+            ),
+          },
+        }),
+    })
+    renderPanel('K7QX-2M9P')
+    await screen.findByRole('button', { name: 'Reconnect' })
+    window.dispatchEvent(new Event('focus'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Turn off Shop phone and connect' })
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(calls.approvals).toEqual([])
+  })
+
   it('keeps the typed code when the user goes to another screen and back', async () => {
     mockApi({
       lookup: () => HttpResponse.json({ data: lookupData({ mustTypeCode: true }) }),

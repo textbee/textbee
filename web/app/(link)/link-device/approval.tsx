@@ -331,6 +331,7 @@ export default function Approval({
       roomNeeded(from),
       devicesOf(from).map((option) => [
         option.deviceId,
+        option.match,
         turnOnFor(from.options, option.deviceId, turnOnPicks),
       ]),
       roomList(from).map((device) => [device.deviceId, device.isDefault === true]),
