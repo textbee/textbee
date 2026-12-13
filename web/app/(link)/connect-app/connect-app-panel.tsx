@@ -2,10 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import axios from 'axios'
-import { AlertTriangle, BadgeCheck, Check, Info } from 'lucide-react'
+import {
+  AlertTriangle,
+  BadgeCheck,
+  Check,
+  Clock,
+  Info,
+  Plug,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { ApiEndpoints } from '@/config/api'
 import { Routes } from '@/config/routes'
@@ -24,7 +33,14 @@ import {
   type AppConnectionView,
 } from '@/lib/app-connection'
 import { cn } from '@/lib/utils'
-import { authButtonClass } from '@/app/(app)/(auth)/(components)/auth-styles'
+import { waitingButtonClass } from '@/components/shared/code-input'
+import {
+  LinkCard,
+  LinkFoot,
+  LinkHead,
+  LinkIcon,
+  mainButtonClass,
+} from '../(components)/link-card'
 import { TEXT } from './text'
 
 // How long the page waits before it says what to do when the app does not open
@@ -76,7 +92,7 @@ export default function ConnectAppPanel({
   const started = useRef(false)
   const framed = useIsFramed()
 
-  // The page starts in the loading state, so only a retry shows the spinner again
+  // The page starts in the loading state, so only a retry sets it again
   const load = useCallback(async (retry = false) => {
     if (!id) return
     if (retry) setView({ kind: 'loading' })
@@ -187,31 +203,24 @@ export default function ConnectAppPanel({
   }
 
   const shell = (children: ReactNode) => (
-    <Card className='w-full max-w-[560px] rounded-2xl shadow-[0_16px_40px_-20px_rgb(28_27_26/0.18)]'>
-      <CardContent className='flex flex-col gap-5 rounded-xl px-5 py-6 sm:px-7 sm:py-8'>
-        {children}
-      </CardContent>
-    </Card>
+    <LinkCard>
+      <div className='flex flex-col gap-5 pt-4'>{children}</div>
+    </LinkCard>
   )
 
-  const heading = (text: ReactNode) => (
-    <h1
-      ref={headingRef}
-      tabIndex={-1}
-      className='break-words text-[26px] font-semibold leading-8 tracking-tight [overflow-wrap:anywhere] focus:outline-none sm:text-2xl'
+  const head = (Icon: LucideIcon, title: ReactNode, text?: ReactNode, more?: ReactNode) => (
+    <LinkHead
+      icon={<Icon strokeWidth={1.5} />}
+      title={title}
+      text={text}
+      headingRef={headingRef}
     >
-      {text}
-    </h1>
-  )
-
-  const paragraph = (text: ReactNode) => (
-    <p className='break-words text-[15px] leading-[22px] text-muted-foreground [overflow-wrap:anywhere] sm:text-sm'>
-      {text}
-    </p>
+      {more}
+    </LinkHead>
   )
 
   const dashboardLink = (
-    <Button asChild variant='outline' className={cn(authButtonClass, 'sm:flex-1')}>
+    <Button asChild variant='outline' className={mainButtonClass}>
       <a href={Routes.dashboard}>{TEXT.goToDashboard}</a>
     </Button>
   )
@@ -219,7 +228,7 @@ export default function ConnectAppPanel({
   const switchButton = (
     <Button
       type='button'
-      className={cn(authButtonClass, 'sm:flex-1')}
+      className={mainButtonClass}
       disabled={switching}
       onClick={() => void switchAccount()}
     >
@@ -229,57 +238,67 @@ export default function ConnectAppPanel({
   )
 
   // A state that ends the request on this page: a title, a short text, and
-  // an optional button
-  const endState = (title: string, text: string, action?: ReactNode) =>
+  // a button
+  const endState = (Icon: LucideIcon, title: string, text: string, action: ReactNode) =>
     shell(
       <>
-        <div className='space-y-1.5'>
-          {heading(title)}
-          {paragraph(text)}
-        </div>
-        {action && <div className='flex flex-col gap-2 sm:flex-row'>{action}</div>}
+        {head(Icon, title, text)}
+        {action}
       </>
     )
 
   if (framed === true) {
-    return shell(<p className='text-sm'>{TEXT.framed}</p>)
+    return shell(<p className='text-center text-sm'>{TEXT.framed}</p>)
   }
 
   switch (view.kind) {
     case 'loading':
+      // The outline of the question, so the card keeps its width and place
       return shell(
-        <div className='flex justify-center py-6'>
-          <Spinner size='md' color='muted' aria-label='Loading' />
+        <div role='status' className='flex flex-col items-center gap-5'>
+          <span className='sr-only'>Loading</span>
+          <div className='flex w-full flex-col items-center gap-2'>
+            <LinkIcon>
+              <Plug strokeWidth={1.5} />
+            </LinkIcon>
+            <Skeleton className='h-8 w-3/4' />
+            <Skeleton className='h-5 w-1/2' />
+          </div>
+          <Skeleton className='h-56 w-full rounded-xl' />
+          <Skeleton className='h-5 w-3/4' />
+          <Skeleton className='h-5 w-4/5' />
+          <div className='flex w-full flex-col gap-3'>
+            <Skeleton className='h-12 w-full sm:h-11' />
+            <Skeleton className='h-12 w-full sm:h-11' />
+          </div>
+          <div className='flex w-full flex-col items-center'>
+            <Skeleton className='my-1 h-3 w-11/12' />
+            <Skeleton className='my-1 h-3 w-4/5' />
+          </div>
         </div>
       )
     case 'failed':
       return shell(
         <>
-          {heading(TEXT.loadFailed)}
-          <div className='flex flex-col gap-2 sm:flex-row'>
-            <Button
-              type='button'
-              className={cn(authButtonClass, 'sm:flex-1')}
-              onClick={() => void load(true)}
-            >
-              {TEXT.tryAgain}
-            </Button>
-          </div>
+          {head(AlertTriangle, TEXT.loadFailed)}
+          <Button type='button' className={mainButtonClass} onClick={() => void load(true)}>
+            {TEXT.tryAgain}
+          </Button>
         </>
       )
     case 'ended': {
       const data = view.data
       switch (view.reason) {
         case 'expired':
-          return endState(TEXT.expiredTitle, TEXT.expiredText(data), dashboardLink)
+          return endState(Clock, TEXT.expiredTitle, TEXT.expiredText(data), dashboardLink)
         case 'used':
-          return endState(TEXT.usedTitle, TEXT.usedText(data), dashboardLink)
+          return endState(AlertTriangle, TEXT.usedTitle, TEXT.usedText(data), dashboardLink)
         case 'other_account':
-          return endState(TEXT.otherAccountTitle, TEXT.otherAccountText(data), switchButton)
+          return endState(AlertTriangle, TEXT.otherAccountTitle, TEXT.otherAccountText(data), switchButton)
         case 'account_blocked':
-          return endState(TEXT.blockedTitle, TEXT.blockedText, switchButton)
+          return endState(AlertTriangle, TEXT.blockedTitle, TEXT.blockedText, switchButton)
         case 'not_found':
-          return endState(TEXT.notFoundTitle, TEXT.notFoundText, dashboardLink)
+          return endState(AlertTriangle, TEXT.notFoundTitle, TEXT.notFoundText, dashboardLink)
       }
       return null
     }
@@ -287,18 +306,27 @@ export default function ConnectAppPanel({
       const data = view.data
       const approved = view.decision === 'approved'
       return shell(
-        <div className='space-y-1.5'>
-          {heading(approved ? TEXT.approvedTitle(data) : TEXT.deniedTitle)}
-          {!approved && paragraph(TEXT.deniedText(data))}
-          <p
-            role='status'
-            className='flex items-center gap-2 text-[15px] leading-[22px] text-muted-foreground sm:text-sm'
-          >
-            <Spinner size='sm' color='muted' aria-hidden className='shrink-0' />
-            <span className='break-words [overflow-wrap:anywhere]'>{TEXT.returning(data)}</span>
-          </p>
-          {late && paragraph(TEXT.nothingHappens(data))}
-        </div>
+        head(
+          approved ? Check : X,
+          approved ? TEXT.approvedTitle(data) : TEXT.deniedTitle,
+          !approved && TEXT.deniedText(data),
+          <>
+            <p
+              role='status'
+              className='flex max-w-full items-center justify-center gap-2 text-[15px] leading-[22px] text-muted-foreground sm:text-sm'
+            >
+              <Spinner size='sm' color='muted' aria-hidden className='shrink-0' />
+              <span className='min-w-0 break-words [overflow-wrap:anywhere]'>
+                {TEXT.returning(data)}
+              </span>
+            </p>
+            {late && (
+              <p className='max-w-full break-words text-pretty text-[15px] leading-[22px] text-muted-foreground [overflow-wrap:anywhere] sm:text-sm'>
+                {TEXT.nothingHappens(data)}
+              </p>
+            )}
+          </>
+        )
       )
     }
     case 'ready':
@@ -308,7 +336,7 @@ export default function ConnectAppPanel({
           busy={busy}
           switching={switching}
           actionError={actionError}
-          heading={heading}
+          head={head}
           onDecide={(decision) => void decide(decision, view.data)}
           onSwitch={() => void switchAccount()}
           onResend={() => void resend()}
@@ -322,7 +350,7 @@ function Pending({
   busy,
   switching,
   actionError,
-  heading,
+  head,
   onDecide,
   onSwitch,
   onResend,
@@ -331,7 +359,7 @@ function Pending({
   busy: 'approve' | 'deny' | null
   switching: boolean
   actionError: string | null
-  heading: (text: ReactNode) => ReactNode
+  head: (Icon: LucideIcon, title: ReactNode, text?: ReactNode) => ReactNode
   onDecide: (decision: 'approve' | 'deny') => void
   onSwitch: () => void
   onResend: () => void
@@ -339,27 +367,22 @@ function Pending({
   const line = nameLine(data)
   const { account } = data
   return (
-    <div className='flex flex-col gap-5'>
-      <div className='space-y-2'>
-        {heading(
-          <>
-            {TEXT.pendingTitle(data)}
-            {data.nameConfirmed && (
-              <span className='ml-2 inline-flex translate-y-[-3px] items-center gap-1 rounded-full border border-primary/30 px-2 align-middle text-xs font-medium leading-5 tracking-normal text-primary'>
-                <BadgeCheck aria-hidden className='h-3.5 w-3.5' />
-                {TEXT.verified}
-              </span>
-            )}
-          </>
-        )}
-        {line && (
-          <p className='break-words text-sm text-muted-foreground [overflow-wrap:anywhere]'>
-            {line}
-          </p>
-        )}
-      </div>
+    <>
+      {head(
+        Plug,
+        <>
+          {TEXT.pendingTitle(data)}
+          {data.nameConfirmed && (
+            <span className='ml-2 inline-flex translate-y-[-3px] items-center gap-1 rounded-full border border-primary/30 px-2 align-middle text-xs font-medium leading-5 tracking-normal text-primary'>
+              <BadgeCheck aria-hidden className='h-3.5 w-3.5' />
+              {TEXT.verified}
+            </span>
+          )}
+        </>,
+        line
+      )}
 
-      <div className='space-y-2.5'>
+      <div className='space-y-2.5 rounded-xl border px-3.5 py-3'>
         <p className='break-words text-sm font-medium [overflow-wrap:anywhere]'>
           {TEXT.canDo(data)}
         </p>
@@ -374,7 +397,7 @@ function Pending({
         <p className='text-sm text-muted-foreground'>{TEXT.cannotDo}</p>
       </div>
 
-      <p className='break-words text-sm text-muted-foreground [overflow-wrap:anywhere]'>
+      <p className='break-words text-center text-sm text-muted-foreground [overflow-wrap:anywhere]'>
         {returnLine(data)}
       </p>
 
@@ -419,7 +442,8 @@ function Pending({
         </div>
       )}
 
-      <p className='break-words border-t pt-4 text-sm text-muted-foreground [overflow-wrap:anywhere]'>
+      {/* Above the buttons, so nobody allows an app on the wrong account */}
+      <p className='break-words text-center text-sm text-muted-foreground [overflow-wrap:anywhere]'>
         {TEXT.signedInAs}{' '}
         <bdi dir='ltr'>{account.email}</bdi>.{' '}
         <button
@@ -438,12 +462,12 @@ function Pending({
         </Alert>
       )}
 
-      {/* The main button comes first: on top on a phone, on the right on a
-          wider screen, as on the device page */}
-      <div className='flex flex-col gap-2 sm:flex-row-reverse'>
+      {/* The main button comes first, as on the device page */}
+      <div className='flex flex-col gap-3'>
         <Button
           type='button'
-          className={cn(authButtonClass, 'sm:flex-1')}
+          // Only the button that runs keeps its colour
+          className={cn(mainButtonClass, busy !== 'approve' && waitingButtonClass)}
           disabled={busy !== null || switching}
           onClick={() => onDecide('approve')}
         >
@@ -453,7 +477,7 @@ function Pending({
         <Button
           type='button'
           variant='outline'
-          className={cn(authButtonClass, 'sm:flex-1')}
+          className={mainButtonClass}
           disabled={busy !== null || switching}
           onClick={() => onDecide('deny')}
         >
@@ -462,9 +486,9 @@ function Pending({
         </Button>
       </div>
 
-      <p className='break-words text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]'>
-        {TEXT.finePrint(data)}
-      </p>
-    </div>
+      <LinkFoot>
+        <p className='break-words [overflow-wrap:anywhere]'>{TEXT.finePrint(data)}</p>
+      </LinkFoot>
+    </>
   )
 }

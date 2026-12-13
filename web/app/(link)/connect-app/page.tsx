@@ -1,4 +1,5 @@
 import { getServerSession, Session } from 'next-auth'
+import { Plug } from 'lucide-react'
 import { authOptions } from '@/lib/auth'
 import { Routes } from '@/config/routes'
 import { cleanConnectionId } from '@/lib/app-connection'
@@ -29,6 +30,7 @@ export default async function ConnectAppPage({
         title={TEXT.signedOutTitle}
         returnTo={`${Routes.connectApp}?id=${id}`}
         framedText={TEXT.framed}
+        icon={<Plug strokeWidth={1.5} />}
       />
     )
   }

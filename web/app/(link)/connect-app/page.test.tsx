@@ -1,3 +1,4 @@
+import { Plug } from 'lucide-react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import SignedOutPanel from '../(components)/signed-out-panel'
@@ -27,6 +28,7 @@ describe('connect page on the server', () => {
       title: 'Log in or create a free account to connect your app',
       returnTo: `/connect-app?id=${ID}`,
       framedText: 'Open this page in its own browser tab to connect your app.',
+      icon: expect.objectContaining({ type: Plug }),
     })
   })
 
