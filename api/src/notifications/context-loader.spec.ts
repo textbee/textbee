@@ -895,6 +895,18 @@ describe('live values', () => {
     })
   })
 
+  it('knows the age of an account without createdAt from its id', async () => {
+    const tenDaysAgo = NOW.getTime() / 1000 - 10 * 24 * 60 * 60
+    const { context } = await ask(
+      {},
+      account({
+        _id: Types.ObjectId.createFromTime(tenDaysAgo),
+        createdAt: undefined,
+      }),
+    )
+    expect(context['user.accountAgeDays']).toBe(10)
+  })
+
   it('cuts long names an account wrote', async () => {
     const long = `${'\n'.repeat(1000)}${'x'.repeat(1000)}`
     const { values } = await ask(

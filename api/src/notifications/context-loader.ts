@@ -263,7 +263,12 @@ export class NotificationContextLoader {
   private userContext(user: UserDocument, now: Date): EvaluationContext {
     return {
       'user.id': String(user._id),
-      'user.accountAgeDays': daysSince((user as any).createdAt, now),
+      // Old accounts have no createdAt. Billing reads the id in the same way.
+      'user.accountAgeDays': daysSince(
+        (user as any).createdAt ??
+          new Types.ObjectId(String(user._id)).getTimestamp(),
+        now,
+      ),
       // A real boolean, not the raw date. Unverified accounts have no date at
       // all rather than a null one, which is exactly why the original
       // verification gate never fired for anybody.
