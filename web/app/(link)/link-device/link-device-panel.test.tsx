@@ -395,6 +395,32 @@ describe('link page with a code in the address', () => {
       expect(calls.approvals).toHaveLength(1)
       expect(calls.approvals[0]).toMatchObject({ action: 'new' })
     })
+
+    it('shows the ways out when the plan filled up after the page opened', async () => {
+      let lookups = 0
+      mockApi({
+        lookup: () => (++lookups === 1 ? room() : full()),
+        approve: () =>
+          HttpResponse.json({ error: limitText, code: 'DEVICE_LIMIT' }, { status: 409 }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: 'Connect device' }))
+      expect(await screen.findByRole('link', { name: /Upgrade to Pro/ })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Connect device' })).toBeDisabled()
+    })
+
+    it('stops when the code ended while the user was away', async () => {
+      let lookups = 0
+      mockApi({
+        lookup: () => (++lookups === 1 ? full() : HttpResponse.json({}, { status: 404 })),
+      })
+      renderPanel('K7QX-2M9P')
+      await screen.findByText(limitText)
+      window.dispatchEvent(new Event('focus'))
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Connect device' })).toBeNull()
+      )
+    })
   })
 
   it('shows the same-phone reminder as plain text and keeps real warnings amber', async () => {

@@ -102,6 +102,8 @@ export const LIMIT_NOTICE_WAIT_MS = 5 * MINUTE_MS
 // Older requests are left alone, for example after a long stop of the server
 export const LIMIT_NOTICE_MAX_AGE_MS = DAY_MS
 const LIMIT_NOTICE_BATCH = 200
+// The page and the phone never wait longer for the plan to offer
+export const UPGRADE_LOOKUP_MAX_MS = 2000
 export const EMAIL_TEMPLATE_KEY = 'T4'
 
 export const ERRORS = {
@@ -386,6 +388,9 @@ export class DeviceLinksService {
         const fresh = await this.deviceLinkModel.findOne({ _id: link._id }).lean()
         return fresh && fresh.status !== 'pending' ? this.answerFor(fresh, now) : this.expired(link)
       }
+      // Asked again after a lost answer: the same reason
+      case 'expired':
+        return this.expired(link)
       case 'denied':
         return this.deniedAnswer(link)
       case 'approved':
@@ -416,11 +421,13 @@ export class DeviceLinksService {
     return { status: 'expired', message: limit ?? POLL_TEXTS.expired }
   }
 
-  // Why the device limit stopped this request, or null when the account has no limit
+  // Why the device limit stopped this request, or null when the account has room now
   private async limitAnswer(link: DeviceLink): Promise<string | null> {
     const owner = link.limitReachedBy ?? link.user
     const limit = owner ? await this.deviceLimit(owner) : null
     if (limit === null) return null
+    const active = await this.deviceModel.countDocuments({ user: owner, enabled: true })
+    if (active < limit) return null
     return phoneLimitText(limit, !!(await this.deviceUpgrade(link, owner, limit)))
   }
 
@@ -773,18 +780,28 @@ export class DeviceLinksService {
   }
 
   // The plan the page may offer at the limit. None when the app came from a
-  // store whose rules forbid a way to buy from inside the app.
+  // store whose rules forbid a way to buy from inside the app, or may have.
   private async deviceUpgrade(
     link: DeviceLink,
     userId: Types.ObjectId,
     limit: number,
   ): Promise<DeviceUpgrade | null> {
-    if (installSourceFor(link.installerPackage) === 'play_store') return null
+    const source = installSourceFor(link.installerPackage)
+    if (source === 'play_store' || source === 'unknown') return null
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), UPGRADE_LOOKUP_MAX_MS)
+    })
     try {
-      return (await this.billingService.deviceUpgradeFor(String(userId), limit)) ?? null
+      return await Promise.race([
+        this.billingService.deviceUpgradeFor(String(userId), limit),
+        late,
+      ])
     } catch (error) {
       this.logger.error(`device upgrade lookup failed: ${error?.message ?? error}`)
       return null
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -809,6 +826,8 @@ export class DeviceLinksService {
           },
           limitReachedBy: { $exists: true },
           limitCheckedAt: { $exists: false },
+          // A delivery can be refused long after the code expired
+          updatedAt: { $lte: new Date(now.getTime() - LIMIT_NOTICE_WAIT_MS) },
         })
         .limit(LIMIT_NOTICE_BATCH)
         .lean()
@@ -825,6 +844,17 @@ export class DeviceLinksService {
   }
 
   private async sendLimitNotice(link: DeviceLink, now: Date): Promise<void> {
+    // A newer try is still open: decided on a later run
+    const tryingAgain = await this.deviceLinkModel.exists({
+      status: 'pending',
+      expiresAt: { $gt: now },
+      createdAt: { $gt: link.createdAt },
+      $or: [
+        { limitReachedBy: link.limitReachedBy },
+        ...(link.installId ? [{ installId: link.installId }] : []),
+      ],
+    })
+    if (tryingAgain) return
     // Claimed first, so two servers never both send
     const claimed = await this.deviceLinkModel.updateOne(
       { _id: link._id, limitCheckedAt: { $exists: false } },

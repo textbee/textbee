@@ -147,6 +147,10 @@ export function upgradeOffer(
   }
 }
 
+const newAllowed = (data: DeviceLinkLookup) =>
+  Array.isArray(data.options) &&
+  data.options.some((option) => option.type === 'new' && option.allowed)
+
 type TurnOnBox = { default: boolean; allowed: boolean; disconnectedAt: string | null }
 
 // The turnOn value sent for the chosen device: never on past the plan's
@@ -1214,6 +1218,11 @@ function Approval({
   // One check at a time, and only the answer of the latest one is used
   const recheckRunning = useRef(false)
   const recheckCount = useRef(0)
+  const autoRecheck = useRef(true)
+  const gone = useRef(onGone)
+  useEffect(() => {
+    gone.current = onGone
+  }, [onGone])
   // What the screen shows now, for comparing with a fresh answer
   const onScreen = useRef({ data, choice, turnOnPicks })
   useEffect(() => {
@@ -1254,13 +1263,20 @@ function Approval({
         if (
           shown.choice === null &&
           fresh.suggested === 'new' &&
-          fresh.options?.some((option) => option.type === 'new' && option.allowed)
+          newAllowed(fresh)
         ) {
           setChoice('new')
         }
+        // The plan filled up since: adding is no longer a choice
+        if (shown.choice === 'new' && !newAllowed(fresh)) setChoice(null)
       }
-    } catch {
-      // The choices on screen stay; the link lets the user try again
+    } catch (error) {
+      const status = responseOf(error)?.status
+      // The code ended, for example because the phone has a new one
+      if (status === 404) void gone.current()
+      // Too many checks: only "Check again" asks after this
+      if (status === 429) autoRecheck.current = false
+      // Otherwise the choices on screen stay
     } finally {
       recheckRunning.current = false
       setRechecking(false)
@@ -1275,7 +1291,9 @@ function Approval({
   useEffect(() => {
     if (!limitLocked) return
     const onReturn = () => {
-      if (document.visibilityState === 'visible' && busy === null) void recheck()
+      if (autoRecheck.current && document.visibilityState === 'visible' && busy === null) {
+        void recheck()
+      }
     }
     window.addEventListener('focus', onReturn)
     document.addEventListener('visibilitychange', onReturn)
@@ -1352,6 +1370,11 @@ function Approval({
       } else if (status === 400 || status === 409) {
         // A choice that is no longer there, or the plan limit: choose again
         setActionError(errorText(error))
+        if (reason === 'DEVICE_LIMIT') {
+          // Shows the ways out beside the choices
+          lastRecheck.current = 0
+          void recheck()
+        }
       } else {
         await failed(error, 'approve')
       }
@@ -1577,21 +1600,20 @@ function Approval({
           </a>{' '}
         </>
       )}
-      {rechecking ? (
-        <span className='text-muted-foreground'>{TEXT.checking}</span>
-      ) : (
-        <button
-          type='button'
-          onClick={() => {
-            lastRecheck.current = 0
-            void recheck()
-          }}
-          disabled={busy !== null}
-          className={textLinkClass}
-        >
-          {TEXT.checkAgain}
-        </button>
-      )}
+      <button
+        type='button'
+        onClick={() => {
+          if (rechecking) return
+          lastRecheck.current = 0
+          void recheck()
+        }}
+        // Stays in place while it runs, so the focus is kept
+        aria-disabled={rechecking || undefined}
+        disabled={busy !== null}
+        className={cn(textLinkClass, rechecking && 'text-muted-foreground')}
+      >
+        {rechecking ? TEXT.checking : TEXT.checkAgain}
+      </button>
     </>
   )
 

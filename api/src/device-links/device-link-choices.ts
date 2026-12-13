@@ -385,17 +385,19 @@ export function buildChoices(input: ChoiceInput): Choices {
 }
 
 /**
- * True when the device limit keeps this phone out: it cannot be added, it is
- * not a phone the account has already, and no device fits it. A message means
- * one does fit and only the network stops the suggestion.
+ * True when the device limit keeps a new phone out. A device that is or may
+ * be this phone means a reconnect, so the limit is not what stops it.
  */
 export function limitBlocks(choices: Choices): boolean {
   return (
     choices.mode === 'choose' &&
     choices.deviceLimit.reached &&
     choices.suggested === null &&
-    choices.message === null &&
-    !choices.options.some((entry) => entry.type === 'reconnect' && entry.match === 'same-phone')
+    !choices.options.some(
+      (entry) =>
+        entry.type === 'reconnect' &&
+        (entry.match === 'same-phone' || (entry.match === 'unknown' && entry.group === 'main')),
+    )
   )
 }
 

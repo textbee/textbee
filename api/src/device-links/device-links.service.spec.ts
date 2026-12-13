@@ -895,7 +895,8 @@ describe('DeviceLinksService', () => {
       })
     })
 
-    const openPage = async (body: Row = createBody) => {
+    const apk = { ...createBody, installerPackage: 'com.google.android.packageinstaller' }
+    const openPage = async (body: Row = apk) => {
       const created = await start(body)
       const data = await service.lookup(alice as any, created.displayCode, browser())
       return { created, data, row: linkOf(created.displayCode) }
@@ -910,12 +911,12 @@ describe('DeviceLinksService', () => {
       expect(add.warning.text).toBe(m2Text(1, true))
     })
 
-    it('offers no plan to an app from the store, on the page and on the phone', async () => {
+    it.each([
+      ['from the store', { ...createBody, installerPackage: 'com.android.vending' }],
+      ['from an unknown place', createBody],
+    ])('offers no plan to an app %s, on the page and on the phone', async (_, body) => {
       deviceUpgradeFor.mockResolvedValue(pro)
-      const { created, data } = await openPage({
-        ...createBody,
-        installerPackage: 'com.android.vending',
-      })
+      const { created, data } = await openPage(body)
       expect(data.deviceLimit.upgrade).toBeNull()
       expect(JSON.stringify(data)).not.toMatch(/upgrade your plan/i)
       await service.deny(alice as any, created.displayCode)
@@ -941,10 +942,34 @@ describe('DeviceLinksService', () => {
       })
       const second = await openPage()
       backdate(second.row, 'expiresAt', 11 * MINUTE)
-      expect(await poll(second.created.pollToken)).toEqual({
-        status: 'expired',
-        message: phoneLimitText(1, true),
-      })
+      // The second poll follows a lost answer
+      for (let n = 0; n < 2; n++) {
+        expect(await poll(second.created.pollToken)).toEqual({
+          status: 'expired',
+          message: phoneLimitText(1, true),
+        })
+      }
+    })
+
+    it('does not tell the phone about the limit once the account has room', async () => {
+      const { created, row } = await openPage()
+      limit = 5
+      backdate(row, 'expiresAt', 11 * MINUTE)
+      expect((await poll(created.pollToken)).message).toBe(POLL_TEXTS.expired)
+    })
+
+    it('waits while a newer try is open, then decides', async () => {
+      const { row } = await openPage()
+      backdate(row, 'createdAt', 12 * MINUTE)
+      const second = await start(apk)
+      const newer = linkOf(second.displayCode)
+      newer.expiresAt = later(20)
+      // The page of the second code is not open yet
+      await service.sendLimitNotices(later(16))
+      expect(notifyDeviceLimitReached).not.toHaveBeenCalled()
+      expect(row.limitCheckedAt).toBeUndefined()
+      await service.sendLimitNotices(later(21))
+      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(1)
     })
 
     it('keeps the plain texts for a request the limit did not stop', async () => {
@@ -976,8 +1001,13 @@ describe('DeviceLinksService', () => {
       const next = await start()
       await service.approve(alice as any, next.displayCode, { action: 'new' }, browser())
       used.enabled = true
+      const refused = linkOf(next.displayCode)
       expect((await poll(next.pollToken)).status).toBe('denied')
-      await service.sendLimitNotices(later(16))
+      // Refused long after the code expired: the wait counts from the refusal
+      backdate(refused, 'expiresAt', 20 * MINUTE)
+      await service.sendLimitNotices(later(1))
+      expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(1)
+      await service.sendLimitNotices(later(6))
       expect(notifyDeviceLimitReached).toHaveBeenCalledTimes(2)
     })
 
@@ -1732,7 +1762,7 @@ describe('DeviceLinksService', () => {
         expiresAt: created.expiresAt,
         secondsLeft: expect.any(Number),
         defaultName: 'Google Pixel 8',
-        deviceLimit: { limit: 2, active: 1, reached: false },
+        deviceLimit: { limit: 2, active: 1, reached: false, upgrade: null },
         suggested: String(devices.rows[0]._id),
         message: null,
         options: [

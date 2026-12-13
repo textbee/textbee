@@ -9,7 +9,9 @@ import {
   classify,
   defaultDeviceName,
   isOnline,
+  limitBlocks,
   m2Text,
+  phoneLimitText,
   networkFacts,
   networkMatch,
   emailDeviceNames,
@@ -169,7 +171,7 @@ describe('the main cases', () => {
       warning: { code: 'M2', text: m2Text(1) },
       group: 'main',
     })
-    expect(result.deviceLimit).toEqual({ limit: 1, active: 1, reached: true })
+    expect(result.deviceLimit).toEqual({ limit: 1, active: 1, reached: true, upgrade: null })
   })
 
   it('device limit reached, free plan, replacement phone of another model: nothing suggested, M2', () => {
@@ -734,7 +736,37 @@ describe('texts', () => {
   })
 
   it('writes the device limit in singular and plural', () => {
-    expect(m2Text(1)).toContain('allows 1 active device.')
-    expect(m2Text(3)).toContain('allows 3 active devices.')
+    expect(m2Text(1)).toBe(
+      'Your plan allows 1 active device, and it is in use. Choose the device this phone replaces, or turn off a device.',
+    )
+    expect(m2Text(3, true)).toBe(
+      'Your plan allows 3 active devices, and all of them are in use. Choose the device this phone replaces, turn off a device, or upgrade your plan.',
+    )
+    expect(phoneLimitText(1)).not.toMatch(/upgrade/i)
+    expect(phoneLimitText(1, true)).toContain('or turn off a device or upgrade your plan')
+  })
+
+  describe('when the limit keeps a new phone out', () => {
+    const otherModel = { brand: 'samsung', model: 'A34' }
+    it.each([
+      ['a phone the account does not have', [device(1, otherModel)], true],
+      ['the same phone', [device(1, samePhone)], false],
+      ['one device that may be this phone', [device(1)], false],
+      ['two devices that may be this phone', [device(1), device(2, { enabled: false })], false],
+      ['room left', [device(1, { ...otherModel, enabled: false })], false],
+    ])('%s', (_, devices, expected) => {
+      for (const strongSameNetwork of [true, false]) {
+        expect(limitBlocks(choices({ devices, limit: 1, strongSameNetwork }))).toBe(expected)
+      }
+    })
+
+    it('a phone that names its device, stored with another model', () => {
+      const result = choices({
+        devices: [device(1, otherModel)],
+        limit: 1,
+        request: { ...request, requestDeviceId: id(1) },
+      })
+      expect(limitBlocks(result)).toBe(false)
+    })
   })
 })
