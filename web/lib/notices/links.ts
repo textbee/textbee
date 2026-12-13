@@ -1,5 +1,9 @@
 const LOCAL_ORIGIN = 'http://local'
 
+// "//site" leaves the dashboard. Also written with a backslash or encoded, once
+// or more than once.
+const LEAVES = /^\/(?:[/\\]|%(?:25)*(?:2f|5c))/i
+
 export interface NoticeLink {
   href: string
   external: boolean
@@ -19,7 +23,10 @@ export function noticeLink(href: unknown): NoticeLink | null {
     return null
   }
   if (/^(https?:\/\/|mailto:)/i.test(text)) return { href: text, external: true }
-  return text.startsWith('/') && url.origin === LOCAL_ORIGIN
+  return text.startsWith('/') &&
+    url.origin === LOCAL_ORIGIN &&
+    !LEAVES.test(text) &&
+    !LEAVES.test(url.pathname)
     ? { href: text, external: false }
     : null
 }
