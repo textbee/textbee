@@ -14,6 +14,7 @@ import { toast } from '@/hooks/use-toast'
 import { ApiEndpoints } from '@/config/api'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import { readFeedCopy } from '@/lib/notices/feed-copy'
+import { withUncertain } from '@/lib/notices/uncertain'
 import { queryKeys } from './query-keys'
 import type {
   ApiKey,
@@ -748,7 +749,10 @@ export function useNotificationFeed(
             },
           }
         )
-        return res.data as NotificationFeed
+        return withUncertain(
+          res.data as NotificationFeed,
+          queryClient.getQueryData<NotificationFeed>(queryKey),
+        )
       } catch (error) {
         // What is on screen stays. Only an empty page gets the stored answer.
         const copy =

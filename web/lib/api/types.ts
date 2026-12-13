@@ -336,6 +336,13 @@ export interface NotificationFeed {
    * notification that replaces it. Sent only while the engine is on.
    */
   dismissalMigrations?: Array<{ storageKey: string; notificationId: string }>
+  /** Ids the server could not judge, because a lookup failed. */
+  uncertain?: string[]
+  /**
+   * Set by the dashboard while notices are missing only for that reason and no
+   * answer was complete yet: the count of such answers in a row.
+   */
+  unsure?: number
   /** Set by the dashboard on its stored copy: when the server sent it. */
   copiedAt?: number
 }

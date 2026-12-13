@@ -26,6 +26,7 @@ import {
 } from '@/lib/api'
 import type { NoticeAction } from '@/lib/notices/actions'
 import { saveFeedCopy } from '@/lib/notices/feed-copy'
+import { MAX_UNSURE_ANSWERS } from '@/lib/notices/uncertain'
 import {
   limitTiles,
   noticesForPage,
@@ -44,6 +45,9 @@ const MIGRATION_REFETCH_DELAY_MS = 1000
 // How long a page waits for its first feed answer.
 const BANNERS_WAIT_MS = 1500
 const OLD_POPUPS_WAIT_MS = 2000
+
+// After an answer with notices the server could not judge.
+const ASK_AGAIN_MS = 3000
 
 const MAX_SHOWING = 20
 
@@ -166,16 +170,35 @@ function AccountNotifications({
     () => pageLoad.version === 'engine',
     [pageLoad],
   )
-  const { data, isError } = useNotificationFeed(userId, {
+  const {
+    data: feed,
+    isError,
+    errorUpdateCount,
+    refetch,
+  } = useNotificationFeed(userId, {
     request,
     mayUseCopy,
     enabled: asks,
   })
   useFeedRefresh(userId, asks)
 
-  // Asking again after a failure must not empty the slot.
+  // A first answer that misses notices decides nothing: a sales notice could be
+  // gone while the built-in one is gone too. The server is asked again first.
+  const unsure = feed?.unsure
+  const data = unsure ? undefined : feed
+  const askedAgain = useRef(0)
+  useEffect(() => {
+    if (!unsure || askedAgain.current >= MAX_UNSURE_ANSWERS) return
+    const timer = setTimeout(() => {
+      askedAgain.current += 1
+      void refetch()
+    }, ASK_AGAIN_MS)
+    return () => clearTimeout(timer)
+  }, [errorUpdateCount, refetch, unsure])
+
+  // Asking again must not empty the slot.
   const [failed, setFailed] = useState(false)
-  if (isError && !failed) setFailed(true)
+  if ((isError || unsure) && !failed) setFailed(true)
 
   // The stored copy of an older answer is not an answer.
   const answer =
