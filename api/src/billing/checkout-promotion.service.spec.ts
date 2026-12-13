@@ -396,6 +396,22 @@ describe('CheckoutPromotionService', () => {
       expect(await ask(service)).toEqual({ discount: discount(open) })
     })
 
+    it('forgets the last known promotion after a failed lookup', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const { get, service } = setup()
+      get.mockResolvedValue(discount(open))
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      get.mockRejectedValue(new Error('timeout'))
+      expect(await ask(service)).toBe('unknown')
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      slow(get)
+      expect(await ask(service)).toBe('unknown')
+      expect(get).toHaveBeenCalledTimes(3)
+    })
+
     it('uses the last known promotion while the lookup is slow', async () => {
       const { get, service } = setup()
       get.mockResolvedValue(discount(open))

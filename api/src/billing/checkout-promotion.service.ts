@@ -171,7 +171,7 @@ type Resolved = {
 export class CheckoutPromotionService {
   private polarApi: Polar
   private cached?: { at: number; result: Promise<Resolved> }
-  /** The last certain answer. A failed lookup does not change it. */
+  /** The answer of the last lookup that ended. Unset after a failed one. */
   private lastKnown?: Resolved
 
   constructor(
@@ -247,6 +247,7 @@ export class CheckoutPromotionService {
     } catch (error) {
       // Without the setting its start time is unknown, so nothing applies.
       console.error('failed to read billing settings', error?.message)
+      this.lastKnown = undefined
       return { ...none, failed: true }
     }
     const stored = setting?.checkoutDiscountId
@@ -266,6 +267,7 @@ export class CheckoutPromotionService {
       return this.lastKnown
     } catch (error) {
       console.error('failed to fetch the checkout discount', error?.message)
+      this.lastKnown = undefined
       return { ...none, failed: true }
     }
   }
