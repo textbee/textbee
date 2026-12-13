@@ -164,6 +164,24 @@ describe('a later answer', () => {
     expect(screen.getByText(DISCORD)).toBeInTheDocument()
   })
 
+  it('shows one of a group when another one took the place of a kept one', async () => {
+    const other = { ...discord, id: 'other', title: 'Another sale', group: 'quota' }
+    answers = [
+      { shown: [limitReached, discord] },
+      { shown: [other, discord], uncertain: [limitReached] },
+      { shown: [other, discord] },
+    ]
+    load()
+    const bar = await screen.findByText(NEW)
+    await ask()
+    await pause(50)
+    expect(screen.getByText(NEW)).toBe(bar)
+    expect(screen.queryByText('Another sale')).toBeNull()
+    await ask()
+    await screen.findByText('Another sale')
+    expect(screen.queryByText(NEW)).toBeNull()
+  })
+
   it('never brings back a bar the reader closed', async () => {
     answers = [{ shown: [discord] }, { uncertain: [discord] }]
     load()
