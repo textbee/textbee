@@ -576,7 +576,10 @@ export class NotificationsService implements OnModuleInit {
     }
 
     if (stateOps.length) {
-      await this.upsertState(() => this.stateModel.bulkWrite(stateOps))
+      // Unordered, so one collision does not stop the writes after it.
+      await this.upsertState(() =>
+        this.stateModel.bulkWrite(stateOps, { ordered: false }),
+      )
     }
 
     const countedViews = await Promise.all(

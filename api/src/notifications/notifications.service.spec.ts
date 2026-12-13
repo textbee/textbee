@@ -1260,6 +1260,48 @@ describe('NotificationsService views', () => {
     }
   })
 
+  it('loses no view when two tabs open with several new notices', async () => {
+    const ids = ['a1', 'a2', 'a3', 'a4'].map(
+      (end) => new Types.ObjectId(`507f1f77bcf86cd7994390${end}`),
+    )
+    const t = withStates({})
+    t.notificationModel.find.mockImplementation(() =>
+      chain(ids.map((_id) => activeRecord({ _id }))),
+    )
+    // As the database does: an insert fails when the row came after the start
+    // of the request, and an ordered request stops there.
+    t.stateModel.bulkWrite.mockImplementation(
+      async (ops: any[], { ordered = true } = {}) => {
+        const before = new Set(t.rows.keys())
+        let collided = false
+        for (const { updateOne: op } of ops) {
+          await new Promise((resolve) => setImmediate(resolve))
+          const key = `${op.filter.user}:${op.filter.notification}`
+          if (t.rows.has(key) && !before.has(key)) {
+            collided = true
+            if (ordered) break
+            continue
+          }
+          t.rows.set(key, { ...op.update.$setOnInsert, ...op.update.$set })
+        }
+        if (collided) throw { code: 11000 }
+      },
+    )
+    const views = ids.map((id) => ({
+      notificationId: String(id),
+      type: 'impression' as const,
+    }))
+
+    await Promise.all([
+      t.service.recordEvents(user(), views),
+      t.service.recordEvents(user(), views),
+    ])
+
+    expect([...t.rows.values()].map((row) => row.impressions)).toEqual([
+      1, 1, 1, 1,
+    ])
+  })
+
   it('runs the first write again after a duplicate key', async () => {
     const t = withStates({})
     t.stateModel.bulkWrite.mockRejectedValueOnce({ code: 11000 })
