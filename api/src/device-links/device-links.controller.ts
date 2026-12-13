@@ -164,7 +164,8 @@ export class DeviceLinksController {
         },
         makeDefault: {
           type: 'boolean',
-          description: 'For new: make the device the default device. Kept only when true.',
+          description:
+            'For new, or with turnOff: make the device the default device. Kept only when true.',
         },
         device: {
           type: 'string',
@@ -175,6 +176,12 @@ export class DeviceLinksController {
           type: 'boolean',
           description:
             'For reconnect to a device that is off: true turns it on, false keeps it off. Without it, the device is turned on in mode choose and stays as it is in mode reconnect-only. True is refused with 409 when the plan has no room for another active device. Ignored for a device that is on.',
+        },
+        turnOff: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Active devices of the account to turn off, from activeDevices of the lookup, to make room on the plan. For new, or for reconnect with turnOn true to a device that is off. They are turned off when the phone collects the approval, not before: they stop sending and receiving SMS, and their waiting messages fail. 409 when the plan has no room without them either.',
         },
         browserModel: {
           ...BROWSER_MODEL,

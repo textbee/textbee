@@ -52,6 +52,8 @@ function matches(row: Row, filter: Row): boolean {
         case '$ne':
           if (Array.isArray(value)) return !value.some((entry) => same(entry, arg))
           return value === undefined || !same(value, arg)
+        case '$nin':
+          return !(arg as unknown[]).some((entry) => same(value, entry))
         case '$in':
           return (arg as unknown[]).some((entry) => same(value, entry))
         case '$gt':
@@ -224,6 +226,8 @@ describe('DeviceLinksService', () => {
   let notifyDeviceLimitReached: jest.Mock
   let deviceUpgradeFor: jest.Mock
   let users: Map<string, Row>
+  let webhookDevices: Types.ObjectId[]
+  let turnOffForLinkPage: jest.Mock
   let service: DeviceLinksService
   let authService: {
     createSignInKey: jest.Mock
@@ -289,6 +293,16 @@ describe('DeviceLinksService', () => {
     sendTemplated = jest.fn().mockResolvedValue('sent')
     notifyDeviceLimitReached = jest.fn().mockResolvedValue(undefined)
     deviceUpgradeFor = jest.fn().mockResolvedValue(null)
+    webhookDevices = []
+    // As GatewayService: turns the active ones of the account off
+    turnOffForLinkPage = jest.fn(async (userId, ids: Types.ObjectId[]) =>
+      ids.flatMap((id) => {
+        const row = devices.rows.find((entry) => same(entry._id, id) && same(entry.user, userId))
+        if (!row?.enabled) return []
+        row.enabled = false
+        return [row.name]
+      }),
+    )
     alice = { _id: new Types.ObjectId(), email: 'alice@example.com', emailVerifiedAt: new Date() }
     bob = { _id: new Types.ObjectId(), email: 'bob@example.com' }
     users = new Map([alice, bob].map((user) => [String(user._id), user]))
@@ -350,6 +364,8 @@ describe('DeviceLinksService', () => {
       } as any,
       { refreshQuietly: jest.fn() } as any,
       { sendTemplated } as any,
+      { distinct: jest.fn(async () => webhookDevices) } as any,
+      { get: () => ({ turnOffForLinkPage }) } as any,
     )
   })
 
@@ -1801,6 +1817,8 @@ describe('DeviceLinksService', () => {
           expect.objectContaining({ type: 'reconnect', match: 'same-phone', warning: null }),
           { type: 'new', allowed: true, warning: null, group: 'main' },
         ],
+        // Sent only at the limit
+        activeDevices: [],
         // The device above is not the default
         defaultChoice: { currentDefaultName: null },
       })
@@ -2534,4 +2552,200 @@ describe('DeviceLinksService', () => {
       expect(await service.settings(alice as any)).toEqual({ enabled: false, defaultTab: 'code' })
     })
   })
+
+  describe('turning devices off to make room', () => {
+    let shop: Row
+    let office: Row
+
+    beforeEach(() => {
+      limit = 2
+      const row = { user: alice._id, brand: 'samsung', model: 'SM-A346E', enabled: true }
+      shop = devices.seed({ ...row, name: 'Shop', isDefault: true })
+      office = devices.seed({ ...row, name: 'Office' })
+    })
+
+    const approve = (code: string, body: Row) =>
+      service.approve(alice as any, code, body, browser())
+    const add = (...turnOff: unknown[]) => ({ action: 'new', name: 'Pixel', turnOff })
+
+    it('lists the active devices at the limit only, apart from the options', async () => {
+      webhookDevices = [office._id]
+      devices.seed({ user: alice._id, name: 'Old', enabled: false })
+      const created = await start()
+      const full = await service.lookup(alice as any, created.displayCode, browser())
+      expect(full.activeDevices).toEqual([
+        expect.objectContaining({ deviceId: String(shop._id), name: 'Shop', isDefault: true, hasOwnWebhook: false, lastSeenAt: null }),
+        expect.objectContaining({ deviceId: String(office._id), isDefault: false, hasOwnWebhook: true }),
+      ])
+      limit = 5
+      expect((await service.lookup(alice as any, created.displayCode, browser())).activeDevices).toEqual([])
+    })
+
+    it('lists them for a phone that may only reconnect, where the options hold one device', async () => {
+      const own = devices.seed({
+        user: alice._id, name: 'Mine', brand: 'Google', model: 'Pixel 8', enabled: false,
+        phoneId: input.serverHash('phone', 'raw-phone-id'), phoneSigner: 'S1', phoneIdSource: 'sign-in',
+      })
+      const created = await start({ ...createBody, deviceId: String(own._id) })
+      const lookup = await service.lookup(alice as any, created.displayCode, browser())
+      expect(lookup.mode).toBe('reconnect-only')
+      expect(lookup.options).toHaveLength(1)
+      expect(lookup.activeDevices.map((device) => device.name)).toEqual(['Shop', 'Office'])
+    })
+
+    it('turns nothing off at the approval, and the chosen one when the phone collects it', async () => {
+      const created = await start()
+      await approve(created.displayCode, add(String(shop._id).toUpperCase()))
+      expect(turnOffForLinkPage).not.toHaveBeenCalled()
+      expect(shop.enabled).toBe(true)
+
+      expect((await poll(created.pollToken)).status).toBe('approved')
+      expect(shop.enabled).toBe(false)
+      expect(office.enabled).toBe(true)
+      expect(devices.rows.find((row) => row.name === 'Pixel')?.enabled).toBe(true)
+      await new Promise(setImmediate)
+      expect(sendTemplated.mock.calls[0][0].vars.action).toBe('added as a new device. Turned off: Shop')
+    })
+
+    it('leaves the email as it was without a turn-off', async () => {
+      limit = -1
+      const created = await start()
+      await approve(created.displayCode, { action: 'new' })
+      await poll(created.pollToken)
+      await new Promise(setImmediate)
+      expect(sendTemplated.mock.calls[0][0].vars.action).toBe('added as a new device')
+    })
+
+    it('turns nothing off when the phone never collects', async () => {
+      const created = await start()
+      await approve(created.displayCode, add(String(shop._id)))
+      backdate(linkOf(created.displayCode), 'approvedAt', 60 * 60 * 1000)
+      expect((await poll(created.pollToken)).status).toBe('expired')
+      expect(shop.enabled).toBe(true)
+    })
+
+    it('refuses a list it cannot use, always with the same text', async () => {
+      const foreign = devices.seed({ user: bob._id, name: 'Other', enabled: true })
+      const off = devices.seed({ user: alice._id, name: 'Old', enabled: false })
+      const created = await start()
+      for (const turnOff of [
+        [String(foreign._id)],
+        [String(new Types.ObjectId())],
+        [String(off._id)],
+        [String(shop._id), String(shop._id).toUpperCase()],
+        ['not-an-id'],
+        [{ $ne: null }],
+        String(shop._id),
+        { 0: String(shop._id) },
+      ]) {
+        expect(await failure(approve(created.displayCode, { action: 'new', turnOff }))).toEqual({
+          status: 400,
+          body: { error: ERRORS.choice },
+        })
+      }
+      expect(linkOf(created.displayCode).status).toBe('pending')
+    })
+
+    it('takes an empty list as no turn-off', async () => {
+      const created = await start()
+      expect((await failure(approve(created.displayCode, add()))).status).toBe(409)
+    })
+
+    it('asks for enough devices on an account above its limit', async () => {
+      limit = 1
+      const created = await start()
+      const refused = await failure(approve(created.displayCode, add(String(shop._id))))
+      expect(refused).toEqual({
+        status: 409,
+        body: {
+          code: 'DEVICE_LIMIT',
+          error:
+            'Your plan allows 1 active device, and 2 are on. Turn off 2, then add this phone as a new device.',
+        },
+      })
+      await approve(created.displayCode, add(String(shop._id), String(office._id)))
+      expect((await poll(created.pollToken)).status).toBe('approved')
+      expect([shop.enabled, office.enabled]).toEqual([false, false])
+    })
+
+    it('turns nothing off when the plan has no room any more at the delivery', async () => {
+      const created = await start()
+      await approve(created.displayCode, add(String(shop._id)))
+      limit = 1
+      const answer = await poll(created.pollToken)
+      expect(answer).toMatchObject({ status: 'denied' })
+      expect(turnOffForLinkPage).not.toHaveBeenCalled()
+      expect(shop.enabled).toBe(true)
+    })
+
+    it('denies the second of two requests that name the same device', async () => {
+      const first = await start()
+      const second = await start(createBody, phoneRequest(PHONE_IP, { 'x-install-id': 'i2', 'x-phone-id': 'p2' }))
+      await approve(first.displayCode, add(String(shop._id)))
+      await approve(second.displayCode, add(String(shop._id)))
+      expect((await poll(first.pollToken)).status).toBe('approved')
+      expect((await poll(second.pollToken)).status).toBe('denied')
+      expect(office.enabled).toBe(true)
+    })
+
+    it('finishes after a stop between the turn-off and the new device', async () => {
+      const created = await start()
+      await approve(created.displayCode, add(String(shop._id)))
+      const create = devices.updateOne.bind(devices)
+      const stop = jest.spyOn(devices, 'updateOne').mockRejectedValueOnce(new Error('stopped'))
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+      expect((await poll(created.pollToken)).status).toBe('pending')
+      expect(shop.enabled).toBe(false)
+      stop.mockImplementation(create)
+      backdate(linkOf(created.displayCode), 'deliveringAt', 60_000)
+      expect((await poll(created.pollToken)).status).toBe('approved')
+      // The repeat runs the turn-off again, which finishes a stopped one
+      expect(turnOffForLinkPage).toHaveBeenCalledTimes(2)
+      expect(devices.rows.filter((row) => row.name === 'Pixel')).toHaveLength(1)
+    })
+
+    describe('for a device that is off', () => {
+      let old: Row
+      beforeEach(() => {
+        old = devices.seed({
+          user: alice._id, name: 'Old', brand: 'Google', model: 'Pixel 8', enabled: false,
+          turnedOffBy: 'link-page', turnedOffAt: new Date(),
+        })
+      })
+      const reconnect = (over: Row = {}) => ({
+        action: 'reconnect', deviceId: String(old._id), turnOn: true, turnOff: [String(shop._id)], ...over,
+      })
+
+      it('turns the other one off and this one on in the same step', async () => {
+        const created = await start()
+        await approve(created.displayCode, reconnect({ makeDefault: true }))
+        expect(linkOf(created.displayCode).makeDefault).toBe(true)
+        expect(await poll(created.pollToken)).toMatchObject({ status: 'approved', enable: true })
+        expect(shop.enabled).toBe(false)
+        expect(old.enabled).toBe(true)
+        expect(old.turnedOffBy).toBeUndefined()
+      })
+
+      it('refuses a list that makes no sense for the choice', async () => {
+        const created = await start()
+        for (const over of [
+          { turnOn: false },
+          { turnOn: undefined },
+          { deviceId: String(office._id) },
+          { deviceId: String(shop._id) },
+        ]) {
+          expect((await failure(approve(created.displayCode, reconnect(over)))).status).toBe(400)
+        }
+      })
+
+      it('turns nothing off when the chosen device was deleted after the approval', async () => {
+        const created = await start()
+        await approve(created.displayCode, reconnect())
+        devices.rows = devices.rows.filter((row) => row !== old)
+        expect((await poll(created.pollToken)).status).toBe('denied')
+        expect(shop.enabled).toBe(true)
+      })
+    })
+  })
+
 })

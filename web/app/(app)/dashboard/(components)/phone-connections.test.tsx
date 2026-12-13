@@ -344,11 +344,11 @@ describe('devices list for a phone connected by sign-in', () => {
     await userEvent.click(status)
     expect(
       await screen.findByText(
-        'Disconnected in the dashboard on 27 Nov. This device cannot send or receive messages until you reconnect it.'
+        'Turned off on 27 Nov. This device cannot send or receive messages until you reconnect it.'
       )
     ).toBeInTheDocument()
     expect(
-      screen.queryByText('Disconnected in the dashboard. Reconnect it from the textbee app.')
+      screen.queryByText('Turned off. Reconnect it from the textbee app.')
     ).not.toBeInTheDocument()
     expect(
       screen.queryByText('Disconnected. Open the app on the phone and tap Reconnect.')

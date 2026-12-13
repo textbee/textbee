@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
+import { ModuleRef } from '@nestjs/core'
 import { InjectModel } from '@nestjs/mongoose'
 import { Cron, CronExpression } from '@nestjs/schedule'
 import { InjectThrottlerStorage, ThrottlerStorage } from '@nestjs/throttler'
@@ -12,16 +13,18 @@ import {
 import { BillingService } from '../billing/billing.service'
 import { canonicalAddress, resolveClientAddress } from '../common/client-address'
 import { resolveSetting } from '../gateway/app-settings'
+import { GatewayService } from '../gateway/gateway.service'
 import { installSourceFor } from '../gateway/install-source'
 import { normalizeOsFields } from '../gateway/os-version'
 import { deviceVersionCode } from '../gateway/push-ownership'
-import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
+import { DISCONNECT_RECORD_UNSET, Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { SMSType } from '../gateway/sms-type.enum'
 import { appPublicUrl } from '../mail/email-links'
 import { MailService } from '../mail/mail.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { UsersService } from '../users/users.service'
+import { WebhookSubscription } from '../webhook/schemas/webhook-subscription.schema'
 import {
   BrowserDevice,
   ChoiceDevice,
@@ -41,6 +44,7 @@ import {
   buildChoices,
 } from './device-link-choices'
 import {
+  ApproveInput,
   cleanObjectId,
   displayCode,
   newCode,
@@ -134,6 +138,16 @@ export const POLL_TEXTS = {
 
 const APPROVED_STATES: DeviceLinkStatus[] = ['approved', 'delivering', 'delivered', 'completed']
 
+// A device of the account as the choices read it
+type LinkDevice = {
+  _id: Types.ObjectId
+  name?: string
+  brand?: string
+  model?: string
+  lastHeartbeat?: Date
+  isDefault?: boolean
+}
+
 type AccountUser = {
   _id: Types.ObjectId
   email?: string
@@ -188,6 +202,9 @@ export class DeviceLinksService {
     private readonly usersService: UsersService,
     private readonly userRollup: UserRollupService,
     private readonly mailService: MailService,
+    @InjectModel(WebhookSubscription.name)
+    private readonly webhookModel: Model<WebhookSubscription>,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   // On for the whole platform, or for the accounts in the tester list.
@@ -429,7 +446,7 @@ export class DeviceLinksService {
     if (limit === null) return null
     const active = await this.deviceModel.countDocuments({ user: owner, enabled: true })
     if (active < limit) return null
-    return phoneLimitText(limit, !!(await this.deviceUpgrade(link, owner, active)))
+    return phoneLimitText(limit, !!(await this.deviceUpgrade(link, owner, active)), active)
   }
 
   private async deniedAnswer(link: DeviceLink): Promise<PollAnswer> {
@@ -496,31 +513,15 @@ export class DeviceLinksService {
     let deviceId = link.deviceId
     let deviceName: string
     let replaced: string | undefined
+    let turnedOff: string[] = []
     if (link.action === 'new') {
       // A retry that saved an id but never made the device checks the limit again
       const mustCheckLimit = !deviceId || !(await this.deviceModel.exists({ _id: deviceId }))
       if (mustCheckLimit) {
-        const limit = await this.deviceLimit(user._id)
-        if (limit !== null) {
-          const active = await this.deviceModel.countDocuments({ user: user._id, enabled: true })
-          if (active >= limit) {
-            await this.deviceLinkModel.updateOne(mine, {
-              $set: {
-                status: 'denied',
-                deniedReason: 'device-limit',
-                limitReachedBy: user._id,
-              },
-            })
-            return {
-              status: 'denied',
-              message: phoneLimitText(
-                limit,
-                !!(await this.deviceUpgrade(link, user._id, active)),
-              ),
-            }
-          }
-        }
+        const full = await this.deniedByLimit(link, mine, user._id)
+        if (full) return full
       }
+      turnedOff = await this.makeRoom(link, user._id)
       if (!deviceId) {
         deviceId = new Types.ObjectId()
         const saved = await this.deviceLinkModel.updateOne(
@@ -543,6 +544,18 @@ export class DeviceLinksService {
       }
       deviceName = device.name || `${device.brand ?? ''} ${device.model ?? ''}`.trim()
       replaced = deviceName
+      if (link.turnOff?.length) {
+        const full = await this.deniedByLimit(link, mine, user._id, deviceId)
+        if (full) return full
+        turnedOff = await this.makeRoom(link, user._id)
+        // On now, not when the phone asks for it: the place it was given
+        // cannot go to another device in between
+        await this.deviceModel.updateOne(
+          { _id: deviceId, user: user._id },
+          { $set: { enabled: true }, $unset: { ...DISCONNECT_RECORD_UNSET } },
+        )
+        this.userRollup.refreshQuietly(user._id)
+      }
     }
 
     const keyName = `Device sign-in: ${deviceName}`
@@ -557,7 +570,7 @@ export class DeviceLinksService {
       return this.pendingAnswer()
     }
 
-    this.sendEmail(user, link, deviceName, keyName, replaced, now).catch((error) =>
+    this.sendEmail(user, link, deviceName, keyName, replaced, turnedOff, now).catch((error) =>
       this.logger.error(`device link email failed: ${error?.message ?? error}`),
     )
     // Looked up first, so the key check below comes after every wait
@@ -575,6 +588,45 @@ export class DeviceLinksService {
       user.email,
       suggestReceiveSms,
     )
+  }
+
+  // Ends the request when the plan has no room for its device, or null when
+  // it has. The devices the user chose to turn off do not count, and neither
+  // does the device itself. Nothing is turned off before this check.
+  private async deniedByLimit(
+    link: DeviceLink,
+    mine: { _id: Types.ObjectId; status: 'delivering'; deliveringAt: Date },
+    userId: Types.ObjectId,
+    chosenDeviceId?: Types.ObjectId,
+  ): Promise<PollAnswer | null> {
+    const limit = await this.deviceLimit(userId)
+    if (limit === null) return null
+    const leaving = [...(link.turnOff ?? []), ...(chosenDeviceId ? [chosenDeviceId] : [])]
+    const active = await this.deviceModel.countDocuments({
+      user: userId,
+      enabled: true,
+      ...(leaving.length > 0 && { _id: { $nin: leaving } }),
+    })
+    if (active < limit) return null
+    await this.deviceLinkModel.updateOne(mine, {
+      $set: { status: 'denied', deniedReason: 'device-limit', limitReachedBy: userId },
+    })
+    const now = leaving.length > 0
+      ? await this.deviceModel.countDocuments({ user: userId, enabled: true })
+      : active
+    return {
+      status: 'denied',
+      message: phoneLimitText(limit, !!(await this.deviceUpgrade(link, userId, now)), Math.max(now, limit)),
+    }
+  }
+
+  // Turns off the devices the user chose at approval. Runs again on a
+  // repeated delivery, which finishes what a stopped one began.
+  private async makeRoom(link: DeviceLink, userId: Types.ObjectId): Promise<string[]> {
+    if (!link.turnOff?.length) return []
+    return this.moduleRef
+      .get(GatewayService, { strict: false })
+      .turnOffForLinkPage(userId, link.turnOff, link.approvedAt)
   }
 
   private approvedAnswer(
@@ -746,6 +798,7 @@ export class DeviceLinksService {
     deviceName: string,
     keyName: string,
     replaced: string | undefined,
+    turnedOff: string[],
     now: Date,
   ) {
     const base = appPublicUrl()
@@ -759,7 +812,9 @@ export class DeviceLinksService {
         connectedAt: `${dateTimeFormat.format(now)} UTC`,
         // Empty leaves the Where line out of the email
         requestedFrom: knownPlace(link.country),
-        action: replaced ? `took the place of ${replaced}` : 'added as a new device',
+        action:
+          (replaced ? `took the place of ${replaced}` : 'added as a new device') +
+          (turnedOff.length > 0 ? `. Turned off: ${turnedOff.join(', ')}` : ''),
         keyName,
         apiKeysUrl: `${base}/dashboard`,
         changePasswordUrl: `${base}/dashboard/account/change-password`,
@@ -980,6 +1035,7 @@ export class DeviceLinksService {
     browser: NetworkFacts
     modelMatch: boolean
     defaultChoice: { currentDefaultName: string | null } | null
+    active: LinkDevice[]
   }> {
     const devices = await this.deviceModel
       .find(
@@ -1063,7 +1119,31 @@ export class DeviceLinksService {
       browser,
       modelMatch: sameModel(link.model, browserDevice),
       defaultChoice,
+      active: devices.filter((device) => device.enabled === true),
     }
+  }
+
+  // The devices the page can turn off to make room, at the limit only. They
+  // are no choices to connect to, so they are not part of the options.
+  private async activeDevices(userId: Types.ObjectId, active: LinkDevice[]) {
+    const named = active.length
+      ? await this.webhookModel.distinct('deviceIds', {
+          user: userId as never,
+          isActive: true,
+          deletedAt: null,
+        })
+      : []
+    const withWebhook = new Set(named.map((id) => String(id)))
+    return active.map((device) => ({
+      deviceId: String(device._id),
+      name: device.name ?? null,
+      brand: device.brand ?? null,
+      model: device.model ?? null,
+      lastSeenAt: device.lastHeartbeat ? new Date(device.lastHeartbeat).toISOString() : null,
+      isDefault: device.isDefault === true,
+      // A webhook limited to this device gets nothing from a new one
+      hasOwnWebhook: withWebhook.has(String(device._id)),
+    }))
   }
 
   // preferredDevice: the device the dashboard's Reconnect named, if any.
@@ -1079,7 +1159,7 @@ export class DeviceLinksService {
     await this.countCodeAttempt(user)
     const now = new Date()
     const { link, view } = await this.findForUser(user, rawCode, now)
-    const { choices, same, strong, match, browser: browserNetwork, modelMatch, defaultChoice } =
+    const { choices, same, strong, match, browser: browserNetwork, modelMatch, defaultChoice, active } =
       await this.choicesFor(
         link,
         user,
@@ -1116,6 +1196,7 @@ export class DeviceLinksService {
       suggested: choices.suggested,
       message: choices.message,
       options: choices.options,
+      activeDevices: choices.deviceLimit.reached ? await this.activeDevices(user._id, active) : [],
       defaultChoice,
     }
   }
@@ -1181,7 +1262,7 @@ export class DeviceLinksService {
     // with the suggestion the page showed
     const preferred =
       body && typeof body === 'object' ? cleanObjectId((body as Record<string, unknown>).device) : undefined
-    const { choices, same, match } = await this.choicesFor(
+    const { choices, same, match, active } = await this.choicesFor(
       link,
       user,
       req,
@@ -1198,12 +1279,26 @@ export class DeviceLinksService {
       throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.codeMismatch, code: 'TYPED_CODE' })
     }
 
-    const chosen = checkChoice(choices, input)
+    const turnOff = input.turnOff ?? []
+    if (turnOff.length > 0 && !this.canTurnOff(turnOff, input, choices, active)) {
+      throw fail(HttpStatus.BAD_REQUEST, { error: ERRORS.choice })
+    }
+    const limit = choices.deviceLimit.limit
+    const staying = active.filter((device) => !turnOff.includes(String(device._id))).length
+    const chosen = checkChoice(
+      choices,
+      input,
+      turnOff.length > 0 && (limit === null || staying < limit),
+    )
     if (chosen.ok === false) {
       if (chosen.reason === 'limit' && choices.deviceLimit.limit !== null) {
         if (limitBlocks(choices)) await this.recordLimitReached(link, user._id)
         throw fail(HttpStatus.CONFLICT, {
-          error: m2Text(choices.deviceLimit.limit, !!choices.deviceLimit.upgrade),
+          error: m2Text(
+            choices.deviceLimit.limit,
+            !!choices.deviceLimit.upgrade,
+            Math.max(choices.deviceLimit.active, choices.deviceLimit.limit),
+          ),
           code: 'DEVICE_LIMIT',
         })
       }
@@ -1225,17 +1320,37 @@ export class DeviceLinksService {
     }
     if (chosen.action === 'new') {
       update.chosenName = input.action === 'new' && input.name ? input.name : choices.defaultName
-      if (input.action === 'new' && input.makeDefault) update.makeDefault = true
     } else {
       update.chosenDeviceId = new Types.ObjectId(chosen.option.deviceId)
       if (chosen.turnOn !== undefined) update.turnOn = chosen.turnOn
     }
+    if (input.makeDefault) update.makeDefault = true
+    if (turnOff.length > 0) update.turnOff = turnOff.map((id) => new Types.ObjectId(id))
     const approved = await this.deviceLinkModel.findOneAndUpdate(
       { _id: link._id, status: 'pending', expiresAt: { $gt: decidedAt } },
       { $set: update, $unset: { deleteAt: 1 } },
     )
     if (!approved) throw fail(HttpStatus.NOT_FOUND, { error: ERRORS.codeNotFound })
     return { status: 'approved' }
+  }
+
+  // Only active devices of this account, never the chosen one, and only for a
+  // choice that needs a place. Every refusal reads the same, so it tells
+  // nothing about a device of another account.
+  private canTurnOff(
+    turnOff: string[],
+    input: ApproveInput,
+    choices: Choices,
+    active: LinkDevice[],
+  ): boolean {
+    const activeIds = new Set(active.map((device) => String(device._id)))
+    if (!turnOff.every((id) => activeIds.has(id))) return false
+    if (input.action === 'new') return true
+    if (turnOff.includes(input.deviceId) || input.turnOn !== true) return false
+    return choices.options.some(
+      (option) =>
+        option.type === 'reconnect' && option.deviceId === input.deviceId && option.turnOn !== null,
+    )
   }
 
   async deny(user: AccountUser, rawCode: unknown) {

@@ -168,6 +168,11 @@ export class DeviceLink {
   @Prop({ type: Boolean })
   turnOn?: boolean
 
+  // Devices the user chose to turn off to make room. Turned off at delivery,
+  // so a phone that never collects its request changes nothing.
+  @Prop({ type: [SchemaTypes.ObjectId], default: undefined })
+  turnOff?: Types.ObjectId[]
+
   // The network rule at approval, and whether the user typed the code
   @Prop({ type: String, enum: NETWORK_MATCHES })
   approveMatch?: NetworkMatch

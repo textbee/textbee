@@ -731,10 +731,10 @@ describe('texts', () => {
   it('writes short warnings without the last activity, which the page shows itself', () => {
     expect(TEXTS.W1).toBe('Choose this only if it is the same phone.')
     expect(TEXTS.W2SignIn).toBe(
-      'This device is in use on another phone. That phone stops sending and receiving SMS if you continue.',
+      'If another phone uses this device now, that phone stops sending and receiving SMS.',
     )
     expect(TEXTS.W2HandMade).toBe(
-      'This device is in use on another phone. Both phones would share it. Disconnect the other phone first.',
+      'If another phone uses this device now, both phones share it. Disconnect the other phone first.',
     )
     expect(TEXTS.differentNetwork).toBe(
       'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.',

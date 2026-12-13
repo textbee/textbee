@@ -1,6 +1,12 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
-import { DISCONNECT_RECORD_UNSET, Device, DeviceDocument } from './schemas/device.schema'
+import {
+  DISCONNECT_RECORD_UNSET,
+  Device,
+  DeviceDocument,
+  TURNED_OFF_BY,
+  turnedOffByAccount,
+} from './schemas/device.schema'
 import { Model, Types } from 'mongoose'
 import * as firebaseAdmin from 'firebase-admin'
 import { DeviceTombstone, DeviceTombstoneDocument } from './schemas/device-tombstone.schema'
@@ -211,9 +217,9 @@ const REPLACED_INSTALL_DROPPED_FIELDS = [
   'appLastUpdateTime',
 ] as const
 
-// Off since the dashboard's Disconnect device; only a reconnect clears it
-function disconnectedInDashboard(device: { enabled?: boolean; turnedOffBy?: string }): boolean {
-  return device.enabled === false && device.turnedOffBy === 'dashboard-disconnect'
+// Off since the account turned it off outside the app; it gets no messages
+function offByAccount(device: { enabled?: boolean; turnedOffBy?: string }): boolean {
+  return device.enabled === false && turnedOffByAccount(device)
 }
 
 // Device routes that only the textbee app calls
@@ -515,7 +521,7 @@ export class GatewayService {
       ...(device.apiKey != null &&
         signInKeyIds.has(String(device.apiKey)) && { apiKeySource: DEVICE_LINK_KEY_SOURCE }),
       ...(device.enabled !== true &&
-        device.turnedOffBy === 'dashboard-disconnect' && {
+        turnedOffByAccount(device) && {
           disconnectedAt: device.turnedOffAt ?? null,
         }),
     }))
@@ -687,7 +693,7 @@ export class GatewayService {
     const otherInstall =
       !apiKeyId &&
       input.enabled === undefined &&
-      device.turnedOffBy === 'dashboard-disconnect' &&
+      turnedOffByAccount(device) &&
       !!device.turnedOffInstallId &&
       requestInstallId !== device.turnedOffInstallId
     if (otherInstall) {
@@ -811,7 +817,11 @@ export class GatewayService {
     )
     // The disconnect record ends when enabled is set any other way, and when
     // a phone connects by sign-in: the approval decided on or off
-    if (updateData.enabled !== undefined || apiKeyId) {
+    // The app's switch still shows on after the link page turned the device
+    // off, so switching it off there keeps the record
+    const stillOff =
+      updateData.enabled === false && device.enabled !== true && device.turnedOffBy === 'link-page'
+    if ((updateData.enabled !== undefined && !stillOff) || apiKeyId) {
       update.$unset = { ...(update.$unset as object), ...DISCONNECT_RECORD_UNSET }
     }
 
@@ -1933,6 +1943,18 @@ export class GatewayService {
       return { ignored: true, reason: 'replaced-install' }
     }
 
+    // The link page turned the device off, but a hand-made key still works, so
+    // the phone keeps reporting. A 2xx stops it from sending the SMS again.
+    // An SMS from before that moment is stored as usual.
+    if (
+      device.enabled !== true &&
+      device.turnedOffBy === 'link-page' &&
+      device.turnedOffAt &&
+      resolveReceivedAt(dto.receivedAtInMillis, dto.receivedAt) > device.turnedOffAt
+    ) {
+      return { ignored: true, reason: 'device-turned-off' }
+    }
+
     // Type checks matter: without a global ValidationPipe the body is not
     // coerced, and these fields flow into query filters.
     if (isMalformedReceivedSms(dto.sender, dto.message)) {
@@ -2864,7 +2886,7 @@ export class GatewayService {
     }
 
     // A withheld device, or one the dashboard disconnected, gets nothing this way either
-    if (shouldSkipFcmSend(device.user, deviceId) || disconnectedInDashboard(device)) {
+    if (shouldSkipFcmSend(device.user, deviceId) || offByAccount(device)) {
       return []
     }
 
@@ -2941,7 +2963,7 @@ export class GatewayService {
 
     const retryAfterSeconds = claimRetryAfterSeconds()
     // A device the dashboard disconnected gets nothing; dispatched rows stay as they are
-    if (shouldSkipFcmSend(device.user, deviceId) || disconnectedInDashboard(device)) {
+    if (shouldSkipFcmSend(device.user, deviceId) || offByAccount(device)) {
       return { data: [], more: false, retryAfterSeconds, config }
     }
 
@@ -3362,7 +3384,7 @@ export class GatewayService {
     const requestInstallId = phone.installId || installId
     const otherInstall =
       !signIn &&
-      device.turnedOffBy === 'dashboard-disconnect' &&
+      turnedOffByAccount(device) &&
       !!device.turnedOffInstallId &&
       requestInstallId !== device.turnedOffInstallId
     const revokedKey =
@@ -3395,7 +3417,7 @@ export class GatewayService {
         : undefined
       : {
           $or: [
-            { turnedOffBy: { $ne: 'dashboard-disconnect' } },
+            { turnedOffBy: { $nin: [...TURNED_OFF_BY] } },
             { turnedOffInstallId: { $exists: false } },
             ...(requestInstallId ? [{ turnedOffInstallId: requestInstallId }] : []),
           ],
@@ -3559,7 +3581,7 @@ export class GatewayService {
         await this.authService.revokeAllOtherLinkKeys(apiKey.deviceLink, apiKey._id)
         // Asked for at approval. Set once, now that the phone has reported in;
         // a first device is the default already.
-        if (link.action === 'new' && link.makeDefault) {
+        if (link.makeDefault) {
           const others = await this.deviceModel.countDocuments({ user: link.user, _id: { $ne: id } })
           if (others > 0) await makeDefaultDevice(this.deviceModel, { _id: id, user: link.user })
         }
@@ -3662,6 +3684,58 @@ export class GatewayService {
         ...(installId && { turnedOffInstallId: installId }),
       },
     )
+  }
+
+  /**
+   * The link page makes room for another phone: turns these devices of the
+   * account off, as a dashboard disconnect does, and answers their names.
+   * Safe to repeat. A stopped earlier run left its record, made after
+   * `since`, and is finished here. A device that is gone, or off for another
+   * reason, is left alone.
+   */
+  async turnOffForLinkPage(
+    userId: Types.ObjectId,
+    deviceIds: Types.ObjectId[],
+    since: Date,
+  ): Promise<string[]> {
+    const names: string[] = []
+    for (const id of deviceIds) {
+      const device = await this.deviceModel
+        .findOne({ _id: id, user: userId }, '+apiKey +ownerInstallId')
+        .lean()
+      if (!device) continue
+      const unfinished =
+        device.enabled !== true && device.turnedOffBy === 'link-page' && device.turnedOffAt >= since
+      if (device.enabled !== true && !unfinished) continue
+
+      const lastKeyIsSignIn =
+        !!device.apiKey &&
+        (await this.authService.findSignInKeyIds(userId, [device.apiKey as Types.ObjectId])).size > 0
+      const installId = device.ownerInstallId || device.pushInstallId
+      // Keys first, so no moment exists where the device is off and its
+      // sign-in key still works
+      await this.authService.revokeSignInKeysOfDevice(device._id)
+      const turnedOff = await this.turnOffDevice(
+        device,
+        unfinished
+          ? { user: userId, turnedOffBy: 'link-page', turnedOffAt: device.turnedOffAt }
+          : { user: userId, enabled: true },
+        unfinished
+          ? { turnedOffBy: 'link-page', turnedOffAt: device.turnedOffAt }
+          : {
+              turnedOffBy: 'link-page',
+              turnedOffAt: new Date(),
+              ...(lastKeyIsSignIn && {
+                turnedOffKeyId: new Types.ObjectId(String(device.apiKey)),
+              }),
+              ...(installId && { turnedOffInstallId: installId }),
+            },
+      )
+      if (!turnedOff) continue
+      await this.authService.lowerPhoneIdSource(device._id)
+      names.push(device.name || `${device.brand ?? ''} ${device.model ?? ''}`.trim())
+    }
+    return names
   }
 
   /**

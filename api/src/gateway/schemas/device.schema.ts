@@ -9,9 +9,16 @@ export type DeviceDocument = Device & Document
 export const PHONE_ID_SOURCES = ['sign-in', 'heartbeat'] as const
 export type PhoneIdSource = (typeof PHONE_ID_SOURCES)[number]
 
-// Why a device is off, when something other than the user turned it off
-export const TURNED_OFF_BY = ['dashboard-disconnect'] as const
+// Why a device is off, when the account turned it off outside the app.
+// link-page: turned off to make room for another phone. Unlike a dashboard
+// disconnect, the phone never turns itself on again.
+export const TURNED_OFF_BY = ['dashboard-disconnect', 'link-page'] as const
 export type TurnedOffBy = (typeof TURNED_OFF_BY)[number]
+
+/** The account turned the device off outside the app, for either reason. */
+export function turnedOffByAccount(device: { turnedOffBy?: string }): boolean {
+  return (TURNED_OFF_BY as readonly string[]).includes(device.turnedOffBy ?? '')
+}
 
 /** Default delay between SMS sends (seconds). 5s helps avoid carrier/device throttling. */
 export const DEFAULT_SMS_SEND_DELAY_SECONDS = 5
@@ -26,8 +33,8 @@ export class Device {
   @Prop({ type: Boolean, default: false })
   enabled: boolean
 
-  // Set while the device is off because the account disconnected it in the
-  // dashboard. Any other change of enabled clears these four fields.
+  // Set while the device is off because the account turned it off in the
+  // dashboard or on the link page. Turning it on clears these four fields.
   @Prop({ type: String, enum: TURNED_OFF_BY })
   turnedOffBy?: TurnedOffBy
 
@@ -488,7 +495,7 @@ export const DEVICE_HIDDEN_FIELDS = [
   'turnedOffKeyId',
 ] as const
 
-// Clears the record of a dashboard disconnect
+// Clears the record of why the account turned the device off
 export const DISCONNECT_RECORD_UNSET = {
   turnedOffBy: 1,
   turnedOffAt: 1,

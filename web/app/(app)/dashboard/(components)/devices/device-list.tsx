@@ -145,14 +145,14 @@ function PresenceStatus({ device }: { device: Device }) {
   )
 }
 
-// The dashboard's Disconnect device turned it off: the status says so, and
+// The account turned it off outside the app: the status says so, and
 // its explanation says how to get it back
 // signInOn: the row has a Reconnect button; without it the text says where to reconnect
 function DisconnectedStatus({ device, signInOn }: { device: Device; signInOn: boolean }) {
   const date = shortDate(device.disconnectedAt)
   return (
     <HintPopover
-      hint={`Disconnected in the dashboard${date ? ` on ${date}` : ''}. This device cannot send or receive messages until you reconnect it.${signInOn ? '' : ' Reconnect it from the textbee app.'}`}
+      hint={`Turned off${date ? ` on ${date}` : ''}. This device cannot send or receive messages until you reconnect it.${signInOn ? '' : ' Reconnect it from the textbee app.'}`}
       contentLabel='Status details'
       className={cn('text-warning', STATUS_CHIP, 'max-md:bg-warning/10')}
     >

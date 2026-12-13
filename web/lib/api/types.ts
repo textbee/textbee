@@ -376,7 +376,7 @@ export interface DeviceLinkDeviceOption {
   group: 'main' | 'replace'
   // The "Turn this device on" box, for a device that is off. Null or missing:
   // no box. allowed is false when turning it on would pass the plan's limit.
-  // disconnectedAt: when the dashboard's Disconnect device turned it off.
+  // disconnectedAt: when the account turned it off outside the app.
   turnOn?: { default: boolean; allowed: boolean; disconnectedAt?: string | null } | null
 }
 
@@ -388,6 +388,17 @@ export interface DeviceLinkNewOption {
 }
 
 export type DeviceLinkOption = DeviceLinkDeviceOption | DeviceLinkNewOption
+
+export interface DeviceLinkActiveDevice {
+  deviceId: string
+  name: string | null
+  brand: string | null
+  model: string | null
+  lastSeenAt: string | null
+  isDefault: boolean
+  // A webhook is limited to this device, so it gets nothing from a new one
+  hasOwnWebhook: boolean
+}
 
 export interface DeviceLinkLookup {
   mode: 'choose' | 'reconnect-only' | 'blocked'
@@ -416,6 +427,8 @@ export interface DeviceLinkLookup {
     // its deviceLimit is null for no limit
     upgrade?: { plan: string; name: string; deviceLimit: number | null } | null
   }
+  // The devices the approval can turn off to make room; sent at the limit only
+  activeDevices?: DeviceLinkActiveDevice[]
   // A Device ID, 'new', or null
   suggested: string | null
   message: string | null
