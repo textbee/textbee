@@ -194,6 +194,16 @@ describe('GatewayController API key recording', () => {
       )
     })
 
+    it('gets an empty message page without a read', async () => {
+      const service = { getMessages: jest.fn() }
+      const routes = new GatewayController(service as unknown as GatewayService)
+
+      await expect(
+        routes.getMessages(deviceId, { ...request(), query: { page: '2', limit: '20' } }),
+      ).resolves.toEqual({ meta: { page: 2, limit: 20, total: 0, totalPages: 0 }, data: [] })
+      expect(service.getMessages).not.toHaveBeenCalled()
+    })
+
     it('is flagged on the other app routes of its device', async () => {
       const service = {
         receiveSMS: jest.fn().mockResolvedValue({}),

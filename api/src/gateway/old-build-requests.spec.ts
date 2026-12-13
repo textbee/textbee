@@ -195,7 +195,8 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
               user: new Types.ObjectId(USER_ID),
             })),
             trackAccessLog: jest.fn(),
-            replacedKeyDeviceExists: jest.fn(async () => true),
+            replacedKeyServes: jest.fn(async () => true),
+            clearReplacedMark: jest.fn(async () => undefined),
             findActiveApiKeyIds: jest.fn(async () => new Set([KEY_ID])),
             revokeSignInKeysOfDevice: jest.fn(),
           },
@@ -367,10 +368,31 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
       expect(writes).toEqual([])
     })
 
-    it('disconnect: 200, the device and the newer key stay as they are', async () => {
+    it('disconnect: 200, the device and the newer key stay as they are, its own mark ends', async () => {
       const res = await call('post', `/gateway/devices/${DEVICE_ID}/disconnect`)
       expect([res.status, res.body]).toEqual([200, { data: { disconnected: true } }])
       expect(writes).toEqual([])
+      expect(app.get(AuthService).clearReplacedMark).toHaveBeenCalledWith(new Types.ObjectId(KEY_ID))
+    })
+
+    it('message list: 200 with an empty page', async () => {
+      const res = await call('get', `/gateway/devices/${DEVICE_ID}/messages?page=1&limit=20&type=all`)
+      expect([res.status, res.body]).toEqual([
+        200,
+        { meta: { page: 1, limit: 20, total: 0, totalPages: 0 }, data: [] },
+      ])
+      expect(writes).toEqual([])
+    })
+
+    it('device read and other device reads: 401', async () => {
+      for (const path of [
+        `/gateway/devices/${DEVICE_ID}`,
+        `/gateway/devices/${DEVICE_ID}/get-received-sms`,
+        `/gateway/devices/${DEVICE_ID}/sms/665f1c2ab3d4e5f6a7b8c9ff`,
+      ]) {
+        const res = await call('get', path)
+        expect([path, res.status]).toEqual([path, 401])
+      }
     })
 
     it('another device or an account-wide route: 401', async () => {
@@ -386,8 +408,8 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
       expect(writes).toEqual([])
     })
 
-    it('a device gone from the account: 401', async () => {
-      app.get(AuthService).replacedKeyDeviceExists = jest.fn(async () => false)
+    it('a device gone, or the serving time over: 401', async () => {
+      ;(app.get(AuthService) as any).replacedKeyServes = jest.fn(async () => false)
       const res = await call('post', `/gateway/devices/${DEVICE_ID}/heartbeat`, {})
       expect(res.status).toBe(401)
     })

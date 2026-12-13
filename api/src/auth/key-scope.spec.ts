@@ -254,7 +254,7 @@ describe('sign-in key scope on every route', () => {
       findApiKeyById: jest.fn(async () => ({ user: userId })),
       verifyApiKey: jest.fn(async (key: string) => keys[key] ?? null),
       trackAccessLog: jest.fn(),
-      replacedKeyDeviceExists: jest.fn(async () => true),
+      replacedKeyServes: jest.fn(async () => true),
       getUserApiKeysWithDevices: jest.fn().mockResolvedValue([]),
       generateApiKey: jest.fn().mockResolvedValue({ apiKey: 'x', message: '' }),
     }))
@@ -413,26 +413,34 @@ describe('sign-in key scope on every route', () => {
     }
   })
 
-  it('serves a sign-in key revoked by a takeover on its device and account routes only', async () => {
+  it('serves a sign-in key revoked by a takeover on its allowlist only', async () => {
     const SENDS = new Set([
-      '/gateway/devices/:id/send-sms',
-      '/gateway/devices/:id/sendSMS',
-      '/gateway/devices/:id/send-bulk-sms',
+      'POST /gateway/devices/:id/send-sms',
+      'POST /gateway/devices/:id/sendSMS',
+      'POST /gateway/devices/:id/send-bulk-sms',
+    ])
+    const SERVED = new Set([
+      'GET /auth/who-am-i',
+      'GET /gateway/stats',
+      'GET /billing/current-subscription',
+      'POST /gateway/devices/:id/heartbeat',
+      'PATCH /gateway/devices/:id',
+      'POST /gateway/devices/:id/receive-sms',
+      'PATCH /gateway/devices/:id/sms-status',
+      'GET /gateway/devices/:id/messages/pending',
+      'POST /gateway/devices/:id/messages/claim',
+      'POST /gateway/devices/:id/disconnect',
+      'GET /gateway/devices/:id/messages',
     ])
     const results: string[] = []
     for (const route of routes) {
-      const own = route.path.startsWith('/gateway/devices/:id')
-      const allowed =
-        ALLOWED.has(`${route.method} ${route.path}`) ||
-        (own &&
-          route.path !== '/gateway/devices/:id' &&
-          route.path !== '/gateway/devices/:id/set-default')
+      const key = `${route.method} ${route.path}`
       const res = await call(route.method, fill(route.path, LINKED), 'txb_replaced')
       const moved = res.status === 403 && res.body?.code === 'DEVICE_MOVED'
       const outcome =
         res.status === 401 ? 'unauthorized' : moved ? 'moved' : res.status >= 400 ? `${res.status}` : 'pass'
       const expected =
-        route.session || !allowed ? 'unauthorized' : SENDS.has(route.path) ? 'moved' : 'pass'
+        route.session ? 'unauthorized' : SENDS.has(key) ? 'moved' : SERVED.has(key) ? 'pass' : 'unauthorized'
       if (outcome !== expected) results.push(`${route.method} ${route.path}: ${res.status}`)
       if (moved) expect(res.body).toEqual(REPLACED_KEY_SEND_ERROR)
     }

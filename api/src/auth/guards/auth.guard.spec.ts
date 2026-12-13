@@ -29,7 +29,7 @@ describe('AuthGuard', () => {
   let authService: {
     verifyApiKey: jest.Mock
     trackAccessLog: jest.Mock
-    replacedKeyDeviceExists: jest.Mock
+    replacedKeyServes: jest.Mock
   }
 
   const user = { _id: 'user_1', id: 'user_1' }
@@ -40,7 +40,7 @@ describe('AuthGuard', () => {
     authService = {
       verifyApiKey: jest.fn(),
       trackAccessLog: jest.fn(),
-      replacedKeyDeviceExists: jest.fn().mockResolvedValue(true),
+      replacedKeyServes: jest.fn().mockResolvedValue(true),
     }
     guard = new AuthGuard(
       jwtService as unknown as JwtService,
@@ -206,7 +206,8 @@ describe('AuthGuard', () => {
 
       await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
       expect(request.replacedSignInKey).toBeUndefined()
-      expect(authService.replacedKeyDeviceExists).not.toHaveBeenCalled()
+      expect(authService.replacedKeyServes).not.toHaveBeenCalled()
+      expect(authService.trackAccessLog).toHaveBeenCalled()
     })
 
     it('throws 401 when the key verifies but the user no longer exists', async () => {
@@ -257,7 +258,9 @@ describe('AuthGuard', () => {
       await expect(guard.canActivate(contextFor(request))).resolves.toBe(true)
       expect(request.apiKey).toBe(replacedKey)
       expect(request.replacedSignInKey).toBe(true)
-      expect(authService.replacedKeyDeviceExists).toHaveBeenCalledWith(replacedKey)
+      expect(authService.replacedKeyServes).toHaveBeenCalledWith(replacedKey)
+      // No usage count, last use or access record for it
+      expect(authService.trackAccessLog).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -293,18 +296,24 @@ describe('AuthGuard', () => {
       ['DELETE', '/gateway/devices/:id', DEVICE],
       ['POST', '/gateway/devices/:id/set-default', DEVICE],
       ['POST', '/webhooks', undefined],
+      ['GET', '/gateway/devices/:id', DEVICE],
+      ['GET', '/gateway/devices/:id/sms/:smsId', DEVICE],
+      ['GET', '/gateway/devices/:id/sms-batch/:smsBatchId', DEVICE],
+      ['GET', '/gateway/devices/:id/get-received-sms', DEVICE],
+      ['GET', '/gateway/devices/:id/getReceivedSMS', DEVICE],
+      ['POST', '/gateway/devices/:id/receiveSMS', DEVICE],
     ])('answers 401 on %s %s (device %s)', async (method, path, id) => {
       const request = call(method, path, id)
 
       await expect(guard.canActivate(contextFor(request))).rejects.toMatchObject({
         status: 401,
       })
-      expect(authService.replacedKeyDeviceExists).not.toHaveBeenCalled()
+      expect(authService.replacedKeyServes).not.toHaveBeenCalled()
       expect(usersService.findOne).not.toHaveBeenCalled()
     })
 
-    it('answers 401 once its device is gone from the account', async () => {
-      authService.replacedKeyDeviceExists.mockResolvedValue(false)
+    it('answers 401 once it no longer serves (device gone or serving time over)', async () => {
+      authService.replacedKeyServes.mockResolvedValue(false)
       const request = call('POST', '/gateway/devices/:id/heartbeat', DEVICE)
 
       await expect(guard.canActivate(contextFor(request))).rejects.toMatchObject({

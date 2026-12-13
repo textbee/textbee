@@ -1,4 +1,5 @@
 import { Types } from 'mongoose'
+import { matches } from '../../test/in-memory-model'
 import { GatewayService } from './gateway.service'
 import { fleetDeviceConfig } from './device-config'
 import {
@@ -144,6 +145,7 @@ describe('a device that a newer install took over', () => {
   let deviceUpdateMatches: number
   let linkCalls: Call[]
   let webhook: { deliverNotification: jest.Mock }
+  let auth: { clearReplacedMark: jest.Mock }
   let service: GatewayService
   // What the SMS collection answers to exists
   let smsExists: unknown = null
@@ -171,11 +173,12 @@ describe('a device that a newer install took over', () => {
       }) as any,
       model([]) as any,
       model([]) as any,
-      {
+      (auth = {
         revokeOtherSignInKeys: jest.fn().mockResolvedValue(undefined),
         isKeyLive: jest.fn().mockResolvedValue(true),
         revokeAllOtherLinkKeys: jest.fn().mockResolvedValue(undefined),
-      } as any,
+        clearReplacedMark: jest.fn().mockResolvedValue(undefined),
+      } as any),
       webhook as any,
       {
         getUserLimits: jest.fn(async () => ({ deviceLimit: -1 })),
@@ -678,28 +681,54 @@ describe('a device that a newer install took over', () => {
       expect(smsCalls).toEqual([])
     })
 
-    it('leaves a message the newer install got alone on a status report', async () => {
+    it('reports a message handed to it before the takeover', async () => {
       const smsId = String(new Types.ObjectId())
       smsExists = { _id: smsId }
-      expect(
-        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'failed' } as any, undefined, true),
-      ).toEqual({ ignored: true, reason: 'replaced-install' })
-      expect(calls(smsCalls, 'exists')[0][1]).toEqual({
-        _id: new Types.ObjectId(smsId),
-        $or: [
-          { dispatchedAt: { $gt: REPLACED_AT } },
-          { 'metadata.handedTo': NEW_INSTALL },
-        ],
-      })
-      expect(smsCalls.map(([name]) => name)).toEqual(['exists'])
-    })
-
-    it('reports a message it got before the takeover as before', async () => {
-      const smsId = String(new Types.ObjectId())
+      // Past the check, the usual path runs: here the message read finds nothing
       await expect(
         service.updateSMSStatus(DEVICE_ID, { smsId, status: 'sent' } as any, undefined, true),
       ).rejects.toMatchObject({ status: 404 })
+      expect(calls(smsCalls, 'exists')[0][1]).toEqual({
+        _id: new Types.ObjectId(smsId),
+        dispatchedAt: { $lte: REPLACED_AT },
+        'metadata.handedTo': { $ne: NEW_INSTALL },
+      })
       expect(smsCalls.map(([name]) => name)).toEqual(['exists', 'findById'])
+
+      // What the filter accepts, read with the in-memory matcher
+      const filter = calls(smsCalls, 'exists')[0][1] as Record<string, unknown>
+      const _id = new Types.ObjectId(smsId)
+      const before = new Date(REPLACED_AT.getTime() - 1000)
+      const after = new Date(REPLACED_AT.getTime() + 1000)
+      expect(matches({ _id, dispatchedAt: before }, filter)).toBe(true)
+      // The matcher reads dotted paths as flat keys
+      expect(matches({ _id, dispatchedAt: before, 'metadata.handedTo': OLD_INSTALL }, filter)).toBe(true)
+      expect(matches({ _id, status: 'pending' }, filter)).toBe(false)
+      expect(matches({ _id, dispatchedAt: after }, filter)).toBe(false)
+      expect(matches({ _id, dispatchedAt: before, 'metadata.handedTo': NEW_INSTALL }, filter)).toBe(false)
+    })
+
+    it('leaves alone a message it cannot be shown to own, such as a pending one', async () => {
+      // exists finds nothing: dispatched after the takeover, handed to the
+      // newer install, or still pending with no dispatchedAt
+      const smsId = String(new Types.ObjectId())
+      expect(
+        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'failed' } as any, undefined, true),
+      ).toEqual({ ignored: true, reason: 'replaced-install' })
+      expect(smsCalls.map(([name]) => name)).toEqual(['exists'])
+
+      // No takeover time on the device, or no message id: nothing is checked or changed
+      delete stored.replacedInstallAt
+      smsCalls.length = 0
+      smsExists = { _id: smsId }
+      expect(
+        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'sent' } as any, undefined, true),
+      ).toEqual({ ignored: true, reason: 'replaced-install' })
+      stored.replacedInstallAt = REPLACED_AT
+      expect(
+        await service.updateSMSStatus(DEVICE_ID, { smsId: 'bad', status: 'sent' } as any, undefined, true),
+      ).toEqual({ ignored: true, reason: 'replaced-install' })
+      expect(smsCalls).toEqual([])
     })
 
     it('changes nothing on a disconnect and answers as for any other install', async () => {
@@ -712,6 +741,8 @@ describe('a device that a newer install took over', () => {
         ),
       ).toEqual({ disconnected: true })
       expect(writes()).toEqual([])
+      // Its own mark ends: the old app is gone, so the key stops serving
+      expect(auth.clearReplacedMark).toHaveBeenCalledWith(KEY_ID)
     })
   })
 })

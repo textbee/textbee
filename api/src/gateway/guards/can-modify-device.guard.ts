@@ -45,11 +45,14 @@ export class CanModifyDevice implements CanActivate {
       )
     }
 
-    this.gatewayService.recordOtherInstallCall(
-      device,
-      request,
-      parseLinkHeaders(request.headers),
-    )
+    // A key revoked by a takeover is a replaced install by definition
+    if (!request.replacedSignInKey) {
+      this.gatewayService.recordOtherInstallCall(
+        device,
+        request,
+        parseLinkHeaders(request.headers),
+      )
+    }
     return true
   }
 }

@@ -85,6 +85,13 @@ const DEVICE_ID_PARAM = {
   description: 'Device id, from GET /gateway/devices.',
 } as const
 
+// A sign-in key revoked when another install took the device over cannot send
+const DEVICE_MOVED_RESPONSE = {
+  status: 403,
+  description:
+    'The device now runs in another install of the app. The key of the replaced install cannot send (code DEVICE_MOVED).',
+} as const
+
 const UNAUTHORIZED_RESPONSE = {
   status: 401,
   description: 'Missing, invalid, or revoked API key.',
@@ -528,6 +535,7 @@ export class GatewayController {
   @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
   @ApiResponse(IDEMPOTENCY_UNAVAILABLE_RESPONSE)
   @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
+  @ApiResponse(DEVICE_MOVED_RESPONSE)
   @UseGuards(AuthGuard, CanModifyDevice)
   @UseInterceptors(IdempotencyInterceptor)
   // deprecate sendSMS route in favor of send-sms, but allow both to prevent breaking changes
@@ -563,6 +571,7 @@ export class GatewayController {
   @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
   @ApiResponse(IDEMPOTENCY_UNAVAILABLE_RESPONSE)
   @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
+  @ApiResponse(DEVICE_MOVED_RESPONSE)
   @UseGuards(AuthGuard, CanModifyDevice)
   @UseInterceptors(IdempotencyInterceptor)
   @Post(['/devices/:id/send-bulk-sms'])
@@ -896,6 +905,10 @@ export class GatewayController {
     @Request() req,
   ): Promise<RetrieveSMSResponseDTO> {
     const { page, limit } = parsePagination(req.query)
+    // The install that lost the device by a takeover sees no messages
+    if (replacedKeyOf(req)) {
+      return { meta: { page, limit, total: 0, totalPages: 0 }, data: [] }
+    }
     const type = req.query.type || '';
     const search = req.query.search || '';
 

@@ -26,6 +26,7 @@ import { Model, Types } from 'mongoose'
 import { User, UserDocument } from '../users/schemas/user.schema'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { API_KEY_DEVICE_WINDOW_MS } from '../gateway/api-key-usage'
+import { resolveSetting } from '../gateway/app-settings'
 import axios from 'axios'
 import {
   PasswordReset,
@@ -51,6 +52,7 @@ import { TemplatedResult } from '../mail/mail.service'
 
 // Failed OTP submissions allowed against a single password reset record.
 const MAX_PASSWORD_RESET_ATTEMPTS = 5
+const DAY_MS = 24 * 60 * 60 * 1000
 
 // Verification emails per day, per address and across all addresses.
 const MAX_VERIFICATION_EMAILS_PER_ADDRESS = 5
@@ -821,36 +823,69 @@ export class AuthService {
   }
 
   /**
-   * Revokes the device's sign-in keys made before keepId. replacedInstall:
-   * another install takes the device over, so the keys go on serving it as
-   * a replaced install.
+   * Revokes the device's sign-in keys made before keepId, all with the same
+   * revokedAt, so a takeover can find the keys this call revoked.
    */
   async revokeOtherSignInKeys(
     deviceId: Types.ObjectId,
     keepId: Types.ObjectId,
-    replacedInstall = false,
+    revokedAt = new Date(),
   ): Promise<void> {
     const older = await this.liveOlderThan(keepId)
     if (!older) return
     await this.apiKeyModel.updateMany(
       { source: DEVICE_LINK_KEY_SOURCE, linkedDevice: deviceId, ...older },
-      {
-        $set: {
-          revokedAt: new Date(),
-          ...(replacedInstall && { revokedFor: REPLACED_INSTALL_REVOKE }),
-        },
-      },
+      { $set: { revokedAt } },
     )
   }
 
-  /** True while the device of a key revoked by a takeover still exists on the key's user. */
-  async replacedKeyDeviceExists(apiKey: { user?: unknown; linkedDevice?: unknown }): Promise<boolean> {
-    if (!apiKey?.user || !Types.ObjectId.isValid(String(apiKey.linkedDevice))) return false
-    const device = await this.deviceModel.exists({
-      _id: new Types.ObjectId(String(apiKey.linkedDevice)),
-      user: apiKey.user,
-    })
-    return !!device
+  /** The device's sign-in keys revoked at exactly that time, with their sign-in requests. */
+  async signInKeysRevokedAt(
+    deviceId: Types.ObjectId,
+    revokedAt: Date,
+  ): Promise<{ _id: Types.ObjectId; deviceLink?: Types.ObjectId }[]> {
+    return this.apiKeyModel
+      .find({ source: DEVICE_LINK_KEY_SOURCE, linkedDevice: deviceId, revokedAt }, '_id deviceLink')
+      .lean()
+  }
+
+  /** Marks keys revoked at revokedAt as revoked by a takeover: they serve as a replaced install. */
+  async markReplacedSignInKeys(keyIds: Types.ObjectId[], revokedAt: Date): Promise<void> {
+    if (keyIds.length === 0) return
+    await this.apiKeyModel.updateMany(
+      { _id: { $in: keyIds }, source: DEVICE_LINK_KEY_SOURCE, revokedAt },
+      { $set: { revokedFor: REPLACED_INSTALL_REVOKE } },
+    )
+  }
+
+  /** Ends the replaced-install serving of one key; it then gets 401 like any revoked key. */
+  async clearReplacedMark(apiKeyId: Types.ObjectId): Promise<void> {
+    await this.apiKeyModel.updateOne(
+      { _id: apiKeyId, revokedFor: REPLACED_INSTALL_REVOKE },
+      { $unset: { revokedFor: 1 } },
+    )
+  }
+
+  /**
+   * True while a key revoked by a takeover still serves: its device is on
+   * the key's user and the serving time since the takeover is not over.
+   */
+  async replacedKeyServes(apiKey: {
+    user?: unknown
+    linkedDevice?: unknown
+    revokedAt?: Date | null
+  }): Promise<boolean> {
+    if (!apiKey?.user || !apiKey.revokedAt) return false
+    if (!Types.ObjectId.isValid(String(apiKey.linkedDevice))) return false
+    const device = await this.deviceModel
+      .findOne(
+        { _id: new Types.ObjectId(String(apiKey.linkedDevice)), user: apiKey.user },
+        'configOverrides',
+      )
+      .lean()
+    if (!device) return false
+    const days = resolveSetting('replacedKeyServeDays', device.configOverrides) as number
+    return Date.now() - new Date(apiKey.revokedAt).getTime() < days * DAY_MS
   }
 
   /** Revokes every sign-in key of the device. */
@@ -1275,7 +1310,8 @@ export class AuthService {
     apiKey.revokedFor = undefined
     await apiKey.save()
     if (apiKey.source === DEVICE_LINK_KEY_SOURCE) {
-      await this.lowerPhoneIdSource(apiKey.linkedDevice)
+      // Only while the device still names this key: a takeover moved it to another key
+      await this.lowerPhoneIdSource(apiKey.linkedDevice, apiKey._id)
     }
 
     // Only revoking changes the live key count. Deleting one requires it to be
