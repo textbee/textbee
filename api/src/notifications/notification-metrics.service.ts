@@ -14,11 +14,9 @@ import {
 
 // Daily engine counters, kept in process and flushed on a timer, so the feed
 // request path gains no database write. A hard crash loses at most one window.
-// Every write is $inc or $addToSet, so concurrent instances still merge.
+// Every write is $inc, so concurrent instances still merge.
 
 const FLUSH_MS = 60_000
-
-const CAP_BLOCKED_SAMPLE_LIMIT = 200
 
 const WARN_INTERVAL_MS = 60_000
 
@@ -27,7 +25,8 @@ export type FeedOutcome =
 
 const EVALUATED_OUTCOMES = new Set<FeedOutcome>(['served', 'zero_served'])
 
-// 'served' has no counter of its own: it is feeds minus the others.
+// 'served' has no counter of its own: it is feeds minus the others. It means the
+// feed held something. A page can still hide it, which only the dashboard knows.
 const OUTCOME_FIELD: Record<FeedOutcome, string | null> = {
   served: null,
   engine_off: 'feedsEngineOff',
@@ -39,7 +38,6 @@ const OUTCOME_FIELD: Record<FeedOutcome, string | null> = {
 export interface FeedMetricsInput {
   outcome: FeedOutcome
   latencyMs: number
-  userId?: string
   served?: ServedNotification[]
   filtered?: FilteredNotification[]
   at?: Date
@@ -62,8 +60,6 @@ export interface CoverageMetricsInput {
 
 interface DayBucket {
   inc: Record<string, number>
-  capSample: string[]
-  capSampleSent: number
 }
 
 export const utcDay = (at: Date): string => at.toISOString().slice(0, 10)
@@ -98,17 +94,6 @@ const collectUnknownAttrs = (
   }
 }
 
-// Something was capped while every served tile was an undismissable system one.
-const isCapBlockedBySystem = (
-  served: ServedNotification[],
-  filtered: FilteredNotification[],
-): boolean =>
-  served.length > 0 &&
-  filtered.some((entry) => entry.reason === 'capped') &&
-  served.every(
-    (entry) => entry.kind === 'system' && entry.dismissible === false,
-  )
-
 @Injectable()
 export class NotificationMetricsService implements OnModuleDestroy {
   private readonly logger = new Logger(NotificationMetricsService.name)
@@ -125,7 +110,7 @@ export class NotificationMetricsService implements OnModuleDestroy {
   private bucket(at: Date | undefined): DayBucket {
     const day = utcDay(at ?? new Date())
     if (!this.days[day]) {
-      this.days[day] = { inc: {}, capSample: [], capSampleSent: 0 }
+      this.days[day] = { inc: {} }
     }
     return this.days[day]
   }
@@ -179,18 +164,6 @@ export class NotificationMetricsService implements OnModuleDestroy {
       for (const attr of unknown) {
         this.add(bucket, `unknownAttrs.${safeAttrKey(attr)}`)
       }
-
-      if (isCapBlockedBySystem(served, filtered)) {
-        this.add(bucket, 'capBlockedBySystem')
-        if (
-          input.userId &&
-          bucket.capSampleSent + bucket.capSample.length <
-            CAP_BLOCKED_SAMPLE_LIMIT &&
-          !bucket.capSample.includes(input.userId)
-        ) {
-          bucket.capSample.push(input.userId)
-        }
-      }
     } catch (error) {
       this.warn('recordFeed', error)
     }
@@ -240,12 +213,9 @@ export class NotificationMetricsService implements OnModuleDestroy {
 
       for (const [day, bucket] of Object.entries(this.days)) {
         const inc = bucket.inc
-        const capSample = bucket.capSample
         bucket.inc = {}
-        bucket.capSample = []
-        bucket.capSampleSent += capSample.length
 
-        const empty = !Object.keys(inc).length && !capSample.length
+        const empty = !Object.keys(inc).length
         // A past day's bucket is kept only until it has nothing left to send.
         if (empty && day !== today) {
           delete this.days[day]
@@ -253,14 +223,12 @@ export class NotificationMetricsService implements OnModuleDestroy {
         }
         if (empty) continue
 
-        const update: Record<string, unknown> = { $setOnInsert: { day } }
-        if (Object.keys(inc).length) update.$inc = inc
-        if (capSample.length) {
-          update.$addToSet = { capBlockedSample: { $each: capSample } }
-        }
-
         try {
-          await this.statsModel.updateOne({ day }, update, { upsert: true })
+          await this.statsModel.updateOne(
+            { day },
+            { $setOnInsert: { day }, $inc: inc },
+            { upsert: true },
+          )
         } catch (error) {
           // A failed flush loses one window and must not affect requests.
           this.logger.error(

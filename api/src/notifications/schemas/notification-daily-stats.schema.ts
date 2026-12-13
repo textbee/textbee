@@ -97,6 +97,10 @@ export class NotificationDailyStats {
   @Prop({ type: Number, default: 0 })
   candidateCacheMisses: number
 
+  /**
+   * Feeds that held the notification. A page can still hide it: it may be for
+   * other pages, or over the limit of tiles. impressionsById counts real views.
+   */
   @Prop({ type: SchemaTypes.Mixed, default: () => ({}) })
   servedById?: Record<string, number>
 
@@ -122,13 +126,6 @@ export class NotificationDailyStats {
 
   @Prop({ type: SchemaTypes.Mixed, default: () => ({}) })
   migratedDismissesById?: Record<string, number>
-
-  /** Feeds that served only undismissable system tiles while others were capped. */
-  @Prop({ type: Number, default: 0 })
-  capBlockedBySystem: number
-
-  @Prop({ type: [String], default: [] })
-  capBlockedSample?: string[]
 
   @Prop({ type: NotificationCoverageSchema, default: () => ({}) })
   coverage?: NotificationCoverage

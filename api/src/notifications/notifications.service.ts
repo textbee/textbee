@@ -464,7 +464,6 @@ export class NotificationsService implements OnModuleInit {
     this.metrics.recordFeed({
       outcome: served.length ? 'served' : 'zero_served',
       latencyMs: Date.now() - startedAt,
-      userId: String(user._id),
       served,
       filtered,
       at: now,

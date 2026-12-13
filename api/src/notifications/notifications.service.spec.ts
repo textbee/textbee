@@ -347,7 +347,6 @@ describe('NotificationsService feed metrics', () => {
 
     const input = t.metrics.recordFeed.mock.calls[0][0]
     expect(input.outcome).toBe('served')
-    expect(input.userId).toBe(String(USER_ID))
     expect(input.served.map((n: any) => n.id)).toEqual([
       String(NOTIFICATION_ID),
     ])
