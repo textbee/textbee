@@ -37,7 +37,7 @@ import {
   storeTypedCode,
   type AddDeviceTab,
 } from '@/lib/device-link'
-import CodeInput, { incompleteCodeButtonClass } from '@/components/shared/code-input'
+import CodeInput, { waitingButtonClass } from '@/components/shared/code-input'
 import GenerateApiKey, { type GenerateApiKeyHandle } from '../api-keys/generate-api-key'
 
 // The device that Reconnect in the Devices list names
@@ -375,7 +375,7 @@ function CodeTab({
         )}
         <Button
           type='submit'
-          className={cn('mt-2 w-full', !complete && incompleteCodeButtonClass)}
+          className={cn('mt-2 w-full', !complete && waitingButtonClass)}
           disabled={!complete || leaving}
           aria-busy={leaving}
         >

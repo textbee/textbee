@@ -149,9 +149,9 @@ function mockApi({
 }
 
 // The account link, then the confirm button of its dialog
-async function switchAndConfirm(label = 'Switch account') {
+async function switchAndConfirm() {
   await userEvent.click(
-    await screen.findByRole('button', { name: label })
+    await screen.findByRole('button', { name: 'Not you?' })
   )
   await userEvent.click(
     await screen.findByRole('button', { name: 'Log out and switch' })
@@ -978,7 +978,7 @@ describe('link page with a code in the address', () => {
 
   it('puts the server message behind an info icon and selects nothing on another network', async () => {
     const message =
-      'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.'
+      'Choose the device only if it is this same phone. If not, click Cancel.'
     mockApi({
       lookup: () =>
         HttpResponse.json({
@@ -993,7 +993,7 @@ describe('link page with a code in the address', () => {
     renderPanel('K7QX-2M9P')
 
     // No warning box: the text opens from the icon
-    const hint = await screen.findByRole('button', { name: 'About this request' })
+    const hint = await screen.findByRole('button', { name: 'Help with this choice' })
     expect(screen.queryByText(message)).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await userEvent.click(hint)
@@ -1101,7 +1101,7 @@ describe('link page with a code in the address', () => {
     // A blocked request keeps its warning box, never the quiet hint
     expect(await screen.findByRole('alert')).toHaveTextContent(m1)
     expect(
-      screen.queryByRole('button', { name: 'About this request' })
+      screen.queryByRole('button', { name: 'Help with this choice' })
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Reconnect' })
@@ -1251,7 +1251,7 @@ describe('account switch', () => {
     signOutMock.mockResolvedValue({ url: OTHER_SITE })
     mockApi()
     renderPanel('K7QX-2M9P')
-    await switchAndConfirm('Not you?')
+    await switchAndConfirm()
     await waitFor(() =>
       expect(loadPage).toHaveBeenCalledWith('/link-device?code=K7QX-2M9P')
     )
@@ -1275,7 +1275,7 @@ describe('account switch', () => {
     signOutMock.mockResolvedValue({ url: OTHER_SITE })
     mockApi()
     renderPanel('K7QX-2M9P')
-    await switchAndConfirm('Not you?')
+    await switchAndConfirm()
     await waitFor(() => expect(loadPage).toHaveBeenCalledWith('/link-device'))
   })
 
@@ -1284,7 +1284,7 @@ describe('account switch', () => {
     signOutMock.mockRejectedValue(new Error('network down'))
     mockApi()
     renderPanel('K7QX-2M9P')
-    await switchAndConfirm('Not you?')
+    await switchAndConfirm()
     await waitFor(() =>
       expect(loadPage).toHaveBeenCalledWith('/link-device?code=K7QX-2M9P')
     )
@@ -2146,46 +2146,20 @@ describe('account row and switching account', () => {
     )
   }
 
-  it('shows the initial, the name and the email', async () => {
+  it('shows one grey line with the email under the code field', async () => {
     renderWith('Jane Doe')
     await screen.findByLabelText('Enter the code shown in the app')
-    expect(screen.getByText('J')).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.getByText('Jane Doe')).toHaveAttribute('title', 'Jane Doe')
-    expect(screen.getByTitle('session@example.com')).toHaveTextContent(
-      'session@example.com'
+    expect(screen.getByText(/^Signed in as/)).toHaveTextContent(
+      'Signed in as session@example.com. Not you?'
     )
+    expect(screen.queryByText('Jane Doe')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: TEXT.title })).toBeInTheDocument()
     expect(screen.getByText(TEXT.enterLine)).toBeInTheDocument()
   })
 
-  it('shows only the email when the session has no name', async () => {
-    renderWith('  ')
-    await screen.findByLabelText('Enter the code shown in the app')
-    expect(screen.getByText('S')).toHaveAttribute('aria-hidden', 'true')
-    const email = screen.getByTitle('session@example.com')
-    expect(email).toHaveClass('font-medium')
-    expect(screen.getAllByText('session@example.com')).toHaveLength(1)
-  })
-
-  it('cuts long values and keeps them in full in the title', async () => {
-    const longName = 'Jane Alexandra Montgomery-Smithson of the Very Long Name'
-    const longEmail = 'jane.alexandra.montgomery.smithson@very-long-company-name.example.com'
-    renderWith(longName, longEmail)
-    await screen.findByLabelText('Enter the code shown in the app')
-    expect(screen.getByTitle(longName)).toHaveClass('truncate')
-    expect(screen.getByTitle(longEmail)).toHaveClass('truncate')
-  })
-
-  it('shows the name as plain text', async () => {
-    renderWith('<b>Jane</b>')
-    await screen.findByLabelText('Enter the code shown in the app')
-    expect(screen.getByText('<b>Jane</b>')).toBeInTheDocument()
-    expect(document.querySelector('b')).toBeNull()
-  })
-
   it('asks before switching and signs out only on the confirm button', async () => {
     renderWith('Jane Doe')
-    const switchButton = await screen.findByRole('button', { name: 'Switch account' })
+    const switchButton = await screen.findByRole('button', { name: 'Not you?' })
     await userEvent.click(switchButton)
 
     const dialog = await screen.findByRole('alertdialog', { name: 'Switch account?' })
@@ -2206,7 +2180,7 @@ describe('account row and switching account', () => {
 
   it('names the email in the dialog when the session has no name', async () => {
     renderWith('')
-    await userEvent.click(await screen.findByRole('button', { name: 'Switch account' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Not you?' }))
     expect(await screen.findByRole('alertdialog')).toHaveTextContent(
       'You will be logged out of session@example.com.'
     )
@@ -2226,7 +2200,7 @@ describe('account row and switching account', () => {
     try {
       renderWith('Jane Doe')
       expect(await screen.findByText(TEXT.framed)).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Switch account' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Not you?' })).not.toBeInTheDocument()
       expect(screen.queryByText('Jane Doe')).not.toBeInTheDocument()
     } finally {
       top.mockRestore()
@@ -2260,11 +2234,12 @@ describe('approval layout', () => {
     ['the network match is weak', { strongSameNetwork: false }],
     ['the server does not say how sure it is', { strongSameNetwork: undefined }],
     ['the code must be typed', { mustTypeCode: true }],
-  ])('shows the full safety text at body size, normal colour, when %s', async (_, over) => {
+  ])('shows the full safety text, small and grey, when %s', async (_, over) => {
     mockApi({ lookup: () => HttpResponse.json({ data: lookupData(over) }) })
     renderPanel('K7QX-2M9P')
     const note = await screen.findByText(TEXT.safety)
-    expect(note).toHaveClass('text-sm', 'text-foreground')
+    expect(note).not.toHaveClass('text-foreground')
+    expect(note.parentElement).toHaveClass('text-xs', 'text-muted-foreground')
     expect(TEXT.safety).toBe(
       'Only continue if you started this on a phone you have with you. If someone sent you this link or code, cancel.'
     )
@@ -2340,6 +2315,78 @@ describe('approval layout', () => {
 
 // One test per row of the state table: what the user sees, and that a next
 // step is always there without a reload
+describe('one design', () => {
+  const card = () => document.querySelector('.rounded-2xl.w-full')
+
+  it('keeps the card from loading to the result', async () => {
+    mockApi()
+    renderPanel('K7QX-2M9P')
+    const look = card()?.className
+    expect(look).toContain('max-w-[440px]')
+    expect(screen.getByRole('status')).toHaveTextContent('Loading')
+    // Its question would close when the answer comes
+    expect(screen.queryByRole('button', { name: 'Not you?' })).not.toBeInTheDocument()
+
+    await screen.findByRole('heading', { name: 'Welcome back, Pixel 8' })
+    expect(card()?.className).toBe(look)
+    expect(screen.getByRole('button', { name: 'Not you?' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await screen.findByRole('heading', { name: TEXT.cancelledTitle })
+    expect(card()?.className).toBe(look)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Enter another code' }))
+    await screen.findByRole('heading', { name: TEXT.title })
+    expect(card()?.className).toBe(look)
+  })
+
+  it('shows a main button that waits for the code in grey, as on the code field', async () => {
+    mockApi({ lookup: () => HttpResponse.json({ data: lookupData({ mustTypeCode: true }) }) })
+    renderPanel('K7QX-2M9P')
+    const button = await screen.findByRole('button', { name: 'Reconnect' })
+    expect(button).toBeDisabled()
+    expect(button).toHaveClass('disabled:bg-muted')
+  })
+
+  it('shows a main button that waits for a choice in grey', async () => {
+    mockApi({
+      lookup: () =>
+        HttpResponse.json({
+          data: lookupData({
+            suggested: null,
+            options: [{ ...lookupData().options[0], match: 'unknown' } as never],
+          }),
+        }),
+    })
+    renderPanel('K7QX-2M9P')
+    await screen.findByRole('heading', { name: TEXT.question })
+    const button = screen.getByRole('button', { name: 'Reconnect' })
+    expect(button).toBeDisabled()
+    expect(button).toHaveClass('disabled:bg-muted')
+  })
+
+  it('keeps the colour of the button that runs', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mockApi()
+    server.use(
+      http.post(`${API_BASE_URL}/auth/device-links/:code/approve`, async () => {
+        await gate
+        return HttpResponse.json({ data: { status: 'approved' } })
+      })
+    )
+    renderPanel('K7QX-2M9P')
+    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
+    const running = screen.getByRole('button', { name: /Reconnect/ })
+    expect(running).toBeDisabled()
+    expect(running).not.toHaveClass('disabled:bg-muted')
+    release()
+    await screen.findByText(TEXT.done)
+  })
+})
+
 describe('every state has a next step', () => {
   const FIELD = 'Enter the code shown in the app'
   const notFound = (text?: string) => () =>
@@ -2668,10 +2715,10 @@ describe('every state has a next step', () => {
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()
     const back = screen.getByRole('link', { name: 'Back to dashboard' })
     expect(back).toHaveAttribute('href', '/dashboard')
-    // The main button first: on top on a phone, on the right when wider
+    // The main button first, on every width
     const main = screen.getByRole('button', { name: 'Enter another code' })
     const row = main.parentElement as HTMLElement
-    expect(row).toHaveClass('flex-col', 'sm:flex-row-reverse')
+    expect(row).toHaveClass('flex-col')
     expect(row.firstElementChild).toBe(main)
     expect(row).toContainElement(back)
     await userEvent.click(main)
