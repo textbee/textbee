@@ -449,6 +449,8 @@ export const DEFAULT_NOTICES: DefaultNotice[] = [
             href: DOWNLOAD,
             target: 'self',
             style: 'primary',
+            // Not a "remind later": the prompt comes back until the app is new.
+            closeOnClick: false,
           },
           {
             label: 'Remind later',
@@ -490,6 +492,7 @@ export const DEFAULT_NOTICES: DefaultNotice[] = [
             href: DISCORD,
             target: 'blank',
             style: 'primary',
+            closeOnClick: true,
           },
           { label: "I've Already Joined", type: 'done', style: 'secondary' },
           {
