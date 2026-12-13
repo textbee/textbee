@@ -92,7 +92,7 @@ export default function ConnectAppPanel({
   const started = useRef(false)
   const framed = useIsFramed()
 
-  // The page starts in the loading state, so only a retry shows the spinner again
+  // The page starts in the loading state, so only a retry sets it again
   const load = useCallback(async (retry = false) => {
     if (!id) return
     if (retry) setView({ kind: 'loading' })
@@ -255,7 +255,8 @@ export default function ConnectAppPanel({
     case 'loading':
       // The outline of the question, so the card keeps its width and place
       return shell(
-        <div role='status' aria-label='Loading' className='flex flex-col items-center gap-5'>
+        <div role='status' className='flex flex-col items-center gap-5'>
+          <span className='sr-only'>Loading</span>
           <div className='flex w-full flex-col items-center gap-2'>
             <LinkIcon>
               <Plug strokeWidth={1.5} />
@@ -265,6 +266,7 @@ export default function ConnectAppPanel({
           </div>
           <Skeleton className='h-56 w-full rounded-xl' />
           <Skeleton className='h-5 w-3/4' />
+          <Skeleton className='h-5 w-4/5' />
           <div className='flex w-full flex-col gap-3'>
             <Skeleton className='h-12 w-full sm:h-11' />
             <Skeleton className='h-12 w-full sm:h-11' />
@@ -272,7 +274,6 @@ export default function ConnectAppPanel({
           <div className='flex w-full flex-col items-center'>
             <Skeleton className='my-1 h-3 w-11/12' />
             <Skeleton className='my-1 h-3 w-4/5' />
-            <Skeleton className='my-1 h-3 w-3/4' />
           </div>
         </div>
       )
@@ -441,6 +442,20 @@ function Pending({
         </div>
       )}
 
+      {/* Above the buttons, so nobody allows an app on the wrong account */}
+      <p className='break-words text-center text-sm text-muted-foreground [overflow-wrap:anywhere]'>
+        {TEXT.signedInAs}{' '}
+        <bdi dir='ltr'>{account.email}</bdi>.{' '}
+        <button
+          type='button'
+          onClick={onSwitch}
+          disabled={switching || busy !== null}
+          className={cn(textLinkClass, 'disabled:opacity-60')}
+        >
+          {TEXT.useAnotherAccount}
+        </button>
+      </p>
+
       {actionError && (
         <Alert variant='destructive'>
           <AlertDescription>{actionError}</AlertDescription>
@@ -473,17 +488,6 @@ function Pending({
 
       <LinkFoot>
         <p className='break-words [overflow-wrap:anywhere]'>{TEXT.finePrint(data)}</p>
-        <p className='break-words [overflow-wrap:anywhere]'>
-          {TEXT.signedInAs} <bdi dir='ltr'>{account.email}</bdi>.{' '}
-          <button
-            type='button'
-            onClick={onSwitch}
-            disabled={switching || busy !== null}
-            className='rounded-sm underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60'
-          >
-            {TEXT.useAnotherAccount}
-          </button>
-        </p>
       </LinkFoot>
     </>
   )

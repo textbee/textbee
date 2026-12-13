@@ -112,7 +112,12 @@ describe('connect page, pending', () => {
         'Only continue if you started this from Claude in this browser. You can disconnect it at any time under API Keys, Connected apps.'
       )
     ).toBeInTheDocument()
-    expect(screen.getByText('sam@example.com')).toBeInTheDocument()
+    // The account shows before the button that gives access to it
+    expect(
+      screen
+        .getByText('sam@example.com')
+        .compareDocumentPosition(screen.getByRole('button', { name: 'Allow' }))
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     // The page never decides on load
     expect(calls.approvals).toEqual([])
@@ -265,7 +270,7 @@ describe('connect page, decisions', () => {
     const card = () => container.querySelector('.rounded-2xl.w-full')?.className
     const look = card()
     expect(look).toContain('max-w-[440px]')
-    expect(screen.getByLabelText('Loading')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Loading')
 
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     expect(card()).toBe(look)
