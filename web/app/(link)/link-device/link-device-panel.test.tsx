@@ -353,6 +353,13 @@ describe('link page with a code in the address', () => {
         }),
       })
 
+    // The page listens from just after it shows, so this repeats until it reads
+    const comeBack = (reads: () => number) =>
+      waitFor(() => {
+        window.dispatchEvent(new Event('focus'))
+        expect(reads()).toBeGreaterThanOrEqual(2)
+      })
+
     it('says why and offers Devices and the bigger plan in a new tab', async () => {
       mockApi({ lookup: () => full() })
       renderPanel('K7QX-2M9P')
@@ -387,7 +394,7 @@ describe('link page with a code in the address', () => {
       renderPanel('K7QX-2M9P')
       await screen.findByText(limitText)
       expect(screen.getByRole('button', { name: 'Connect device' })).toBeDisabled()
-      window.dispatchEvent(new Event('focus'))
+      await comeBack(() => lookups)
       await waitFor(() =>
         expect(screen.getByRole('button', { name: 'Connect device' })).toBeEnabled()
       )
@@ -462,7 +469,7 @@ describe('link page with a code in the address', () => {
       })
       renderPanel('K7QX-2M9P')
       await userEvent.click(await screen.findByRole('radio', { name: /Reconnect Shop phone/ }))
-      window.dispatchEvent(new Event('focus'))
+      await comeBack(() => lookups)
       await waitFor(() => expect(screen.queryByText(limitText)).toBeNull())
       await userEvent.click(screen.getByRole('button', { name: 'Connect device' }))
       await screen.findByText(TEXT.done)
@@ -476,7 +483,7 @@ describe('link page with a code in the address', () => {
       })
       renderPanel('K7QX-2M9P')
       await screen.findByText(limitText)
-      window.dispatchEvent(new Event('focus'))
+      await comeBack(() => lookups)
       await waitFor(() =>
         expect(screen.queryByRole('button', { name: 'Connect device' })).toBeNull()
       )
