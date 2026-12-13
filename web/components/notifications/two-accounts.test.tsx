@@ -14,6 +14,7 @@ import { queryKeys, type NotificationFeed } from '@/lib/api'
 import { feedCopyKey } from '@/lib/notices/feed-copy'
 import { mockNotificationFeed, mockUser } from '@/test/fixtures'
 import { server } from '@/test/msw/server'
+import { serveNotice } from '@/test/serve-notice'
 import { NotificationProvider } from './notification-provider'
 import { NotificationTileStack } from './notification-tile-stack'
 
@@ -49,7 +50,7 @@ const anotherTabSays = async (next: unknown) => {
 }
 const secondSession = {
   ...mockSession,
-  user: { ...mockSession.user, id: SECOND },
+  user: { ...mockSession.user, id: SECOND, email: 'second@example.com' },
 }
 
 beforeEach(() => {
@@ -116,4 +117,35 @@ it('keeps the page when the session cannot be read for a moment', async () => {
   expect(screen.getByLabelText('A message')).toHaveValue('Hello')
   expect(screen.getByText('Upgrade to Pro')).toBeInTheDocument()
   expect(asked).toHaveLength(1)
+})
+
+it('never puts the email of the first account in the payment link of the second', async () => {
+  const pastDue = {
+    ...mockNotificationFeed,
+    notifications: [serveNotice('past-due-billing')],
+  }
+  // The profile in the memory stays the one of the first account.
+  const profile = { ...mockUser, email: 'changed@example.com' }
+  server.use(
+    http.get(
+      `${process.env.NEXT_PUBLIC_API_BASE_URL ?? ''}${ApiEndpoints.auth.whoAmI()}`,
+      () => HttpResponse.json({ data: profile }),
+    ),
+    http.get(feedUrl, () => HttpResponse.json(pastDue)),
+  )
+  const queryClient = load()
+  const emailInLink = () =>
+    new URL(
+      screen.getByRole('link', { name: 'Update payment' }).getAttribute('href')!,
+    ).searchParams.get('email')
+  await screen.findByRole('link', { name: 'Update payment' })
+  await waitFor(() => expect(emailInLink()).toBe('changed@example.com'))
+
+  await anotherTabSays(secondSession)
+  await screen.findByRole('link', { name: 'Update payment' })
+  await waitFor(() => expect(emailInLink()).toBe('second@example.com'))
+  expect(queryClient.getQueryData(queryKeys.currentUser)).toMatchObject({
+    id: mockUser.id,
+  })
+  expect(emailInLink()).toBe('second@example.com')
 })

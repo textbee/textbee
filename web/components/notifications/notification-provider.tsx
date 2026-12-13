@@ -249,7 +249,9 @@ function AccountNotifications({
   // The SMS permission alert keeps this running in the old version.
   useSmsPermissionStatus({ enabled: engineOn })
   const { data: user } = useCurrentUser({ enabled: engineOn })
-  const email = user?.email ?? sessionEmail
+  // The cached user can be the one of an account that was here before.
+  const isOwn = (user?._id ?? user?.id) === userId
+  const email = (isOwn && user?.email) || sessionEmail
 
   // ---------- what shows ----------
 
