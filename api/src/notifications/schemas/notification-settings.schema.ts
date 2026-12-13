@@ -69,6 +69,13 @@ export class NotificationSettings {
   @Prop({ type: Number, default: 20 })
   latestAppVersionCode: number
 
+  /**
+   * When the start checked for default notifications. Once set, they are never
+   * stored again, also after an operator deletes every notification.
+   */
+  @Prop({ type: Date })
+  defaultNoticesAt?: Date
+
   /** Shown with the code, as "2.9.0 (build 20)". */
   @Prop({ type: String })
   latestAppVersionName?: string

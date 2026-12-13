@@ -157,12 +157,30 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /**
-   * Gives a new install its notifications. Only an empty collection gets them,
-   * so nothing an operator wrote, changed or deleted is touched.
+   * Gives a new install its notifications, once. Only an empty collection gets
+   * them, and the settings remember it, so nothing an operator wrote, changed or
+   * deleted is touched.
    */
   async insertDefaultNotices(): Promise<void> {
     try {
-      if (await this.notificationModel.exists({})) return
+      const settings = await this.getSettings()
+      if (settings.defaultNoticesAt) return
+      if (!(await this.notificationModel.exists({}))) {
+        await this.storeDefaultNotices()
+      }
+      await this.settingsModel.updateOne(
+        { scope: 'default' },
+        { $set: { defaultNoticesAt: new Date() } },
+      )
+    } catch (error) {
+      this.logger.error(
+        `Could not store the default notifications: ${error?.message ?? error}`,
+      )
+    }
+  }
+
+  private async storeDefaultNotices(): Promise<void> {
+    try {
       // The id comes from the key, so processes that start together cannot store
       // one twice, also before the unique index exists.
       const records = DEFAULT_NOTICES.map((notice) => ({
@@ -175,10 +193,8 @@ export class NotificationsService implements OnModuleInit {
       this.clearCandidateCache()
       this.logger.log(`Stored ${records.length} default notifications`)
     } catch (error) {
-      if (error?.code === DUPLICATE_KEY) return
-      this.logger.error(
-        `Could not store the default notifications: ${error?.message ?? error}`,
-      )
+      // Another process stored them at the same time.
+      if (error?.code !== DUPLICATE_KEY) throw error
     }
   }
 
@@ -189,10 +205,12 @@ export class NotificationsService implements OnModuleInit {
 
     // Born with the engine off, so a fresh deploy or the dev environment keeps
     // rendering the original banners until someone turns this on deliberately.
-    return this.settingsModel.findOneAndUpdate(
-      { scope: 'default' },
-      { $setOnInsert: { scope: 'default', engineEnabled: false } },
-      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+    return this.retryUpsert(() =>
+      this.settingsModel.findOneAndUpdate(
+        { scope: 'default' },
+        { $setOnInsert: { scope: 'default', engineEnabled: false } },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+      ),
     )
   }
 
@@ -577,7 +595,7 @@ export class NotificationsService implements OnModuleInit {
 
     if (stateOps.length) {
       // Unordered, so one collision does not stop the writes after it.
-      await this.upsertState(() =>
+      await this.retryUpsert(() =>
         this.stateModel.bulkWrite(stateOps, { ordered: false }),
       )
     }
@@ -618,9 +636,9 @@ export class NotificationsService implements OnModuleInit {
     for (const path of paths) inc[path] = (inc[path] ?? 0) + 1
   }
 
-  // Two first writes for one account and record can meet. The second then fails
-  // on the unique index, and finds the row when it runs again.
-  private async upsertState<T>(write: () => Promise<T>): Promise<T> {
+  // Two first writes of one row can meet. The second then fails on the unique
+  // index, and finds the row when it runs again.
+  private async retryUpsert<T>(write: () => Promise<T>): Promise<T> {
     try {
       return await write()
     } catch (error) {
@@ -735,7 +753,7 @@ export class NotificationsService implements OnModuleInit {
       ...(clicked && { clickedAt: now }),
     }
 
-    await this.upsertState(() =>
+    await this.retryUpsert(() =>
       this.stateModel.updateOne(
         { user: user._id, notification: new Types.ObjectId(notificationId) },
         {

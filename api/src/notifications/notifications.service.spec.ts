@@ -43,7 +43,7 @@ const activeRecord = (over: Record<string, any> = {}) => ({
 })
 
 const build = (settingsOver: Record<string, any> = {}, records: any[] = []) => {
-  const settings = {
+  const settings: Record<string, any> = {
     scope: 'default',
     engineEnabled: false,
     engineEnabledForUserIds: [],
@@ -1163,6 +1163,9 @@ describe('NotificationsService default notifications', () => {
       }
       if (twice) throw { code: 11000 }
     })
+    t.settingsModel.updateOne = jest.fn(async (_filter: any, update: any) => {
+      Object.assign(t.settings, update.$set)
+    })
     const error = jest.fn()
     ;(t.service as any).logger = { log: jest.fn(), error }
     return { ...t, rows, error }
@@ -1176,16 +1179,30 @@ describe('NotificationsService default notifications', () => {
     expect([...t.rows.values()].map((row) => row.key)).toEqual(
       DEFAULT_NOTICES.map((notice) => notice.key),
     )
-    expect(t.settingsModel.findOneAndUpdate).not.toHaveBeenCalled()
+    expect(t.settings.defaultNoticesAt).toBeInstanceOf(Date)
+    expect(t.settings.engineEnabled).toBe(false)
   })
 
-  it('adds nothing to a collection that has a record', async () => {
+  it('does not bring them back after an operator deletes them', async () => {
+    const t = withCollection()
+    await t.service.insertDefaultNotices()
+    t.rows.clear()
+
+    await t.service.insertDefaultNotices()
+
+    expect(t.rows.size).toBe(0)
+  })
+
+  it('adds nothing to a collection that has a record, also after it is empty', async () => {
     const t = withCollection()
     t.rows.set('own', { key: 'own' })
 
     await t.service.insertDefaultNotices()
-
     expect([...t.rows.keys()]).toEqual(['own'])
+
+    t.rows.clear()
+    await t.service.insertDefaultNotices()
+    expect(t.rows.size).toBe(0)
     expect(t.notificationModel.insertMany).not.toHaveBeenCalled()
   })
 
@@ -1199,6 +1216,17 @@ describe('NotificationsService default notifications', () => {
     expect(t.notificationModel.insertMany).toHaveBeenCalledTimes(4)
     expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
     expect(t.error).not.toHaveBeenCalled()
+  })
+
+  it('tries again at the next start after a failure', async () => {
+    const t = withCollection()
+    t.notificationModel.insertMany.mockRejectedValueOnce(new Error('db down'))
+
+    await t.service.insertDefaultNotices()
+    expect(t.settings.defaultNoticesAt).toBeUndefined()
+
+    await t.service.insertDefaultNotices()
+    expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
   })
 
   it('never stops the start of the API', async () => {
