@@ -26,7 +26,9 @@ export function NotificationTileStack() {
   )
   const onPress = useCallback(
     (notification: ServedNotification, action: NoticeAction) => {
-      if (!action.href) region.current?.focus({ preventScroll: true })
+      if (action.closes && notification.dismissible) {
+        region.current?.focus({ preventScroll: true })
+      }
       press(notification, action)
     },
     [press],
@@ -49,6 +51,8 @@ export function NotificationTileStack() {
     // while empty, so there is no blank band above the page.
     <div
       ref={region}
+      role='group'
+      aria-label='Notifications'
       tabIndex={-1}
       aria-live='polite'
       className={

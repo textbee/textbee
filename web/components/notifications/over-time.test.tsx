@@ -210,6 +210,11 @@ describe('closing the Discord bar', () => {
     await waitFor(() =>
       expect(dismissals).toEqual([{ id: 'join-discord', actionIndex }]),
     )
+    await waitFor(() =>
+      expect(screen.queryByText(/Questions or feedback/)).toBeNull(),
+    )
+    // The focus does not fall back to the top of the page.
+    expect(screen.getByRole('group', { name: 'Notifications' })).toHaveFocus()
     later(400 * 24 * HOUR)
     load()
     await waitFor(() => expect(requests.length).toBeGreaterThan(1))
