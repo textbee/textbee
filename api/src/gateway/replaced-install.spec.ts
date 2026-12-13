@@ -57,6 +57,16 @@ describe('replaced install rules', () => {
     expect(fromReplacedInstall(null, OLD_INSTALL)).toBe(false)
   })
 
+  it('always serves a sign-in key revoked by the takeover as replaced', () => {
+    const device = {
+      replacedInstallAt: REPLACED_AT,
+      replacingInstallId: NEW_INSTALL,
+    }
+    expect(fromReplacedInstall(device, NEW_INSTALL, false, true)).toBe(true)
+    expect(fromReplacedInstall(device, OLD_INSTALL, true, true)).toBe(true)
+    expect(fromReplacedInstall({}, '', false, true)).toBe(true)
+  })
+
   it('drops received SMS only after the newer install receives SMS itself', () => {
     expect(dropsReceivedSms({ replacedInstallAt: REPLACED_AT })).toBe(false)
     expect(dropsReceivedSms({ replacingInstallReceivesAt: REPLACED_AT })).toBe(
@@ -135,6 +145,8 @@ describe('a device that a newer install took over', () => {
   let linkCalls: Call[]
   let webhook: { deliverNotification: jest.Mock }
   let service: GatewayService
+  // What the SMS collection answers to exists
+  let smsExists: unknown = null
   const env = { ...process.env }
 
   const build = () => {
@@ -154,6 +166,7 @@ describe('a device that a newer install took over', () => {
       model(smsCalls, {
         countDocuments: () => 3,
         findOne: () => null,
+        exists: () => smsExists,
         create: (doc) => ({ _id: new Types.ObjectId(), ...doc }),
       }) as any,
       model([]) as any,
@@ -203,6 +216,7 @@ describe('a device that a newer install took over', () => {
     link = null
     linkWriteMatches = 1
     deviceUpdateMatches = 1
+    smsExists = null
     build()
   })
 
@@ -599,6 +613,105 @@ describe('a device that a newer install took over', () => {
       })
       expect(calls(deviceCalls, 'updateOne')).toEqual([])
       expect(calls(smsCalls, 'create')).toHaveLength(1)
+    })
+  })
+
+  // App builds that connected by sign-in hold a key the takeover revoked.
+  // Every call with it is a replaced install, even one that names the
+  // install id of the newer install.
+  describe('a sign-in key revoked by the takeover', () => {
+    const phone = { installId: NEW_INSTALL }
+    const writes = () =>
+      deviceCalls.filter(([name]) =>
+        ['updateOne', 'updateMany', 'findByIdAndUpdate', 'findOneAndUpdate'].includes(name),
+      )
+
+    it('gets the moved notice on a heartbeat and stores only the time of the call', async () => {
+      const answer = await service.heartbeat(
+        DEVICE_ID,
+        { fcmToken: 'push-old', receiveSMSEnabled: true } as any,
+        KEY_ID,
+        phone,
+        false,
+        true,
+      )
+      expect(answer).toMatchObject({ success: true, fcmTokenUpdated: false, pendingCount: 0 })
+      expect(answer.config.notices).toEqual([MOVED_NOTICE])
+      expect(writes()).toHaveLength(1)
+      expect(writes()[0][2]).toEqual({ $set: { replacedInstallLastSeenAt: expect.any(Date) } })
+    })
+
+    it('changes nothing on an update and answers the device', async () => {
+      const answer = await service.updateDevice(
+        DEVICE_ID,
+        { fcmToken: 'push-old', enabled: false, name: 'Renamed', appVersionCode: 23 } as any,
+        { requestKeyId: KEY_ID, phone, replacedKey: true },
+      )
+      expect(answer).toMatchObject({ _id: stored._id, name: 'Shop phone' })
+      expect(writes()).toEqual([])
+    })
+
+    it('gets nothing to send from either claim endpoint', async () => {
+      const answer = await service.claimMessages(DEVICE_ID, { installId: NEW_INSTALL } as any, phone, false, true)
+      expect(answer).toMatchObject({ data: [], more: false })
+      expect(answer.config.notices).toEqual([MOVED_NOTICE])
+      expect(await service.claimPendingMessages(DEVICE_ID, phone, false, true)).toEqual([])
+      expect(writes()).toEqual([])
+      expect(smsCalls).toEqual([])
+    })
+
+    it('stores a received SMS until the newer install receives, without counting as it', async () => {
+      const sms = { sender: '+15555550100', message: 'Hello', receivedAtInMillis: Date.now() } as any
+      await service.receiveSMS(DEVICE_ID, sms, undefined, phone, false, true)
+      expect(calls(smsCalls, 'create')).toHaveLength(1)
+      // Only the received count, as for any stored SMS
+      expect(writes()).toEqual([
+        ['findByIdAndUpdate', DEVICE_ID, { $inc: { receivedSMSCount: 1 } }],
+      ])
+
+      build()
+      stored.replacingInstallReceivesAt = REPLACED_AT
+      expect(await service.receiveSMS(DEVICE_ID, sms, undefined, phone, false, true)).toEqual({
+        ignored: true,
+        reason: 'replaced-install',
+      })
+      expect(smsCalls).toEqual([])
+    })
+
+    it('leaves a message the newer install got alone on a status report', async () => {
+      const smsId = String(new Types.ObjectId())
+      smsExists = { _id: smsId }
+      expect(
+        await service.updateSMSStatus(DEVICE_ID, { smsId, status: 'failed' } as any, undefined, true),
+      ).toEqual({ ignored: true, reason: 'replaced-install' })
+      expect(calls(smsCalls, 'exists')[0][1]).toEqual({
+        _id: new Types.ObjectId(smsId),
+        $or: [
+          { dispatchedAt: { $gt: REPLACED_AT } },
+          { 'metadata.handedTo': NEW_INSTALL },
+        ],
+      })
+      expect(smsCalls.map(([name]) => name)).toEqual(['exists'])
+    })
+
+    it('reports a message it got before the takeover as before', async () => {
+      const smsId = String(new Types.ObjectId())
+      await expect(
+        service.updateSMSStatus(DEVICE_ID, { smsId, status: 'sent' } as any, undefined, true),
+      ).rejects.toMatchObject({ status: 404 })
+      expect(smsCalls.map(([name]) => name)).toEqual(['exists', 'findById'])
+    })
+
+    it('changes nothing on a disconnect and answers as for any other install', async () => {
+      expect(
+        await service.disconnectDevice(
+          DEVICE_ID,
+          { _id: KEY_ID, source: 'device-link' },
+          phone,
+          true,
+        ),
+      ).toEqual({ disconnected: true })
+      expect(writes()).toEqual([])
     })
   })
 })

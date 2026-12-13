@@ -39,6 +39,7 @@ describe('GatewayController API key recording', () => {
       apiKeyId,
       {},
       false,
+      false,
     )
   })
 
@@ -46,7 +47,7 @@ describe('GatewayController API key recording', () => {
     const signInRequest = { user, apiKey: { _id: apiKeyId, user: user._id, source: 'device-link' } }
     await controller.heartbeat(deviceId, {} as any, signInRequest)
 
-    expect(gatewayService.heartbeat).toHaveBeenCalledWith(deviceId, {}, apiKeyId, {}, true)
+    expect(gatewayService.heartbeat).toHaveBeenCalledWith(deviceId, {}, apiKeyId, {}, true, false)
   })
 
   it('passes no key id for a heartbeat signed in with a dashboard session', async () => {
@@ -57,6 +58,7 @@ describe('GatewayController API key recording', () => {
       {},
       undefined,
       {},
+      false,
       false,
     )
   })
@@ -93,7 +95,7 @@ describe('GatewayController API key recording', () => {
     expect(gatewayService.updateDevice).toHaveBeenCalledWith(
       deviceId,
       { name: 'Office' },
-      { apiKeyId: undefined, requestKeyId: apiKeyId, phone: {} },
+      { apiKeyId: undefined, requestKeyId: apiKeyId, phone: {}, replacedKey: false },
     )
   })
 
@@ -115,7 +117,7 @@ describe('GatewayController API key recording', () => {
     expect(gatewayService.updateDevice).toHaveBeenCalledWith(
       deviceId,
       { fcmToken: 'token-a' },
-      { apiKeyId, requestKeyId: apiKeyId, phone },
+      { apiKeyId, requestKeyId: apiKeyId, phone, replacedKey: false },
     )
     expect(gatewayService.completeSignInConnect).toHaveBeenCalledWith(deviceId, signInKey, phone)
   })
@@ -144,9 +146,77 @@ describe('GatewayController API key recording', () => {
     expect(gatewayService.updateDevice).toHaveBeenCalledWith(
       deviceId,
       { fcmToken: 'token-a', installId: 'install-a' },
-      { apiKeyId: undefined, requestKeyId: undefined, phone: {} },
+      { apiKeyId: undefined, requestKeyId: undefined, phone: {}, replacedKey: false },
     )
     expect(gatewayService.completeSignInConnect).not.toHaveBeenCalled()
+  })
+
+  describe('a sign-in key revoked when another install took the device over', () => {
+    const replacedKey = {
+      _id: apiKeyId,
+      user: user._id,
+      source: 'device-link',
+      linkedDevice: deviceId,
+      deviceLink: new Types.ObjectId(),
+      revokedAt: new Date('2026-12-01T00:00:00Z'),
+      revokedFor: 'replaced-install',
+    }
+    // The install id of the newer install must not make it a live key
+    const headers = { 'x-install-id': 'install-new' }
+    const request = () => ({ user, apiKey: replacedKey, replacedSignInKey: true, headers })
+
+    it('never completes a connect on an update, and is served as replaced', async () => {
+      await controller.updateDevice(deviceId, { fcmToken: 'token-old' } as any, request())
+
+      expect(gatewayService.updateDevice).toHaveBeenCalledWith(
+        deviceId,
+        { fcmToken: 'token-old' },
+        {
+          apiKeyId: undefined,
+          requestKeyId: apiKeyId,
+          phone: { installId: 'install-new' },
+          replacedKey: true,
+        },
+      )
+      expect(gatewayService.completeSignInConnect).not.toHaveBeenCalled()
+    })
+
+    it('is not a sign-in key on a heartbeat', async () => {
+      await controller.heartbeat(deviceId, {} as any, request())
+
+      expect(gatewayService.heartbeat).toHaveBeenCalledWith(
+        deviceId,
+        {},
+        apiKeyId,
+        { installId: 'install-new' },
+        false,
+        true,
+      )
+    })
+
+    it('is flagged on the other app routes of its device', async () => {
+      const service = {
+        receiveSMS: jest.fn().mockResolvedValue({}),
+        claimPendingMessages: jest.fn().mockResolvedValue([]),
+        claimMessages: jest.fn().mockResolvedValue({ data: [] }),
+        updateSMSStatus: jest.fn().mockResolvedValue({}),
+        disconnectDevice: jest.fn().mockResolvedValue({ disconnected: true }),
+      }
+      const routes = new GatewayController(service as unknown as GatewayService)
+      const phone = { installId: 'install-new' }
+
+      await routes.receiveSMS(deviceId, {} as any, request())
+      await routes.claimPendingMessages(deviceId, request())
+      await routes.claimMessages(deviceId, {} as any, request())
+      await routes.updateSMSStatus(deviceId, {} as any, undefined, request())
+      await routes.disconnectDevice(deviceId, request())
+
+      expect(service.receiveSMS).toHaveBeenCalledWith(deviceId, {}, undefined, phone, false, true)
+      expect(service.claimPendingMessages).toHaveBeenCalledWith(deviceId, phone, false, true)
+      expect(service.claimMessages).toHaveBeenCalledWith(deviceId, {}, phone, false, true)
+      expect(service.updateSMSStatus).toHaveBeenCalledWith(deviceId, {}, undefined, true)
+      expect(service.disconnectDevice).toHaveBeenCalledWith(deviceId, replacedKey, phone, true)
+    })
   })
 })
 

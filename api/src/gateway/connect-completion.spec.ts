@@ -79,7 +79,11 @@ describe('connect completion races', () => {
     })
     const key = await auth.createSignInKey(userId, device._id, 'Device sign-in: Pixel 8', link._id)
     link.apiKeyId = key.id
-    return { link, key: apiKeys.rows.find((row) => String(row._id) === String(key.id))! }
+    return {
+      link,
+      key: apiKeys.rows.find((row) => String(row._id) === String(key.id))!,
+      raw: key.apiKey,
+    }
   }
   // As the update route: the device names the request's key, then the connect completes
   const complete = (key: Row, phone = phoneA) => {
@@ -361,6 +365,88 @@ describe('connect completion races', () => {
       await complete(a.key)
       expect(defaults()).toEqual([String(device._id)])
       expect(set).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('takeover by another install', () => {
+    const reconnect = async (phone: typeof phoneA) => {
+      const signIn = await delivered(phone)
+      signIn.link.action = 'reconnect'
+      return signIn
+    }
+
+    it('marks the older key, which then verifies only as a replaced key', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneB)
+      await complete(b.key, phoneB)
+
+      expect(device.replacingInstallId).toBe('install-b')
+      expect(a.key.revokedAt).toBeInstanceOf(Date)
+      expect(a.key.revokedFor).toBe('replaced-install')
+      expect(b.key.revokedAt).toBeUndefined()
+      expect(b.key).not.toHaveProperty('revokedFor')
+      await expect(auth.verifyApiKey(a.raw)).resolves.toBeNull()
+      await expect(auth.verifyApiKey(a.raw, { allowReplaced: true })).resolves.toMatchObject({
+        _id: a.key._id,
+        revokedFor: 'replaced-install',
+      })
+      await expect(auth.verifyApiKey(b.raw, { allowReplaced: true })).resolves.toMatchObject({
+        _id: b.key._id,
+      })
+    })
+
+    it('marks nothing for a connect, or a reconnect without an install id', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await delivered(phoneB)
+      await complete(b.key, phoneB)
+      const c = await reconnect(phoneA)
+      await complete(c.key, { ...phoneA, installId: undefined } as any)
+
+      expect(a.key.revokedAt).toBeInstanceOf(Date)
+      expect(b.key.revokedAt).toBeInstanceOf(Date)
+      expect(apiKeys.rows.filter((row) => row.revokedFor)).toEqual([])
+      await expect(auth.verifyApiKey(a.raw, { allowReplaced: true })).resolves.toBeNull()
+    })
+
+    it('a disconnect or a link page turn-off revokes without the mark and keeps an earlier one', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneB)
+      await complete(b.key, phoneB)
+      const markedAt = a.key.revokedAt
+
+      await gateway.disconnectDevice(String(device._id), b.key as any, phoneB)
+      expect(b.key.revokedAt).toBeInstanceOf(Date)
+      expect(b.key).not.toHaveProperty('revokedFor')
+      await expect(auth.verifyApiKey(b.raw, { allowReplaced: true })).resolves.toBeNull()
+
+      const c = await delivered(phoneB)
+      await auth.revokeSignInKeysOfDevice(device._id)
+      expect(c.key.revokedAt).toBeInstanceOf(Date)
+      expect(c.key).not.toHaveProperty('revokedFor')
+      expect(a.key.revokedAt).toBe(markedAt)
+      expect(a.key.revokedFor).toBe('replaced-install')
+    })
+
+    it('a call with the marked key leaves the takeover alone', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneB)
+      await complete(b.key, phoneB)
+      const takenAt = device.replacedInstallAt
+
+      await gateway.heartbeat(String(device._id), { fcmToken: 'old-push' } as any, a.key._id, phoneA, false, true)
+      await gateway.disconnectDevice(String(device._id), a.key as any, phoneA, true)
+
+      expect(device.replacingInstallId).toBe('install-b')
+      expect(device.replacedInstallAt).toBe(takenAt)
+      expect(device.enabled).toBe(true)
+      expect(device.fcmToken).toBe('push')
+      expect(device.apiKey).toEqual(b.key._id)
+      expect(b.key.revokedAt).toBeUndefined()
+      expect(a.key.revokedFor).toBe('replaced-install')
     })
   })
 

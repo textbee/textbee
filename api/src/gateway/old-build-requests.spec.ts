@@ -23,6 +23,7 @@ import { SMSBatch } from './schemas/sms-batch.schema'
 import { SMSPartReport } from './schemas/sms-part-report.schema'
 import { SmsBatchStatusService } from './sms-batch-status.service'
 import { DeviceLink } from '../device-links/schemas/device-link.schema'
+import { MOVED_NOTICE } from './replaced-install'
 
 jest.mock('firebase-admin', () => ({
   messaging: jest.fn().mockReturnValue({ sendEach: jest.fn() }),
@@ -95,6 +96,9 @@ function recordingModel(name: string, writes: unknown[], handlers: Record<string
   )
 }
 
+// Extra stored fields for one test; empty for the snapshots
+let deviceExtra: Record<string, unknown> = {}
+
 const storedDevice = () => ({
   _id: new Types.ObjectId(DEVICE_ID),
   user: new Types.ObjectId(USER_ID),
@@ -116,6 +120,7 @@ const storedDevice = () => ({
   pushInstallId: 'install-1',
   createdAt: new Date('2026-10-01T00:00:00.000Z'),
   apiKey: new Types.ObjectId(KEY_ID),
+  ...deviceExtra,
 })
 
 describe('requests of app builds before phone sign-in, with a hand-made key', () => {
@@ -190,6 +195,7 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
               user: new Types.ObjectId(USER_ID),
             })),
             trackAccessLog: jest.fn(),
+            replacedKeyDeviceExists: jest.fn(async () => true),
             findActiveApiKeyIds: jest.fn(async () => new Set([KEY_ID])),
             revokeSignInKeysOfDevice: jest.fn(),
           },
@@ -222,6 +228,7 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
     await app.close()
     process.env = { ...env }
     setPlatformValues({})
+    deviceExtra = {}
   })
 
   const send = (method: 'post' | 'patch' | 'delete', path: string, body?: object) =>
@@ -274,5 +281,115 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
   it('delete', async () => {
     const res = await send('delete', `/gateway/devices/${DEVICE_ID}`)
     expect({ status: res.status, body: res.body, writes }).toMatchSnapshot()
+  })
+
+  // App 2.11 connected by sign-in. Another install then took the device over
+  // and the takeover revoked this key. It must never see a 401 on its own
+  // device, never send, and never change the device.
+  describe('app 2.11 with a sign-in key a takeover revoked', () => {
+    const OTHER_DEVICE = '665f1c2ab3d4e5f6a7b8c9d1'
+    // The header names the newer install: the key alone decides
+    const call = (method: 'get' | 'post' | 'patch', path: string, body?: object) =>
+      (request(app.getHttpServer()) as any)
+        [method](`/api/v1${path}`)
+        .set('x-api-key', 'txb_signin_old')
+        .set('x-install-id', 'install-new')
+        .send(body)
+    const deviceWrites = () => writes.filter((write: any) => write[0] === 'devices')
+
+    beforeEach(() => {
+      deviceExtra = {
+        replacedInstallAt: new Date('2026-11-19T10:00:00.000Z'),
+        replacingInstallId: 'install-new',
+        ownerInstallId: 'install-new',
+      }
+      ;(app.get(AuthService) as any).verifyApiKey = jest.fn(async () => ({
+        _id: new Types.ObjectId(KEY_ID),
+        user: new Types.ObjectId(USER_ID),
+        source: 'device-link',
+        linkedDevice: new Types.ObjectId(DEVICE_ID),
+        revokedAt: new Date('2026-11-19T10:00:00.000Z'),
+        revokedFor: 'replaced-install',
+      }))
+    })
+
+    it('heartbeat: 200 with the moved notice, only the time of the call stored', async () => {
+      const res = await call('post', `/gateway/devices/${DEVICE_ID}/heartbeat`, {
+        fcmToken: 'push-token-2-11',
+        appVersionName: '2.11.0',
+        appVersionCode: 23,
+        installId: 'install-old',
+        receiveSMSEnabled: true,
+      })
+      expect(res.status).toBe(200)
+      expect(res.body.config.notices).toEqual([MOVED_NOTICE])
+      expect(res.body.pendingCount).toBe(0)
+      expect(deviceWrites()).toEqual([
+        [
+          'devices',
+          'updateOne',
+          { _id: DEVICE_ID },
+          { $set: { replacedInstallLastSeenAt: NOW.toISOString() } },
+          { timestamps: false },
+        ],
+      ])
+    })
+
+    it('update: 200 with the device, nothing stored', async () => {
+      const res = await call('patch', `/gateway/devices/${DEVICE_ID}`, {
+        ...appBody,
+        enabled: false,
+        appVersionCode: 23,
+      })
+      expect(res.status).toBe(200)
+      expect(res.body.data._id).toBe(DEVICE_ID)
+      expect(writes).toEqual([])
+    })
+
+    it('message claims: 200 with nothing to send', async () => {
+      const pending = await call('get', `/gateway/devices/${DEVICE_ID}/messages/pending`)
+      const claim = await call('post', `/gateway/devices/${DEVICE_ID}/messages/claim`, {
+        installId: 'install-old',
+      })
+      expect([pending.status, pending.body]).toEqual([200, { data: [] }])
+      expect(claim.status).toBe(200)
+      expect(claim.body).toMatchObject({ data: [], more: false })
+      expect(writes).toEqual([])
+    })
+
+    it('send from the app: 403 DEVICE_MOVED, nothing stored', async () => {
+      const res = await call('post', `/gateway/devices/${DEVICE_ID}/send-sms`, {
+        message: 'Hi',
+        recipients: ['+15555550123'],
+      })
+      expect(res.status).toBe(403)
+      expect(res.body.code).toBe('DEVICE_MOVED')
+      expect(writes).toEqual([])
+    })
+
+    it('disconnect: 200, the device and the newer key stay as they are', async () => {
+      const res = await call('post', `/gateway/devices/${DEVICE_ID}/disconnect`)
+      expect([res.status, res.body]).toEqual([200, { data: { disconnected: true } }])
+      expect(writes).toEqual([])
+    })
+
+    it('another device or an account-wide route: 401', async () => {
+      for (const [method, path] of [
+        ['post', `/gateway/devices/${OTHER_DEVICE}/heartbeat`],
+        ['get', '/gateway/devices'],
+        ['post', '/gateway/send-sms'],
+        ['post', '/gateway/devices'],
+      ] as const) {
+        const res = await call(method, path, {})
+        expect([method, path, res.status]).toEqual([method, path, 401])
+      }
+      expect(writes).toEqual([])
+    })
+
+    it('a device gone from the account: 401', async () => {
+      app.get(AuthService).replacedKeyDeviceExists = jest.fn(async () => false)
+      const res = await call('post', `/gateway/devices/${DEVICE_ID}/heartbeat`, {})
+      expect(res.status).toBe(401)
+    })
   })
 })

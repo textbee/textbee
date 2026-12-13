@@ -217,7 +217,7 @@ describe('device routes and phone sign-in', () => {
       expect(unset?.[1]).toMatchObject({ user: USER_ID, phoneId: hash })
       expect(String((unset?.[1] as any)._id.$ne)).toBe(DEVICE_ID)
       expect(unset?.[2]).toEqual({ $unset: { phoneId: 1, phoneSigner: 1, phoneIdSource: 1 } })
-      expect(authService.revokeOtherSignInKeys).toHaveBeenCalledWith(new Types.ObjectId(DEVICE_ID), KEY_ID)
+      expect(authService.revokeOtherSignInKeys).toHaveBeenCalledWith(new Types.ObjectId(DEVICE_ID), KEY_ID, false)
       const completed = linkCalls.find(([name]) => name === 'updateOne')
       expect(completed?.[1]).toEqual({ _id: LINK_ID, status: 'delivered' })
       expect((completed?.[2] as any).$set.status).toBe('completed')

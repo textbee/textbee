@@ -41,13 +41,17 @@ export function callerInstallId(
 /**
  * A call comes from a replaced install when a newer install took the device
  * over and the call names another install or none. A call with a live
- * sign-in key of the device never does: a sign-in gave it the device.
+ * sign-in key of the device never does: a sign-in gave it the device. A call
+ * with a sign-in key revoked by that takeover (replacedKey) always does,
+ * whatever install id it names.
  */
 export function fromReplacedInstall(
   device: ReplacedInstallDevice | null | undefined,
   installId: string,
   signIn = false,
+  replacedKey = false,
 ): boolean {
+  if (replacedKey) return true
   return (
     !signIn &&
     !!device?.replacedInstallAt &&

@@ -70,9 +70,15 @@ import { parseMessageQuery } from './message-query'
 import { parseLinkHeaders } from '../device-links/device-link-input'
 import { DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
 
-// The key of a request when it is a phone sign-in key
+// The key of a request when it is a live phone sign-in key
 const signInKeyOf = (req: any) =>
-  req?.apiKey?.source === DEVICE_LINK_KEY_SOURCE ? req.apiKey : undefined
+  req?.apiKey?.source === DEVICE_LINK_KEY_SOURCE && !req.replacedSignInKey
+    ? req.apiKey
+    : undefined
+
+// The request's key is a sign-in key revoked when another install took the
+// device over: always served as a replaced install
+const replacedKeyOf = (req: any) => req?.replacedSignInKey === true
 
 const DEVICE_ID_PARAM = {
   name: 'id',
@@ -300,7 +306,12 @@ export class GatewayController {
     const data = await this.gatewayService.updateDevice(
       deviceId,
       pickDeviceUpdateFields(input),
-      { apiKeyId: signInKey?._id, requestKeyId: req.apiKey?._id, phone },
+      {
+        apiKeyId: signInKey?._id,
+        requestKeyId: req.apiKey?._id,
+        phone,
+        replacedKey: replacedKeyOf(req),
+      },
     )
     if (signInKey) {
       await this.gatewayService.completeSignInConnect(deviceId, signInKey, phone)
@@ -336,6 +347,7 @@ export class GatewayController {
       req.apiKey?._id,
       parseLinkHeaders(req.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
     return data
   }
@@ -358,6 +370,7 @@ export class GatewayController {
       deviceId,
       req.apiKey,
       parseLinkHeaders(req.headers),
+      replacedKeyOf(req),
     )
     return { data }
   }
@@ -602,6 +615,7 @@ export class GatewayController {
       sdkClient,
       parseLinkHeaders(req?.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
     return { data }
   }
@@ -908,6 +922,7 @@ export class GatewayController {
       deviceId,
       parseLinkHeaders(req?.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
     return { data }
   }
@@ -937,6 +952,7 @@ export class GatewayController {
       input,
       parseLinkHeaders(req?.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
   }
 
@@ -958,11 +974,13 @@ export class GatewayController {
     @Param('id') deviceId: string,
     @Body() dto: UpdateSMSStatusDTO,
     @Headers('x-sdk-client') sdkClient?: string,
+    @Request() req?: any,
   ) {
     const data = await this.gatewayService.updateSMSStatus(
       deviceId,
       dto,
       sdkClient,
+      replacedKeyOf(req),
     );
     return { data };
   }

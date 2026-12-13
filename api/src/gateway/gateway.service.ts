@@ -627,12 +627,15 @@ export class GatewayService {
       requestKeyId,
       phone = {},
       noReopen = false,
+      replacedKey = false,
     }: {
       apiKeyId?: Types.ObjectId | string
       requestKeyId?: Types.ObjectId | string
       phone?: LinkHeaders
       // Set on the one repeat after a reconnect lost a race
       noReopen?: boolean
+      // A sign-in key revoked by a takeover: the device stays as it is
+      replacedKey?: boolean
     } = {},
   ): Promise<any> {
     const original = input
@@ -649,6 +652,10 @@ export class GatewayService {
         HttpStatus.NOT_FOUND,
       )
     }
+
+    // The install that lost the device by a takeover gets a 2xx and changes
+    // nothing: no push address, no switch, no name, no version
+    if (replacedKey) return this.deviceModel.findById(deviceId, '-fcmToken -serial')
 
     // A partial update that omits enabled must not flip a disabled device on
     if (input.enabled === undefined) delete input.enabled
@@ -1915,6 +1922,7 @@ export class GatewayService {
     sdkClient?: string,
     phone: LinkHeaders = {},
     signIn = false,
+    replacedKey = false,
   ): Promise<any> {
     const device = await this.deviceModel.findById(
       deviceId,
@@ -1938,6 +1946,7 @@ export class GatewayService {
       device,
       callerInstallId(phone),
       signIn,
+      replacedKey,
     )
     if (replacedCaller && dropsReceivedSms(device)) {
       return { ignored: true, reason: 'replaced-install' }
@@ -2385,9 +2394,13 @@ export class GatewayService {
     deviceId: string,
     dto: UpdateSMSStatusDTO,
     sdkClient?: string,
+    // The request's key is a sign-in key revoked by a takeover
+    replacedKey = false,
   ): Promise<any> {
 
-    const device = await this.deviceModel.findById(deviceId);
+    const device = replacedKey
+      ? await this.deviceModel.findById(deviceId, REPLACED_INSTALL_PROJECTION)
+      : await this.deviceModel.findById(deviceId);
     
     if (!device) {
       throw new HttpException(
@@ -2397,6 +2410,26 @@ export class GatewayService {
         },
         HttpStatus.NOT_FOUND,
       );
+    }
+
+    // The install that lost the device reports only messages it got before
+    // the takeover. A message handed to the new install stays as that one reports it.
+    if (
+      replacedKey &&
+      device.replacedInstallAt &&
+      typeof dto.smsId === 'string' &&
+      Types.ObjectId.isValid(dto.smsId)
+    ) {
+      const handedOver = await this.smsModel.exists({
+        _id: new Types.ObjectId(dto.smsId),
+        $or: [
+          { dispatchedAt: { $gt: device.replacedInstallAt } },
+          ...(device.replacingInstallId
+            ? [{ 'metadata.handedTo': device.replacingInstallId }]
+            : []),
+        ],
+      })
+      if (handedOver) return { ignored: true, reason: 'replaced-install' }
     }
     
     // Only what the phone can report; anything else would be stored as a
@@ -2854,6 +2887,7 @@ export class GatewayService {
     deviceId: string,
     phone: LinkHeaders = {},
     signIn = false,
+    replacedKey = false,
   ): Promise<any[]> {
     const device = await this.deviceModel.findById(
       deviceId,
@@ -2866,7 +2900,7 @@ export class GatewayService {
       )
     }
     // Messages go only to the install that took the device over
-    if (fromReplacedInstall(device, callerInstallId(phone), signIn)) return []
+    if (fromReplacedInstall(device, callerInstallId(phone), signIn, replacedKey)) return []
 
     // Heartbeats write appVersionInfo; registration writes appVersionCode
     const versionCode =
@@ -2920,6 +2954,7 @@ export class GatewayService {
     input: ClaimMessagesInputDTO,
     phone: LinkHeaders = {},
     signIn = false,
+    replacedKey = false,
   ) {
     const device = await this.deviceModel.findById(
       deviceId,
@@ -2932,7 +2967,7 @@ export class GatewayService {
       )
     }
     // Messages go only to the install that took the device over
-    if (fromReplacedInstall(device, callerInstallId(phone, input), signIn)) {
+    if (fromReplacedInstall(device, callerInstallId(phone, input), signIn, replacedKey)) {
       return {
         data: [],
         more: false,
@@ -3094,6 +3129,8 @@ export class GatewayService {
     phone: LinkHeaders = {},
     // The request's key is a phone sign-in key
     signIn = false,
+    // The request's key is a sign-in key revoked by a takeover
+    replacedKey = false,
   ): Promise<HeartbeatResponseDTO> {
     const device = await this.deviceModel.findById(deviceId, {
       '+apiKey': 1,
@@ -3115,7 +3152,7 @@ export class GatewayService {
 
     const now = new Date()
     const caller = callerInstallId(phone, input)
-    if (fromReplacedInstall(device, caller, signIn)) {
+    if (fromReplacedInstall(device, caller, signIn, replacedKey)) {
       return this.replacedInstallHeartbeat(device, now)
     }
 
@@ -3521,7 +3558,13 @@ export class GatewayService {
       const id = new Types.ObjectId(String(deviceId))
       // Older sign-in keys of the device go. A newer one is a later connect,
       // which wins; then this key is revoked and this connect stops here.
-      await this.authService.revokeOtherSignInKeys(id, apiKey._id)
+      // A reconnect from an install takes the device over: the older keys
+      // then serve their installs as replaced ones
+      await this.authService.revokeOtherSignInKeys(
+        id,
+        apiKey._id,
+        link.action === 'reconnect' && !!phone.installId,
+      )
       if (!(await this.authService.isKeyLive(apiKey._id))) return
       // Only the phone that started the request may leave its id here
       const phoneIds = storedPhoneId(phone)
@@ -3625,11 +3668,14 @@ export class GatewayService {
     deviceId: string,
     apiKey: { _id?: Types.ObjectId; source?: string } | undefined,
     phone: LinkHeaders,
+    // A sign-in key revoked by a takeover: the app clears itself, the device stays
+    replacedKey = false,
   ): Promise<{ disconnected: true }> {
     const device = await this.deviceModel.findById(deviceId, '+ownerInstallId').lean()
     if (!device) {
       throw new HttpException({ error: 'Device not found' }, HttpStatus.NOT_FOUND)
     }
+    if (replacedKey) return { disconnected: true }
     const otherInstall = !!device.ownerInstallId && phone.installId !== device.ownerInstallId
     // Only while the owner is still the one read above: an update from
     // another install may have taken the device over meanwhile
