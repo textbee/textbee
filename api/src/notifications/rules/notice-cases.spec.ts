@@ -87,7 +87,7 @@ const candidate = (over: any): Candidate => ({
 })
 
 describe('selection', () => {
-  it.each(named([...fixture.showing, ...fixture.variants]))(
+  it.each(named([...fixture.showing, ...fixture.variants, ...fixture.perPage]))(
     '%s',
     (_name, c: any) => {
       const result = selectNotifications({
@@ -102,6 +102,7 @@ describe('selection', () => {
         baseContext: c.facts ?? {},
         values: c.values,
         showing: c.showing,
+        limitsPerPage: c.limitsPerPage,
         checkoutIntervals: c.checkoutIntervals,
         now,
         seed: 'account:load',
@@ -137,6 +138,26 @@ describe('selection', () => {
     expect(shown).toBeGreaterThan(150)
     expect(shown).toBeLessThan(250)
   })
+})
+
+it('serves at most 20 records, system ones too', () => {
+  const result = selectNotifications({
+    candidates: Array.from({ length: 23 }, (_, i) =>
+      candidate({ id: String(i), key: `k${i}`, kind: 'system' }),
+    ),
+    states: [],
+    settings: {
+      maxTilesAtOnce: 1,
+      maxModalsPerLoad: 1,
+      systemBypassesCap: true,
+    },
+    limitsPerPage: true,
+    baseContext: {},
+    now,
+    seed: 's',
+  })
+  expect(result.served).toHaveLength(20)
+  expect(result.filtered.map((f) => f.reason)).toEqual(Array(3).fill('capped'))
 })
 
 describe('what a set of records needs', () => {

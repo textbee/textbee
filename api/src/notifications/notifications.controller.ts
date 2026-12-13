@@ -69,7 +69,7 @@ export class NotificationsController {
   @ApiOperation({
     summary: 'The messages to show this account on the dashboard',
     description:
-      'Returns finished content, already targeted, ordered and capped. The caller renders it as given and applies no rules of its own. When engineEnabled is false the dashboard shows its original built-in messages instead.',
+      'Returns finished content, already targeted and ordered. The caller drops what is for other pages (pages), then applies the limits in settings. When engineEnabled is false the dashboard shows its original built-in messages instead.',
   })
   @ApiQuery({
     name: 'v',

@@ -159,9 +159,41 @@ export class ServedNotificationDTO {
   embedUrl?: string
 
   @ApiProperty({
+    required: false,
+    example: 'https://example.com/image.png',
+    description:
+      'Only for a modal: an image to show inside it. Always starts with https://.',
+  })
+  imageUrl?: string
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    example: ['/dashboard/messaging/*'],
+    description:
+      'Dashboard paths that show the message. A * at the end matches everything below. Absent means every page. Filter by page before applying the limits.',
+  })
+  pages?: string[]
+
+  @ApiProperty({
+    required: false,
+    minimum: 0,
+    example: 5,
+    description: 'Seconds to wait before the message shows. Absent means 0.',
+  })
+  showAfterSeconds?: number
+
+  @ApiProperty({
+    required: false,
+    description:
+      'True for a tile that shows even when maxTilesAtOnce is reached. It still takes a place.',
+  })
+  skipsLimit?: boolean
+
+  @ApiProperty({
     type: [NotificationActionDTO],
     description:
-      'At most 3. The position of an action is its actionIndex in a dismissal.',
+      'At most 4. The position of an action is its actionIndex in a dismissal.',
   })
   actions: NotificationActionDTO[]
 
@@ -176,10 +208,18 @@ export class ServedNotificationDTO {
 }
 
 export class NotificationFeedSettingsDTO {
-  @ApiProperty()
+  @ApiProperty({
+    description:
+      'The most tiles on one page. The dashboard applies it, after the pages filter. See skipsLimit.',
+  })
   maxTilesAtOnce: number
 
-  @ApiProperty({ minimum: 0, maximum: 1 })
+  @ApiProperty({
+    minimum: 0,
+    maximum: 1,
+    description:
+      'The most modals in one page load. The dashboard applies it, after the pages filter, and opens the first one.',
+  })
   maxModalsPerLoad: number
 }
 
@@ -205,7 +245,11 @@ export class NotificationFeedResponseDTO {
   @ApiProperty({ type: NotificationFeedSettingsDTO, nullable: true })
   settings: NotificationFeedSettingsDTO | null
 
-  @ApiProperty({ type: [ServedNotificationDTO] })
+  @ApiProperty({
+    type: [ServedNotificationDTO],
+    description:
+      'Every message that matches the account, in order. At most 20.',
+  })
   notifications: ServedNotificationDTO[]
 
   @ApiProperty({

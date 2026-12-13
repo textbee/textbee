@@ -298,6 +298,21 @@ export class DashboardNotification {
   @Prop({ type: String })
   embedUrl?: string
 
+  /** An https image to show inside a pop-up. */
+  @Prop({ type: String })
+  imageUrl?: string
+
+  /**
+   * Dashboard paths that show the notification. A * at the end matches
+   * everything below. Absent means every page.
+   */
+  @Prop({ type: [String], default: undefined })
+  pages?: string[]
+
+  /** Seconds on a page before the notification shows. */
+  @Prop({ type: Number, min: 0 })
+  showAfterSeconds?: number
+
   @Prop({ type: NotificationDismissSchema, default: () => ({}) })
   dismiss?: NotificationDismiss
 

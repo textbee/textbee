@@ -193,6 +193,9 @@ export class NotificationsService {
       size: record.size,
       sticky: record.sticky,
       embedUrl: record.embedUrl,
+      imageUrl: record.imageUrl,
+      pages: record.pages,
+      showAfterSeconds: record.showAfterSeconds,
       stats: record.stats ?? null,
       createdAt: record.createdAt ?? null,
     }))
@@ -392,6 +395,7 @@ export class NotificationsService {
         doneAt: state.doneAt,
       })),
       settings: { ...limits, systemBypassesCap: settings.systemBypassesCap },
+      limitsPerPage: true,
       baseContext: { ...facts.context, ...history },
       now,
       // Stable per account and page load, so the chosen copy does not change

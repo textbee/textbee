@@ -276,6 +276,41 @@
     }
   ],
 
+  "perPage": [
+    {
+      "name": "every match is served, with what the dashboard needs for its limits",
+      "candidates": [
+        { "id": "1", "key": "system", "kind": "system" },
+        { "id": "2", "key": "messages-only", "priority": 2, "pages": ["/dashboard/messaging/*"], "showAfterSeconds": 5 },
+        { "id": "3", "key": "everywhere", "priority": 1, "pages": [] },
+        { "id": "4", "key": "modal-a", "placement": "modal", "priority": -1, "imageUrl": "https://x.example/a.png" },
+        { "id": "5", "key": "modal-b", "placement": "modal", "priority": -2, "imageUrl": "http://x.example/b.png" }
+      ],
+      "limitsPerPage": true,
+      "settings": { "maxTilesAtOnce": 1 },
+      "expected": [
+        { "key": "system", "rank": 1, "skipsLimit": true, "pages": null },
+        { "key": "messages-only", "rank": 2, "skipsLimit": null, "pages": ["/dashboard/messaging/*"], "showAfterSeconds": 5 },
+        { "key": "everywhere", "pages": null, "imageUrl": null },
+        { "key": "modal-a", "imageUrl": "https://x.example/a.png" },
+        { "key": "modal-b", "imageUrl": null }
+      ]
+    },
+    {
+      "name": "an open pop-up comes first, so the dashboard keeps it",
+      "candidates": [{ "id": "1", "key": "high", "placement": "modal", "priority": 60 }, { "id": "2", "key": "open", "placement": "modal", "priority": 5 }],
+      "limitsPerPage": true,
+      "showing": ["2"],
+      "expected": [{ "key": "open" }, { "key": "high" }]
+    },
+    {
+      "name": "two system pop-ups never show together",
+      "candidates": [{ "id": "1", "key": "high", "kind": "system", "placement": "modal", "priority": 60 }, { "id": "2", "key": "low", "kind": "system", "placement": "modal" }],
+      "expected": [{ "key": "high" }],
+      "reasons": { "low": "capped" }
+    }
+  ],
+
   "percentGroups": [
     { "accountId": "000000000000000000000027", "bucket": 49, "percent": 50, "group": "new", "checkout": "new" },
     { "accountId": "000000000000000000000014", "bucket": 50, "percent": 50, "group": "old", "checkout": "old" },

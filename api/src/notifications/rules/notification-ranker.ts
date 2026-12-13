@@ -94,6 +94,10 @@ export interface Candidate {
   size?: string
   sticky?: boolean
   embedUrl?: string
+  imageUrl?: string
+  /** Dashboard paths. A * at the end matches everything below. */
+  pages?: string[]
+  showAfterSeconds?: number
   /** All-account totals, for maxImpressionsTotal. */
   stats?: { impressions?: number } | null
   createdAt?: Date | null
@@ -120,6 +124,11 @@ export interface SelectionInput {
   candidates: Candidate[]
   states: AccountState[]
   settings: SelectionSettings
+  /**
+   * True serves every match, up to MAX_SERVED. The dashboard then drops what is
+   * for other pages and applies the limits itself.
+   */
+  limitsPerPage?: boolean
   /** Account-level attributes. The state group is added per candidate. */
   baseContext: EvaluationContext
   now: Date
@@ -153,6 +162,11 @@ export interface ServedNotification {
   size?: string
   sticky?: boolean
   embedUrl?: string
+  imageUrl?: string
+  pages?: string[]
+  showAfterSeconds?: number
+  /** Shows also when the limit of tiles is reached. */
+  skipsLimit?: boolean
 }
 
 export interface FilteredNotification {
@@ -173,6 +187,9 @@ const DAY_MS = 24 * HOUR_MS
 
 /** The only site a pop-up can show inside itself. */
 export const EMBED_URL_PREFIX = 'https://docs.google.com/forms/'
+
+/** The most records one feed holds. */
+export const MAX_SERVED = 20
 
 /** What a set of records needs to know about one account. */
 export interface RequiredFacts {
@@ -350,6 +367,13 @@ function embedUrl(candidate: Candidate, values?: TextValues): string | undefined
   if (candidate.placement !== 'modal' || !candidate.embedUrl) return undefined
   const url = fillLink(candidate.embedUrl, values)
   return url?.startsWith(EMBED_URL_PREFIX) ? url : undefined
+}
+
+function imageUrl(candidate: Candidate): string | undefined {
+  return candidate.placement === 'modal' &&
+    candidate.imageUrl?.startsWith('https://')
+    ? candidate.imageUrl
+    : undefined
 }
 
 type Block = { reason: FilterReason; detail?: string } | null
@@ -594,12 +618,22 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     }
 
     const isSystem = candidate.kind === 'system'
-    const bypasses =
-      isSystem &&
-      Boolean(input.settings.systemBypassesCap) &&
+    const skipsLimit = isSystem && Boolean(input.settings.systemBypassesCap)
+    if (input.limitsPerPage) {
+      if (served.length >= MAX_SERVED) {
+        filtered.push({
+          id: candidate.id,
+          key: candidate.key,
+          reason: 'capped',
+          detail: `Over the limit of ${MAX_SERVED} in one feed.`,
+        })
+        continue
+      }
+    } else if (
       // Two pop-ups never open together.
-      (candidate.placement === 'tile' || shown.modal === 0)
-    if (!bypasses && shown[candidate.placement] >= capFor(candidate.placement)) {
+      !(skipsLimit && (candidate.placement === 'tile' || !shown.modal)) &&
+      shown[candidate.placement] >= capFor(candidate.placement)
+    ) {
       filtered.push({
         id: candidate.id,
         key: candidate.key,
@@ -634,6 +668,11 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       size: candidate.size,
       sticky: candidate.sticky,
       embedUrl: embedUrl(candidate, input.values),
+      imageUrl: imageUrl(candidate),
+      pages: candidate.pages?.length ? candidate.pages : undefined,
+      showAfterSeconds: candidate.showAfterSeconds,
+      skipsLimit:
+        (candidate.placement === 'tile' && skipsLimit) || undefined,
     })
   }
 

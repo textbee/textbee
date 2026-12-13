@@ -1056,6 +1056,22 @@ describe('NotificationsService feed request', () => {
     expect(feed.settings.maxModalsPerLoad).toBe(1)
   })
 
+  it('leaves the limits to the dashboard', async () => {
+    const OTHER_ID = new Types.ObjectId('507f1f77bcf86cd7994390bb')
+    const t = build({ engineEnabled: true, maxTilesAtOnce: 1 }, [
+      activeRecord({ priority: 2, pages: ['/dashboard/messaging/*'] }),
+      activeRecord({ _id: OTHER_ID, key: 'other', showAfterSeconds: 5 }),
+    ])
+
+    const feed = await t.service.getFeed(user(), V2)
+
+    expect(feed.settings.maxTilesAtOnce).toBe(1)
+    expect(feed.notifications).toMatchObject([
+      { pages: ['/dashboard/messaging/*'] },
+      { key: 'other', showAfterSeconds: 5 },
+    ])
+  })
+
   it('knows the closed notices that are not active now', async () => {
     const CLOSED_ID = new Types.ObjectId('507f1f77bcf86cd7994390cc')
     const t = build({ engineEnabled: true }, [])
