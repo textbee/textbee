@@ -1288,7 +1288,10 @@ function Approval({
               )
         if (!kept) {
           sent.current = null
-          setChoice(fresh.suggested === 'new' && newAllowed(fresh) ? 'new' : null)
+          const next = fresh.suggested === 'new' && newAllowed(fresh) ? 'new' : null
+          setChoice(next)
+          // Without a choice there is nothing to try again
+          if (next === null) setFailedAction((action) => (action === 'approve' ? null : action))
         }
       }
     } catch (error) {
