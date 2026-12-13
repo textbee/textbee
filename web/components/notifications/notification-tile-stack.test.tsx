@@ -272,13 +272,13 @@ describe('which implementation mounts', () => {
 
     const { container } = renderStack()
 
-    // The empty live region stays mounted with no spacing, so the first tiles
+    // The empty live region stays mounted, so the first tiles
     // that arrive are announced.
     await waitFor(() =>
       expect(container.querySelector('[aria-live="polite"]')).not.toBeNull(),
     )
     const region = container.querySelector('[aria-live="polite"]')!
-    expect(region.getAttribute('class')).toBe('focus:outline-none')
+    expect(region.getAttribute('class')).toContain('pt-3')
     expect(screen.queryByTestId('legacy-stack')).not.toBeInTheDocument()
     expect(container.textContent).toBe('')
   })
@@ -1124,7 +1124,7 @@ describe('review follow-ups', () => {
     const { container } = renderStack()
     const region = container.querySelector('[aria-live="polite"]')
     expect(region).not.toBeNull()
-    expect(region!.getAttribute('class')).toBe('focus:outline-none')
+    expect(region!.getAttribute('class')).toContain('pt-3')
     expect(container.textContent).toBe('')
 
     release?.()
@@ -1299,5 +1299,41 @@ describe('one dialog per page load', () => {
     await new Promise((resolve) => setTimeout(resolve, 1300))
 
     expect(screen.queryByText('Second dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('the space of the slot', () => {
+  const slotClasses = () =>
+    screen.getByRole('group', { name: 'Notifications' }).className
+
+  it('is the same while waiting, without notices and with notices', async () => {
+    let answer = () => undefined as void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    server.use(
+      http.get(feedUrl, async () => {
+        await answered
+        return HttpResponse.json(mockNotificationFeed)
+      }),
+    )
+    renderStack()
+    const waiting = slotClasses()
+    expect(waiting).toContain('pt-3')
+
+    answer()
+    await screen.findByText('Upgrade to Pro')
+    expect(slotClasses()).toBe(waiting)
+
+    cleanup()
+    let empty = false
+    server.use(
+      http.get(feedUrl, () => {
+        empty = true
+        return HttpResponse.json({ ...mockNotificationFeed, notifications: [] })
+      }),
+    )
+    renderStack()
+    await waitFor(() => expect(empty).toBe(true))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(slotClasses()).toBe(waiting)
   })
 })
