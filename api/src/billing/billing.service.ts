@@ -269,8 +269,12 @@ export class BillingService {
    * Usage and limits of one account. The billing reply and the dashboard
    * notifications both read this, so their numbers are the same.
    */
-  async usageSummary(user: any, subscription: any, plan: any) {
-    const now = new Date()
+  async usageSummary(
+    user: any,
+    subscription: any,
+    plan: any,
+    now: Date = new Date(),
+  ) {
     const period = this.usagePeriod(user, subscription, plan, now)
     const processedSmsToday = await this.smsModel.countDocuments({
       user: user._id,

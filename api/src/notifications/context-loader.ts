@@ -155,6 +155,7 @@ export class NotificationContextLoader {
                   user,
                   found.subscription,
                   found.plan,
+                  now,
                 ),
               isUsage,
             )

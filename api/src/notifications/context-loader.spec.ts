@@ -711,6 +711,32 @@ describe('usage has one source', () => {
       else process.env.PAYMENT_GRACE_DAYS = env
     })
 
+    it('takes the period and the grace days at the time of the feed', async () => {
+      const t = build({
+        subscription: {
+          isActive: true,
+          status: 'past_due',
+          amount: 1900,
+          pastDueAt: new Date(NOW.getTime() - 24 * 60 * 60 * 1000),
+          plan: PRO_PLAN,
+        },
+      })
+
+      const { context, values: filled } = await t.loader.build({
+        user: account(),
+        settings,
+        now: NOW,
+        referenced,
+        values,
+      })
+
+      expect(context['subscription.paymentHold']).toBe(false)
+      expect(t.usageSummary.mock.calls[0][3]).toBe(NOW)
+      const resetAt = new Date(filled['usage.resetAt'] as string).getTime()
+      expect(resetAt).toBeGreaterThan(NOW.getTime())
+      expect(resetAt).toBeLessThan(NOW.getTime() + 32 * 24 * 60 * 60 * 1000)
+    })
+
     it('measures against the reduced limit, without the paid overage', async () => {
       const t = build({
         subscription: {
