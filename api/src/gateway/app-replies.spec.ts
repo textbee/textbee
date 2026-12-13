@@ -94,6 +94,7 @@ describe('app replies: GET /billing/current-subscription', () => {
       {} as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
 
   // What the app reads, with the types it parses

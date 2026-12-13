@@ -3,11 +3,26 @@ import { Document, Types } from 'mongoose'
 
 export type NotificationSettingsDocument = NotificationSettings & Document
 
+@Schema({ _id: false })
+export class NotificationRollout {
+  /** Share of accounts on the new system, 0 to 100. See rules/rollout.ts. */
+  @Prop({ type: Number, min: 0, max: 100 })
+  percent?: number
+
+  /** Start of the comparison between the two groups. */
+  @Prop({ type: Date })
+  startedAt?: Date
+}
+
+const NotificationRolloutSchema =
+  SchemaFactory.createForClass(NotificationRollout)
+
 // A single document. Two of these flags are easy to confuse and must not be:
 //
 //   engineEnabled  chooses WHICH implementation renders. False means the
-//                  dashboard keeps showing the original hardcoded banners, so it
-//                  is the rollback, and it is the shipped default.
+//                  dashboard keeps showing the original hardcoded banners, for
+//                  everybody but the listed accounts and the rollout share. It is
+//                  the shipped default.
 //   globalEnabled  decides whether ANY message shows once the engine is live.
 //                  False silences even past-due and verification warnings, so it
 //                  is a kill switch, not a rollback.
@@ -30,6 +45,10 @@ export class NotificationSettings {
   @Prop({ type: [String], default: [] })
   engineEnabledForUserIds: string[]
 
+  /** Absent means 0 percent. Checked only while engineEnabled is false. */
+  @Prop({ type: NotificationRolloutSchema })
+  rollout?: NotificationRollout
+
   @Prop({ type: Boolean, default: true })
   globalEnabled: boolean
 
@@ -39,9 +58,6 @@ export class NotificationSettings {
   @Prop({ type: Number, default: 1 })
   maxModalsPerLoad: number
 
-  @Prop({ type: Number, default: 24 })
-  modalMinIntervalHours: number
-
   /** Operational alerts are exempt from the tile cap, but still take a slot. */
   @Prop({ type: Boolean, default: true })
   systemBypassesCap: boolean
@@ -50,6 +66,10 @@ export class NotificationSettings {
   // prompt follows a release without a redeploy.
   @Prop({ type: Number, default: 20 })
   latestAppVersionCode: number
+
+  /** Shown with the code, as "2.9.0 (build 20)". */
+  @Prop({ type: String })
+  latestAppVersionName?: string
 }
 
 export const NotificationSettingsSchema =

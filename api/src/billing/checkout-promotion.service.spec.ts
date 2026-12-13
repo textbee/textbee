@@ -322,4 +322,67 @@ describe('CheckoutPromotionService', () => {
     expect(await service.getLivePromotion(during)).toBeNull()
     expect(get).not.toHaveBeenCalled()
   })
+
+  describe('for a caller that cannot wait', () => {
+    const open = { ends_at: null, starts_at: null }
+    const setup = () => {
+      jest.useFakeTimers({ now: new Date('2030-03-10T00:00:00Z') })
+      process.env.POLAR_DEFAULT_DISCOUNT_ID = 'disc_env'
+      const get = jest.fn()
+      return { get, service: build(settingWith(null), get) }
+    }
+    const slow = (get: jest.Mock) =>
+      get.mockImplementation(() => new Promise(() => undefined))
+    const ask = async (service: CheckoutPromotionService) => {
+      const answer = service.getLivePromotionWithin(300)
+      await jest.advanceTimersByTimeAsync(300)
+      return answer
+    }
+
+    it('gives a quick answer as it is', async () => {
+      const { get, service } = setup()
+      get.mockResolvedValue(discount(open))
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+    })
+
+    it('has none when nothing is known yet', async () => {
+      const { get, service } = setup()
+      slow(get)
+      expect(await ask(service)).toBeNull()
+    })
+
+    it('uses the last known promotion while the lookup is slow', async () => {
+      const { get, service } = setup()
+      get.mockResolvedValue(discount(open))
+      await ask(service)
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      slow(get)
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+      expect(get).toHaveBeenCalledTimes(2)
+    })
+
+    it('drops the last known promotion after its end', async () => {
+      const { get, service } = setup()
+      get.mockResolvedValue(
+        discount({ ...open, ends_at: '2030-03-10T00:00:30Z' }),
+      )
+      expect(await ask(service)).not.toBeNull()
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      slow(get)
+      expect(await ask(service)).toBeNull()
+    })
+
+    it('lets the slow lookup finish for the next caller', async () => {
+      const { get, service } = setup()
+      let finish: (value: unknown) => void
+      get.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+      expect(await ask(service)).toBeNull()
+
+      finish(discount(open))
+      expect(await ask(service)).not.toBeNull()
+      expect(get).toHaveBeenCalledTimes(1)
+    })
+  })
 })

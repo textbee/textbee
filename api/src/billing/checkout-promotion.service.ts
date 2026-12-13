@@ -166,6 +166,8 @@ type Resolved = { discount: PromotionDiscount | null; activeFrom: Date | null }
 export class CheckoutPromotionService {
   private polarApi: Polar
   private cached?: { at: number; result: Promise<Resolved> }
+  /** The last certain answer. A failed lookup does not change it. */
+  private lastKnown?: Resolved
 
   constructor(
     @InjectModel(BillingSetting.name)
@@ -190,6 +192,25 @@ export class CheckoutPromotionService {
       console.error('failed to resolve the checkout promotion', error?.message)
       return null
     }
+  }
+
+  /**
+   * The live promotion for a caller that cannot wait for a slow lookup. After
+   * `ms` it answers from the last known promotion, if that is still live, and
+   * the lookup goes on for the next caller. Never throws.
+   */
+  async getLivePromotionWithin(ms: number): Promise<LivePromotion | null> {
+    let timer: NodeJS.Timeout
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), ms)
+    })
+    const first = await Promise.race([this.getLivePromotion(), late])
+    clearTimeout(timer)
+    if (first !== 'late') return first
+    const known = this.lastKnown
+    return known && isPromotionLive(known.discount, known.activeFrom, new Date())
+      ? { discount: known.discount }
+      : null
   }
 
   private resolve(): Promise<Resolved> {
@@ -221,10 +242,17 @@ export class CheckoutPromotionService {
     const id =
       (typeof stored === 'string' && stored.trim()) ||
       process.env.POLAR_DEFAULT_DISCOUNT_ID?.trim()
-    if (!id) return none
+    if (!id) {
+      this.lastKnown = none
+      return none
+    }
     try {
       const discount = (await this.polarApi.discounts.get(id)) as PromotionDiscount
-      return { discount: discount ?? null, activeFrom: setting?.checkoutDiscountActiveFrom ?? null }
+      this.lastKnown = {
+        discount: discount ?? null,
+        activeFrom: setting?.checkoutDiscountActiveFrom ?? null,
+      }
+      return this.lastKnown
     } catch (error) {
       console.error('failed to fetch the checkout discount', error?.message)
       return none
