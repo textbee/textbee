@@ -487,6 +487,52 @@ describe('NotificationsService feed metrics', () => {
       expect(t.failed()).toEqual(['devices'])
     })
 
+    describe('when the keys of the old browser marks cannot be read', () => {
+      const withMark = () => {
+        const t = setup()
+        t.notificationModel.find.mockImplementation((filter: any) => {
+          if (filter.$or) throw new Error('db down')
+          return chain([
+            activeRecord({ key: 'no-mark' }),
+            activeRecord({
+              _id: OPEN_ID,
+              key: 'on-screen',
+              legacyDismissalKey: 'old_a',
+            }),
+            activeRecord({
+              _id: CLOSABLE_ID,
+              key: 'marked',
+              legacyDismissalKeys: ['old_b'],
+            }),
+          ])
+        })
+        return t
+      }
+
+      it('holds back a notice that may be closed in the browser', async () => {
+        const t = withMark()
+
+        expect((await t.keys()).sort()).toEqual(['no-mark', 'on-screen'])
+        expect(await t.uncertain()).toEqual([String(CLOSABLE_ID)])
+        expect(t.failed()).toEqual(['migrations'])
+      })
+
+      it('uses the last list when there is one', async () => {
+        const t = withMark()
+        const migrations = [
+          { storageKey: 'old_a', notificationId: String(OPEN_ID) },
+          { storageKey: 'old_b', notificationId: String(CLOSABLE_ID) },
+        ]
+        ;(t.service as any).migrationCache = { loadedAt: 0, migrations }
+
+        const feed = await t.service.getFeed(user(), V2)
+
+        expect(feed.notifications).toHaveLength(3)
+        expect(feed.dismissalMigrations).toEqual(migrations)
+        expect(t.failed()).toEqual(['migrations'])
+      })
+    })
+
     it('serves the last known notifications', async () => {
       const t = setup()
       expect(await t.keys()).toHaveLength(3)

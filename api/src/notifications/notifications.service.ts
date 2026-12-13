@@ -136,6 +136,8 @@ export class NotificationsService implements OnModuleInit {
   private candidateCache: {
     loadedAt: number
     candidates: Candidate[]
+    /** Closable ones that also have a close mark in some browsers. */
+    withBrowserMark: string[]
   } | null = null
 
   private migrationCache: {
@@ -269,7 +271,13 @@ export class NotificationsService implements OnModuleInit {
       createdAt: record.createdAt ?? null,
     }))
 
-    this.candidateCache = { loadedAt: now, candidates }
+    const withBrowserMark = records
+      .filter(
+        (record) => record.dismiss?.enabled && this.legacyKeys(record).length,
+      )
+      .map((record) => String(record._id))
+
+    this.candidateCache = { loadedAt: now, candidates, withBrowserMark }
     return candidates
   }
 
@@ -424,10 +432,20 @@ export class NotificationsService implements OnModuleInit {
       }
     }
 
-    const [candidates, dismissalMigrations] = await Promise.all([
+    const [candidates, freshMigrations] = await Promise.all([
       this.loadCandidates(),
       lookup('migrations', () => this.loadDismissalMigrations()),
     ])
+    // After a failed read the last list still works. A notice that is not in it
+    // may be closed in this browser only, and nobody could tell the server.
+    const dismissalMigrations =
+      freshMigrations ?? this.migrationCache?.migrations
+    const maybeClosed = freshMigrations
+      ? []
+      : (this.candidateCache?.withBrowserMark ?? []).filter(
+          (id) =>
+            !dismissalMigrations?.some((each) => each.notificationId === id),
+        )
     if (!candidates.length) {
       this.recordOutcome('no_candidates', startedAt, now)
       return {
@@ -481,6 +499,7 @@ export class NotificationsService implements OnModuleInit {
           snoozedUntil: state.snoozedUntil,
           doneAt: state.doneAt,
         })) ?? null,
+      maybeClosed,
       settings: { systemBypassesCap: settings.systemBypassesCap },
       baseContext: { ...facts.context, ...(history ?? UNKNOWN_HISTORY) },
       now,
