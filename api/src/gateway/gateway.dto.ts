@@ -1032,7 +1032,7 @@ export class DeviceDTO {
     type: Date,
     required: false,
     description:
-      'When the account disconnected this device in the dashboard, which turned it off. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
+      'When the account turned this device off, in the dashboard or on the link page. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
   })
   disconnectedAt?: Date
 

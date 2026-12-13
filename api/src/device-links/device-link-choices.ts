@@ -3,6 +3,7 @@
 import { isIP } from 'net'
 import { canonicalAddress, rawAddress } from '../common/client-address'
 import { serverHash } from './device-link-input'
+import { turnedOffByAccount } from '../gateway/schemas/device.schema'
 import type { DeviceLinkMode, NetworkMatch, SeenNetwork } from './schemas/device-link.schema'
 
 const MINUTE_MS = 60 * 1000
@@ -14,19 +15,47 @@ export const TEXTS = {
   M1: 'This phone is connected to another textbee account. Log in to that account. To use this phone with a new account, open the textbee app, go to Settings and tap Disconnect Device first.',
   // The page shows the last activity on the option's own line
   W1: 'Choose this only if it is the same phone.',
+  // True also after a factory reset, when no other phone uses the device
   W2SignIn:
-    'This device is in use on another phone. That phone stops sending and receiving SMS if you continue.',
+    'If another phone uses this device now, that phone stops sending and receiving SMS.',
   W2HandMade:
-    'This device is in use on another phone. Both phones would share it. Disconnect the other phone first.',
+    'If another phone uses this device now, both phones share it. Disconnect the other phone first.',
   // Shown whenever the network match is not strong, also for a loose match
   differentNetwork:
     'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.',
 }
 
-export function m2Text(limit: number): string {
+// After a change of plan an account can have more active devices than allowed
+const limitReason = (limit: number, active: number) => {
+  if (active > limit) {
+    return `Your plan allows ${limit} active ${limit === 1 ? 'device' : 'devices'}, and ${active} are on.`
+  }
   return limit === 1
-    ? 'Your plan allows 1 active device. To connect this phone, choose a device below. This phone takes its place.'
-    : `Your plan allows ${limit} active devices. To connect this phone, choose a device below. This phone takes its place.`
+    ? 'Your plan allows 1 active device, and it is in use.'
+    : `Your plan allows ${limit} active devices, and all of them are in use.`
+}
+
+/**
+ * The link page's text at the device limit. Another phone belongs on a device
+ * of its own, so it names no way to take one over.
+ */
+export function m2Text(limit: number, canUpgrade = false, active = limit): string {
+  const off =
+    active > limit
+      ? `Turn off ${active - limit + 1}`
+      : limit === 1
+        ? 'Turn that device off'
+        : 'Turn off one you do not use'
+  const fix = canUpgrade ? `${off} or upgrade your plan` : off
+  return `${limitReason(limit, active)} ${fix}, then add this phone as a new device.`
+}
+
+/** The phone's text when the device limit stopped a sign-in. */
+export function phoneLimitText(limit: number, canUpgrade = false, active = limit): string {
+  const off =
+    active > limit ? `turn off ${active - limit + 1} devices` : 'turn off a device you do not use'
+  const fix = canUpgrade ? `${off}, or upgrade your plan.` : `${off}.`
+  return `This phone was not connected. ${limitReason(limit, active)} Start again and ${fix}`
 }
 
 export type ChoiceDevice = {
@@ -62,7 +91,7 @@ export type Warning = { code: 'W1' | 'W2' | 'M2'; text: string }
 
 // The "Turn this device on" box for a device that is off. allowed is false
 // when turning it on would pass the plan's device limit; default is then false.
-// disconnectedAt: when the dashboard's Disconnect device turned it off, or null.
+// disconnectedAt: when the account turned it off outside the app, or null.
 export type TurnOnChoice = { default: boolean; allowed: boolean; disconnectedAt: string | null }
 
 export type DeviceOption = {
@@ -88,7 +117,16 @@ export type NewOption = {
   group: 'main'
 }
 
-export type DeviceLimitInfo = { limit: number | null; active: number; reached: boolean }
+// The next plan with room for more devices; its deviceLimit is null for no limit
+export type DeviceUpgrade = { plan: string; name: string; deviceLimit: number | null }
+
+export type DeviceLimitInfo = {
+  limit: number | null
+  active: number
+  reached: boolean
+  // Set only at the limit, when the page may offer a bigger plan
+  upgrade: DeviceUpgrade | null
+}
 
 export type Choices = {
   mode: DeviceLinkMode
@@ -107,6 +145,7 @@ export type ChoiceInput = {
   // null: no limit
   limit: number | null
   activeCount: number
+  upgrade?: DeviceUpgrade | null
   // Same address kind and address (IPv6: same first 64 bits). A looser match
   // only spares the typed code; everything else needs this one.
   strongSameNetwork: boolean
@@ -174,7 +213,12 @@ export function buildChoices(input: ChoiceInput): Choices {
   const { request, devices, limit, activeCount, now } = input
   const strong = input.strongSameNetwork
   const limitReached = limit !== null && activeCount >= limit
-  const deviceLimit: DeviceLimitInfo = { limit, active: activeCount, reached: limitReached }
+  const deviceLimit: DeviceLimitInfo = {
+    limit,
+    active: activeCount,
+    reached: limitReached,
+    upgrade: limitReached ? (input.upgrade ?? null) : null,
+  }
   const defaultName = defaultDeviceName(request.brand, request.model, devices)
   const match = new Map(devices.map((device) => [idOf(device), classify(device, request)]))
 
@@ -193,7 +237,7 @@ export function buildChoices(input: ChoiceInput): Choices {
   // existed; in reconnect-only mode only after a dashboard disconnect.
   const turnOnFor = (device: ChoiceDevice, mode: DeviceLinkMode): TurnOnChoice | null => {
     if (device.enabled === true) return null
-    const disconnected = device.turnedOffBy === 'dashboard-disconnect'
+    const disconnected = turnedOffByAccount(device)
     const at = disconnected && device.turnedOffAt ? new Date(device.turnedOffAt) : null
     return {
       allowed: !limitReached,
@@ -311,7 +355,7 @@ export function buildChoices(input: ChoiceInput): Choices {
   const newOption: NewOption = {
     type: 'new',
     allowed: !limitReached,
-    warning: limitReached ? { code: 'M2', text: m2Text(limit as number) } : null,
+    warning: limitReached ? { code: 'M2', text: m2Text(limit as number, !!deviceLimit.upgrade, activeCount) } : null,
     group: 'main',
   }
 
@@ -327,7 +371,8 @@ export function buildChoices(input: ChoiceInput): Choices {
           entry.type === 'reconnect' && entry.deviceId === input.preferredDeviceId,
       )
     : undefined
-  if (preferred) suggested = preferred.deviceId
+  // Reconnect is for the same phone, so another phone's device is not picked
+  if (preferred?.group === 'main' && preferred.match !== 'other') suggested = preferred.deviceId
 
   if (suggested === 'new' && !newOption.allowed) suggested = null
   if (suggested && suggested !== 'new') {
@@ -355,22 +400,45 @@ export function buildChoices(input: ChoiceInput): Choices {
   return { mode: 'choose', suggested, message, defaultName, deviceLimit, options }
 }
 
+/**
+ * True when the device limit keeps a new phone out. A device that is or may
+ * be this phone means a reconnect, so the limit is not what stops it. So does
+ * a message: a device was suggested and only the network took that back.
+ */
+export function limitBlocks(choices: Choices): boolean {
+  return (
+    choices.mode === 'choose' &&
+    choices.deviceLimit.reached &&
+    choices.suggested === null &&
+    choices.message === null &&
+    !choices.options.some(
+      (entry) =>
+        entry.type === 'reconnect' &&
+        (entry.match === 'same-phone' || (entry.match === 'unknown' && entry.group === 'main')),
+    )
+  )
+}
+
 export type ChosenOption =
   | { ok: true; action: 'new' }
   // turnOn: set for a device that is off
   | { ok: true; action: 'reconnect'; option: DeviceOption; turnOn?: boolean }
   | { ok: false; reason: 'choice' | 'limit' }
 
-/** Checks a choice of the page against a fresh list. */
+/**
+ * Checks a choice of the page against a fresh list. makesRoom: the same
+ * approval turns off enough other devices, so the limit does not apply.
+ */
 export function checkChoice(
   choices: Choices,
   choice: { action: 'new' } | { action: 'reconnect'; deviceId: string; turnOn?: boolean },
+  makesRoom = false,
 ): ChosenOption {
   if (choices.mode === 'blocked') return { ok: false, reason: 'choice' }
   if (choice.action === 'new') {
     const option = choices.options.find((entry) => entry.type === 'new')
     if (!option) return { ok: false, reason: 'choice' }
-    return option.allowed ? { ok: true, action: 'new' } : { ok: false, reason: 'limit' }
+    return option.allowed || makesRoom ? { ok: true, action: 'new' } : { ok: false, reason: 'limit' }
   }
   const option = choices.options.find(
     (entry): entry is DeviceOption =>
@@ -381,7 +449,7 @@ export function checkChoice(
   if (!option.turnOn) return { ok: true, action: 'reconnect', option }
   // A page without the box sends nothing: the rule of the mode decides
   const turnOn = choice.turnOn ?? choices.mode !== 'reconnect-only'
-  if (turnOn && !option.turnOn.allowed) return { ok: false, reason: 'limit' }
+  if (turnOn && !option.turnOn.allowed && !makesRoom) return { ok: false, reason: 'limit' }
   return { ok: true, action: 'reconnect', option, turnOn }
 }
 

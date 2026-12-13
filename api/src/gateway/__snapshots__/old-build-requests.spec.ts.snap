@@ -221,7 +221,10 @@ exports[`requests of app builds before phone sign-in, with a hand-made key heart
         "$or": [
           {
             "turnedOffBy": {
-              "$ne": "dashboard-disconnect",
+              "$nin": [
+                "dashboard-disconnect",
+                "link-page",
+              ],
             },
           },
           {

@@ -8,6 +8,10 @@ import { Device, DeviceSchema } from '../gateway/schemas/device.schema'
 import { SMS, SMSSchema } from '../gateway/schemas/sms.schema'
 import { MailModule } from '../mail/mail.module'
 import { UsersModule } from '../users/users.module'
+import {
+  WebhookSubscription,
+  WebhookSubscriptionSchema,
+} from '../webhook/schemas/webhook-subscription.schema'
 import { DeviceLinksController } from './device-links.controller'
 import { DeviceLinksService } from './device-links.service'
 import { DeviceLink, DeviceLinkSchema } from './schemas/device-link.schema'
@@ -19,6 +23,7 @@ import { DeviceLink, DeviceLinkSchema } from './schemas/device-link.schema'
       { name: Device.name, schema: DeviceSchema },
       { name: ApiKey.name, schema: ApiKeySchema },
       { name: SMS.name, schema: SMSSchema },
+      { name: WebhookSubscription.name, schema: WebhookSubscriptionSchema },
     ]),
     AuthModule,
     UsersModule,

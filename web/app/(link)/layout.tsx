@@ -15,7 +15,8 @@ export const metadata: Metadata = {
 const footerLinkClass =
   'text-xs text-muted-foreground transition-colors hover:text-foreground'
 
-// A page of its own: no dashboard menu, no support widget, no upgrade links.
+// A page of its own: no dashboard menu, no support widget, no upgrade links
+// (the panel shows one at the device limit, only when the server offers it).
 // Signed in, the logo and a plain link lead back to the dashboard; signed
 // out, the logo leads to the login page. Plain links: the next page loads as
 // a fresh document. Inside another site's frame the header has no links.

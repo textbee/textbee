@@ -601,7 +601,10 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
         "$or": [
           {
             "turnedOffBy": {
-              "$ne": "dashboard-disconnect",
+              "$nin": [
+                "dashboard-disconnect",
+                "link-page",
+              ],
             },
           },
           {
