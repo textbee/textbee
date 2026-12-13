@@ -27,7 +27,7 @@ android {
     defaultConfig {
         minSdk 24
         targetSdk = 36
-        versionCode 24
+        versionCode 25
         versionName "2.12.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -51,7 +51,9 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            // Shrink and optimize code, and drop unused resources, to keep the release build small
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig = signingConfigs.release
             manifestPlaceholders = [crashReportsEnabled: "true"]

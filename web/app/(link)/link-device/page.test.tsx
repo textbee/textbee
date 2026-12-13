@@ -1,3 +1,4 @@
+import { Smartphone } from 'lucide-react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import LinkDevicePanel from './link-device-panel'
@@ -21,7 +22,7 @@ describe('link page on the server', () => {
     getServerSession.mockResolvedValue(null)
     const page = await renderPage({ code: 'K7QX-2M9P' })
     expect(page.type).toBe(SignedOutPanel)
-    expect(page.props.forDevice).toBe(true)
+    expect(page.props.icon).toMatchObject({ type: Smartphone })
     expect(page.props.returnTo).toBe('/link-device?code=K7QX-2M9P')
   })
 
