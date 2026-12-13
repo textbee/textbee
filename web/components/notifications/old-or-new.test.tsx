@@ -85,7 +85,7 @@ const load = () => {
   )
 }
 const ask = () =>
-  act(() => queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed }))
+  act(() => queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) }))
 const pause = (ms: number) =>
   act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 const hadEngine = () => window.localStorage.setItem(ENGINE_MARKER_KEY, '1')

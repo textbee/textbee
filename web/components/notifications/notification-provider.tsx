@@ -54,6 +54,8 @@ export type NotificationMode = 'loading' | 'engine' | 'legacy'
 const noSubscription = () => () => undefined
 
 interface NotificationContextValue {
+  /** The signed-in account. Empty while it is not known. */
+  userId: string
   mode: NotificationMode
   /** The old pop-ups can open: the account has the old version, or the wait is over. */
   oldPopups: boolean
@@ -74,6 +76,7 @@ interface NotificationContextValue {
 }
 
 const NotificationContext = createContext<NotificationContextValue>({
+  userId: '',
   mode: 'loading',
   oldPopups: false,
   tiles: [],
@@ -98,16 +101,43 @@ function useElapsed(ms: number): boolean {
   return elapsed
 }
 
+/**
+ * Another sign-in in this browser also changes the account of this tab. The
+ * dashboard then starts again, so nothing of one account reaches the other. A
+ * session that cannot be read for a moment changes nothing.
+ */
 export function NotificationProvider({
   children,
 }: {
   children: React.ReactNode
 }) {
   const { data: session } = useSession()
-  const userId = session?.user?.id
+  const signedIn = session?.user?.id ?? ''
+  const [userId, setUserId] = useState(signedIn)
+  if (signedIn && signedIn !== userId) setUserId(signedIn)
+  return (
+    <AccountNotifications
+      key={userId}
+      userId={userId}
+      sessionEmail={session?.user?.email}
+    >
+      {children}
+    </AccountNotifications>
+  )
+}
+
+function AccountNotifications({
+  userId,
+  sessionEmail,
+  children,
+}: {
+  userId: string
+  sessionEmail?: string | null
+  children: React.ReactNode
+}) {
   const pathname = usePathname()
   const queryClient = useQueryClient()
-  const pageLoad = pageLoadOf(queryClient)
+  const pageLoad = pageLoadOf(queryClient, userId)
 
   const tileIds = useRef<string[]>([])
   const modalId = useRef<string | null>(null)
@@ -129,9 +159,12 @@ export function NotificationProvider({
 
   const [version, setVersion] = useState(pageLoad.version)
   // A tab with the old version keeps it until the next page load.
-  const asks = version !== 'legacy'
-  const { data, isError } = useNotificationFeed({ request, enabled: asks })
-  useFeedRefresh(asks)
+  const asks = Boolean(userId) && version !== 'legacy'
+  const { data, isError } = useNotificationFeed(userId, {
+    request,
+    enabled: asks,
+  })
+  useFeedRefresh(userId, asks)
 
   // Asking again after a failure must not empty the slot.
   const [failed, setFailed] = useState(false)
@@ -152,7 +185,7 @@ export function NotificationProvider({
     if (answer !== undefined) rememberEngine(answer)
   }, [answer])
   useEffect(() => {
-    if (data && userId) saveFeedCopy(userId, data)
+    if (data) saveFeedCopy(userId, data)
   }, [data, userId])
 
   // False on the server and for the first paint, so hydration matches.
@@ -178,12 +211,12 @@ export function NotificationProvider({
   // The SMS permission alert keeps this running in the old version.
   useSmsPermissionStatus({ enabled: engineOn })
   const { data: user } = useCurrentUser({ enabled: engineOn })
-  const email = user?.email ?? session?.user?.email
+  const email = user?.email ?? sessionEmail
 
   // ---------- what shows ----------
 
   const trackEvents = useTrackNotificationEvents()
-  const dismissMutation = useDismissNotification()
+  const dismissMutation = useDismissNotification(userId)
   const [dismissingIds, setDismissingIds] = useState<string[]>([])
   const served = useMemo(
     () => (engineOn ? showableNotices(data?.notifications) : []),
@@ -328,7 +361,7 @@ export function NotificationProvider({
   const attempted = useRef(new Set<string>())
   const fromCopy = data?.copiedAt !== undefined
   useEffect(() => {
-    if (!userId || fromCopy) return
+    if (fromCopy) return
     const due = pending.filter((p) => !attempted.current.has(p.id))
     if (!due.length) return
     for (const { id } of due) attempted.current.add(id)
@@ -345,7 +378,7 @@ export function NotificationProvider({
       for (let attempt = 1; attempt <= MIGRATION_REFETCH_ATTEMPTS; attempt++) {
         try {
           await queryClient.refetchQueries(
-            { queryKey: queryKeys.notificationFeed, exact: true },
+            { queryKey: queryKeys.notificationFeed(userId), exact: true },
             { throwOnError: true },
           )
           markCarried(userId, saved)
@@ -364,6 +397,7 @@ export function NotificationProvider({
 
   const value = useMemo(
     () => ({
+      userId,
       mode,
       oldPopups,
       tiles,
@@ -377,6 +411,7 @@ export function NotificationProvider({
       dismiss,
     }),
     [
+      userId,
       mode,
       oldPopups,
       tiles,

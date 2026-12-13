@@ -129,7 +129,7 @@ describe('which implementation mounts', () => {
     renderStack(queryClient)
     await screen.findByTestId('legacy-stack')
 
-    void queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    void queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) })
     await waitFor(() => expect(calls).toBe(2))
 
     expect(screen.getByTestId('legacy-stack')).toBeInTheDocument()
@@ -215,11 +215,11 @@ describe('which implementation mounts', () => {
     )
     await screen.findByText('Upgrade to Pro')
 
-    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) })
     await waitFor(
       () =>
         expect(
-          queryClient.getQueryState(queryKeys.notificationFeed)?.status,
+          queryClient.getQueryState(queryKeys.notificationFeed(mockUser.id))?.status,
         ).toBe('error'),
       { timeout: 5000 },
     )
@@ -308,7 +308,7 @@ describe('which implementation mounts', () => {
     )
     const region = container.querySelector('[aria-live="polite"]')
 
-    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) })
 
     const title = await screen.findByText('Upgrade to Pro')
     expect(title.closest('[aria-live="polite"]')).toBe(region)
@@ -1153,10 +1153,10 @@ describe('review follow-ups', () => {
     )
 
     // The server still serves it while the post is in flight.
-    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) })
     expect(
       queryClient
-        .getQueryData<any>(queryKeys.notificationFeed)
+        .getQueryData<any>(queryKeys.notificationFeed(mockUser.id))
         .notifications.some((n: any) => n.id === tile.id),
     ).toBe(true)
     expect(screen.queryByText('Upgrade to Pro')).not.toBeInTheDocument()
@@ -1285,7 +1285,7 @@ describe('one dialog per page load', () => {
       await screen.findByRole('dialog', {}, { timeout: 3000 }),
     ).toHaveTextContent('First dialog')
 
-    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed })
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) })
     await new Promise((resolve) => setTimeout(resolve, 1300))
 
     expect(screen.queryByText('Second dialog')).not.toBeInTheDocument()

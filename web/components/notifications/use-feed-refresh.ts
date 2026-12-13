@@ -18,7 +18,7 @@ const WATCHED = [
  * of the reader, or when it changed. Everything within half a second is one
  * request. A poll that brings the same answer starts none.
  */
-export function useFeedRefresh(enabled: boolean): void {
+export function useFeedRefresh(userId: string, enabled: boolean): void {
   const queryClient = useQueryClient()
   useEffect(() => {
     if (!enabled) return
@@ -27,7 +27,7 @@ export function useFeedRefresh(enabled: boolean): void {
       timer ??= setTimeout(() => {
         timer = undefined
         void queryClient.invalidateQueries({
-          queryKey: queryKeys.notificationFeed,
+          queryKey: queryKeys.notificationFeed(userId),
         })
       }, REFRESH_WINDOW_MS)
     }
@@ -54,5 +54,5 @@ export function useFeedRefresh(enabled: boolean): void {
       unsubscribe()
       clearTimeout(timer)
     }
-  }, [enabled, queryClient])
+  }, [enabled, queryClient, userId])
 }

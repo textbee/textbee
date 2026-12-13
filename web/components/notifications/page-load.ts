@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-// What holds for one page load, also when the reader leaves the dashboard and
-// comes back. There is one query client per page load.
+// What holds for one account during one page load, also when the reader leaves
+// the dashboard and comes back. There is one query client per page load.
 export interface PageLoad {
   id: string
   /** Decided by the first feed answer. 'engine' can still become 'legacy'. */
@@ -11,15 +11,17 @@ export interface PageLoad {
   viewed: Set<string>
 }
 
-const pageLoads = new WeakMap<QueryClient, PageLoad>()
+const pageLoads = new WeakMap<QueryClient, Map<string, PageLoad>>()
 
-export function pageLoadOf(queryClient: QueryClient): PageLoad {
-  const known = pageLoads.get(queryClient)
+export function pageLoadOf(queryClient: QueryClient, userId: string): PageLoad {
+  const accounts = pageLoads.get(queryClient) ?? new Map<string, PageLoad>()
+  pageLoads.set(queryClient, accounts)
+  const known = accounts.get(userId)
   if (known) return known
   const created: PageLoad = {
     id: Math.random().toString(36).slice(2),
     viewed: new Set(),
   }
-  pageLoads.set(queryClient, created)
+  accounts.set(userId, created)
   return created
 }

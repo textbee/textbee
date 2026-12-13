@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSession } from 'next-auth/react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { ServedNotification } from '@/lib/api'
 import type { NoticeAction } from '@/lib/notices/actions'
@@ -18,6 +17,7 @@ const REVEAL_DELAY_MS = 900
 // old pop-up opened before the feed answered.
 export function NotificationModalHost() {
   const {
+    userId,
     mode,
     oldPopups,
     modal,
@@ -29,9 +29,7 @@ export function NotificationModalHost() {
     press,
     dismiss,
   } = useNotifications()
-  const { data: session } = useSession()
-  const userId = session?.user?.id
-  const pageLoad = pageLoadOf(useQueryClient())
+  const pageLoad = pageLoadOf(useQueryClient(), userId)
 
   // A copy from the moment it opened, so a later answer never changes the text
   // under the reader.

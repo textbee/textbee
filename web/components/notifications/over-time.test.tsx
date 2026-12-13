@@ -169,7 +169,7 @@ describe.each(BARS)('the bar %s', (key) => {
     // The feed is loaded again.
     const before = requests.length
     await act(() =>
-      queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed }),
+      queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) }),
     )
     expect(requests.length).toBe(before + 1)
     expect(requests.at(-1)!.get('showing')).toContain(notice.id)
@@ -242,7 +242,7 @@ describe.each([
 
     // A new answer changes nothing for the reader.
     await act(() =>
-      queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed }),
+      queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) }),
     )
     expect(requests.at(-1)!.get('showing')!.split(',')[0]).toBe(key)
     expect(screen.getByRole('dialog')).toBe(opened)
@@ -320,7 +320,7 @@ describe('what shows on a page', () => {
     await screen.findByText('Bar first')
     feed = [bar('new'), bar('first')]
     await act(() =>
-      queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed }),
+      queryClient.refetchQueries({ queryKey: queryKeys.notificationFeed(mockUser.id) }),
     )
     await pause(30)
     expect(screen.getByText('Bar first')).toBeInTheDocument()

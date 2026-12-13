@@ -718,15 +718,17 @@ export interface NotificationFeedRequest {
  * `request` is read for each call and is not part of the key, so what is on
  * screen never starts a second cache entry.
  */
-export function useNotificationFeed({
-  request,
-  ...options
-}: QueryOpts<NotificationFeed> & { request: () => NotificationFeedRequest }) {
-  const { data: session } = useSession()
-  const userId = session?.user?.id
+export function useNotificationFeed(
+  userId: string,
+  {
+    request,
+    ...options
+  }: QueryOpts<NotificationFeed> & { request: () => NotificationFeedRequest },
+) {
   const queryClient = useQueryClient()
+  const queryKey = queryKeys.notificationFeed(userId)
   return useQuery({
-    queryKey: queryKeys.notificationFeed,
+    queryKey,
     queryFn: async () => {
       const { load, showing } = request()
       try {
@@ -744,7 +746,7 @@ export function useNotificationFeed({
         return res.data as NotificationFeed
       } catch (error) {
         // What is on screen stays. Only an empty page gets the stored answer.
-        const copy = queryClient.getQueryData(queryKeys.notificationFeed)
+        const copy = queryClient.getQueryData(queryKey)
           ? null
           : readFeedCopy(userId)
         if (copy) return copy
@@ -794,6 +796,7 @@ const withoutNotification = (id: string) => (feed?: NotificationFeed) =>
     : feed
 
 export function useDismissNotification(
+  userId: string,
   options?: Omit<
     UseMutationOptions<
       { success: boolean },
@@ -805,6 +808,7 @@ export function useDismissNotification(
   >,
 ) {
   const queryClient = useQueryClient()
+  const queryKey = queryKeys.notificationFeed(userId)
   return useMutation({
     mutationFn: ({ id, actionIndex, variantId }: DismissVars) =>
       httpBrowserClient
@@ -813,14 +817,14 @@ export function useDismissNotification(
     ...options,
     // Remove it on the click rather than after the refetch.
     onMutate: async (variables, mutationContext) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.notificationFeed })
+      await queryClient.cancelQueries({ queryKey })
       const previous = queryClient.getQueryData<NotificationFeed>(
-        queryKeys.notificationFeed,
+        queryKey,
       )
       const index =
         previous?.notifications.findIndex((n) => n.id === variables.id) ?? -1
       queryClient.setQueryData<NotificationFeed>(
-        queryKeys.notificationFeed,
+        queryKey,
         withoutNotification(variables.id),
       )
       await options?.onMutate?.(variables, mutationContext)
@@ -833,7 +837,7 @@ export function useDismissNotification(
       const removed = context?.removed
       if (removed) {
         queryClient.setQueryData<NotificationFeed>(
-          queryKeys.notificationFeed,
+          queryKey,
           (feed) => {
             if (!feed || feed.notifications.some((n) => n.id === removed.id)) {
               return feed
@@ -861,12 +865,12 @@ export function useDismissNotification(
       // back. Keep it removed until the refetch below reads the server state.
       if (!error) {
         queryClient.setQueryData<NotificationFeed>(
-          queryKeys.notificationFeed,
+          queryKey,
           withoutNotification(variables.id),
         )
       }
       // Refetch so whatever was held back by the cap can take the freed slot.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationFeed })
+      void queryClient.invalidateQueries({ queryKey })
       options?.onSettled?.(data, error, variables, ...rest)
     },
   })
