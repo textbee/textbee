@@ -112,6 +112,17 @@
       "plan": { "promotion": { "label": "Offer", "percentOff": 20, "endsAt": null, "duration": "forever", "durationInMonths": null, "monthlyPrice": 1520, "yearlyPrice": null } },
       "expected": { "headline": "Offer: 20% off Pro", "detail": "Applied at checkout.", "line": "Offer: 20% off Pro.", "button": "Get 20% off", "interval": "monthly" }
     },
+    {
+      "name": "a price of 0",
+      "plan": { "monthlyPrice": 1900, "yearlyPrice": 12000, "promotion": { "label": "Offer", "percentOff": 100, "endsAt": null, "duration": "repeating", "durationInMonths": 1, "monthlyPrice": 0, "yearlyPrice": null } },
+      "expected": {
+        "headline": "Offer: 100% off Pro, for 1 month",
+        "detail": "Pro is $0.00 a month instead of $19.00, for 1 month. Applied at checkout.",
+        "line": "Offer: 100% off Pro, for 1 month.",
+        "button": "Get 100% off",
+        "interval": "monthly"
+      }
+    },
     { "name": "no promotion", "plan": { "monthlyPrice": 1900, "promotion": null }, "expected": null },
     { "name": "a promotion that covers no interval", "plan": { "monthlyPrice": 1900, "promotion": { "label": "Offer", "percentOff": 20, "endsAt": null, "duration": "forever", "durationInMonths": null, "monthlyPrice": null, "yearlyPrice": null } }, "expected": null }
   ],

@@ -128,6 +128,10 @@ function promotionTerm(
 const isPrice = (cents: number | null | undefined): cents is number =>
   typeof cents === 'number' && cents > 0
 
+/** 0 with a discount of 100 percent. */
+const isSalePrice = (cents: number | null | undefined): cents is number =>
+  typeof cents === 'number' && cents >= 0
+
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`
 
 /** The texts of a live Pro promotion, or null when there is none to show. */
@@ -136,8 +140,8 @@ export function promotionTexts(
 ): PromotionTexts | null {
   const promotion = plan?.promotion
   if (!promotion || !(promotion.percentOff > 0) || !promotion.label) return null
-  const yearlySale = isPrice(promotion.yearlyPrice)
-  if (!yearlySale && !isPrice(promotion.monthlyPrice)) return null
+  const yearlySale = isSalePrice(promotion.yearlyPrice)
+  if (!yearlySale && !isSalePrice(promotion.monthlyPrice)) return null
 
   // The price line needs a list price next to the sale price.
   const yearly = yearlySale && isPrice(plan.yearlyPrice)
@@ -149,7 +153,7 @@ export function promotionTexts(
   const until = end ? ` until ${end}` : ''
   const ends = end ? ` Ends ${end}.` : ''
   const price =
-    isPrice(sale) && isPrice(list)
+    isSalePrice(sale) && isPrice(list)
       ? `Pro is ${dollars(sale)} a ${yearly ? 'year' : 'month'} instead of ${dollars(list)}, ${
           term || 'for as long as you stay subscribed'
         }. `
