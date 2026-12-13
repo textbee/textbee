@@ -76,10 +76,16 @@ describe('connect completion races', () => {
       user: userId,
       deviceId: device._id,
       phoneId: serverHash('phone', phone.phoneId),
+      phoneSigner: phone.phoneSigner,
+      installId: phone.installId,
     })
     const key = await auth.createSignInKey(userId, device._id, 'Device sign-in: Pixel 8', link._id)
     link.apiKeyId = key.id
-    return { link, key: apiKeys.rows.find((row) => String(row._id) === String(key.id))! }
+    return {
+      link,
+      key: apiKeys.rows.find((row) => String(row._id) === String(key.id))!,
+      raw: key.apiKey,
+    }
   }
   // As the update route: the device names the request's key, then the connect completes
   const complete = (key: Row, phone = phoneA) => {
@@ -361,6 +367,146 @@ describe('connect completion races', () => {
       await complete(a.key)
       expect(defaults()).toEqual([String(device._id)])
       expect(set).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('takeover by another install', () => {
+    // Another install of the app on the same phone, signed with the same key
+    const phoneA2 = { ...phoneA, installId: 'install-a2' }
+    const reconnect = async (phone: typeof phoneA) => {
+      const signIn = await delivered(phone)
+      signIn.link.action = 'reconnect'
+      return signIn
+    }
+    const marked = () => apiKeys.rows.filter((row) => row.revokedFor).map((row) => String(row._id))
+
+    it('marks the older key of another install on the same phone; it verifies only as replaced', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneA2)
+      await complete(b.key, phoneA2)
+
+      expect(device.replacingInstallId).toBe('install-a2')
+      expect(marked()).toEqual([String(a.key._id)])
+      expect(b.key.revokedAt).toBeUndefined()
+      await expect(auth.verifyApiKey(a.raw)).resolves.toBeNull()
+      await expect(auth.verifyApiKey(a.raw, { allowReplaced: true })).resolves.toMatchObject({
+        _id: a.key._id,
+        revokedFor: 'replaced-install',
+      })
+      await expect(auth.verifyApiKey(b.raw, { allowReplaced: true })).resolves.toMatchObject({
+        _id: b.key._id,
+      })
+    })
+
+    it('marks nothing for a takeover from another phone', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneB)
+      await complete(b.key, phoneB)
+
+      expect(device.replacingInstallId).toBe('install-b')
+      expect(a.key.revokedAt).toBeInstanceOf(Date)
+      expect(marked()).toEqual([])
+      await expect(auth.verifyApiKey(a.raw, { allowReplaced: true })).resolves.toBeNull()
+    })
+
+    it('marks nothing for another signer, or when either side has no phone identity', async () => {
+      const otherSigner = { ...phoneA2, phoneSigner: 't'.repeat(64) }
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(otherSigner)
+      await complete(b.key, otherSigner)
+      expect(marked()).toEqual([])
+
+      // The device lost its phone identity: nothing to compare with
+      delete device.phoneId
+      delete device.phoneSigner
+      const c = await reconnect(phoneA)
+      await complete(c.key, phoneA)
+      expect(device.replacingInstallId).toBe('install-a')
+      expect(b.key.revokedAt).toBeInstanceOf(Date)
+      expect(marked()).toEqual([])
+
+      // The new phone sends no identity
+      const d = await reconnect(phoneA2)
+      await complete(d.key, { installId: phoneA2.installId } as any)
+      expect(device.replacingInstallId).toBe('install-a2')
+      expect(c.key.revokedAt).toBeInstanceOf(Date)
+      expect(marked()).toEqual([])
+    })
+
+    it('marks nothing for a reconnect by the same install, or a key of the replacing install', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneA)
+      await complete(b.key, phoneA)
+      expect(a.key.revokedAt).toBeInstanceOf(Date)
+      expect(marked()).toEqual([])
+
+      // install-a2 took over once; its older key from install-a2 is not marked on its own reconnect
+      const c = await reconnect(phoneA2)
+      await complete(c.key, phoneA2)
+      expect(marked()).toEqual([String(b.key._id)])
+      const d = await reconnect(phoneA2)
+      await complete(d.key, phoneA2)
+      expect(c.key.revokedAt).toBeInstanceOf(Date)
+      expect(marked()).toEqual([String(b.key._id)])
+    })
+
+    it('marks nothing for a connect, or a reconnect that loses its race', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await delivered(phoneA2)
+      await complete(b.key, phoneA2)
+      expect(a.key.revokedAt).toBeInstanceOf(Date)
+      expect(marked()).toEqual([])
+
+      // The device still names another key: this connect stops before the takeover
+      const c = await reconnect(phoneA)
+      await gateway.completeSignInConnect(String(device._id), c.key as any, phoneA)
+      expect(b.key.revokedAt).toBeInstanceOf(Date)
+      expect(device.replacingInstallId).toBeUndefined()
+      expect(marked()).toEqual([])
+    })
+
+    it('keeps no mark from a disconnect or a link page turn-off, and keeps an earlier mark', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneA2)
+      await complete(b.key, phoneA2)
+      const markedAt = a.key.revokedAt
+
+      await gateway.disconnectDevice(String(device._id), b.key as any, phoneA2)
+      expect(b.key.revokedAt).toBeInstanceOf(Date)
+      expect(b.key).not.toHaveProperty('revokedFor')
+
+      const c = await delivered(phoneA2)
+      await auth.revokeSignInKeysOfDevice(device._id)
+      expect(c.key.revokedAt).toBeInstanceOf(Date)
+      expect(c.key).not.toHaveProperty('revokedFor')
+      expect(a.key.revokedAt).toBe(markedAt)
+      expect(marked()).toEqual([String(a.key._id)])
+    })
+
+    it('a call with the marked key leaves the takeover alone, and its disconnect ends the mark', async () => {
+      const a = await delivered(phoneA)
+      await complete(a.key, phoneA)
+      const b = await reconnect(phoneA2)
+      await complete(b.key, phoneA2)
+      const takenAt = device.replacedInstallAt
+
+      await gateway.heartbeat(String(device._id), { fcmToken: 'old-push' } as any, a.key._id, phoneA, false, true)
+      await gateway.disconnectDevice(String(device._id), a.key as any, phoneA, true)
+
+      expect(device.replacingInstallId).toBe('install-a2')
+      expect(device.replacedInstallAt).toBe(takenAt)
+      expect(device.enabled).toBe(true)
+      expect(device.fcmToken).toBe('push')
+      expect(device.apiKey).toEqual(b.key._id)
+      expect(b.key.revokedAt).toBeUndefined()
+      expect(a.key).not.toHaveProperty('revokedFor')
+      await expect(auth.verifyApiKey(a.raw, { allowReplaced: true })).resolves.toBeNull()
     })
   })
 

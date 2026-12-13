@@ -6,6 +6,11 @@ export const KEY_SCOPE_ERROR = {
   code: 'KEY_SCOPE',
 } as const
 
+export const REPLACED_KEY_SEND_ERROR = {
+  error: 'This device now runs in the new textbee app. Send your messages from there.',
+  code: 'DEVICE_MOVED',
+} as const
+
 export const APP_CONNECTION_SCOPE_ERROR = {
   error: 'This key works only for SMS, messages, devices, plan usage and webhooks.',
   code: 'KEY_SCOPE',
@@ -37,8 +42,27 @@ const VERSION_PREFIX = /^\/api\/v\d+(?=\/)/i
 const DEVICE_ROUTE = '/gateway/devices/:id'
 // A phone key must not make its device the one that sends without a deviceId
 const REFUSED_DEVICE_ROUTES = new Set([`${DEVICE_ROUTE}/set-default`])
+// A key revoked by a takeover must not send from the device it lost
+const REPLACED_KEY_SEND_ROUTES = new Set([
+  `POST ${DEVICE_ROUTE}/send-sms`,
+  `POST ${DEVICE_ROUTE}/sendSMS`,
+  `POST ${DEVICE_ROUTE}/send-bulk-sms`,
+])
+// The routes of its own device the released app calls with a key revoked by
+// a takeover. Each is served as a replaced install.
+const REPLACED_KEY_DEVICE_ROUTES = new Set([
+  `POST ${DEVICE_ROUTE}/heartbeat`,
+  `PATCH ${DEVICE_ROUTE}`,
+  `POST ${DEVICE_ROUTE}/receive-sms`,
+  `PATCH ${DEVICE_ROUTE}/sms-status`,
+  `GET ${DEVICE_ROUTE}/messages/pending`,
+  `POST ${DEVICE_ROUTE}/messages/claim`,
+  `POST ${DEVICE_ROUTE}/disconnect`,
+  `GET ${DEVICE_ROUTE}/messages`,
+  ...REPLACED_KEY_SEND_ROUTES,
+])
 
-type ScopedKey = { source?: string; linkedDevice?: unknown }
+type ScopedKey = { source?: string; linkedDevice?: unknown; revokedAt?: unknown }
 
 type RoutedRequest = {
   method?: string
@@ -69,6 +93,24 @@ export function signInKeyAllows(request: RoutedRequest, linkedDevice: unknown): 
   return path.startsWith(`${DEVICE_ROUTE}/`)
 }
 
+/**
+ * Whether a sign-in key revoked by a takeover may call the route the request
+ * matched: the account routes, and a short list of its own device's routes.
+ * The send routes pass here and are refused with 403 by assertKeyScope.
+ */
+export function replacedSignInKeyAllows(request: RoutedRequest, linkedDevice: unknown): boolean {
+  const pattern = request?.route?.path
+  const method = String(request?.method ?? '').toUpperCase()
+  if (typeof pattern !== 'string' || !method) return false
+  const route = `${method} ${pattern.replace(VERSION_PREFIX, '')}`
+  if (ACCOUNT_ROUTES.has(route)) return true
+  const ownDevice =
+    linkedDevice != null &&
+    typeof request.params?.id === 'string' &&
+    request.params.id.toLowerCase() === String(linkedDevice).toLowerCase()
+  return ownDevice && REPLACED_KEY_DEVICE_ROUTES.has(route)
+}
+
 /** Whether an app connection key may call the route the request matched. */
 export function appConnectionKeyAllows(request: RoutedRequest): boolean {
   const pattern = request?.route?.path
@@ -78,11 +120,18 @@ export function appConnectionKeyAllows(request: RoutedRequest): boolean {
   return APP_CONNECTION_ROUTES.has(`${method} ${path}`)
 }
 
-/** Throws 403 KEY_SCOPE when a server-made key calls a route outside its list. */
+/**
+ * Throws 403 KEY_SCOPE when a server-made key calls a route outside its list,
+ * and 403 DEVICE_MOVED when a sign-in key revoked by a takeover sends.
+ */
 export function assertKeyScope(request: RoutedRequest, apiKey: ScopedKey): void {
   if (apiKey?.source === DEVICE_LINK_KEY_SOURCE) {
     if (!signInKeyAllows(request, apiKey.linkedDevice)) {
       throw new HttpException(KEY_SCOPE_ERROR, HttpStatus.FORBIDDEN)
+    }
+    const route = `${String(request.method).toUpperCase()} ${String(request.route?.path).replace(VERSION_PREFIX, '')}`
+    if (apiKey.revokedAt && REPLACED_KEY_SEND_ROUTES.has(route)) {
+      throw new HttpException(REPLACED_KEY_SEND_ERROR, HttpStatus.FORBIDDEN)
     }
     return
   }

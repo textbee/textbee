@@ -70,13 +70,26 @@ import { parseMessageQuery } from './message-query'
 import { parseLinkHeaders } from '../device-links/device-link-input'
 import { DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
 
-// The key of a request when it is a phone sign-in key
+// The key of a request when it is a live phone sign-in key
 const signInKeyOf = (req: any) =>
-  req?.apiKey?.source === DEVICE_LINK_KEY_SOURCE ? req.apiKey : undefined
+  req?.apiKey?.source === DEVICE_LINK_KEY_SOURCE && !req.replacedSignInKey
+    ? req.apiKey
+    : undefined
+
+// The request's key is a sign-in key revoked when another install took the
+// device over: always served as a replaced install
+const replacedKeyOf = (req: any) => req?.replacedSignInKey === true
 
 const DEVICE_ID_PARAM = {
   name: 'id',
   description: 'Device id, from GET /gateway/devices.',
+} as const
+
+// A sign-in key revoked when another install took the device over cannot send
+const DEVICE_MOVED_RESPONSE = {
+  status: 403,
+  description:
+    'The device now runs in another install of the app. The key of the replaced install cannot send (code DEVICE_MOVED).',
 } as const
 
 const UNAUTHORIZED_RESPONSE = {
@@ -300,7 +313,12 @@ export class GatewayController {
     const data = await this.gatewayService.updateDevice(
       deviceId,
       pickDeviceUpdateFields(input),
-      { apiKeyId: signInKey?._id, requestKeyId: req.apiKey?._id, phone },
+      {
+        apiKeyId: signInKey?._id,
+        requestKeyId: req.apiKey?._id,
+        phone,
+        replacedKey: replacedKeyOf(req),
+      },
     )
     if (signInKey) {
       await this.gatewayService.completeSignInConnect(deviceId, signInKey, phone)
@@ -336,6 +354,7 @@ export class GatewayController {
       req.apiKey?._id,
       parseLinkHeaders(req.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
     return data
   }
@@ -358,6 +377,7 @@ export class GatewayController {
       deviceId,
       req.apiKey,
       parseLinkHeaders(req.headers),
+      replacedKeyOf(req),
     )
     return { data }
   }
@@ -515,6 +535,7 @@ export class GatewayController {
   @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
   @ApiResponse(IDEMPOTENCY_UNAVAILABLE_RESPONSE)
   @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
+  @ApiResponse(DEVICE_MOVED_RESPONSE)
   @UseGuards(AuthGuard, CanModifyDevice)
   @UseInterceptors(IdempotencyInterceptor)
   // deprecate sendSMS route in favor of send-sms, but allow both to prevent breaking changes
@@ -550,6 +571,7 @@ export class GatewayController {
   @ApiResponse(IDEMPOTENCY_KEY_REUSED_RESPONSE)
   @ApiResponse(IDEMPOTENCY_UNAVAILABLE_RESPONSE)
   @ApiHeader(IDEMPOTENCY_KEY_HEADER_DOC)
+  @ApiResponse(DEVICE_MOVED_RESPONSE)
   @UseGuards(AuthGuard, CanModifyDevice)
   @UseInterceptors(IdempotencyInterceptor)
   @Post(['/devices/:id/send-bulk-sms'])
@@ -602,6 +624,7 @@ export class GatewayController {
       sdkClient,
       parseLinkHeaders(req?.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
     return { data }
   }
@@ -882,6 +905,10 @@ export class GatewayController {
     @Request() req,
   ): Promise<RetrieveSMSResponseDTO> {
     const { page, limit } = parsePagination(req.query)
+    // The install that lost the device by a takeover sees no messages
+    if (replacedKeyOf(req)) {
+      return { meta: { page, limit, total: 0, totalPages: 0 }, data: [] }
+    }
     const type = req.query.type || '';
     const search = req.query.search || '';
 
@@ -908,6 +935,7 @@ export class GatewayController {
       deviceId,
       parseLinkHeaders(req?.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
     return { data }
   }
@@ -937,6 +965,7 @@ export class GatewayController {
       input,
       parseLinkHeaders(req?.headers),
       !!signInKeyOf(req),
+      replacedKeyOf(req),
     )
   }
 
@@ -958,11 +987,14 @@ export class GatewayController {
     @Param('id') deviceId: string,
     @Body() dto: UpdateSMSStatusDTO,
     @Headers('x-sdk-client') sdkClient?: string,
+    @Request() req?: any,
   ) {
     const data = await this.gatewayService.updateSMSStatus(
       deviceId,
       dto,
       sdkClient,
+      // Its own revoke time bounds the messages it may still report
+      replacedKeyOf(req) ? { revokedAt: req.apiKey?.revokedAt } : undefined,
     );
     return { data };
   }

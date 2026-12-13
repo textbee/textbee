@@ -38,6 +38,17 @@ describe('CanModifyDevice', () => {
     )
   })
 
+  it('counts no other-install call for a key revoked by a takeover', async () => {
+    gatewayService.getDeviceById.mockImplementation(scopedLookupFor('user_1'))
+    const live = { params: { id: VALID_ID }, user: { id: 'user_1' }, headers: {} }
+    const replaced = { ...live, replacedSignInKey: true }
+
+    await expect(guard.canActivate(contextFor(replaced))).resolves.toBe(true)
+    expect(gatewayService.recordOtherInstallCall).not.toHaveBeenCalled()
+    await expect(guard.canActivate(contextFor(live))).resolves.toBe(true)
+    expect(gatewayService.recordOtherInstallCall).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects a non-owner (cross-tenant access)', async () => {
     gatewayService.getDeviceById.mockImplementation(scopedLookupFor('owner'))
     const request = { params: { id: VALID_ID }, user: { id: 'attacker' } }

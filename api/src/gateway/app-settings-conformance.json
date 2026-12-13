@@ -1044,6 +1044,24 @@
         "true",
         1
       ]
+    },
+    "replacedKeyServeDays": {
+      "type": "integer",
+      "env": "REPLACED_KEY_SERVE_DAYS",
+      "default": 90,
+      "min": 0,
+      "max": 3650,
+      "maxLength": null,
+      "target": "server",
+      "deviceOverride": true,
+      "accept": [
+        0,
+        3650
+      ],
+      "reject": [
+        -1,
+        3651
+      ]
     }
   },
   "reads": [
