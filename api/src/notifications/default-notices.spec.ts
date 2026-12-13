@@ -151,6 +151,23 @@ describe('every default notice', () => {
     },
   )
 
+  it('closes on a click only where the built-in message did', () => {
+    const closing = DEFAULT_NOTICES.flatMap((notice) =>
+      notice.variants.flatMap((variant) =>
+        (variant.actions ?? [])
+          .filter((action) => !['snooze', 'done'].includes(action.type))
+          .filter(
+            (action) => action.closeOnClick ?? notice.placement === 'modal',
+          )
+          .map((action) => `${notice.key}: ${action.label}`),
+      ),
+    )
+    expect(closing).toEqual([
+      'join-discord: Join Discord',
+      'join-community-modal: Join Discord',
+    ])
+  })
+
   it('keeps every field the schema knows', () => {
     const known = Object.keys(DashboardNotificationSchema.paths).map(
       (path) => path.split('.')[0],
