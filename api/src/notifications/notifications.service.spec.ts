@@ -544,7 +544,25 @@ describe('NotificationsService feed metrics', () => {
       })
 
       expect(await t.keys()).toHaveLength(3)
-      expect(t.failed()).toEqual(['migrations'])
+      expect(t.failed().sort()).toEqual(['candidates', 'migrations'])
+    })
+
+    it('counts the failure also when the last list is empty', async () => {
+      const t = build({ engineEnabled: true }, [])
+      jest
+        .spyOn((t.service as any).logger, 'error')
+        .mockImplementation(() => undefined)
+      await t.service.getFeed(user(), V2)
+      ;(t.service as any).candidateCache.loadedAt = 0
+      t.notificationModel.find.mockImplementation(() => {
+        throw new Error('db down')
+      })
+
+      await t.service.getFeed(user(), V2)
+
+      const last = t.metrics.recordFeed.mock.calls.at(-1)[0]
+      expect(last.outcome).toBe('no_candidates')
+      expect(last.failedLookups).toEqual(['candidates'])
     })
   })
 

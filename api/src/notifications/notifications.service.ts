@@ -219,7 +219,9 @@ export class NotificationsService implements OnModuleInit {
     )
   }
 
-  private async loadCandidates(): Promise<Candidate[]> {
+  // Throws only when the read fails and there is no last list. A failure that the
+  // last list covers is added to `failed`.
+  private async loadCandidates(failed: string[]): Promise<Candidate[]> {
     const now = Date.now()
     if (
       this.candidateCache &&
@@ -237,6 +239,7 @@ export class NotificationsService implements OnModuleInit {
       records = await this.notificationModel.find({ status: 'active' }).lean()
     } catch (error) {
       if (!this.candidateCache) throw error
+      failed.push('candidates')
       this.logger.error(
         `Could not read the notifications, using the last ones: ${error?.message ?? error}`,
       )
@@ -356,10 +359,12 @@ export class NotificationsService implements OnModuleInit {
     outcome: FeedOutcome,
     startedAt: number,
     now: Date,
+    failedLookups: string[] = [],
   ): void {
     this.metrics.recordFeed({
       outcome,
       latencyMs: Date.now() - startedAt,
+      failedLookups,
       at: now,
     })
   }
@@ -433,7 +438,7 @@ export class NotificationsService implements OnModuleInit {
     }
 
     const [candidates, freshMigrations] = await Promise.all([
-      this.loadCandidates(),
+      this.loadCandidates(failed),
       lookup('migrations', () => this.loadDismissalMigrations()),
     ])
     // After a failed read the last list still works. A notice that is not in it
@@ -447,7 +452,7 @@ export class NotificationsService implements OnModuleInit {
             !dismissalMigrations?.some((each) => each.notificationId === id),
         )
     if (!candidates.length) {
-      this.recordOutcome('no_candidates', startedAt, now)
+      this.recordOutcome('no_candidates', startedAt, now, failed)
       return {
         engineEnabled: true,
         settings: limits,
