@@ -22,7 +22,9 @@ export const TEXTS = {
     'If another phone uses this device now, both phones share it. Disconnect the other phone first.',
   // Shown whenever the network match is not strong, also for a loose match
   differentNetwork:
-    'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.',
+    'Choose a device only if it is this same phone. If you are not sure, choose Add as a new device.',
+  // The same, when the phone can only come back as its own device
+  differentNetworkOwn: 'Choose the device only if it is this same phone. If not, click Cancel.',
 }
 
 // After a change of plan an account can have more active devices than allowed
@@ -277,7 +279,7 @@ export function buildChoices(input: ChoiceInput): Choices {
       return {
         mode: 'reconnect-only',
         suggested: strong ? idOf(own) : null,
-        message: strong ? null : TEXTS.differentNetwork,
+        message: strong ? null : TEXTS.differentNetworkOwn,
         defaultName,
         deviceLimit,
         options: [option],

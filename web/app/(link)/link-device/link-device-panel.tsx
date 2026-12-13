@@ -9,6 +9,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
+import { AlertTriangle, Check, Clock, Smartphone, X, type LucideIcon } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,14 +22,14 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { ApiEndpoints } from '@/config/api'
 import { Routes } from '@/config/routes'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { signOutTo } from '@/lib/sign-out'
-import CodeInput, { incompleteCodeButtonClass } from '@/components/shared/code-input'
+import CodeInput, { waitingButtonClass } from '@/components/shared/code-input'
 import {
   BAD_CODE_TEXT,
   CODE_LENGTH,
@@ -41,7 +42,14 @@ import {
 } from '@/lib/device-link'
 import type { DeviceLinkLookup } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { authButtonClass } from '@/app/(app)/(auth)/(components)/auth-styles'
+import {
+  LinkCard,
+  LinkFoot,
+  LinkHead,
+  LinkIcon,
+  LinkTopBar,
+  mainButtonClass,
+} from '../(components)/link-card'
 import Approval from './approval'
 import {
   Ltr,
@@ -119,22 +127,12 @@ type View =
 
 type Retry = { kind: 'lookup'; next: Source } | { kind: 'settle'; code: string }
 
-// The first letter of the name, or of the email
-function initialOf(name: string, email: string): string {
-  const first = Array.from((name || email).trim())[0]
-  return first ? first.toUpperCase() : '?'
-}
-
 // The link that changes the account, with its question
 function SwitchAccount({
   who,
-  label,
-  className,
   onSwitch,
 }: {
   who: string
-  label: string
-  className: string
   onSwitch: () => void
 }) {
   return (
@@ -142,9 +140,9 @@ function SwitchAccount({
       <AlertDialogTrigger asChild>
         <button
           type='button'
-          className={className}
+          className='rounded-sm underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
         >
-          {label}
+          Not you?
         </button>
       </AlertDialogTrigger>
       <AlertDialogContent className='max-w-[calc(100vw-2rem)] rounded-xl sm:max-w-md'>
@@ -163,50 +161,6 @@ function SwitchAccount({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  )
-}
-
-function AccountRow({
-  name,
-  email,
-  onSwitch,
-}: {
-  name: string
-  email: string
-  onSwitch: () => void
-}) {
-  const who = name || email
-  return (
-    <div className='flex items-center gap-3 border-b pb-4'>
-      <span
-        aria-hidden
-        className='flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-muted-foreground'
-      >
-        {initialOf(name, email)}
-      </span>
-      <div className='min-w-0 flex-1'>
-        {name ? (
-          <>
-            <p className='truncate text-sm font-medium' title={name}>
-              {name}
-            </p>
-            <p className='truncate text-xs text-muted-foreground' title={email}>
-              <Ltr>{email}</Ltr>
-            </p>
-          </>
-        ) : (
-          <p className='truncate text-sm font-medium' title={email}>
-            <Ltr>{email}</Ltr>
-          </p>
-        )}
-      </div>
-      <SwitchAccount
-        who={who}
-        label='Switch account'
-        className='shrink-0 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-        onSwitch={onSwitch}
-      />
-    </div>
   )
 }
 
@@ -437,51 +391,31 @@ export default function LinkDevicePanel({
     })
   }
 
-  // The card of the login page, with the account on top and the page title
-  const shell = (children: ReactNode, line?: string, withTitle = true) => (
-    <Card className='w-full max-w-[560px] rounded-2xl shadow-[0_16px_40px_-20px_rgb(28_27_26/0.18)]'>
-      <CardContent className='flex flex-col gap-5 rounded-xl px-5 py-6 sm:px-7 sm:py-8'>
-        <AccountRow
-          name={sessionName.trim()}
-          email={email}
-          onSwitch={() => void switchAccount()}
-        />
-        {withTitle && (
-          <div className='space-y-1.5'>
-            <h1 className='text-[26px] font-semibold leading-8 tracking-tight sm:text-2xl'>
-              {TEXT.title}
-            </h1>
-            {line && (
-              <p
-                ref={headingRef}
-                tabIndex={-1}
-                className='text-[15px] leading-[22px] text-muted-foreground focus:outline-none sm:text-sm'
-              >
-                {line}
-              </p>
-            )}
-          </div>
-        )}
-        {children}
-      </CardContent>
-    </Card>
+  const account = (
+    <p className='break-words [overflow-wrap:anywhere]'>
+      Signed in as <Ltr>{email}</Ltr>.{' '}
+      <SwitchAccount
+        who={sessionName.trim() || email}
+        onSwitch={() => void switchAccount()}
+      />
+    </p>
   )
 
-  // The title of a state other than the code field; it takes focus when
-  // the state appears, so screen readers announce it
-  const titleHeading = (text: ReactNode) => (
-    <h1
-      ref={headingRef}
-      tabIndex={-1}
-      className='text-[26px] font-semibold leading-8 tracking-tight focus:outline-none sm:text-2xl'
-    >
-      {text}
-    </h1>
+  // The card of the approval, for every other state
+  const shell = (children: ReactNode, foot: ReactNode = account) => (
+    <LinkCard>
+      <div className='flex flex-col gap-5'>
+        <LinkTopBar />
+        {children}
+        <LinkFoot>{foot}</LinkFoot>
+      </div>
+    </LinkCard>
   )
 
   // A state that ends the request: its own title, a short text and the
   // next steps
   const endState = (
+    Icon: LucideIcon,
     title: string,
     text: string | undefined,
     actions: ReactNode,
@@ -490,31 +424,27 @@ export default function LinkDevicePanel({
   ) =>
     shell(
       <>
-        <div className='space-y-1.5'>
-          {titleHeading(title)}
-          {text && (
-            <p className='text-[15px] leading-[22px] text-muted-foreground sm:text-sm'>
-              {text}
-            </p>
-          )}
+        <LinkHead
+          icon={<Icon strokeWidth={1.5} />}
+          title={title}
+          text={text}
+          headingRef={headingRef}
+        />
+        <div className='flex flex-col items-center gap-3'>
+          {actions}
+          {textLink && <div className='text-center text-sm'>{textLink}</div>}
         </div>
-        {/* The main button comes first: on top on a phone, on the right on
-            a wider screen, as on the approval */}
-        <div className='flex flex-col gap-2 sm:flex-row-reverse'>{actions}</div>
-        {textLink && <div className='-mt-1 text-center text-sm'>{textLink}</div>}
-      </>,
-      undefined,
-      false
+      </>
     )
 
   const backToDashboard = (
-    <Button asChild variant='outline' className={cn(authButtonClass, 'sm:flex-1')}>
+    <Button asChild variant='outline' className={mainButtonClass}>
       <a href={Routes.dashboard}>Back to dashboard</a>
     </Button>
   )
 
   const anotherCode = (label: string) => (
-    <Button type='button' className={cn(authButtonClass, 'sm:flex-1')} onClick={startOver}>
+    <Button type='button' className={mainButtonClass} onClick={startOver}>
       {label}
     </Button>
   )
@@ -524,30 +454,55 @@ export default function LinkDevicePanel({
   switch (view.kind) {
     case 'starting':
     case 'loading':
+      // The outline of "Connect this phone?", so the card keeps its size and
+      // place. No account link: the next state would close its question.
       return shell(
-        <div className='flex justify-center py-6'>
-          <Spinner size='md' color='muted' />
-        </div>
+        <div role='status' className='flex flex-col items-center gap-5'>
+          <h1 className='sr-only'>{TEXT.title}</h1>
+          <span className='sr-only'>Loading</span>
+          <div className='flex w-full flex-col items-center gap-2'>
+            <LinkIcon>
+              <Smartphone strokeWidth={1.5} />
+            </LinkIcon>
+            <Skeleton className='h-8 w-3/4' />
+            <Skeleton className='h-5 w-1/2' />
+          </div>
+          <div className='flex w-full flex-col items-center gap-3'>
+            <Skeleton className='my-1 h-5 w-20' />
+            <Skeleton className='h-12 w-full sm:h-11' />
+          </div>
+        </div>,
+        <>
+          <Skeleton className='mx-auto my-1 h-3 w-3/5' />
+          <Skeleton className='mx-auto my-1 h-3 w-3/4' />
+        </>
       )
     case 'enter':
       return shell(
-        <EnterCode
-          key={view.entry.id}
-          entry={view.entry}
-          busy={checking}
-          onCode={(code, typed) =>
-            void lookup({ code, typed, fromDashboard: false }, true)
-          }
-        />,
-        TEXT.enterLine
+        <>
+          <LinkHead
+            icon={<Smartphone strokeWidth={1.5} />}
+            title={TEXT.title}
+            text={TEXT.enterLine}
+          />
+          <EnterCode
+            key={view.entry.id}
+            entry={view.entry}
+            busy={checking}
+            onCode={(code, typed) =>
+              void lookup({ code, typed, fromDashboard: false }, true)
+            }
+          />
+        </>
       )
     case 'done':
       // Opened from the app: back to the app first; otherwise the dashboard
       return returnUrl
         ? endState(
+            Check,
             TEXT.doneTitle,
             TEXT.done,
-            <Button asChild className={cn(authButtonClass, 'sm:flex-1')}>
+            <Button asChild className={mainButtonClass}>
               <a href={returnUrl}>{TEXT.returnToApp}</a>
             </Button>,
             <a href={Routes.dashboard} className={textLinkClass}>
@@ -555,9 +510,10 @@ export default function LinkDevicePanel({
             </a>
           )
         : endState(
+            Check,
             TEXT.doneTitle,
             TEXT.done,
-            <Button asChild className={cn(authButtonClass, 'sm:flex-1')}>
+            <Button asChild className={mainButtonClass}>
               <a href={Routes.dashboard}>{TEXT.goToDashboard}</a>
             </Button>,
             <button type='button' onClick={startOver} className={textLinkClass}>
@@ -566,6 +522,7 @@ export default function LinkDevicePanel({
           )
     case 'already':
       return endState(
+        Check,
         TEXT.alreadyTitle,
         TEXT.already,
         <>
@@ -575,6 +532,7 @@ export default function LinkDevicePanel({
       )
     case 'cancelled':
       return endState(
+        X,
         TEXT.cancelledTitle,
         TEXT.cancelled,
         <>
@@ -584,6 +542,7 @@ export default function LinkDevicePanel({
       )
     case 'expired':
       return endState(
+        Clock,
         TEXT.expiredTitle,
         TEXT.expired,
         <>
@@ -594,13 +553,14 @@ export default function LinkDevicePanel({
     case 'message': {
       const retry = view.retry
       return endState(
+        AlertTriangle,
         view.title,
         view.text,
         <>
           {retry ? (
             <Button
               type='button'
-              className={cn(authButtonClass, 'sm:flex-1')}
+              className={mainButtonClass}
               // The loading card replaces this one, so it cannot send twice
               onClick={() => {
                 if (retry.kind === 'lookup') {
@@ -629,17 +589,7 @@ export default function LinkDevicePanel({
           preferredDevice={preferredDevice}
           browserDevice={browserDevice}
           headingRef={headingRef}
-          account={
-            <p className='break-words [overflow-wrap:anywhere]'>
-              Signed in as <Ltr>{email}</Ltr>.{' '}
-              <SwitchAccount
-                who={sessionName.trim() || email}
-                label='Not you?'
-                className='rounded-sm underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-                onSwitch={() => void switchAccount()}
-              />
-            </p>
-          }
+          account={account}
           onDone={() => setView({ kind: 'done' })}
           onCancelled={() => setView({ kind: 'cancelled' })}
           onGone={() => settle((source as Source).code)}
@@ -652,11 +602,9 @@ export default function LinkDevicePanel({
 
 export function FramedNotice() {
   return (
-    <Card className='w-full max-w-[560px] rounded-2xl'>
-      <CardContent className='px-5 py-6 sm:px-7 sm:py-8'>
-        <p className='text-sm'>{TEXT.framed}</p>
-      </CardContent>
-    </Card>
+    <LinkCard>
+      <p className='pt-2 text-center text-sm'>{TEXT.framed}</p>
+    </LinkCard>
   )
 }
 
@@ -747,7 +695,7 @@ function EnterCode({
       )}
       <Button
         type='submit'
-        className={cn(authButtonClass, 'mt-2', !complete && incompleteCodeButtonClass)}
+        className={cn(mainButtonClass, 'mt-2', !complete && waitingButtonClass)}
         disabled={!complete || busy}
         aria-busy={busy}
       >

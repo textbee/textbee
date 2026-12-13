@@ -6,16 +6,29 @@ import SignedOutPanel from './signed-out-panel'
 
 const TITLE = 'Log in or create a free account to connect this device'
 const FRAMED = 'Open this page in its own browser tab to connect a device.'
-const panelFor = (returnTo: string, clearTypedCode = true) => (
+const cardFor = (forDevice: boolean, returnTo: string, clearTypedCode = true) => (
   <SignedOutPanel
     title={TITLE}
     returnTo={returnTo}
     framedText={FRAMED}
     clearTypedCode={clearTypedCode}
+    forDevice={forDevice}
   />
 )
 
-describe('link page while signed out', () => {
+describe.each([
+  ['the device link page', true],
+  ['the app link page', false],
+])('%s while signed out', (_, forDevice) => {
+  const panelFor = (returnTo: string, clearTypedCode?: boolean) =>
+    cardFor(forDevice, returnTo, clearTypedCode)
+
+  it('has the width of its page', () => {
+    const { container } = render(panelFor('/link-device'))
+    const look = (container.firstElementChild as HTMLElement).className
+    expect(look).toContain(forDevice ? 'max-w-[440px]' : 'max-w-[560px]')
+  })
+
   it('offers login and sign-up, both returning to the page', () => {
     window.sessionStorage.setItem('textbee.linkDevice.typedCode', 'K7QX2M9P')
     render(panelFor('/link-device?code=K7QX-2M9P'))
