@@ -493,16 +493,22 @@ export class BillingService {
 
   // Not awaited by a checkout, and a failure is only logged.
   private recordCheckoutAttempt(attempt: CheckoutAttempt) {
-    this.noticeGroup(attempt.user)
-      .then((noticeGroup) =>
-        this.checkoutAttemptModel.create({
-          ...attempt,
-          ...(noticeGroup && { noticeGroup }),
-        }),
-      )
+    Promise.resolve()
+      .then(() => this.checkoutAttemptModel.create(attempt))
+      .then((stored) => this.addNoticeGroup(stored?._id, attempt.user))
       .catch((error) => {
         console.error('failed to record checkout attempt', error?.message)
       })
+  }
+
+  // After the insert, so nothing here can lose an attempt.
+  private async addNoticeGroup(attemptId: unknown, userId: Types.ObjectId) {
+    const noticeGroup = await this.noticeGroup(userId)
+    if (!noticeGroup) return
+    await this.checkoutAttemptModel.updateOne(
+      { _id: attemptId },
+      { $set: { noticeGroup } },
+    )
   }
 
   /** Undefined while no notification rollout runs, or when it cannot be read. */

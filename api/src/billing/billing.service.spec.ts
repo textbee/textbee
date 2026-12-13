@@ -2641,8 +2641,16 @@ describe('BillingService - checkout attempts', () => {
       return findOne
     }
 
-    it('is stored while a rollout runs', async () => {
-      const { service, checkoutAttemptModel } = build()
+    const withAttempts = () => {
+      const t = build()
+      t.checkoutAttemptModel.create.mockResolvedValue({ _id: 'attempt_1' })
+      const updateOne = jest.fn().mockResolvedValue(undefined)
+      ;(t.checkoutAttemptModel as any).updateOne = updateOne
+      return { ...t, updateOne }
+    }
+
+    it('is added to the stored attempt while a rollout runs', async () => {
+      const { service, checkoutAttemptModel, updateOne } = withAttempts()
       const findOne = withSettings(service, async () => ({
         engineEnabledForUserIds: [String(userId)],
         rollout: { percent: 10 },
@@ -2652,7 +2660,14 @@ describe('BillingService - checkout attempts', () => {
       await flush()
 
       expect(findOne).toHaveBeenCalledWith({ scope: 'default' })
-      expect(checkoutAttemptModel.create.mock.calls[0][0].noticeGroup).toBe('own')
+      expect(checkoutAttemptModel.create.mock.calls[0][0]).not.toHaveProperty(
+        'noticeGroup',
+      )
+      expect(updateOne).toHaveBeenCalledTimes(1)
+      expect(updateOne).toHaveBeenCalledWith(
+        { _id: 'attempt_1' },
+        { $set: { noticeGroup: 'own' } },
+      )
     })
 
     it.each([
@@ -2660,7 +2675,7 @@ describe('BillingService - checkout attempts', () => {
       ['there are no settings', async () => null],
       ['the settings cannot be read', () => Promise.reject(new Error('db down'))],
     ])('is empty when %s', async (_name, lean: () => Promise<any>) => {
-      const { service, checkoutAttemptModel } = build()
+      const { service, checkoutAttemptModel, updateOne } = withAttempts()
       jest.spyOn(console, 'error').mockImplementation(() => undefined)
       withSettings(service, lean)
 
@@ -2669,18 +2684,19 @@ describe('BillingService - checkout attempts', () => {
       })
       await flush()
 
-      expect(checkoutAttemptModel.create.mock.calls[0][0]).not.toHaveProperty(
-        'noticeGroup',
-      )
+      expect(checkoutAttemptModel.create).toHaveBeenCalledTimes(1)
+      expect(updateOne).not.toHaveBeenCalled()
     })
 
-    it('never holds up a checkout', async () => {
-      const { service } = build()
+    it('never holds up the checkout or the insert of the attempt', async () => {
+      const { service, checkoutAttemptModel } = withAttempts()
       withSettings(service, () => new Promise(() => undefined))
 
       await expect(checkout(service)).resolves.toEqual({
         redirectUrl: 'https://pay.test/co_9',
       })
+      await flush()
+      expect(checkoutAttemptModel.create).toHaveBeenCalledTimes(1)
     })
   })
 
