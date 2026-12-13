@@ -160,8 +160,15 @@ function AccountNotifications({
   const [version, setVersion] = useState(pageLoad.version)
   // A tab with the old version keeps it until the next page load.
   const asks = Boolean(userId) && version !== 'legacy'
+  // A failed request is not an answer. The stored copy only stands in on a page
+  // that already had the engine, so it never replaces the built-in messages.
+  const mayUseCopy = useCallback(
+    () => pageLoad.version === 'engine',
+    [pageLoad],
+  )
   const { data, isError } = useNotificationFeed(userId, {
     request,
+    mayUseCopy,
     enabled: asks,
   })
   useFeedRefresh(userId, asks)

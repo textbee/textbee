@@ -51,6 +51,7 @@ const feedUrl = `${process.env.NEXT_PUBLIC_API_BASE_URL ?? ''}${ApiEndpoints.not
 type Answer = 'on' | 'off' | 'error' | 'never'
 let answer: Answer
 let asked: number
+let delay: number
 const notices: ServedNotification[] = [
   serveNotice('verify-email'),
   {
@@ -76,6 +77,18 @@ let queryClient: QueryClient
 const load = () => {
   cleanup()
   queryClient = makeTestQueryClient()
+  comeBack()
+}
+/** To another part of the app, until the answer left the memory. */
+const leaveForLong = async () => {
+  cleanup()
+  await waitFor(() =>
+    expect(
+      queryClient.getQueryData(queryKeys.notificationFeed(mockUser.id)),
+    ).toBeUndefined(),
+  )
+}
+const comeBack = () => {
   renderWithProviders(
     <NotificationProvider>
       <NotificationTileStack />
@@ -95,9 +108,11 @@ beforeEach(() => {
   window.sessionStorage.clear()
   answer = 'on'
   asked = 0
+  delay = 0
   server.use(
     http.get(feedUrl, async () => {
       asked += 1
+      await new Promise((resolve) => setTimeout(resolve, delay))
       if (answer === 'never') await new Promise(() => undefined)
       if (answer === 'error') return new HttpResponse(null, { status: 500 })
       return HttpResponse.json({
@@ -202,47 +217,46 @@ describe('pop-ups', () => {
   })
 })
 
-describe('a failed first request after an earlier visit', () => {
-  const visitThenFail = async () => {
+describe('a failed request with a stored answer', () => {
+  const visit = async () => {
     load()
     await screen.findByText(COUNT)
     await waitFor(() =>
       expect(window.localStorage.getItem(feedCopyKey(mockUser.id))).not.toBeNull(),
     )
-    answer = 'error'
-    load()
   }
 
-  it('shows the stored bars, without counts and pop-ups', async () => {
-    await visitThenFail()
+  // For example after the system was turned off, or when the feed is slow.
+  it.each([
+    ['at once', 0],
+    ['after a long wait', 1800],
+  ])('shows the old banners on a new page load: %s', async (_when, wait) => {
+    await visit()
+    answer = 'error'
+    delay = wait
+    load()
+    await waitFor(() => expect(asked).toBe(2))
+    await screen.findByText(OLD, {}, { timeout: 2000 })
+    await pause(wait + 100)
+    expect(screen.getByText(OLD)).toBeInTheDocument()
+    expect(screen.queryByText(NEW)).toBeNull()
+  })
+
+  it('shows the stored bars on a page that had the new system, without counts and pop-ups', async () => {
+    await visit()
+    await screen.findByText(NEW_POP_UP, {}, { timeout: 2000 })
+    await leaveForLong()
+    answer = 'error'
+    comeBack()
     await screen.findByText(NEW)
     expect(screen.queryByText(COUNT)).toBeNull()
+    expect(screen.queryByText(OLD)).toBeNull()
     await pause(1200)
     expect(screen.queryByText(NEW_POP_UP)).toBeNull()
     expect(screen.queryByText(OLD_POP_UP)).toBeNull()
-    expect(screen.queryByText(OLD)).toBeNull()
-  })
 
-  it('follows the next real answer', async () => {
-    await visitThenFail()
-    await screen.findByText(NEW)
     answer = 'off'
     await ask()
     await screen.findByText(OLD)
-  })
-
-  it('shows the old banners when the copy is too old', async () => {
-    load()
-    await screen.findByText(NEW)
-    const key = feedCopyKey(mockUser.id)
-    const copy = JSON.parse(window.localStorage.getItem(key)!)
-    window.localStorage.setItem(
-      key,
-      JSON.stringify({ ...copy, copiedAt: Date.now() - 25 * 60 * 60 * 1000 }),
-    )
-    answer = 'error'
-    load()
-    await screen.findByText(OLD)
-    expect(screen.queryByText(NEW)).toBeNull()
   })
 })

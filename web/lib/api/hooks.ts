@@ -722,8 +722,13 @@ export function useNotificationFeed(
   userId: string,
   {
     request,
+    mayUseCopy,
     ...options
-  }: QueryOpts<NotificationFeed> & { request: () => NotificationFeedRequest },
+  }: QueryOpts<NotificationFeed> & {
+    request: () => NotificationFeedRequest
+    /** Whether a failed request can be answered from the stored copy. */
+    mayUseCopy: () => boolean
+  },
 ) {
   const queryClient = useQueryClient()
   const queryKey = queryKeys.notificationFeed(userId)
@@ -746,9 +751,10 @@ export function useNotificationFeed(
         return res.data as NotificationFeed
       } catch (error) {
         // What is on screen stays. Only an empty page gets the stored answer.
-        const copy = queryClient.getQueryData(queryKey)
-          ? null
-          : readFeedCopy(userId)
+        const copy =
+          queryClient.getQueryData(queryKey) || !mayUseCopy()
+            ? null
+            : readFeedCopy(userId)
         if (copy) return copy
         throw error
       }
