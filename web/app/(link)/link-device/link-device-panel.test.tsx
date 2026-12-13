@@ -682,6 +682,63 @@ describe('link page with a code in the address', () => {
       ).toBeEnabled()
     })
 
+    it('full, then free, then full again: the device that is on now can go', async () => {
+      let lookups = 0
+      mockApi({
+        lookup: () =>
+          ++lookups === 1 ? full(one) : lookups === 2 ? room() : full([active(2, 1)]),
+        approve: () =>
+          HttpResponse.json({ error: limitText, code: 'DEVICE_LIMIT' }, { status: 409 }),
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: TEXT.checkAgain }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+      expect(
+        await screen.findByRole('button', { name: 'Turn off Phone 2 and connect' })
+      ).toBeEnabled()
+    })
+
+    it('a plan that changed is a change, also with the same devices', async () => {
+      let lookups = 0
+      const devices = [active(1, 1), active(2, 5), active(3, 9)]
+      mockApi({ lookup: () => full(devices, { limit: ++lookups === 1 ? 1 : 3 }) })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: TEXT.checkAgain }))
+      await screen.findByRole('heading', { name: 'All 3 active devices are in use' })
+      expect(screen.queryByText(TEXT.noChange)).toBeNull()
+    })
+
+    it('ignores a fresh list while an approval runs, so "Try again" still sends', async () => {
+      let lookups = 0
+      let releaseRead = () => {}
+      let releaseApprove = () => {}
+      const read = new Promise<void>((resolve) => (releaseRead = resolve))
+      const answer = new Promise<void>((resolve) => (releaseApprove = resolve))
+      let approvals = 0
+      const calls = mockApi({
+        lookup: async () => {
+          if (++lookups === 1) return full(one)
+          await read
+          return full([active(1, 1), active(2, 5)])
+        },
+        approve: async () => {
+          if (++approvals > 1) return HttpResponse.json({ data: { status: 'approved' } })
+          await answer
+          return HttpResponse.error()
+        },
+      })
+      renderPanel('K7QX-2M9P')
+      await userEvent.click(await screen.findByRole('button', { name: TEXT.checkAgain }))
+      await userEvent.click(screen.getByRole('button', { name: 'Turn off Phone 1 and connect' }))
+      releaseRead()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      releaseApprove()
+      await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+      await screen.findByText(TEXT.done)
+      expect(calls.approvals).toHaveLength(2)
+      expect(calls.approvals[1]).toEqual(calls.approvals[0])
+    })
+
     it('never chooses another device after a fresh list, and keeps what the user chose', async () => {
       let lookups = 0
       mockApi({

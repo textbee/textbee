@@ -138,7 +138,8 @@ export function roomNeeded(data: DeviceLinkLookup): number {
  */
 export function keptPicks(picks: string[], fresh: DeviceLinkLookup): string[] | null {
   const list = roomList(fresh)
-  if (list.length === 1) return null
+  // After an empty list the next one starts fresh
+  if (list.length <= 1) return null
   const kept = picks.filter((id) => list.some((device) => device.deviceId === id))
   return kept.length <= roomNeeded(fresh) ? kept : []
 }

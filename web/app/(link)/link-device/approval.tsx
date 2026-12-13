@@ -328,6 +328,7 @@ export default function Approval({
   const meaning = (from: DeviceLinkLookup) =>
     JSON.stringify([
       from.deviceLimit?.reached,
+      roomNeeded(from),
       devicesOf(from).map((option) => [
         option.deviceId,
         turnOnFor(from.options, option.deviceId, turnOnPicks),
