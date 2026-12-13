@@ -94,3 +94,7 @@ export type FilterReason =
   | 'group_collapsed'
   | 'capped'
   | 'disabled'
+  /** A live value is missing in every text that fits this account. */
+  | 'missing_value'
+  /** frequency.chance did not pick it on this page load. */
+  | 'not_drawn'

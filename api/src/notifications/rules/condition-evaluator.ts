@@ -264,6 +264,40 @@ export function evaluateCondition(
   return { passed: trace.result === 'true', result: trace.result, trace }
 }
 
+// Null for a broken tree.
+function decide(trace: NodeTrace): boolean | null {
+  if (trace.kind === 'all' || trace.kind === 'any') {
+    const parts = trace.children.map(decide)
+    if (parts.includes(null)) return null
+    return trace.kind === 'all' ? parts.every(Boolean) : parts.some(Boolean)
+  }
+  if (trace.kind === 'not') {
+    const child = decide(trace.child)
+    return child === null ? null : !child
+  }
+  if (trace.kind === 'leaf') {
+    if (trace.result !== 'unknown') return trace.result === 'true'
+    // An absent fact counts as false, and as different from any other value.
+    return (
+      trace.op === 'ne' ||
+      trace.op === 'nin' ||
+      (trace.op === 'eq' && trace.value === false)
+    )
+  }
+  return null
+}
+
+/**
+ * The condition of a variant. Unlike an audience, this is never unknown: a fact
+ * that could not be read counts as false, so the normal text shows.
+ */
+export function evaluateWhen(
+  node: ConditionNode | null | undefined,
+  context: EvaluationContext,
+): boolean {
+  return decide(evaluateCondition(node, context).trace) === true
+}
+
 /** Every attribute key a tree mentions, including ones we do not recognise. */
 export function referencedAttributes(
   node: ConditionNode | null | undefined,

@@ -1,6 +1,8 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document, SchemaTypes, Types } from 'mongoose'
 import {
+  ActionType,
+  CheckoutPlan,
   DismissMode,
   NotificationKind,
   Placement,
@@ -28,7 +30,32 @@ export const NOTIFICATION_STATUSES = [
   'paused',
   'archived',
 ] as const
-export const DISMISS_MODES: DismissMode[] = ['permanent', 'snooze', 'session']
+export const DISMISS_MODES: DismissMode[] = ['permanent', 'snooze']
+export const ACTION_TYPES: ActionType[] = [
+  'link',
+  'checkout',
+  'payment_portal',
+  'verify_email',
+  'snooze',
+  'done',
+]
+export const CHECKOUT_PLANS: CheckoutPlan[] = ['pro', 'scale']
+export const NOTIFICATION_SIZES = ['regular', 'compact'] as const
+/** For a notification and for its actions. The dashboard maps each to an icon. */
+export const NOTIFICATION_ICONS = [
+  'alert-triangle',
+  'arrow-up-right',
+  'bell-ring',
+  'book-open',
+  'credit-card',
+  'download',
+  'mail',
+  'message-square',
+  'shield-alert',
+  'smartphone',
+  'sparkles',
+] as const
+export const MAX_SNOOZE_HOURS = 8760
 
 export type NotificationTone = (typeof NOTIFICATION_TONES)[number]
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number]
@@ -38,8 +65,13 @@ export class NotificationAction {
   @Prop({ type: String, required: true })
   label: string
 
-  @Prop({ type: String, required: true })
-  href: string
+  /** Absent means link. */
+  @Prop({ type: String, enum: ACTION_TYPES })
+  type?: ActionType
+
+  /** For link. */
+  @Prop({ type: String })
+  href?: string
 
   @Prop({ type: String, default: 'primary' })
   style?: string
@@ -47,9 +79,24 @@ export class NotificationAction {
   @Prop({ type: String, default: 'self' })
   target?: string
 
-  /** Distinguishes clicks when a variant offers two actions. */
+  /** Distinguishes clicks when a variant offers several actions. */
   @Prop({ type: String })
   trackAs?: string
+
+  @Prop({ type: String, enum: NOTIFICATION_ICONS })
+  icon?: string
+
+  /** For checkout. */
+  @Prop({ type: String, enum: CHECKOUT_PLANS })
+  plan?: CheckoutPlan
+
+  /** For snooze: when the notification comes back. */
+  @Prop({ type: Number, min: 1, max: MAX_SNOOZE_HOURS })
+  hours?: number
+
+  /** Absent means true in a pop-up and false in a bar. */
+  @Prop({ type: Boolean })
+  closeOnClick?: boolean
 }
 
 const NotificationActionSchema = SchemaFactory.createForClass(NotificationAction)
@@ -72,6 +119,10 @@ export class NotificationVariant {
 
   @Prop({ type: [NotificationActionSchema], default: [] })
   actions?: NotificationAction[]
+
+  /** The same condition tree as the audience. Absent means always allowed. */
+  @Prop({ type: SchemaTypes.Mixed })
+  when?: Record<string, any> | null
 }
 
 const NotificationVariantSchema =
@@ -97,6 +148,7 @@ export class NotificationDismiss {
   @Prop({ type: String, enum: DISMISS_MODES, default: 'permanent' })
   mode?: DismissMode
 
+  /** Required for snooze. */
   @Prop({ type: Number })
   snoozeHours?: number
 
@@ -121,6 +173,10 @@ export class NotificationFrequency {
 
   @Prop({ type: Number })
   maxImpressionsTotal?: number
+
+  /** How often a page load shows the record. Absent means always. */
+  @Prop({ type: Number, min: 0, max: 1 })
+  chance?: number
 }
 
 const NotificationFrequencySchema =
@@ -223,6 +279,24 @@ export class DashboardNotification {
   /** The browser localStorage key of the legacy banner this record replaces. */
   @Prop({ type: String })
   legacyDismissalKey?: string
+
+  /** More keys of that kind. Two records can name the same key. */
+  @Prop({ type: [String], default: undefined })
+  legacyDismissalKeys?: string[]
+
+  @Prop({ type: String, enum: NOTIFICATION_ICONS })
+  icon?: string
+
+  @Prop({ type: String, enum: NOTIFICATION_SIZES })
+  size?: string
+
+  /** Stays at the top while the page scrolls. */
+  @Prop({ type: Boolean })
+  sticky?: boolean
+
+  /** A Google Form to show inside a pop-up. See EMBED_URL_PREFIX. */
+  @Prop({ type: String })
+  embedUrl?: string
 
   @Prop({ type: NotificationDismissSchema, default: () => ({}) })
   dismiss?: NotificationDismiss

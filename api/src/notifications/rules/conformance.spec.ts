@@ -1,11 +1,7 @@
 import { evaluateCondition, referencedAttributes } from './condition-evaluator'
 import { selectNotifications, Candidate } from './notification-ranker'
 import { validateCondition } from './condition-validator'
-import {
-  interpolateHref,
-  referencedTokens,
-  unknownTokens,
-} from './interpolate-href'
+import { fillLink, textValueNames, unknownValueNames } from './text-values'
 import { ATTRIBUTES, ATTRIBUTES_BY_KEY } from './attributes'
 import {
   CONDITION_CASES,
@@ -46,7 +42,7 @@ describe('selection conformance', () => {
         baseContext: testCase.baseContext ?? {},
         now: new Date(testCase.nowIso ?? SELECTION_DEFAULT_NOW),
         seed: testCase.seed ?? 'seed:2026-09-27',
-        tokens: testCase.tokens,
+        values: testCase.values,
       })
 
       expect(result.served.map((s) => s.key)).toEqual(testCase.expectedServed)
@@ -75,17 +71,17 @@ describe('link token conformance', () => {
   it.each(HREF_CASES.map((c) => [c.name, c] as const))(
     '%s',
     (_name, testCase) => {
-      expect(interpolateHref(testCase.href, testCase.values)).toBe(
-        testCase.expected,
-      )
+      expect(fillLink(testCase.href, testCase.values)).toBe(testCase.expected)
     },
   )
 
   it('reports the tokens an author got wrong', () => {
     const href = 'https://x.example/?a={{user.email}}&b={{user.secret}}'
-    expect(referencedTokens(href)).toEqual(['user.email', 'user.secret'])
-    expect(unknownTokens(href)).toEqual(['user.secret'])
-    expect(unknownTokens('https://x.example/?a={{user.name}}')).toEqual([])
+    expect(textValueNames(href)).toEqual(['user.email', 'user.secret'])
+    expect(unknownValueNames(href, 'link')).toEqual(['user.secret'])
+    expect(
+      unknownValueNames('https://x.example/?a={{user.name}}', 'link'),
+    ).toEqual([])
   })
 })
 

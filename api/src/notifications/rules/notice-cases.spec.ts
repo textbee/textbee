@@ -1,0 +1,223 @@
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { evaluateWhen } from './condition-evaluator'
+import { coversEveryCase, validateCondition } from './condition-validator'
+import {
+  appVersionLabel,
+  deletionIn,
+  deviceNames,
+  outdatedDevices,
+  promotionTexts,
+} from './notice-values'
+import {
+  Candidate,
+  noticeHistory,
+  requiredFacts,
+  selectNotifications,
+} from './notification-ranker'
+import { holdLimit, isOnPaymentHold, planUsage } from './plan-usage'
+import { accountGroup, checkoutGroup, rolloutBucket } from './rollout'
+import { fillLink, fillText, unknownValueNames } from './text-values'
+
+// Shared with the mirrored copy; both must agree.
+const fixture = JSON.parse(
+  readFileSync(join(__dirname, 'notice-cases.json'), 'utf8'),
+)
+const now = new Date(fixture.now)
+const named = (cases: any[]) =>
+  cases.map((c, i) => [c.name ?? `case ${i + 1}`, c])
+
+describe('texts', () => {
+  it.each(named(fixture.texts))('%s', (_name, c: any) => {
+    const filled = fillText(c.template, c.values)
+    expect(filled?.text ?? null).toBe(c.expected)
+    if (filled) expect(filled.dates).toEqual(c.dates ?? {})
+  })
+
+  it.each(named(fixture.links))('link: %s', (_name, c: any) => {
+    expect(fillLink(c.template, c.values)).toBe(c.expected)
+  })
+
+  it.each(named(fixture.unknownNames))('unknown names, %s', (_name, c: any) => {
+    expect(unknownValueNames(c.template, c.place)).toEqual(c.expected)
+  })
+})
+
+describe('values', () => {
+  it.each(named(fixture.devices))('%s', (_name, c: any) => {
+    expect(deviceNames(outdatedDevices(c.devices, c.latest))).toBe(c.expected)
+  })
+
+  it.each(named(fixture.appVersions))('app version, %s', (_name, c: any) => {
+    expect(appVersionLabel(c.versionName, c.versionCode) ?? null).toBe(
+      c.expected,
+    )
+  })
+
+  it.each(named(fixture.deletions))('deletion, %s', (_name, c: any) => {
+    expect(deletionIn(c.requestedAt, now)).toBe(c.expected)
+  })
+
+  it.each(named(fixture.promotions))('promotion: %s', (_name, c: any) => {
+    expect(promotionTexts(c.plan)).toEqual(c.expected)
+  })
+})
+
+describe('variant conditions', () => {
+  it.each(named(fixture.when))('%s', (_name, c: any) => {
+    expect(evaluateWhen(c.when, c.facts)).toBe(c.expected)
+  })
+
+  it.each(named(fixture.coverage))('covers every case: %s', (_name, c: any) => {
+    for (const when of c.whens) expect(validateCondition(when)).toEqual([])
+    expect(coversEveryCase(c.whens.map((when: any) => ({ when })))).toBe(
+      c.expected,
+    )
+  })
+})
+
+const candidate = (over: any): Candidate => ({
+  kind: 'campaign',
+  placement: 'tile',
+  tone: 'info',
+  priority: 0,
+  weight: 1,
+  variants: [{ id: 'v1', title: over.key }],
+  ...over,
+})
+
+describe('selection', () => {
+  it.each(named([...fixture.showing, ...fixture.variants]))(
+    '%s',
+    (_name, c: any) => {
+      const result = selectNotifications({
+        candidates: c.candidates.map(candidate),
+        states: c.states ?? [],
+        settings: {
+          maxTilesAtOnce: 7,
+          maxModalsPerLoad: 1,
+          systemBypassesCap: true,
+          ...c.settings,
+        },
+        baseContext: c.facts ?? {},
+        values: c.values,
+        showing: c.showing,
+        checkoutIntervals: c.checkoutIntervals,
+        now,
+        seed: 'account:load',
+      })
+
+      expect(result.served).toHaveLength(c.expected.length)
+      c.expected.forEach((expected: any, index: number) => {
+        const served: any = result.served[index]
+        for (const [field, value] of Object.entries(expected)) {
+          expect(served[field] ?? null).toEqual(value)
+        }
+      })
+      for (const [key, reason] of Object.entries(c.reasons ?? {})) {
+        expect(result.filtered.find((f) => f.key === key)?.reason).toBe(reason)
+      }
+    },
+  )
+
+  const draw = (seed: string, chance: number) =>
+    selectNotifications({
+      candidates: [candidate({ id: '1', key: 'a', frequency: { chance } })],
+      states: [],
+      settings: { maxTilesAtOnce: 7, maxModalsPerLoad: 1 },
+      baseContext: {},
+      now,
+      seed,
+    }).served.length
+
+  it('draws once per page load, at about the chance of the record', () => {
+    expect(draw('account:load-1', 0.5)).toBe(draw('account:load-1', 0.5))
+    let shown = 0
+    for (let i = 0; i < 1000; i += 1) shown += draw(`account:${i}`, 0.2)
+    expect(shown).toBeGreaterThan(150)
+    expect(shown).toBeLessThan(250)
+  })
+})
+
+describe('what a set of records needs', () => {
+  it('collects from audiences, conditions, texts and links', () => {
+    const needs = requiredFacts([
+      candidate({
+        key: 'a',
+        audience: { attr: 'usage.limitReached', op: 'eq', value: true },
+        embedUrl: 'https://docs.google.com/forms/?n={{user.name}}',
+        variants: [
+          {
+            id: 'v1',
+            title: '{{usage.percent}}',
+            body: '{{promo.line}}',
+            when: { attr: 'subscription.paymentHold', op: 'eq', value: true },
+            actions: [
+              { label: '{{promo.button}}', type: 'checkout', plan: 'pro' },
+              { label: 'b', href: '/?id={{user.id}}' },
+            ],
+          },
+        ],
+      }),
+    ])
+
+    expect([...needs.audience]).toEqual(['usage.limitReached'])
+    expect([...needs.attributes].sort()).toEqual([
+      'promo.proActive',
+      'subscription.paymentHold',
+      'usage.limitReached',
+    ])
+    expect([...needs.values].sort()).toEqual([
+      'promo.button',
+      'promo.line',
+      'usage.percent',
+      'user.id',
+      'user.name',
+    ])
+  })
+
+  it('lists the notices an account closed or clicked', () => {
+    expect(
+      noticeHistory([
+        { key: 'closed', dismissedAt: now },
+        { key: 'done', doneAt: now },
+        { key: 'clicked', clickedAt: now },
+        { key: 'seen' },
+      ]),
+    ).toEqual({
+      'notices.dismissed': ['closed', 'done'],
+      'notices.clicked': ['clicked'],
+    })
+  })
+})
+
+describe('rollout groups', () => {
+  it.each(named(fixture.percentGroups))('%s', (_name, c: any) => {
+    const settings = {
+      engineEnabled: c.engineEnabled ?? false,
+      engineEnabledForUserIds: c.ownAccounts ?? [],
+      rollout: c.percent === null ? undefined : { percent: c.percent },
+    }
+    expect(rolloutBucket(c.accountId)).toBe(c.bucket)
+    expect(accountGroup(settings, c.accountId)).toBe(c.group)
+    expect(checkoutGroup(settings, c.accountId) ?? null).toBe(c.checkout)
+  })
+})
+
+describe('plan usage', () => {
+  it.each(named(fixture.paymentHold))('payment hold: %s', (_name, c: any) => {
+    expect(isOnPaymentHold({ ...c, now })).toBe(c.expected)
+  })
+
+  it.each(named(fixture.holdLimits))('limit on hold, %s', (_name, c: any) => {
+    expect(holdLimit(c.own, c.free)).toBe(c.expected)
+  })
+
+  it.each(named(fixture.planPercent))('percent, %s', (_name, c: any) => {
+    expect(planUsage(c.limit, c.used)).toEqual({
+      planPercent: c.planPercent,
+      limitReached: c.limitReached,
+      shownPercent: c.shownPercent,
+    })
+  })
+})

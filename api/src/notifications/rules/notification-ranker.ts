@@ -1,5 +1,9 @@
-import { evaluateCondition } from './condition-evaluator'
-import { HrefTokenValues, interpolateHref } from './interpolate-href'
+import {
+  evaluateCondition,
+  evaluateWhen,
+  referencedAttributes,
+} from './condition-evaluator'
+import { fillLink, fillText, TextValues, textValueNames } from './text-values'
 import {
   ConditionNode,
   EvaluationContext,
@@ -14,14 +18,36 @@ import {
 
 export type NotificationKind = 'system' | 'campaign'
 export type Placement = 'tile' | 'modal'
-export type DismissMode = 'permanent' | 'snooze' | 'session'
+export type DismissMode = 'permanent' | 'snooze'
+export type ActionType =
+  | 'link'
+  | 'checkout'
+  | 'payment_portal'
+  | 'verify_email'
+  | 'snooze'
+  | 'done'
+export type CheckoutPlan = 'pro' | 'scale'
+export type CheckoutInterval = 'monthly' | 'yearly'
 
 export interface VariantAction {
   label: string
-  href: string
+  /** Absent means link. */
+  type?: ActionType
+  href?: string
   style?: string
   target?: string
   trackAs?: string
+  icon?: string
+  /** For checkout. */
+  plan?: CheckoutPlan
+  /** For snooze. */
+  hours?: number
+  closeOnClick?: boolean
+}
+
+export interface ServedAction extends VariantAction {
+  /** For checkout, set only while a promotion decides it. */
+  interval?: CheckoutInterval
 }
 
 export interface Variant {
@@ -30,6 +56,8 @@ export interface Variant {
   title: string
   body?: string
   actions?: VariantAction[]
+  /** Absent means always allowed. */
+  when?: ConditionNode | null
 }
 
 export interface DismissRule {
@@ -43,6 +71,8 @@ export interface FrequencyRule {
   maxImpressionsPerUser?: number
   minHoursBetweenImpressions?: number
   maxImpressionsTotal?: number
+  /** 0 to 1: how often a page load shows the record. */
+  chance?: number
 }
 
 export interface Candidate {
@@ -60,6 +90,10 @@ export interface Candidate {
   dismiss?: DismissRule | null
   frequency?: FrequencyRule | null
   variants: Variant[]
+  icon?: string
+  size?: string
+  sticky?: boolean
+  embedUrl?: string
   /** All-account totals, for maxImpressionsTotal. */
   stats?: { impressions?: number } | null
   createdAt?: Date | null
@@ -72,6 +106,8 @@ export interface AccountState {
   clickedAt?: Date | null
   dismissedAt?: Date | null
   snoozedUntil?: Date | null
+  /** Closed for good by a done action. */
+  doneAt?: Date | null
 }
 
 export interface SelectionSettings {
@@ -87,13 +123,14 @@ export interface SelectionInput {
   /** Account-level attributes. The state group is added per candidate. */
   baseContext: EvaluationContext
   now: Date
-  /** Stable per account and per day, so chosen copy does not flicker. */
+  /** Stable per account and page load, so a refetch never changes the copy. */
   seed: string
-  /**
-   * Values for the tokens an authored link may carry. Substituted here so the
-   * dashboard keeps receiving finished hrefs and stays a renderer.
-   */
-  tokens?: HrefTokenValues
+  /** Values for the tokens in texts and links. See text-values.ts. */
+  values?: TextValues
+  /** Ids on screen now. The frequency rules do not apply to them. */
+  showing?: string[]
+  /** The billing interval a promotion sells, per plan. */
+  checkoutIntervals?: Partial<Record<CheckoutPlan, CheckoutInterval>>
 }
 
 export interface ServedNotification {
@@ -107,9 +144,15 @@ export interface ServedNotification {
   variantId: string
   title: string
   body?: string
-  actions: VariantAction[]
+  actions: ServedAction[]
   dismissible: boolean
   dismissAfterSeconds?: number
+  /** ISO dates for the {{name}} tokens the dashboard prints. */
+  values?: Record<string, string>
+  icon?: string
+  size?: string
+  sticky?: boolean
+  embedUrl?: string
 }
 
 export interface FilteredNotification {
@@ -127,6 +170,70 @@ export interface SelectionResult {
 
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
+
+/** The only site a pop-up can show inside itself. */
+export const EMBED_URL_PREFIX = 'https://docs.google.com/forms/'
+
+/** What a set of records needs to know about one account. */
+export interface RequiredFacts {
+  /** Attributes of audiences and variant conditions. */
+  attributes: Set<string>
+  /** The ones of audiences only. Without them a record cannot show. */
+  audience: Set<string>
+  /** Names of the live values in texts and links. */
+  values: Set<string>
+}
+
+export function requiredFacts(candidates: Candidate[]): RequiredFacts {
+  const attributes = new Set<string>()
+  const audience = new Set<string>()
+  const values = new Set<string>()
+  for (const candidate of candidates) {
+    for (const key of referencedAttributes(candidate.audience)) {
+      audience.add(key)
+      attributes.add(key)
+    }
+    const texts = [candidate.embedUrl]
+    for (const variant of candidate.variants ?? []) {
+      if (!variant) continue
+      for (const key of referencedAttributes(variant.when)) attributes.add(key)
+      texts.push(variant.title, variant.body)
+      for (const action of variant.actions ?? []) {
+        texts.push(action.label, action.href)
+        // A promotion decides the interval of the checkout.
+        if (action.type === 'checkout' && action.plan === 'pro') {
+          attributes.add('promo.proActive')
+        }
+      }
+    }
+    for (const text of texts) {
+      for (const name of textValueNames(text)) values.add(name)
+    }
+  }
+  return { attributes, audience, values }
+}
+
+/** The notices.* attributes: what this account did with any notification. */
+export function noticeHistory(
+  states: Array<{
+    key: string
+    clickedAt?: Date | null
+    dismissedAt?: Date | null
+    doneAt?: Date | null
+  }>,
+): EvaluationContext {
+  return {
+    'notices.dismissed': states
+      .filter((state) => state.dismissedAt || state.doneAt)
+      .map((state) => state.key),
+    'notices.clicked': states
+      .filter((state) => state.clickedAt)
+      .map((state) => state.key),
+  }
+}
+
+const isClosable = (candidate: Candidate): boolean =>
+  candidate.dismiss?.enabled === true
 
 // xmur3 then mulberry32. Plain integer maths so the two repos produce identical
 // sequences; Math.random would make the copy flicker between refetches, which is
@@ -155,6 +262,7 @@ const daysBetween = (from: number, to: number): number =>
   Math.floor((to - from) / DAY_MS)
 
 function stateContext(
+  candidate: Candidate,
   state: AccountState | undefined,
   now: number,
 ): EvaluationContext {
@@ -163,7 +271,8 @@ function stateContext(
     'state.impressions': state?.impressions ?? 0,
     'state.daysSinceLastImpression':
       lastSeen === null ? undefined : daysBetween(lastSeen, now),
-    'state.wasDismissed': Boolean(state?.dismissedAt),
+    'state.wasDismissed':
+      isClosable(candidate) && Boolean(state?.dismissedAt || state?.doneAt),
     'state.wasClicked': Boolean(state?.clickedAt),
   }
 }
@@ -178,11 +287,11 @@ function weightedKey(seed: string, id: string, weight: number): number {
   return Math.pow(seededUnit(`${seed}:${id}`), 1 / w)
 }
 
-function pickVariant(
+function pickVariant<T extends Variant>(
   candidate: Candidate,
+  variants: T[],
   seed: string,
-): Variant | undefined {
-  const variants = (candidate.variants || []).filter(Boolean)
+): T | undefined {
   if (!variants.length) return undefined
   if (variants.length === 1) return variants[0]
 
@@ -196,6 +305,51 @@ function pickVariant(
     if (cursor <= 0) return variants[i]
   }
   return variants[variants.length - 1]
+}
+
+interface FilledVariant extends Variant {
+  actions: ServedAction[]
+  values: Record<string, string>
+}
+
+/** Null when a live value is missing, so the variant cannot be used. */
+function fillVariant(
+  variant: Variant,
+  input: SelectionInput,
+): FilledVariant | null {
+  const known = input.values ?? {}
+  const dates: Record<string, string> = {}
+  let missing = false
+
+  const text = (template: string): string => {
+    const filled = fillText(template, known)
+    if (!filled) missing = true
+    Object.assign(dates, filled?.dates)
+    return filled?.text ?? ''
+  }
+
+  const title = text(variant.title)
+  const body = variant.body ? text(variant.body) : variant.body
+  // Never drop one: the dashboard sends back its position.
+  const actions = (variant.actions || []).map((action): ServedAction => {
+    const served: ServedAction = { ...action, label: text(action.label) }
+    if (action.href) {
+      served.href = fillLink(action.href, known) ?? undefined
+      if (served.href === undefined) missing = true
+    }
+    const interval =
+      action.type === 'checkout' && input.checkoutIntervals?.[action.plan]
+    if (interval) served.interval = interval
+    return served
+  })
+
+  return missing ? null : { ...variant, title, body, actions, values: dates }
+}
+
+function embedUrl(candidate: Candidate, values?: TextValues): string | undefined {
+  if (candidate.placement !== 'modal' || !candidate.embedUrl) return undefined
+  const url = fillLink(candidate.embedUrl, values)
+  return url?.startsWith(EMBED_URL_PREFIX) ? url : undefined
 }
 
 type Block = { reason: FilterReason; detail?: string } | null
@@ -213,23 +367,42 @@ function scheduleReason(candidate: Candidate, now: number): Block {
   return null
 }
 
-/** Account-level: this account's own history with the record. */
-function accountReason(
+/** This account closed the record, for good or for a while. */
+function closedReason(
   candidate: Candidate,
   state: AccountState | undefined,
   now: number,
 ): Block {
+  // Marks from a time when the record could be closed do not count.
+  if (!isClosable(candidate)) return null
+  if (state?.doneAt) {
+    return { reason: 'dismissed', detail: 'Closed for good by this account.' }
+  }
   const snoozedUntil = asTime(state?.snoozedUntil)
   if (snoozedUntil !== null && snoozedUntil > now) {
     return { reason: 'snoozed', detail: 'Snoozed by this account.' }
   }
-
-  const mode = candidate.dismiss?.mode ?? 'permanent'
-  if (state?.dismissedAt && mode === 'permanent') {
+  if (state?.dismissedAt && candidate.dismiss?.mode !== 'snooze') {
     return { reason: 'dismissed', detail: 'Dismissed by this account.' }
   }
+  return null
+}
 
+/** How often the record may start to show. */
+function frequencyReason(
+  candidate: Candidate,
+  state: AccountState | undefined,
+  now: number,
+  seed: string,
+): Block {
   const frequency = candidate.frequency
+  if (
+    typeof frequency?.chance === 'number' &&
+    seededUnit(`${seed}:chance:${candidate.id}`) > frequency.chance
+  ) {
+    return { reason: 'not_drawn', detail: 'Not picked on this page load.' }
+  }
+
   const impressions = state?.impressions ?? 0
   if (
     typeof frequency?.maxImpressionsPerUser === 'number' &&
@@ -272,11 +445,12 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
   const stateById = new Map(
     (input.states || []).map((s) => [String(s.notificationId), s]),
   )
+  const showing = new Set(input.showing ?? [])
   const filtered: FilteredNotification[] = []
 
   interface Eligible {
     candidate: Candidate
-    variant: Variant
+    variant: FilledVariant
     sortKey: number
   }
   const eligible: Eligible[] = []
@@ -289,7 +463,7 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     // already-loaded context, so this costs nothing worth saving.
     const context: EvaluationContext = {
       ...input.baseContext,
-      ...stateContext(state, now),
+      ...stateContext(candidate, state, now),
     }
     const audience = evaluateCondition(candidate.audience, context)
 
@@ -320,7 +494,11 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       continue
     }
 
-    const block = accountReason(candidate, state, now)
+    const block =
+      closedReason(candidate, state, now) ??
+      (showing.has(String(candidate.id))
+        ? null
+        : frequencyReason(candidate, state, now, input.seed))
     if (block) {
       filtered.push({
         id: candidate.id,
@@ -331,13 +509,23 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       continue
     }
 
-    const variant = pickVariant(candidate, input.seed)
+    const allowed = (candidate.variants || []).filter(
+      (each) => each && evaluateWhen(each.when, context),
+    )
+    const usable = allowed
+      .map((each) => fillVariant(each, input))
+      .filter((each) => each !== null)
+    const variant = pickVariant(candidate, usable, input.seed)
     if (!variant) {
       filtered.push({
         id: candidate.id,
         key: candidate.key,
-        reason: 'disabled',
-        detail: 'No content to show.',
+        ...(allowed.length
+          ? {
+              reason: 'missing_value' as const,
+              detail: 'A value in the text is missing for this account.',
+            }
+          : { reason: 'disabled' as const, detail: 'No content to show.' }),
         trace: audience.trace,
       })
       continue
@@ -374,15 +562,24 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     return a.candidate.id < b.candidate.id ? -1 : 1
   })
 
+  // An open pop-up keeps the place, whatever ranks above it now. The dashboard
+  // closes it only when it is no longer in the feed.
+  const isOpenModal = ({ candidate }: Eligible) =>
+    candidate.placement === 'modal' && showing.has(String(candidate.id))
+  const ordered = [
+    ...eligible.filter(isOpenModal),
+    ...eligible.filter((item) => !isOpenModal(item)),
+  ]
+
   const served: ServedNotification[] = []
   const usedGroups = new Set<string>()
   const shown: Record<Placement, number> = { tile: 0, modal: 0 }
   const capFor = (placement: Placement) =>
     placement === 'tile'
       ? input.settings.maxTilesAtOnce
-      : input.settings.maxModalsPerLoad
+      : Math.min(input.settings.maxModalsPerLoad, 1)
 
-  for (const item of eligible) {
+  for (const item of ordered) {
     const { candidate, variant } = item
 
     const group = candidate.group || ''
@@ -397,7 +594,11 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     }
 
     const isSystem = candidate.kind === 'system'
-    const bypasses = isSystem && Boolean(input.settings.systemBypassesCap)
+    const bypasses =
+      isSystem &&
+      Boolean(input.settings.systemBypassesCap) &&
+      // Two pop-ups never open together.
+      (candidate.placement === 'tile' || shown.modal === 0)
     if (!bypasses && shown[candidate.placement] >= capFor(candidate.placement)) {
       filtered.push({
         id: candidate.id,
@@ -422,15 +623,17 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       variantId: variant.id,
       title: variant.title,
       body: variant.body,
-      actions: (variant.actions || []).map((action) => ({
-        ...action,
-        href: interpolateHref(action.href, input.tokens),
-      })),
+      actions: variant.actions,
       // Opt in, not opt out: a record is dismissible only if it says so. The
       // operational alerts leave this off, which is why a past-due warning
       // cannot be cleared away.
-      dismissible: candidate.dismiss?.enabled === true,
+      dismissible: isClosable(candidate),
       dismissAfterSeconds: candidate.dismiss?.requireSeconds,
+      values: Object.keys(variant.values).length ? variant.values : undefined,
+      icon: candidate.icon,
+      size: candidate.size,
+      sticky: candidate.sticky,
+      embedUrl: embedUrl(candidate, input.values),
     })
   }
 
