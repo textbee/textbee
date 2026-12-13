@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react'
 
 export const SEEN_AFTER_MS = 1000
+const VISIBLE_PART = 0.5
 
 /**
  * Calls onSeen once, after the element was on screen for one second in a
@@ -41,10 +42,12 @@ export function useSeen(
     const observer = canObserve
       ? new IntersectionObserver(
           (entries) => {
-            onScreen = entries[entries.length - 1].isIntersecting
+            const { isIntersecting, intersectionRatio } =
+              entries[entries.length - 1]
+            onScreen = isIntersecting && intersectionRatio >= VISIBLE_PART
             update()
           },
-          { threshold: 0.5 },
+          { threshold: VISIBLE_PART },
         )
       : null
     if (element?.current) observer?.observe(element.current)

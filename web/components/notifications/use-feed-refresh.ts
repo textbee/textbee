@@ -1,8 +1,13 @@
 import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { queryKeys } from '@/lib/api'
+import {
+  queryKeys,
+  type NotificationFeed,
+  type SmsPermissionStatus,
+} from '@/lib/api'
 
 const REFRESH_WINDOW_MS = 500
+const SMS_PERMISSION_NOTICE = 'sms-permission-missing'
 
 // A change here can start or end a notice. The plan card in the sidebar keeps
 // the first three loaded on every page of the dashboard.
@@ -16,7 +21,8 @@ const WATCHED = [
 /**
  * Reloads the feed when one of the watched answers is different from before.
  * Everything within half a second is one request. The same answer again keeps
- * its identity in the cache, so it starts none.
+ * its identity in the cache, so it starts none. The first SMS permission answer
+ * comes after the feed, so it is compared with what the feed shows.
  */
 export function useFeedRefresh(userId: string, enabled: boolean): void {
   const queryClient = useQueryClient()
@@ -44,7 +50,20 @@ export function useFeedRefresh(userId: string, enabled: boolean): void {
       const before = answers.get(name)
       const after = event.query.state.data
       answers.set(name, after)
-      if (before !== undefined && before !== after) refresh()
+      if (before !== undefined) {
+        if (before !== after) refresh()
+        return
+      }
+      if (name !== queryKeys.smsPermissionStatus[0]) return
+      const feed = queryClient.getQueryData<NotificationFeed>(
+        queryKeys.notificationFeed(userId),
+      )
+      if (!feed) return
+      const shown = feed.notifications.some(
+        ({ key: notice }) => notice === SMS_PERMISSION_NOTICE,
+      )
+      const needed = (after as SmsPermissionStatus).needsSmsPermission === true
+      if (shown !== needed) refresh()
     })
     return () => {
       unsubscribe()

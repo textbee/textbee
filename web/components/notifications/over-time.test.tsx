@@ -403,3 +403,61 @@ describe('a new answer of the account data', () => {
     expect(requests.at(-1)!.get('load')).toBe(requests[0].get('load'))
   })
 })
+
+describe('the first answer about the SMS permission', () => {
+  const sms = serveNotice('sms-permission-missing', { values: VALUES })
+  const phoneSays = (needsSmsPermission: boolean) =>
+    server.use(
+      http.get(`${API}${ApiEndpoints.gateway.smsPermissionStatus()}`, () =>
+        HttpResponse.json({ data: { needsSmsPermission } }),
+      ),
+    )
+  const answered = () =>
+    waitFor(() =>
+      expect(
+        queryClient.getQueryData(queryKeys.smsPermissionStatus),
+      ).toBeDefined(),
+    )
+
+  it('reloads the feed when the notice is no longer needed', async () => {
+    phoneSays(false)
+    feed = [sms]
+    load()
+    await screen.findByText(sms.title)
+    feed = []
+    await waitFor(() => expect(screen.queryByText(sms.title)).toBeNull(), {
+      timeout: 2000,
+    })
+  })
+
+  it('reloads the feed when the notice is missing', async () => {
+    phoneSays(true)
+    feed = [other]
+    load()
+    await screen.findByText('Another notice')
+    feed = [sms, other]
+    await screen.findByText(sms.title, {}, { timeout: 2000 })
+  })
+
+  it.each([
+    ['both say yes', true, () => [sms]],
+    ['both say no', false, () => [other]],
+  ])('reloads nothing when %s', async (_name, needed, list) => {
+    phoneSays(needed)
+    feed = list()
+    load()
+    await screen.findByText(feed[0].title)
+    await answered()
+    await pause(800)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('reloads once when the feed keeps its opinion', async () => {
+    phoneSays(true)
+    feed = [other]
+    load()
+    await answered()
+    await pause(1800)
+    expect(requests).toHaveLength(2)
+  })
+})

@@ -153,7 +153,12 @@ describe('the first answer decides', () => {
   it('does not take a failed request as an answer', async () => {
     answer = 'error'
     load()
-    await waitFor(() => expect(asked).toBe(1))
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(queryKeys.notificationFeed(mockUser.id))?.status,
+      ).toBe('error'),
+    )
+    expect(asked).toBe(1)
     expect(screen.getByText(OLD)).toBeInTheDocument()
     answer = 'on'
     await ask()
