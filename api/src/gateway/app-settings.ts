@@ -63,6 +63,8 @@ export const APP_SETTINGS = {
   deviceLinksInDashboard: { type: 'boolean', env: 'DEVICE_LINKS_IN_DASHBOARD', default: false, target: 'server', deviceOverride: false },
   deviceLinksMinVersionCode: { type: 'integer', env: 'DEVICE_LINKS_MIN_VERSION_CODE', default: 0, min: 0, max: INT32_MAX, target: 'server', deviceOverride: false },
   deviceLinksAutoOpenBrowser: { type: 'boolean', env: 'DEVICE_LINKS_AUTO_OPEN_BROWSER', default: false, target: 'server', deviceOverride: false },
+  // Days a sign-in key revoked by a takeover still serves its device as a replaced install; 0 turns it off
+  replacedKeyServeDays: { type: 'integer', env: 'REPLACED_KEY_SERVE_DAYS', default: 90, min: 0, max: 3650, target: 'server', deviceOverride: true },
 } satisfies Record<string, SettingSpec>
 
 export type SettingKey = keyof typeof APP_SETTINGS
