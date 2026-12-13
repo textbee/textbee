@@ -1611,6 +1611,47 @@ describe('NotificationsService actions that close', () => {
   })
 
   it.each([
+    ['closes the notice', (t: ReturnType<typeof withStates>) => press(t, 0), 1],
+    [
+      'leaves it open',
+      (t: ReturnType<typeof withStates>) =>
+        t.service.recordEvents(user(), [
+          {
+            notificationId: String(NOTIFICATION_ID),
+            type: 'click',
+            variantId: 'v1',
+          },
+        ]),
+      0,
+    ],
+  ])('counts one click of a link that %s', async (_name, click, closes) => {
+    const t = withStates(survey)
+
+    await click(t)
+
+    const totals: Record<string, number> = {}
+    const updates = [
+      ...t.notificationModel.updateOne.mock.calls.map(([, update]) => update),
+      ...t.notificationModel.bulkWrite.mock.calls.flatMap(([ops]) =>
+        ops.map((op: any) => op.updateOne.update),
+      ),
+    ]
+    for (const { $inc } of updates) {
+      for (const [path, by] of Object.entries<number>($inc)) {
+        totals[path] = (totals[path] ?? 0) + by
+      }
+    }
+    expect(totals['stats.clicks']).toBe(1)
+    expect(totals['stats.byVariant.v1.clicks']).toBe(1)
+    expect(totals['stats.dismisses'] ?? 0).toBe(closes)
+
+    const daily = t.metrics.recordEvent.mock.calls.map(([event]) => event)
+    expect(daily.filter((event) => event.type === 'click')).toEqual([
+      expect.objectContaining({ notificationId: String(NOTIFICATION_ID) }),
+    ])
+  })
+
+  it.each([
     ['an action that is not there', { actionIndex: 9, variantId: 'v1' }],
     ['an unknown variant', { actionIndex: 1, variantId: 'nope' }],
     ['no variant', { actionIndex: 1 }],
