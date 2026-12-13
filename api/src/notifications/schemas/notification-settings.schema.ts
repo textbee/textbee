@@ -70,13 +70,6 @@ export class NotificationSettings {
   latestAppVersionCode: number
 
   /**
-   * When the insert of the default notifications into an empty collection began.
-   * Until defaultNoticesAt is set too, the next start goes on with it.
-   */
-  @Prop({ type: Date })
-  defaultNoticesStartedAt?: Date
-
-  /**
    * When they were all stored, or not needed. Once set, they are never stored
    * again, also after an operator deletes every notification.
    */

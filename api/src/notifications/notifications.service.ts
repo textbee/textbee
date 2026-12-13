@@ -162,8 +162,8 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /**
-   * Gives a new install its notifications, once. Only a collection that was empty
-   * at first gets them, and the settings remember it, so nothing an operator
+   * Gives a new install its notifications, once. One record of somebody else is
+   * enough to get none, and the settings remember it, so nothing an operator
    * wrote, changed or deleted is touched. An insert that stored only some of them
    * goes on at the next start.
    */
@@ -171,21 +171,18 @@ export class NotificationsService implements OnModuleInit {
     try {
       const settings = await this.getSettings()
       if (settings.defaultNoticesAt) return
-      if (!settings.defaultNoticesStartedAt) {
-        const inUse = await this.notificationModel.exists({})
-        const { modifiedCount } = await this.settingsModel.updateOne(
-          { scope: 'default', defaultNoticesStartedAt: null },
-          {
-            $set: inUse
-              ? { defaultNoticesAt: new Date() }
-              : { defaultNoticesStartedAt: new Date() },
-          },
-        )
-        // With no match another process has just started, so the records are its
-        // own first ones.
-        if (inUse && modifiedCount) return
-      }
-      await this.storeDefaultNotices()
+      // The id comes from the key, so processes that start together cannot store
+      // one twice, also before the unique index exists.
+      const records = DEFAULT_NOTICES.map((notice) => ({
+        ...notice,
+        _id: new Types.ObjectId(
+          createHash('sha256').update(notice.key).digest('hex').slice(0, 24),
+        ),
+      }))
+      const inUse = await this.notificationModel.exists({
+        _id: { $nin: records.map((record) => record._id) },
+      })
+      if (!inUse) await this.storeDefaultNotices(records)
       await this.settingsModel.updateOne(
         { scope: 'default' },
         { $set: { defaultNoticesAt: new Date() } },
@@ -197,16 +194,8 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
-  private async storeDefaultNotices(): Promise<void> {
+  private async storeDefaultNotices(records: object[]): Promise<void> {
     try {
-      // The id comes from the key, so processes that start together cannot store
-      // one twice, also before the unique index exists.
-      const records = DEFAULT_NOTICES.map((notice) => ({
-        ...notice,
-        _id: new Types.ObjectId(
-          createHash('sha256').update(notice.key).digest('hex').slice(0, 24),
-        ),
-      }))
       await this.notificationModel.insertMany(records, { ordered: false })
       this.clearCandidateCache()
       this.logger.log(`Stored ${records.length} default notifications`)

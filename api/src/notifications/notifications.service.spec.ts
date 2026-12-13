@@ -1361,9 +1361,11 @@ describe('NotificationsService default notifications', () => {
     const rows = new Map<string, any>()
     /** Keys the database does not take now. */
     const refused = new Set<string>()
-    t.notificationModel.exists = jest.fn(async () =>
-      rows.size ? { _id: 'x' } : null,
-    )
+    t.notificationModel.exists = jest.fn(async (filter: any) => {
+      const defaults = filter._id.$nin.map(String)
+      const other = [...rows.keys()].find((id) => !defaults.includes(id))
+      return other ? { _id: other } : null
+    })
     t.notificationModel.insertMany = jest.fn(async (records: any[]) => {
       const writeErrors: any[] = []
       for (const record of records) {
@@ -1374,12 +1376,8 @@ describe('NotificationsService default notifications', () => {
       }
       if (writeErrors.length) throw { code: writeErrors[0].code, writeErrors }
     })
-    t.settingsModel.updateOne = jest.fn(async (filter: any, update: any) => {
-      if ('defaultNoticesStartedAt' in filter) {
-        if (t.settings.defaultNoticesStartedAt) return { modifiedCount: 0 }
-      }
+    t.settingsModel.updateOne = jest.fn(async (_filter: any, update: any) => {
       Object.assign(t.settings, update.$set)
-      return { modifiedCount: 1 }
     })
     // As the database does: a read gives a copy.
     t.settingsModel.findOne.mockImplementation(async () => ({ ...t.settings }))
@@ -1421,6 +1419,33 @@ describe('NotificationsService default notifications', () => {
     await t.service.insertDefaultNotices()
     expect(t.rows.size).toBe(0)
     expect(t.notificationModel.insertMany).not.toHaveBeenCalled()
+  })
+
+  it('adds nothing when several processes start on a collection in use', async () => {
+    const t = withCollection()
+    t.rows.set('own', { key: 'own' })
+
+    await Promise.all(
+      Array.from({ length: 4 }, () => t.service.insertDefaultNotices()),
+    )
+
+    expect([...t.rows.keys()]).toEqual(['own'])
+    expect(t.notificationModel.insertMany).not.toHaveBeenCalled()
+    expect(t.settings.defaultNoticesAt).toBeInstanceOf(Date)
+  })
+
+  it('does not go on with a part once an operator added a record', async () => {
+    const t = withCollection()
+    t.refused.add(DEFAULT_NOTICES.at(-1).key)
+    await t.service.insertDefaultNotices()
+    t.refused.clear()
+    t.rows.set('own', { key: 'own' })
+
+    await t.service.insertDefaultNotices()
+
+    expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
+    expect(t.notificationModel.insertMany).toHaveBeenCalledTimes(1)
+    expect(t.settings.defaultNoticesAt).toBeInstanceOf(Date)
   })
 
   it('stores each one once when several processes start together', async () => {
@@ -1467,15 +1492,17 @@ describe('NotificationsService default notifications', () => {
 
   it('goes on when another process has just stored the first ones', async () => {
     const t = withCollection()
-    t.notificationModel.exists.mockImplementation(async () => {
-      t.settings.defaultNoticesStartedAt = new Date()
-      t.rows.set('first', { key: 'first' })
-      return { _id: 'first' }
-    })
-
+    t.refused.add(DEFAULT_NOTICES.at(-1).key)
     await t.service.insertDefaultNotices()
+    t.refused.clear()
 
-    expect(t.rows.size).toBe(DEFAULT_NOTICES.length + 1)
+    await Promise.all([
+      t.service.insertDefaultNotices(),
+      t.service.insertDefaultNotices(),
+    ])
+
+    expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
+    expect(t.error).toHaveBeenCalledTimes(1)
   })
 
   it('never stops the start of the API', async () => {
