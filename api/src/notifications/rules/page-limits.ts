@@ -25,7 +25,11 @@ export function feedLimits(settings: Partial<PageLimits>): PageLimits {
   }
 }
 
-const trimmed = (path: string): string => path.replace(/\/+$/, '') || '/'
+const trimmed = (path: string): string => {
+  let end = path.length
+  while (end > 1 && path[end - 1] === '/') end -= 1
+  return path.slice(0, end)
+}
 
 /** "/dashboard/messaging/*" is that page and everything below it. */
 export function isOnPage(pages: string[] | undefined, path: string): boolean {

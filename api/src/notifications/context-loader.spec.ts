@@ -895,6 +895,25 @@ describe('live values', () => {
     })
   })
 
+  it('cuts long names an account wrote', async () => {
+    const long = `${'\n'.repeat(1000)}${'x'.repeat(1000)}`
+    const { values } = await ask(
+      {
+        reporting: [
+          {
+            _id: 'device-1',
+            name: long,
+            appStateInfo: { hasSendSmsPermission: false, lastUpdated: NOW },
+            lastHeartbeat: NOW,
+          },
+        ],
+      },
+      account({ name: long }),
+    )
+    expect(values['user.name']).toBe('x'.repeat(100))
+    expect(values['device.onName']).toBe(` on ${'x'.repeat(100)}`)
+  })
+
   it('has no deletion time without a request', async () => {
     const { values } = await ask({})
     expect(values['account.deletionIn']).toBeUndefined()

@@ -2,6 +2,8 @@
 // outside this repository. The texts are the same as in the dashboard's built-in
 // messages.
 
+import { cleanText } from './text-values'
+
 const DAY_MS = 24 * 60 * 60 * 1000
 const DELETION_WINDOW_DAYS = 30
 
@@ -33,8 +35,9 @@ export function outdatedDevices<T extends VersionedDevice>(
 
 /** Custom name first, hardware in brackets: "Office phone (Samsung SM-A515F)". */
 export function deviceName(device: VersionedDevice): string {
-  const hardware = `${device.brand ?? ''} ${device.model ?? ''}`.trim()
-  const custom = device.name?.trim()
+  const brand = cleanText(device.brand)
+  const hardware = `${brand} ${cleanText(device.model)}`.trim()
+  const custom = cleanText(device.name)
   if (!custom || custom === hardware) return hardware
   return hardware ? `${custom} (${hardware})` : custom
 }

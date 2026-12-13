@@ -29,7 +29,7 @@ import {
   PromotionTexts,
 } from './rules/notice-values'
 import { planUsage } from './rules/plan-usage'
-import { TextValues } from './rules/text-values'
+import { cleanText, TextValues } from './rules/text-values'
 import { EvaluationContext } from './rules/types'
 import { allowancePercent } from './rules/usage-window'
 import { NotificationSettings } from './schemas/notification-settings.schema'
@@ -43,6 +43,8 @@ import { NotificationSettings } from './schemas/notification-settings.schema'
 
 // A slow promotion lookup must not hold up the feed.
 const PROMOTION_WAIT_MS = 300
+
+const MAX_EMAIL_LENGTH = 320
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -195,13 +197,15 @@ export class NotificationContextLoader {
       context['sending.permissionSource'] = sending?.source ?? 'failure'
     }
 
+    const deviceOnName = cleanText(sending?.deviceName)
+
     return {
       context,
       values: {
         ...this.accountValues(user, settings, now),
         ...this.usageValues(usage),
         ...this.promotionValues(promotion),
-        'device.onName': sending?.deviceName ? ` on ${sending.deviceName}` : '',
+        'device.onName': deviceOnName ? ` on ${deviceOnName}` : '',
         'devices.outdatedNames': devices?.length
           ? deviceNames(devices)
           : undefined,
@@ -222,8 +226,8 @@ export class NotificationContextLoader {
   ): TextValues {
     return {
       'user.id': String(user._id),
-      'user.name': user.name,
-      'user.email': user.email,
+      'user.name': cleanText(user.name),
+      'user.email': cleanText(user.email, MAX_EMAIL_LENGTH),
       'app.latestVersion': appVersionLabel(
         settings.latestAppVersionName,
         settings.latestAppVersionCode,

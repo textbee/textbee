@@ -23,7 +23,13 @@ import {
   isInAudienceShare,
   rolloutBucket,
 } from './rollout'
-import { fillLink, fillText, unknownValueNames } from './text-values'
+import {
+  cleanText,
+  fillLink,
+  fillText,
+  unknownValueNames,
+  usesVolatileValue,
+} from './text-values'
 
 // Shared with the mirrored copy; both must agree.
 const fixture = JSON.parse(
@@ -52,6 +58,71 @@ describe('texts', () => {
 
   it.each(named(fixture.unknownNames))('unknown names, %s', (_name, c: any) => {
     expect(unknownValueNames(c.template, c.place)).toEqual(c.expected)
+  })
+})
+
+describe('very long texts', () => {
+  const SIZE = 1024 * 1024
+  const floods = [
+    ['line breaks', '\n'],
+    ['Windows line breaks', '\r\n'],
+    ['spaces', ' '],
+    ['line breaks and spaces', '\n '],
+    ['open tokens', '{{'],
+    ['open tokens with a name', '{{a'],
+    ['stars', '*'],
+    ['slashes', '/'],
+  ].flatMap(([name, part]) => {
+    const flood = part.repeat(SIZE / part.length)
+    return [
+      [`${name} only`, flood],
+      [`${name} before a text`, `${flood}x`],
+      [`${name} after a token`, `{{${flood}x`],
+      [`${name} after a fallback`, `{{usage.used|${flood}x`],
+    ]
+  })
+  const quick = (work: () => unknown) => {
+    // The best of 3, so a busy machine does not fail the test.
+    const times = [1, 2, 3].map(() => {
+      const startedAt = performance.now()
+      work()
+      return performance.now() - startedAt
+    })
+    expect(Math.min(...times)).toBeLessThan(50)
+  }
+
+  it.each(floods)('a name of %s is quick and short', (_name, flood) => {
+    const device = { name: flood, brand: flood, model: flood }
+    quick(() => {
+      expect(cleanText(flood).length).toBeLessThanOrEqual(100)
+      expect(deviceNames([device, device, device]).length).toBeLessThan(1000)
+    })
+  })
+
+  it.each(floods)('a text of %s is quick', (_name, flood) => {
+    const values = { 'devices.outdatedNames': deviceNames([{ name: flood }]) }
+    quick(() => fillText(flood, {}))
+    quick(() => fillText(flood, {}, { formatted: true }))
+    quick(() => unknownValueNames(flood, 'text'))
+    quick(() => usesVolatileValue(flood))
+    quick(() => fillLink(flood, {}))
+    quick(() => isOnPage([flood], flood))
+    quick(() =>
+      fillText('{{devices.outdatedNames}}', values, { formatted: true }),
+    )
+  })
+
+  it.each([
+    ['  Office \n\t phone ', 'Office phone'],
+    ['a'.repeat(101), 'a'.repeat(100)],
+    ['\u{1F4F1}'.repeat(101), '\u{1F4F1}'.repeat(100)],
+    ['half \ud83d emoji', 'half \ufffd emoji'],
+    [null, ''],
+  ])('cleans %p', (value, expected) => {
+    expect(cleanText(value)).toBe(expected)
+    expect(() =>
+      fillLink('{{user.name}}', { 'user.name': cleanText(value) }),
+    ).not.toThrow()
   })
 })
 

@@ -104,6 +104,28 @@ export function unknownValueNames(
   return broken ? [...unknown, '{{'] : unknown
 }
 
+const MAX_NAME_LENGTH = 100
+
+/**
+ * A value an account wrote, such as a device name: one line, and never long.
+ * Always use this before such a value goes anywhere else.
+ */
+export function cleanText(
+  value: string | null | undefined,
+  maxLength = MAX_NAME_LENGTH,
+): string {
+  const line = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  // By character, so an emoji is never cut in half. Half of one cannot go into
+  // a link.
+  return [...line.slice(0, maxLength * 2)]
+    .slice(0, maxLength)
+    .join('')
+    .replace(/\p{Surrogate}/gu, '\ufffd')
+    .trim()
+}
+
 // A value that looks like a date token would be filled in by the dashboard, so
 // an invisible character splits its braces.
 const asPlainText = (value: string | number): string =>
@@ -122,7 +144,16 @@ export const usesVolatileValue = (
 // The body accepts bold, links, lists and line breaks. A device name or a
 // promotion label must never be read as one of them.
 const escapeFormatting = (value: string): string =>
-  value.replace(/\s*[\r\n]+\s*/g, ' ').replace(/[\\*[\]()-]/g, '\\$&')
+  value
+    .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? ' ' : space))
+    .replace(/[\\*[\]()-]/g, '\\$&')
+
+// Without a regular expression, which needs very long for many line breaks.
+const withoutEmptyLastLines = (text: string): string => {
+  const end = text.trimEnd().length
+  const lineBreak = text.slice(end).search(/\r?\n/)
+  return lineBreak < 0 ? text : text.slice(0, end + lineBreak)
+}
 
 export interface FilledText {
   text: string
@@ -166,7 +197,7 @@ export function fillText(
   if (missing) return null
   // An optional last line, such as a promotion, leaves no gap when it is empty.
   const kept = formatted ? text.replace(/\*{4}/g, '') : text
-  return { text: kept.replace(/(?:\r?\n[ \t]*)+$/, ''), dates }
+  return { text: withoutEmptyLastLines(kept), dates }
 }
 
 /**
