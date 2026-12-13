@@ -1706,6 +1706,27 @@ describe('NotificationsService actions that close', () => {
     expect(t.rows.size).toBe(0)
   })
 
+  it.each([undefined, null, 0, -1, NaN])(
+    'shows no close button for a snooze of %p hours',
+    async (snoozeHours) => {
+      const t = withStates({
+        ...survey,
+        dismiss: { enabled: true, mode: 'snooze', snoozeHours },
+      })
+      const feed = await t.service.getFeed(user(), V2)
+
+      expect(feed.notifications[0].dismissible).toBe(false)
+      await expect(
+        t.service.dismiss(user(), String(NOTIFICATION_ID)),
+      ).rejects.toThrow('no time to come back')
+    },
+  )
+
+  it('shows the close button for a snooze with hours', async () => {
+    const feed = await withStates(survey).service.getFeed(user(), V2)
+    expect(feed.notifications[0].dismissible).toBe(true)
+  })
+
   it('closes nothing that cannot be closed, on any path', async () => {
     const t = withStates({ ...survey, dismiss: { enabled: false } })
     for (const input of [

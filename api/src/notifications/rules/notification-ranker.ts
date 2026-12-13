@@ -287,6 +287,11 @@ export function noticeHistory(
 const isClosable = (candidate: Candidate): boolean =>
   candidate.dismiss?.enabled === true
 
+/** A snooze without hours could not be stored, so the X button would fail. */
+const hasCloseButton = (candidate: Candidate): boolean =>
+  isClosable(candidate) &&
+  (candidate.dismiss.mode !== 'snooze' || candidate.dismiss.snoozeHours > 0)
+
 // xmur3 then mulberry32. Plain integer maths so the two repos produce identical
 // sequences; Math.random would make the copy flicker between refetches, which is
 // a real defect in the banners this replaces.
@@ -762,7 +767,7 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       // Opt in, not opt out: a record is dismissible only if it says so. The
       // operational alerts leave this off, which is why a past-due warning
       // cannot be cleared away.
-      dismissible: isClosable(candidate),
+      dismissible: hasCloseButton(candidate),
       dismissAfterSeconds: candidate.dismiss?.requireSeconds,
       values: Object.keys(variant.values).length ? variant.values : undefined,
       icon: candidate.icon,
