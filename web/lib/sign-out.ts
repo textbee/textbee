@@ -7,6 +7,7 @@ import { signOut } from 'next-auth/react'
 import { Routes } from '@/config/routes'
 import { safeRedirect } from '@/lib/auth-redirect'
 import { loadPage } from '@/lib/device-link'
+import { forgetFeedCopies } from '@/lib/notices/feed-copy'
 
 export const SIGN_OUT_FAILED_TEXT =
   'Could not log out. Check your connection and try again.'
@@ -46,6 +47,7 @@ export async function signOutTo(
     signedOut = false
   }
   if (signedOut || loadOnFailure) {
+    forgetFeedCopies()
     loadPage(safeRedirect(path, window.location.origin) ?? Routes.login)
   }
   return signedOut
