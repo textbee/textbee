@@ -1,9 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { NOTIFICATION_ICONS } from './rules/icons'
 import {
   ACTION_TYPES,
   CHECKOUT_PLANS,
   MAX_SNOOZE_HOURS,
-  NOTIFICATION_ICONS,
   NOTIFICATION_SIZES,
 } from './schemas/dashboard-notification.schema'
 

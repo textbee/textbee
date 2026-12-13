@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document, SchemaTypes, Types } from 'mongoose'
+import { NOTIFICATION_ICONS } from '../rules/icons'
 import {
   ActionType,
   CheckoutPlan,
@@ -43,20 +44,6 @@ export const ACTION_TYPES: ActionType[] = [
 export const ROTATIONS: Rotation[] = ['load', 'day', 'account']
 export const CHECKOUT_PLANS: CheckoutPlan[] = ['pro', 'scale']
 export const NOTIFICATION_SIZES = ['regular', 'compact'] as const
-/** For a notification and for its actions. The dashboard maps each to an icon. */
-export const NOTIFICATION_ICONS = [
-  'alert-triangle',
-  'arrow-up-right',
-  'bell-ring',
-  'book-open',
-  'credit-card',
-  'download',
-  'mail',
-  'message-square',
-  'shield-alert',
-  'smartphone',
-  'sparkles',
-] as const
 export const MAX_SNOOZE_HOURS = 8760
 export const MAX_ACTIONS = 4
 export const MAX_VARIANTS = 10

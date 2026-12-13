@@ -2,6 +2,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { evaluateCondition, evaluateWhen } from './condition-evaluator'
 import { coversEveryCase, validateCondition } from './condition-validator'
+import { NOTIFICATION_ICONS } from './icons'
 import {
   appVersionLabel,
   deletionIn,
@@ -409,6 +410,15 @@ describe('left out only because a lookup failed', () => {
       expect(result.filtered.find((f) => f.key === key)?.reason).toBe(reason)
     }
   })
+})
+
+it('names each icon once, in order, as lucide does', () => {
+  expect([...NOTIFICATION_ICONS]).toEqual(
+    [...new Set(NOTIFICATION_ICONS)].sort(),
+  )
+  for (const name of NOTIFICATION_ICONS) {
+    expect(name).toMatch(/^[a-z]+(-[a-z]+)*$/)
+  }
 })
 
 describe('what a set of records needs', () => {
