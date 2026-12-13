@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document, SchemaTypes, Types } from 'mongoose'
+import { NoticeGroup } from '../../notifications/rules/rollout'
 import { User } from '../../users/schemas/user.schema'
 
 export type CheckoutAttemptDocument = CheckoutAttempt & Document
@@ -44,6 +45,11 @@ export class CheckoutAttempt {
   // Polar discount on the checkout, null when none.
   @Prop({ type: String })
   discountId?: string | null
+
+  // Which notification system the account had. Absent while no rollout runs,
+  // except for own accounts.
+  @Prop({ type: String, enum: ['own', 'new', 'old'] })
+  noticeGroup?: NoticeGroup
 
   @Prop({ type: Date })
   completedAt?: Date

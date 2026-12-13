@@ -270,12 +270,24 @@ export type NotificationTone =
   | 'critical'
   | 'promo'
 
+// Every field the server can leave out is optional, and an unknown type is never
+// shown. See lib/notices/actions.ts.
 export interface NotificationAction {
   label: string
-  href: string
+  /** Absent means link. */
+  type?: string
+  href?: string
   style?: string
   target?: string
   trackAs?: string
+  icon?: string
+  /** For checkout. */
+  plan?: string
+  interval?: string
+  /** For snooze. Only to show: the server uses its own value. */
+  hours?: number
+  /** Absent means true in a pop-up and false in a bar. */
+  closeOnClick?: boolean
 }
 
 export interface ServedNotification {
@@ -289,6 +301,25 @@ export interface ServedNotification {
   variantId: string
   title: string
   body?: string
+  /** ISO dates for the {{name}} tokens in title, body and labels. */
+  values?: Record<string, string>
+  icon?: string
+  /** Absent means compact. */
+  size?: 'regular' | 'compact'
+  sticky?: boolean
+  /** A Google Form to show in a pop-up. */
+  embedUrl?: string
+  imageUrl?: string
+  /** Dashboard paths that show it. Absent means every page. */
+  pages?: string[]
+  showAfterSeconds?: number
+  /** Shows also when the limit of bars is reached. */
+  skipsLimit?: boolean
+  /** One page shows only the first notification of a group. */
+  group?: string
+  /** Holds a value that gets old fast, so it never shows from the stored copy. */
+  volatile?: boolean
+  /** The position of an action is its actionIndex in a dismissal. */
   actions: NotificationAction[]
   dismissible: boolean
   dismissAfterSeconds?: number
@@ -305,6 +336,15 @@ export interface NotificationFeed {
    * notification that replaces it. Sent only while the engine is on.
    */
   dismissalMigrations?: Array<{ storageKey: string; notificationId: string }>
+  /** Ids the server could not judge, because a lookup failed. */
+  uncertain?: string[]
+  /**
+   * Set by the dashboard while notices are missing only for that reason and no
+   * answer was complete yet: the count of such answers in a row.
+   */
+  unsure?: number
+  /** Set by the dashboard on its stored copy: when the server sent it. */
+  copiedAt?: number
 }
 
 export type NotificationEventType = 'impression' | 'click' | 'dismiss'

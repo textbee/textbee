@@ -1,6 +1,7 @@
 import { ConditionNode, EvaluationContext, TriState } from './types'
 import { AccountState, Candidate, SelectionSettings } from './notification-ranker'
-import { HrefTokenValues } from './interpolate-href'
+import { PageLimits } from './page-limits'
+import { TextValues } from './text-values'
 
 // THE SHARED CONTRACT. This file is mirrored outside this repository and
 // run by both test suites against each repo's own copy of the evaluator and
@@ -334,11 +335,11 @@ export interface SelectionCase {
   name: string
   candidates: Candidate[]
   states?: AccountState[]
-  settings?: Partial<SelectionSettings>
+  settings?: Partial<SelectionSettings & PageLimits>
   baseContext?: EvaluationContext
   nowIso?: string
   seed?: string
-  tokens?: HrefTokenValues
+  values?: TextValues
   /** Served keys, in order. */
   expectedServed: string[]
   /** Only the reasons asserted; other filtered records are ignored. */
@@ -461,7 +462,13 @@ export const SELECTION_CASES: SelectionCase[] = [
   },
   {
     name: 'a live snooze hides a record',
-    candidates: [tile({ id: '1', key: 'promo' })],
+    candidates: [
+      tile({
+        id: '1',
+        key: 'promo',
+        dismiss: { enabled: true, mode: 'snooze', snoozeHours: 24 },
+      }),
+    ],
     states: [
       { notificationId: '1', snoozedUntil: new Date('2026-09-28T00:00:00.000Z') },
     ],
@@ -470,7 +477,13 @@ export const SELECTION_CASES: SelectionCase[] = [
   },
   {
     name: 'an expired snooze lets a record back',
-    candidates: [tile({ id: '1', key: 'promo' })],
+    candidates: [
+      tile({
+        id: '1',
+        key: 'promo',
+        dismiss: { enabled: true, mode: 'snooze', snoozeHours: 24 },
+      }),
+    ],
     states: [
       { notificationId: '1', snoozedUntil: new Date('2026-09-26T00:00:00.000Z') },
     ],
@@ -591,7 +604,7 @@ export const SELECTION_CASES: SelectionCase[] = [
         ],
       }),
     ],
-    tokens: { 'user.name': 'Ada Lovelace', 'user.email': 'ada@example.com' },
+    values: { 'user.name': 'Ada Lovelace', 'user.email': 'ada@example.com' },
     expectedServed: ['survey'],
     expectedHrefs: {
       survey: 'https://forms.example/x?name=Ada%20Lovelace&email=ada%40example.com',
@@ -628,7 +641,7 @@ export const SELECTION_DEFAULT_NOW = NOW
 export interface HrefCase {
   name: string
   href: string
-  values?: HrefTokenValues
+  values?: TextValues
   expected: string
 }
 

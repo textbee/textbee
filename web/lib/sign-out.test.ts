@@ -5,6 +5,7 @@ vi.mock('next-auth/react', () => ({ signOut }))
 const loadPage = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/device-link', () => ({ loadPage }))
 
+import { feedCopyKey } from './notices/feed-copy'
 import { signOutRefused, signOutTo } from './sign-out'
 
 // In production the login library answers with an address on its own site
@@ -29,6 +30,16 @@ describe('signOutTo', () => {
     signOut.mockResolvedValue({ url: OTHER_SITE })
     await signOutTo('/login?redirect=%2Flink-device')
     expect(loadPage).toHaveBeenCalledWith('/login?redirect=%2Flink-device')
+  })
+
+  it('removes the stored notices only when it leaves', async () => {
+    window.localStorage.setItem(feedCopyKey('u1'), '{}')
+    signOut.mockRejectedValue(new Error('network down'))
+    await signOutTo()
+    expect(window.localStorage.getItem(feedCopyKey('u1'))).toBe('{}')
+    signOut.mockResolvedValue({ url: OTHER_SITE })
+    await signOutTo()
+    expect(window.localStorage.getItem(feedCopyKey('u1'))).toBeNull()
   })
 
   it('stays on the page and answers false when signing out fails', async () => {

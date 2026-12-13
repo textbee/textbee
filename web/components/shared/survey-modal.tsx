@@ -19,8 +19,13 @@ const STORAGE_KEYS = {
 const SHOW_INTERVAL = 1 * 60 * 60 * 1000 // 1 hour in milliseconds
 const RANDOM_CHANCE = 0.5 // 50% chance to show when eligible
 
-export const SurveyModal = () => {
+export const SurveyModal = ({
+  onOpenChange,
+}: {
+  onOpenChange?: (open: boolean) => void
+}) => {
   const [isOpen, setIsOpen] = useState(false)
+  useEffect(() => onOpenChange?.(isOpen), [isOpen, onOpenChange])
 
   const {
     data: currentUser,

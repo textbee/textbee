@@ -62,7 +62,6 @@ describe('NotificationMetricsService', () => {
     t.metrics.recordFeed({
       outcome: 'served',
       latencyMs: 200,
-      userId: 'u1',
       served: [{ id: 'a1', kind: 'campaign', dismissible: true } as any],
       filtered: [
         {
@@ -102,25 +101,24 @@ describe('NotificationMetricsService', () => {
       'filteredByReason.audience_failed': 1,
       'unknownAttrs.usage_monthlyPercent': 1,
     })
-    expect(inc.capBlockedBySystem).toBeUndefined()
   })
 
-  it('flags a feed of only undismissable system tiles while something was capped', async () => {
+  it('counts each failed lookup by name', async () => {
     const t = build()
 
     t.metrics.recordFeed({
       outcome: 'served',
       latencyMs: 10,
-      userId: 'u1',
-      served: [{ id: 'a1', kind: 'system', dismissible: false } as any],
-      filtered: [{ id: 'b2', key: 'b', reason: 'capped' } as any],
+      failedLookups: ['devices', 'usage'],
       at: AT,
     })
     await t.metrics.flush()
 
-    const update = t.statsModel.updateOne.mock.calls[0][1]
-    expect(update.$inc.capBlockedBySystem).toBe(1)
-    expect(update.$addToSet).toEqual({ capBlockedSample: { $each: ['u1'] } })
+    expect(t.statsModel.updateOne.mock.calls[0][1].$inc).toMatchObject({
+      feeds: 1,
+      'failedLookups.devices': 1,
+      'failedLookups.usage': 1,
+    })
   })
 
   it('keeps errors, cache use and events apart', async () => {
