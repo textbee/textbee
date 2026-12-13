@@ -1,4 +1,5 @@
 import { Types } from 'mongoose'
+import { BillingService } from '../billing/billing.service'
 import { NotificationContextLoader } from './context-loader'
 
 const USER_ID = new Types.ObjectId('507f1f77bcf86cd799439011')
@@ -10,7 +11,38 @@ const chain = (result: any) => {
   node.populate = jest.fn().mockReturnValue(node)
   node.sort = jest.fn().mockReturnValue(node)
   node.lean = jest.fn().mockResolvedValue(result)
+  node.then = (done: any) => Promise.resolve(result).then(done)
   return node
+}
+
+const FREE_PLAN = {
+  name: 'free',
+  monthlyPrice: 0,
+  monthlyLimit: 500,
+  dailyLimit: 50,
+}
+const PRO_PLAN = {
+  name: 'pro',
+  monthlyPrice: 1900,
+  yearlyPrice: 12000,
+  polarMonthlyProductId: 'pro_m',
+  polarYearlyProductId: 'pro_y',
+  monthlyLimit: 5000,
+  dailyLimit: -1,
+}
+const PROMOTION = {
+  discount: {
+    id: 'disc',
+    name: 'Spring offer',
+    type: 'percentage',
+    basis_points: 2000,
+    duration: 'forever',
+    starts_at: null,
+    ends_at: null,
+    max_redemptions: null,
+    redemptions_count: 0,
+    products: [],
+  },
 }
 
 const build = (
@@ -22,6 +54,9 @@ const build = (
     device?: any
     /** Phones currently reporting the SMS permission off. */
     reporting?: any[]
+    /** Every device of the account. */
+    devices?: any[]
+    promotion?: any
   } = {},
 ) => {
   const subscriptionModel: any = {
@@ -30,8 +65,8 @@ const build = (
   const planModel: any = {
     findOne: jest
       .fn()
-      .mockImplementation(() =>
-        chain(over.plan ?? { name: 'free', monthlyPrice: 0, monthlyLimit: 500, dailyLimit: 50 }),
+      .mockImplementation((filter: any) =>
+        chain(filter.name === 'pro' ? PRO_PLAN : (over.plan ?? FREE_PLAN)),
       ),
   }
   const userModel: any = {
@@ -47,7 +82,34 @@ const build = (
   }
   const deviceModel: any = {
     findById: jest.fn().mockImplementation(() => chain(over.device ?? null)),
-    find: jest.fn().mockImplementation(() => chain(over.reporting ?? [])),
+    find: jest
+      .fn()
+      .mockImplementation((filter: any) =>
+        chain(
+          (filter['appStateInfo.lastUpdated']
+            ? over.reporting
+            : over.devices) ?? [],
+        ),
+      ),
+  }
+  // The real one, so these numbers are the ones of the billing reply.
+  const billingService = new BillingService(
+    planModel,
+    subscriptionModel,
+    userModel,
+    smsModel,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+  )
+  const usageSummary = jest.spyOn(billingService, 'usageSummary')
+  const checkoutPromotion: any = {
+    getLivePromotionWithin: jest.fn().mockResolvedValue(over.promotion ?? null),
   }
 
   const loader = new NotificationContextLoader(
@@ -56,8 +118,19 @@ const build = (
     userModel,
     smsModel,
     deviceModel,
+    billingService,
+    checkoutPromotion,
   )
-  return { loader, subscriptionModel, planModel, userModel, smsModel, deviceModel }
+  return {
+    loader,
+    subscriptionModel,
+    planModel,
+    userModel,
+    smsModel,
+    deviceModel,
+    usageSummary,
+    checkoutPromotion,
+  }
 }
 
 const account = (over: Record<string, any> = {}) =>
@@ -110,7 +183,7 @@ describe('attribute groups are loaded only when referenced', () => {
   it('counts messages only when usage attributes are referenced', async () => {
     const t = build()
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -124,7 +197,7 @@ describe('attribute groups are loaded only when referenced', () => {
   it('reads the waiver only when it is referenced, since it is select:false', async () => {
     const t = build({ waived: true })
 
-    const without = await t.loader.build({
+    const { context: without } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -133,7 +206,7 @@ describe('attribute groups are loaded only when referenced', () => {
     expect(t.userModel.findById).not.toHaveBeenCalled()
     expect(without['user.verificationWaived']).toBeUndefined()
 
-    const withWaiver = await t.loader.build({
+    const { context: withWaiver } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -146,7 +219,7 @@ describe('attribute groups are loaded only when referenced', () => {
 describe('account attributes', () => {
   it('turns an absent verification date into a real false', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account({ emailVerifiedAt: undefined }),
       settings,
       now: NOW,
@@ -159,7 +232,7 @@ describe('account attributes', () => {
 
   it('computes account age in whole days', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -170,7 +243,7 @@ describe('account attributes', () => {
 
   it('falls back to the signup client when none has been seen since', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account({ client: { signup: { os: 'Android', browser: 'Chrome' } } }),
       settings,
       now: NOW,
@@ -182,9 +255,9 @@ describe('account attributes', () => {
 })
 
 describe('stats come from the rollup', () => {
-  it('reports counts and an outdated app', async () => {
+  it('reports counts', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account({
         rollup: {
           deviceCount: 2,
@@ -201,12 +274,11 @@ describe('stats come from the rollup', () => {
 
     expect(context['stats.deviceCount']).toBe(2)
     expect(context['stats.totalSentSms']).toBe(940)
-    expect(context['stats.hasOutdatedApp']).toBe(true)
   })
 
   it('leaves stats unjudgeable before the rollup has been computed', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account({ rollup: {} }),
       settings,
       now: NOW,
@@ -216,12 +288,11 @@ describe('stats come from the rollup', () => {
     // Unknown rather than zero: zero devices is a targetable fact, and claiming
     // it for an account nobody has measured would target the wrong people.
     expect(context['stats.deviceCount']).toBeUndefined()
-    expect(context['stats.hasOutdatedApp']).toBeUndefined()
   })
 
   it('ignores zeroed counts that arrived without a computedAt', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       // What a hydrated document looked like when the schema defaulted these to
       // zero: indistinguishable from a measured account with nothing on it.
       user: account({
@@ -239,7 +310,7 @@ describe('stats come from the rollup', () => {
 
   it('does not claim hasSentSms from an uncomputed rollup', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account({ milestones: {}, rollup: { totalSentSms: 5 } }),
       settings,
       now: NOW,
@@ -248,20 +319,9 @@ describe('stats come from the rollup', () => {
     expect(context['milestones.hasSentSms']).toBe(false)
   })
 
-  it('treats a current app as not outdated', async () => {
-    const t = build()
-    const context = await t.loader.build({
-      user: account({ rollup: { minAppVersionCode: 20, computedAt: NOW } }),
-      settings,
-      now: NOW,
-      referenced: [],
-    })
-    expect(context['stats.hasOutdatedApp']).toBe(false)
-  })
-
   it('trusts the rollup for hasSentSms even without a milestone', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account({
         milestones: {},
         rollup: { totalSentSms: 5, computedAt: NOW },
@@ -281,7 +341,7 @@ describe('usage is measured against the allowance that actually applies', () => 
     const t = build({ plan: { name: 'free', monthlyPrice: 0, monthlyLimit: 100 } })
     t.smsModel.countDocuments.mockResolvedValue(50)
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -300,7 +360,7 @@ describe('usage is measured against the allowance that actually applies', () => 
     })
     t.smsModel.countDocuments.mockResolvedValue(5000)
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -322,7 +382,7 @@ describe('usage is measured against the allowance that actually applies', () => 
     })
     t.smsModel.countDocuments.mockResolvedValue(100)
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -340,7 +400,7 @@ describe('usage is measured against the allowance that actually applies', () => 
       },
     })
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -355,7 +415,7 @@ describe('usage is measured against the allowance that actually applies', () => 
 describe('subscription attributes', () => {
   it('treats an account with no subscription row as active on free', async () => {
     const t = build()
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -378,7 +438,7 @@ describe('subscription attributes', () => {
       },
     })
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -403,7 +463,7 @@ describe('sending attributes', () => {
   it('reads the latest outgoing message only when referenced', async () => {
     const t = build({ lastSent: failed, device: { enabled: true } })
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -429,7 +489,7 @@ describe('sending attributes', () => {
       },
     })
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -443,7 +503,7 @@ describe('sending attributes', () => {
   it('does not read the device when the last send worked', async () => {
     const t = build({ lastSent: { status: 'delivered' } })
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -470,7 +530,7 @@ describe('sending attributes', () => {
       ],
     })
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -491,7 +551,7 @@ describe('sending attributes', () => {
   it('leaves an account that never sent unjudgeable', async () => {
     const t = build()
 
-    const context = await t.loader.build({
+    const { context } = await t.loader.build({
       user: account(),
       settings,
       now: NOW,
@@ -499,5 +559,318 @@ describe('sending attributes', () => {
     })
 
     expect(context['sending.needsSmsPermission']).toBeUndefined()
+  })
+})
+
+describe('outdated devices are read live', () => {
+  const input = (over: Record<string, any> = {}) => ({
+    user: account({ rollup: { minAppVersionCode: 17, computedAt: NOW } }),
+    settings,
+    now: NOW,
+    referenced: ['stats.hasOutdatedApp'],
+    values: ['devices.outdatedNames', 'devices.outdatedVerb'],
+    ...over,
+  })
+
+  it('names them, whatever the stored summary says', async () => {
+    const t = build({
+      devices: [
+        { name: 'Office', brand: 'Google', model: 'Pixel 8', appVersionCode: 17 },
+        { name: 'Shop', appVersionInfo: { versionCode: 18 } },
+        { name: 'New', appVersionCode: 20 },
+      ],
+    })
+
+    const { context, values } = await t.loader.build(input())
+
+    expect(context['stats.hasOutdatedApp']).toBe(true)
+    expect(values['devices.outdatedNames']).toBe(
+      'Office (Google Pixel 8) and Shop',
+    )
+    expect(values['devices.outdatedVerb']).toBe('are')
+  })
+
+  it('is false as soon as the phone is updated', async () => {
+    const t = build({
+      devices: [{ name: 'Office', appVersionInfo: { versionCode: 20 } }],
+    })
+
+    const { context, values } = await t.loader.build(input())
+
+    expect(context['stats.hasOutdatedApp']).toBe(false)
+    expect(values['devices.outdatedNames']).toBeUndefined()
+  })
+
+  it('reads no device when no notice asks', async () => {
+    const t = build()
+    await t.loader.build(input({ referenced: ['stats.deviceCount'], values: [] }))
+    expect(t.deviceModel.find).not.toHaveBeenCalled()
+  })
+})
+
+describe('usage has one source', () => {
+  const referenced = [
+    'usage.limitReached',
+    'usage.planPercent',
+    'subscription.paymentHold',
+  ]
+  const values = [
+    'usage.used',
+    'usage.limit',
+    'usage.percent',
+    'usage.resetAt',
+    'promo.line',
+  ]
+
+  it('gives the numbers of the billing reply, counted once', async () => {
+    const t = build()
+    t.smsModel.countDocuments.mockResolvedValue(499)
+
+    const facts = await t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced,
+      values,
+    })
+
+    const reply = await t.usageSummary.mock.results[0].value
+    expect(t.usageSummary).toHaveBeenCalledTimes(1)
+    expect(t.smsModel.countDocuments).toHaveBeenCalledTimes(2)
+    expect(facts.context['usage.planPercent']).toBe(
+      reply.monthlyUsagePercentage,
+    )
+    expect(facts.context['usage.planPercent']).toBe(100)
+    expect(facts.context['usage.limitReached']).toBe(false)
+    expect(facts.context['subscription.paymentHold']).toBe(false)
+    expect(facts.values).toMatchObject({
+      'usage.used': 499,
+      'usage.limit': 500,
+      'usage.percent': 99,
+      'usage.resetAt': reply.monthlyResetAt.toISOString(),
+      'promo.line': '',
+    })
+  })
+
+  it('reports a reached limit', async () => {
+    const t = build()
+    t.smsModel.countDocuments.mockResolvedValue(500)
+
+    const { context, values: filled } = await t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced,
+      values,
+    })
+
+    expect(context['usage.limitReached']).toBe(true)
+    expect(filled['usage.percent']).toBe(100)
+  })
+
+  describe('during a payment hold', () => {
+    const env = process.env.PAYMENT_GRACE_DAYS
+    beforeEach(() => {
+      process.env.PAYMENT_GRACE_DAYS = '3'
+    })
+    afterEach(() => {
+      if (env === undefined) delete process.env.PAYMENT_GRACE_DAYS
+      else process.env.PAYMENT_GRACE_DAYS = env
+    })
+
+    it('measures against the reduced limit, without the paid overage', async () => {
+      const t = build({
+        subscription: {
+          isActive: true,
+          status: 'past_due',
+          amount: 1900,
+          pastDueAt: new Date('2026-01-01T00:00:00.000Z'),
+          plan: PRO_PLAN,
+        },
+      })
+      t.smsModel.countDocuments.mockResolvedValue(500)
+
+      const { context } = await t.loader.build({
+        user: account(),
+        settings,
+        now: NOW,
+        referenced: [...referenced, 'usage.monthlyPercent'],
+      })
+
+      expect(context['subscription.paymentHold']).toBe(true)
+      expect(context['subscription.hasPaymentIssue']).toBe(true)
+      expect(context['subscription.hasAmount']).toBe(true)
+      expect(context['usage.planPercent']).toBe(100)
+      expect(context['usage.monthlyPercent']).toBe(100)
+    })
+  })
+
+  it('fails when an audience needs the numbers', async () => {
+    const t = build()
+    t.smsModel.countDocuments.mockRejectedValue(new Error('db down'))
+
+    await expect(
+      t.loader.build({ user: account(), settings, now: NOW, referenced }),
+    ).rejects.toThrow('db down')
+  })
+
+  it('leaves the fact out when only a variant asks for it', async () => {
+    const t = build()
+    t.smsModel.countDocuments.mockRejectedValue(new Error('db down'))
+    jest
+      .spyOn((t.loader as any).logger, 'error')
+      .mockImplementation(() => undefined)
+
+    const { context } = await t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced: ['subscription.status', 'subscription.paymentHold'],
+      required: ['subscription.status'],
+    })
+
+    expect(context['subscription.status']).toBe('active')
+    expect(context['subscription.paymentHold']).toBeUndefined()
+  })
+})
+
+describe('subscription facts', () => {
+  const contextOf = async (subscription: any) => {
+    const t = build({ subscription })
+    const { context } = await t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced: ['subscription.hasAmount'],
+    })
+    return context
+  }
+
+  it('counts an amount on a custom plan without a price', async () => {
+    const context = await contextOf({
+      status: 'past_due',
+      amount: 10000,
+      plan: { name: 'custom-a' },
+    })
+    expect(context['subscription.isPaid']).toBe(false)
+    expect(context['subscription.hasAmount']).toBe(true)
+    expect(context['subscription.hasPaymentIssue']).toBe(true)
+  })
+
+  it.each([
+    ['past_due', 'free', false],
+    ['incomplete', 'pro', true],
+    ['unpaid', 'pro', true],
+    ['active', 'pro', false],
+  ])('payment issue with %s on %s is %s', async (status, name, expected) => {
+    const context = await contextOf({ status, plan: { name } })
+    expect(context['subscription.hasPaymentIssue']).toBe(expected)
+  })
+})
+
+describe('promotion', () => {
+  const ask = (t: ReturnType<typeof build>) =>
+    t.loader.build({
+      user: account(),
+      settings,
+      now: NOW,
+      referenced: ['promo.proActive'],
+      values: ['promo.headline'],
+    })
+
+  it('gives its texts and interval to a free account', async () => {
+    const t = build({ promotion: PROMOTION })
+
+    const facts = await ask(t)
+
+    expect(t.checkoutPromotion.getLivePromotionWithin).toHaveBeenCalledWith(300)
+    expect(facts.context['promo.proActive']).toBe(true)
+    expect(facts.values['promo.headline']).toBe('Spring offer: 20% off Pro')
+    expect(facts.checkoutIntervals).toEqual({ pro: 'yearly' })
+  })
+
+  it('is false with empty texts when there is none', async () => {
+    const facts = await ask(build())
+
+    expect(facts.context['promo.proActive']).toBe(false)
+    expect(facts.values['promo.headline']).toBe('')
+    expect(facts.checkoutIntervals).toBeUndefined()
+  })
+
+  it.each([
+    ['a Pro account', { status: 'active', plan: PRO_PLAN }],
+    ['a free account with a subscription status', { status: 'canceled', plan: FREE_PLAN }],
+  ])('is not for %s', async (_name, subscription) => {
+    const t = build({ promotion: PROMOTION, subscription })
+
+    const facts = await ask(t)
+
+    expect(facts.context['promo.proActive']).toBe(false)
+    expect(t.checkoutPromotion.getLivePromotionWithin).not.toHaveBeenCalled()
+  })
+
+  it('is false when the lookup fails', async () => {
+    const t = build({ promotion: PROMOTION })
+    t.checkoutPromotion.getLivePromotionWithin.mockRejectedValue(new Error('x'))
+    jest
+      .spyOn((t.loader as any).logger, 'error')
+      .mockImplementation(() => undefined)
+
+    expect((await ask(t)).context['promo.proActive']).toBe(false)
+  })
+})
+
+describe('live values', () => {
+  const ask = (over: Parameters<typeof build>[0], user = account()) =>
+    build(over).loader.build({
+      user,
+      settings: { ...settings, latestAppVersionName: '2.9.0' },
+      now: NOW,
+      referenced: ['sending.permissionSource'],
+      values: ['device.onName'],
+    })
+
+  it('names the device without SMS permission and how that is known', async () => {
+    const { context, values } = await ask({
+      reporting: [
+        {
+          _id: 'device-1',
+          name: 'Pixel 8',
+          appStateInfo: { hasSendSmsPermission: false, lastUpdated: NOW },
+          lastHeartbeat: NOW,
+        },
+      ],
+    })
+    expect(context['sending.permissionSource']).toBe('heartbeat')
+    expect(values['device.onName']).toBe(' on Pixel 8')
+  })
+
+  it('has an empty device name and failure when nothing is known', async () => {
+    const { context, values } = await ask({})
+    expect(context['sending.permissionSource']).toBe('failure')
+    expect(values['device.onName']).toBe('')
+  })
+
+  it('gives the account, the latest version and the deletion time', async () => {
+    const { values } = await ask(
+      {},
+      account({
+        name: 'Ada',
+        email: 'ada@example.com',
+        accountDeletionRequestedAt: new Date('2026-09-02T12:00:00.000Z'),
+      }),
+    )
+    expect(values).toMatchObject({
+      'user.id': String(USER_ID),
+      'user.name': 'Ada',
+      'user.email': 'ada@example.com',
+      'app.latestVersion': '2.9.0 (build 20)',
+      'account.deletionIn': 'in 5 days.',
+    })
+  })
+
+  it('has no deletion time without a request', async () => {
+    const { values } = await ask({})
+    expect(values['account.deletionIn']).toBeUndefined()
   })
 })
