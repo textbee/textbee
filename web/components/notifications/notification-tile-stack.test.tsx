@@ -17,7 +17,7 @@ import { NotificationProvider } from './notification-provider'
 import { NotificationTileStack } from './notification-tile-stack'
 import { NotificationModalHost } from './notification-modal-host'
 import { closedModalsKey } from './closed-modals'
-import { carriedKey } from './dismissal-migration'
+import { carriedKey, pendingDismissals } from './dismissal-migration'
 import { ENGINE_MARKER_KEY } from './engine-marker'
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? ''
@@ -553,7 +553,7 @@ describe('carrying over dismissals already made in this browser', () => {
     return { posted, handler }
   }
 
-  it("carries '1' and 'true' over as a year-long migration dismissal", async () => {
+  it("carries '1' and 'true' over as a dismissal for good", async () => {
     window.localStorage.setItem('discord_banner_dismissed', '1')
     window.localStorage.setItem('survey_modal_has_submitted', 'true')
     const { posted, handler } = recordDismissals()
@@ -576,8 +576,8 @@ describe('carrying over dismissals already made in this browser', () => {
     )
     expect(posted).toEqual(
       expect.arrayContaining([
-        { id: RECORD_A, body: { snoozeHours: 8760, source: 'migration' } },
-        { id: RECORD_B, body: { snoozeHours: 8760, source: 'migration' } },
+        { id: RECORD_A, body: { source: 'migration' } },
+        { id: RECORD_B, body: { source: 'migration' } },
       ]),
     )
     expect(posted).toHaveLength(2)
@@ -602,6 +602,20 @@ describe('carrying over dismissals already made in this browser', () => {
 
     await waitFor(() => expect(posted).toHaveLength(1))
     expect(posted[0].body).toEqual({ snoozeHours: 6, source: 'migration' })
+  })
+
+  it.each([
+    ['a', 'b'],
+    ['b', 'a'],
+  ])('closes for good when one key has a time and one has none: %s, %s', (...keys) => {
+    window.localStorage.setItem('a', String(Date.now() + 60 * 60 * 1000))
+    window.localStorage.setItem('b', 'true')
+    const [pending] = pendingDismissals(
+      mockUser.id,
+      keys.map((storageKey) => ({ storageKey, notificationId: RECORD_A })),
+    )
+    expect(pending.snoozeHours).toBeUndefined()
+    expect(Object.keys(pending.stored).sort()).toEqual(['a', 'b'])
   })
 
   it('skips past timestamps and other values, and marks nothing', async () => {

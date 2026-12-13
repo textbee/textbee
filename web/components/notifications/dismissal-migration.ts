@@ -12,9 +12,6 @@ import type { NotificationFeed } from '@/lib/api'
 
 const CARRIED_PREFIX = 'textbee.notifications.carried.'
 
-/** Hide for a year: the most the server accepts. */
-export const DISMISSED_SNOOZE_HOURS = 8760
-
 const HOUR_MS = 60 * 60 * 1000
 
 export type DismissalMigration = NonNullable<
@@ -26,7 +23,8 @@ type Carried = Record<string, Record<string, string>>
 
 export interface PendingDismissal {
   id: string
-  snoozeHours: number
+  /** Absent closes the notice for good. */
+  snoozeHours?: number
   stored: Record<string, string>
 }
 
@@ -64,12 +62,12 @@ export function markCarried(userId: string, pending: PendingDismissal[]): void {
 }
 
 /**
- * '1' or 'true' is a dismissal. A future millisecond timestamp is a snooze
- * (used by the app update prompt), carried over for the hours left. Anything
- * else is skipped.
+ * '1' or 'true' is a dismissal for good. A future millisecond timestamp is a
+ * snooze (used by the app update prompt), carried over for the hours left.
+ * Anything else is skipped.
  */
-export function snoozeHoursFor(value: string | null, now: number): number | null {
-  if (value === '1' || value === 'true') return DISMISSED_SNOOZE_HOURS
+function closedFor(value: string | null, now: number): number | null {
+  if (value === '1' || value === 'true') return Infinity
   if (value === null || !/^\d+$/.test(value)) return null
   const until = Number(value)
   if (!Number.isFinite(until) || until <= now) return null
@@ -88,13 +86,14 @@ export function pendingDismissals(
   const pending = new Map<string, PendingDismissal>()
   for (const { storageKey, notificationId: id } of migrations) {
     const value = read(storageKey)
-    const snoozeHours = snoozeHoursFor(value, now)
-    if (value === null || snoozeHours === null) continue
+    const hours = closedFor(value, now)
+    if (value === null || hours === null) continue
     if (carried[id]?.[storageKey] === value) continue
     const known = pending.get(id)
+    const longest = Math.max(hours, known ? (known.snoozeHours ?? Infinity) : 0)
     pending.set(id, {
       id,
-      snoozeHours: Math.max(snoozeHours, known?.snoozeHours ?? 0),
+      snoozeHours: longest === Infinity ? undefined : longest,
       stored: { ...known?.stored, [storageKey]: value },
     })
   }

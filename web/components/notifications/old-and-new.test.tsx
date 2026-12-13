@@ -135,6 +135,7 @@ function readPopUp(ui: ReactElement, cache?: Cache) {
   const result = {
     ...read(root),
     form: root.querySelector('iframe')?.getAttribute('src'),
+    row: root.querySelector('a, button')?.parentElement?.className,
   }
   cleanup()
   return result
@@ -398,6 +399,8 @@ describe('pop-ups', () => {
     const old = readPopUp(<JoinCommunityModal />)
     const now = readPopUp(popUp(serveNotice('join-community-modal')))
     expect(now.text).toBe(old.text)
+    // No class turns the order around, so the eye and the Tab key agree.
+    expect(now.row).not.toMatch(/reverse|order-/)
     expect(now.buttons.map((button) => button.label)).toEqual(
       old.buttons.map((button) => button.label),
     )

@@ -874,12 +874,12 @@ export function useDismissNotification(
 
 /**
  * Carries one dismissal the built-in messages stored in this browser over to
- * the account. The caller refetches the feed itself, so it can tell a failed
- * refetch from a failed post.
+ * the account. Without hours it is closed for good. The caller refetches the
+ * feed itself, so it can tell a failed refetch from a failed post.
  */
 export function useMigrateNotificationDismissal() {
   return useMutation({
-    mutationFn: ({ id, snoozeHours }: { id: string; snoozeHours: number }) =>
+    mutationFn: ({ id, snoozeHours }: { id: string; snoozeHours?: number }) =>
       httpBrowserClient
         .post(ApiEndpoints.notifications.dismiss(id), {
           snoozeHours,
