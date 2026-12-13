@@ -20,7 +20,7 @@
     { "name": "a missing date uses its fallback", "template": "Stopped until {{usage.resetAt|your limit resets}}.", "values": {}, "expected": "Stopped until your limit resets." },
     { "name": "a value is plain text", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "<b>$& $1</b>" }, "expected": "<b>$& $1</b>" },
     { "name": "a value with braces is not filled in again", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "{{usage.used}}", "usage.used": 5 }, "expected": "{{usage.used}}" },
-    { "name": "a value that looks like a date token is not a date token", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "{{usage.resetAt}}", "usage.resetAt": "2030-04-17T09:30:00.000Z" }, "expected": "{⁠{usage.resetAt}}" }
+    { "name": "a value that looks like a date token is not a date token", "template": "{{devices.outdatedNames}}", "values": { "devices.outdatedNames": "{{usage.resetAt}}", "usage.resetAt": "2030-04-17T09:30:00.000Z" }, "expected": "{\u2060{usage.resetAt}}" }
   ],
 
   "links": [

@@ -98,7 +98,9 @@ export function unknownValueNames(
 // an invisible character splits its braces.
 const asPlainText = (value: string | number): string =>
   String(value).replace(TOKEN, (token, name: string) =>
-    BY_NAME.get(name)?.kind === 'date' ? token.replace('{{', '{⁠{') : token,
+    BY_NAME.get(name)?.kind === 'date'
+      ? token.replace('{{', '{\u2060{')
+      : token,
   )
 
 export interface FilledText {
