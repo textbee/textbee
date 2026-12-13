@@ -495,6 +495,21 @@
       "expected": [{ "key": "count", "volatile": true }, { "key": "date", "volatile": true }, { "key": "version", "volatile": null }]
     },
     {
+      "name": "a form address with a usage value is volatile too",
+      "wholeFeed": true,
+      "candidates": [
+        { "id": "1", "key": "usage", "placement": "modal", "priority": 3, "embedUrl": "https://docs.google.com/forms/?used={{usage.used}}" },
+        { "id": "2", "key": "account", "placement": "modal", "priority": 2, "embedUrl": "https://docs.google.com/forms/?id={{user.id}}" },
+        { "id": "3", "key": "not-shown", "priority": 1, "embedUrl": "https://docs.google.com/forms/?used={{usage.used}}" }
+      ],
+      "values": { "usage.used": 240, "user.id": "a" },
+      "expected": [
+        { "key": "usage", "volatile": true, "embedUrl": "https://docs.google.com/forms/?used=240" },
+        { "key": "account", "volatile": null },
+        { "key": "not-shown", "volatile": null, "embedUrl": null }
+      ]
+    },
+    {
       "name": "every match is served, with what the dashboard needs for its limits",
       "wholeFeed": true,
       "candidates": [

@@ -755,6 +755,7 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     // the others.
     if (group && !candidate.pages?.length) usedGroups.add(group)
 
+    const embed = embedUrl(candidate, input.values)
     served.push({
       id: candidate.id,
       key: candidate.key,
@@ -776,7 +777,7 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       icon: candidate.icon,
       size: candidate.size,
       sticky: candidate.sticky,
-      embedUrl: embedUrl(candidate, input.values),
+      embedUrl: embed,
       imageUrl: imageUrl(candidate),
       pages: candidate.pages?.length ? candidate.pages : undefined,
       showAfterSeconds: candidate.showAfterSeconds,
@@ -786,7 +787,10 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
           Boolean(input.settings.systemBypassesCap)) ||
         undefined,
       group,
-      volatile: variant.volatile || undefined,
+      volatile:
+        variant.volatile ||
+        (embed !== undefined && usesVolatileValue(candidate.embedUrl)) ||
+        undefined,
     })
   }
 
