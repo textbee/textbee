@@ -84,6 +84,8 @@ export interface FeedResponse {
    * served or not, so the dashboard can carry those dismissals over.
    */
   dismissalMigrations?: DismissalMigration[]
+  /** Ids that only a failed lookup left out. See the DTO. */
+  uncertain?: string[]
 }
 
 // Active records change rarely and every dashboard load would otherwise read
@@ -467,7 +469,7 @@ export class NotificationsService implements OnModuleInit {
         ? await lookup('history', () => this.historyOf(states, candidates))
         : undefined
 
-    const { served, filtered } = selectNotifications({
+    const { served, filtered, uncertain } = selectNotifications({
       candidates,
       states:
         states?.map((state: any) => ({
@@ -487,6 +489,7 @@ export class NotificationsService implements OnModuleInit {
       seed: `${user._id}:${request.load || now.toISOString().slice(0, 10)}`,
       accountId: String(user._id),
       values: facts.values,
+      failedValues: facts.failedValues,
       showing: request.showing,
       checkoutIntervals: facts.checkoutIntervals,
     })
@@ -505,6 +508,7 @@ export class NotificationsService implements OnModuleInit {
       settings: limits,
       notifications: served,
       dismissalMigrations,
+      ...(uncertain.length && { uncertain }),
     }
   }
 

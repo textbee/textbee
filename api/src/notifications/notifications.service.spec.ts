@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common'
 import { Types } from 'mongoose'
 import { NotificationMetricsService } from './notification-metrics.service'
 import { DEFAULT_NOTICES } from './default-notices'
+import { UNKNOWN_FACT } from './rules/types'
 import { NotificationsService } from './notifications.service'
 
 const USER_ID = new Types.ObjectId('507f1f77bcf86cd799439011')
@@ -389,9 +390,16 @@ describe('NotificationsService feed metrics', () => {
             showing: [String(OPEN_ID)],
           })
         ).notifications.map((notice) => notice.key)
+      const uncertain = async () =>
+        (
+          await t.service.getFeed(user(), {
+            ...V2,
+            showing: [String(OPEN_ID)],
+          })
+        ).uncertain
       const failed = () =>
         t.metrics.recordFeed.mock.calls.at(-1)[0].failedLookups
-      return { ...t, keys, failed }
+      return { ...t, keys, uncertain, failed }
     }
 
     it('serves what no close can hide, and what is on screen', async () => {
@@ -401,8 +409,70 @@ describe('NotificationsService feed metrics', () => {
       })
 
       expect((await t.keys()).sort()).toEqual(['on-screen', 'past-due'])
+      expect(await t.uncertain()).toEqual([String(CLOSABLE_ID)])
       expect(t.failed()).toEqual(['states'])
       expect(t.metrics.recordFeedError).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['usage', 'usage.limitReached', 'stats.hasOutdatedApp'],
+      ['devices', 'stats.hasOutdatedApp', 'usage.limitReached'],
+    ])(
+      'names the notice that a failed %s lookup left out',
+      async (name, unread, known) => {
+        const t = build({ engineEnabled: true }, [
+          activeRecord({ key: 'past-due', dismiss: null }),
+          activeRecord({
+            _id: OPEN_ID,
+            key: 'needs-it',
+            audience: { attr: unread, op: 'eq', value: true },
+          }),
+          activeRecord({
+            _id: CLOSABLE_ID,
+            key: 'does-not-match',
+            audience: { attr: known, op: 'eq', value: true },
+          }),
+        ])
+        t.contextLoader.build.mockResolvedValue({
+          context: { [unread]: UNKNOWN_FACT, [known]: false },
+          values: {},
+          failed: [name],
+          failedValues: [],
+        })
+
+        const feed = await t.service.getFeed(user(), V2)
+
+        expect(feed.notifications.map((n) => n.key)).toEqual(['past-due'])
+        expect(feed.uncertain).toEqual([String(OPEN_ID)])
+        expect(t.metrics.recordFeed.mock.calls[0][0].failedLookups).toEqual([
+          name,
+        ])
+      },
+    )
+
+    it('names a notice whose text needs a value that could not be read', async () => {
+      const t = build({ engineEnabled: true }, [
+        activeRecord({
+          variants: [{ id: 'v1', title: '{{usage.used}} used', weight: 1 }],
+        }),
+      ])
+      t.contextLoader.build.mockResolvedValue({
+        context: {},
+        values: {},
+        failed: ['usage'],
+        failedValues: ['usage.used'],
+      })
+
+      const feed = await t.service.getFeed(user(), V2)
+      expect(feed.notifications).toEqual([])
+      expect(feed.uncertain).toEqual([String(NOTIFICATION_ID)])
+    })
+
+    it('has no uncertain field when everything works', async () => {
+      const t = setup()
+      expect(await t.service.getFeed(user(), V2)).not.toHaveProperty(
+        'uncertain',
+      )
     })
 
     it('counts the failed lookups of the account', async () => {

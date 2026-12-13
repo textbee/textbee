@@ -381,6 +381,34 @@ describe('a fact that could not be read', () => {
   })
 })
 
+describe('left out only because a lookup failed', () => {
+  it.each(named(fixture.uncertain))('%s', (_name, c: any) => {
+    const result = selectNotifications({
+      candidates: c.candidates.map(candidate),
+      states: c.states === undefined ? [] : c.states,
+      maybeClosed: c.maybeClosed,
+      settings: {},
+      baseContext: {
+        ...c.facts,
+        ...Object.fromEntries(
+          (c.failed ?? []).map((key: string) => [key, UNKNOWN_FACT]),
+        ),
+      },
+      failedValues: c.failedValues,
+      showing: c.showing,
+      now,
+      seed: 'account:load',
+      accountId: 'account',
+    })
+
+    expect(result.served.map((each) => each.id).sort()).toEqual(c.expected)
+    expect(result.uncertain).toEqual(c.uncertain)
+    for (const [key, reason] of Object.entries(c.reasons ?? {})) {
+      expect(result.filtered.find((f) => f.key === key)?.reason).toBe(reason)
+    }
+  })
+})
+
 describe('what a set of records needs', () => {
   it('collects from audiences, conditions, texts and links', () => {
     const needs = requiredFacts([

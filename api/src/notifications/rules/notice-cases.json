@@ -143,6 +143,162 @@
     { "name": "no variant", "whens": [], "expected": false }
   ],
 
+  "uncertain": [
+    {
+      "name": "a fact of the audience could not be read",
+      "failed": ["usage.limitReached"],
+      "facts": {"subscription.planName": "free"},
+      "candidates": [
+        {"id": "1", "key": "limit", "audience": {"all": [{"attr": "subscription.planName", "op": "eq", "value": "free"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "2", "key": "not-at-limit", "audience": {"not": {"attr": "usage.limitReached", "op": "eq", "value": true}}},
+        {"id": "3", "key": "either", "audience": {"any": [{"attr": "user.country", "op": "eq", "value": "US"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "4", "key": "other"}
+      ],
+      "expected": ["4"],
+      "uncertain": ["1", "2", "3"]
+    },
+    {
+      "name": "every fact could be read",
+      "failed": [],
+      "facts": {"usage.limitReached": false, "subscription.planName": "free"},
+      "candidates": [
+        {"id": "1", "key": "limit", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}},
+        {"id": "2", "key": "other"}
+      ],
+      "expected": ["2"],
+      "uncertain": []
+    },
+    {
+      "name": "another part of the audience is false",
+      "failed": ["usage.limitReached"],
+      "facts": {"subscription.planName": "pro"},
+      "candidates": [
+        {"id": "1", "key": "all", "audience": {"all": [{"attr": "subscription.planName", "op": "eq", "value": "free"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "2", "key": "not-any", "audience": {"not": {"any": [{"attr": "usage.limitReached", "op": "eq", "value": true}, {"not": {"attr": "subscription.planName", "op": "eq", "value": "free"}}]}}}
+      ],
+      "expected": [],
+      "uncertain": []
+    },
+    {
+      "name": "another part of the audience is true, so it shows",
+      "failed": ["usage.limitReached"],
+      "facts": {"subscription.planName": "free"},
+      "candidates": [
+        {"id": "1", "key": "a", "audience": {"any": [{"attr": "subscription.planName", "op": "eq", "value": "free"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}}
+      ],
+      "expected": ["1"],
+      "uncertain": []
+    },
+    {
+      "name": "a fact this account does not have is not a failed lookup",
+      "failed": ["usage.limitReached"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "absent", "audience": {"attr": "user.country", "op": "eq", "value": "US"}},
+        {"id": "2", "key": "both", "audience": {"all": [{"attr": "user.country", "op": "eq", "value": "US"}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}},
+        {"id": "3", "key": "unknown-to-this-build", "audience": {"all": [{"attr": "user.future", "op": "eq", "value": 1}, {"attr": "usage.limitReached", "op": "eq", "value": true}]}}
+      ],
+      "expected": [],
+      "uncertain": []
+    },
+    {
+      "name": "closed, snoozed, out of schedule, seen enough, not in the share",
+      "failed": ["usage.limitReached"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "closed", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "2", "key": "snoozed", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "dismiss": {"enabled": true, "mode": "snooze", "snoozeHours": 24}},
+        {"id": "3", "key": "ended", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "schedule": {"endsAt": "2030-04-10T11:00:00.000Z"}},
+        {"id": "4", "key": "later", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "schedule": {"startsAt": "2030-04-11T00:00:00.000Z"}},
+        {"id": "5", "key": "seen", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "frequency": {"maxImpressionsPerUser": 1}},
+        {"id": "6", "key": "share", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "audiencePercent": 0}
+      ],
+      "states": [{"notificationId": "1", "dismissedAt": "2030-04-10T11:00:00.000Z"}, {"notificationId": "2", "snoozedUntil": "2030-04-11T00:00:00.000Z"}, {"notificationId": "5", "impressions": 1}],
+      "expected": [],
+      "uncertain": []
+    },
+    {
+      "name": "a view limit does not count for what is on screen",
+      "failed": ["usage.limitReached"],
+      "facts": {},
+      "showing": ["1"],
+      "candidates": [
+        {"id": "1", "key": "seen", "audience": {"attr": "usage.limitReached", "op": "eq", "value": true}, "frequency": {"maxImpressionsPerUser": 1}}
+      ],
+      "states": [{"notificationId": "1", "impressions": 1}],
+      "expected": [],
+      "uncertain": ["1"]
+    },
+    {
+      "name": "a value of the text could not be read",
+      "failedValues": ["usage.used"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "failed", "variants": [{"id": "v1", "title": "{{usage.used}} used"}]},
+        {"id": "2", "key": "no-value", "variants": [{"id": "v1", "title": "{{app.latestVersion}}"}]},
+        {"id": "3", "key": "both", "variants": [{"id": "v1", "title": "{{usage.used}} {{app.latestVersion}}"}]},
+        {"id": "4", "key": "fallback", "variants": [{"id": "v1", "title": "{{usage.used|many}} used"}]}
+      ],
+      "expected": ["4"],
+      "uncertain": ["1"]
+    },
+    {
+      "name": "the only variant depends on a failed fact",
+      "failed": ["promo.proActive"],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "failed", "variants": [{"id": "v1", "title": "Sale", "when": {"attr": "promo.proActive", "op": "eq", "value": true}}]},
+        {"id": "2", "key": "false", "variants": [{"id": "v1", "title": "Hi", "when": {"all": [{"attr": "user.country", "op": "eq", "value": "US"}, {"attr": "promo.proActive", "op": "eq", "value": true}]}}]},
+        {"id": "3", "key": "normal-text", "variants": [{"id": "v1", "title": "Hi", "when": {"attr": "promo.proActive", "op": "eq", "value": false}}]}
+      ],
+      "expected": ["3"],
+      "uncertain": ["1"]
+    },
+    {
+      "name": "the states could not be read",
+      "states": null,
+      "facts": {},
+      "showing": ["2"],
+      "candidates": [
+        {"id": "1", "key": "closable", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "2", "key": "on-screen", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "3", "key": "plain"},
+        {"id": "4", "key": "ended", "dismiss": {"enabled": true, "mode": "permanent"}, "schedule": {"endsAt": "2030-04-10T11:00:00.000Z"}},
+        {"id": "5", "key": "view-limit", "frequency": {"maxImpressionsPerUser": 3}}
+      ],
+      "expected": ["2", "3"],
+      "uncertain": ["1", "5"],
+      "reasons": {"closable": "state_unknown"}
+    },
+    {
+      "name": "this account may have closed it in the browser",
+      "facts": {},
+      "maybeClosed": ["1", "2", "3"],
+      "showing": ["2"],
+      "candidates": [
+        {"id": "1", "key": "a", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "2", "key": "on-screen", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "3", "key": "closed", "dismiss": {"enabled": true, "mode": "permanent"}},
+        {"id": "4", "key": "b", "dismiss": {"enabled": true, "mode": "permanent"}}
+      ],
+      "states": [{"notificationId": "3", "dismissedAt": "2030-04-10T11:00:00.000Z"}],
+      "expected": ["2", "4"],
+      "uncertain": ["1"],
+      "reasons": {"a": "state_unknown", "closed": "dismissed"}
+    },
+    {
+      "name": "another record of the group took the place",
+      "failed": [],
+      "facts": {},
+      "candidates": [
+        {"id": "1", "key": "a", "group": "g", "priority": 2},
+        {"id": "2", "key": "b", "group": "g", "priority": 1}
+      ],
+      "expected": ["1"],
+      "uncertain": []
+    }
+  ],
+
   "showing": [
     {
       "name": "the time between views does not hide what is on screen",

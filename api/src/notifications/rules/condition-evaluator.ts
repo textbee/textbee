@@ -192,6 +192,7 @@ function evaluateLeaf(
     op: node.op,
     value: node.value,
     actual: actual === UNKNOWN_FACT ? undefined : actual,
+    ...(actual === UNKNOWN_FACT && { lookupFailed: true }),
     note,
   }
 }
@@ -269,6 +270,16 @@ export function evaluateCondition(
   return { passed: trace.result === 'true', result: trace.result, trace }
 }
 
+type LeafTrace = Extract<NodeTrace, { kind: 'leaf' }>
+
+// An absent fact counts as false, and as different from any other value.
+const decideLeaf = (trace: LeafTrace): boolean =>
+  trace.result === 'unknown'
+    ? trace.op === 'ne' ||
+      trace.op === 'nin' ||
+      (trace.op === 'eq' && trace.value === false)
+    : trace.result === 'true'
+
 // Null for a broken tree.
 function decide(trace: NodeTrace): boolean | null {
   if (trace.kind === 'all' || trace.kind === 'any') {
@@ -280,16 +291,7 @@ function decide(trace: NodeTrace): boolean | null {
     const child = decide(trace.child)
     return child === null ? null : !child
   }
-  if (trace.kind === 'leaf') {
-    if (trace.result !== 'unknown') return trace.result === 'true'
-    // An absent fact counts as false, and as different from any other value.
-    return (
-      trace.op === 'ne' ||
-      trace.op === 'nin' ||
-      (trace.op === 'eq' && trace.value === false)
-    )
-  }
-  return null
+  return trace.kind === 'leaf' ? decideLeaf(trace) : null
 }
 
 /**
@@ -301,6 +303,44 @@ export function evaluateWhen(
   context: EvaluationContext,
 ): boolean {
   return decide(evaluateCondition(node, context).trace) === true
+}
+
+// Whether a tree could be true, and whether it could be false, once the failed
+// lookups work again. A fact that is absent for a normal reason stays absent.
+function outcomes(
+  trace: NodeTrace,
+  leaf: (trace: LeafTrace) => TriState,
+): { yes: boolean; no: boolean } {
+  if (trace.kind === 'all' || trace.kind === 'any') {
+    const parts = trace.children.map((child) => outcomes(child, leaf))
+    return trace.kind === 'all'
+      ? { yes: parts.every((p) => p.yes), no: parts.some((p) => p.no) }
+      : { yes: parts.some((p) => p.yes), no: parts.every((p) => p.no) }
+  }
+  if (trace.kind === 'not') {
+    const { yes, no } = outcomes(trace.child, leaf)
+    return { yes: no, no: yes }
+  }
+  if (trace.kind !== 'leaf') return { yes: false, no: false }
+  if (trace.lookupFailed) return { yes: true, no: true }
+  const result = leaf(trace)
+  return { yes: result === 'true', no: result === 'false' }
+}
+
+/** Whether an audience passes, or only failed lookups keep it from passing. */
+export const audienceCouldPass = (trace: NodeTrace): boolean =>
+  outcomes(trace, (leaf) => leaf.result).yes
+
+/** The same for the condition of a variant. */
+export function whenCouldPass(
+  node: ConditionNode | null | undefined,
+  context: EvaluationContext,
+): boolean {
+  const { trace } = evaluateCondition(node, context)
+  return (
+    decide(trace) !== null &&
+    outcomes(trace, (leaf) => bool(decideLeaf(leaf))).yes
+  )
 }
 
 /** Every attribute key a tree mentions, including ones we do not recognise. */

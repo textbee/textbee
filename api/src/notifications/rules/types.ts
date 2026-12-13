@@ -79,6 +79,8 @@ export type NodeTrace =
       op: Operator
       value?: unknown
       actual?: AttributeValue
+      /** The lookup of this fact failed, so the result says nothing. */
+      lookupFailed?: boolean
       /** Why a leaf could not be judged on its merits. */
       note?: string
     }

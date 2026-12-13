@@ -274,6 +274,15 @@ export class NotificationFeedResponseDTO {
       'Browser storage keys of older built-in messages, each paired with the notification that replaces it. Present only when engineEnabled is true.',
   })
   dismissalMigrations?: DismissalMigrationDTO[]
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    example: ['507f1f77bcf86cd799439011'],
+    description:
+      'Ids of active notifications that are not in the list only because the server could not read a fact, a value or the closed state they need for this answer. Keep one that is on screen, and do not add one that is not. An id that is in neither list no longer applies. Left out when there is none.',
+  })
+  uncertain?: string[]
 }
 
 export class NotificationEventDTO {

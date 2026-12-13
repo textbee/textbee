@@ -1,7 +1,9 @@
 import {
+  audienceCouldPass,
   evaluateCondition,
   evaluateWhen,
   referencedAttributes,
+  whenCouldPass,
 } from './condition-evaluator'
 import { isInAudienceShare } from './rollout'
 import {
@@ -140,6 +142,8 @@ export interface SelectionInput {
    * that no close or view can hide, is served.
    */
   states: AccountState[] | null
+  /** Ids of records that this account may have closed, but we could not read it. */
+  maybeClosed?: string[]
   settings: SelectionSettings
   /** Account-level attributes. The state group is added per candidate. */
   baseContext: EvaluationContext
@@ -150,6 +154,8 @@ export interface SelectionInput {
   accountId: string
   /** Values for the tokens in texts and links. See text-values.ts. */
   values?: TextValues
+  /** Names of the values whose lookup failed. */
+  failedValues?: string[]
   /** Ids on screen now. The frequency rules do not apply to them. */
   showing?: string[]
   /** The billing interval a promotion sells, per plan. */
@@ -198,6 +204,8 @@ export interface FilteredNotification {
 export interface SelectionResult {
   served: ServedNotification[]
   filtered: FilteredNotification[]
+  /** Ids of the filtered records that only a failed lookup left out. */
+  uncertain: string[]
 }
 
 const HOUR_MS = 60 * 60 * 1000
@@ -424,6 +432,41 @@ const dependsOnState = (candidate: Candidate): boolean =>
   typeof candidate.frequency?.maxImpressionsPerUser === 'number' ||
   typeof candidate.frequency?.minHoursBetweenImpressions === 'number'
 
+// Whether the record would be served if the failed lookups gave the right facts.
+// The group and the limit of the feed are not looked at: they apply later.
+function couldShow(
+  candidate: Candidate,
+  state: AccountState | undefined,
+  audience: NodeTrace,
+  context: EvaluationContext,
+  input: SelectionInput,
+): boolean {
+  const now = input.now.getTime()
+  if (
+    !audienceCouldPass(audience) ||
+    !isInShare(candidate, input) ||
+    scheduleReason(candidate, now) ||
+    accountReason(candidate, state, input)
+  ) {
+    return false
+  }
+  const values = { ...input.values }
+  for (const name of input.failedValues ?? []) values[name] ??= ''
+  return (candidate.variants || []).some(
+    (each) =>
+      each &&
+      whenCouldPass(each.when, context) &&
+      fillVariant(each, { ...input, values }) !== null,
+  )
+}
+
+const isInShare = (candidate: Candidate, input: SelectionInput): boolean =>
+  typeof candidate.audiencePercent !== 'number' ||
+  isInAudienceShare(candidate.key, input.accountId, candidate.audiencePercent)
+
+const isShowing = (candidate: Candidate, input: SelectionInput): boolean =>
+  (input.showing ?? []).includes(String(candidate.id))
+
 type Block = { reason: FilterReason; detail?: string } | null
 
 /** Record-level: applies to every account, so it is reported before audience. */
@@ -512,13 +555,36 @@ function frequencyReason(
   return null
 }
 
+const accountReason = (
+  candidate: Candidate,
+  state: AccountState | undefined,
+  input: SelectionInput,
+): Block =>
+  closedReason(candidate, state, input.now.getTime()) ??
+  (isShowing(candidate, input)
+    ? null
+    : frequencyReason(candidate, state, input.now.getTime(), input.seed))
+
+/** A record on screen now is not closed, so it needs no answer. */
+function unknownStateReason(candidate: Candidate, input: SelectionInput): Block {
+  const unknown =
+    (!input.states && dependsOnState(candidate)) ||
+    input.maybeClosed?.includes(String(candidate.id))
+  return unknown && !isShowing(candidate, input)
+    ? {
+        reason: 'state_unknown',
+        detail: 'Could not read whether this account closed or saw it.',
+      }
+    : null
+}
+
 export function selectNotifications(input: SelectionInput): SelectionResult {
   const now = input.now.getTime()
   const stateById = new Map(
     (input.states || []).map((s) => [String(s.notificationId), s]),
   )
-  const showing = new Set(input.showing ?? [])
   const filtered: FilteredNotification[] = []
+  const uncertain: string[] = []
 
   interface Eligible {
     candidate: Candidate
@@ -540,76 +606,50 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
         : UNKNOWN_STATE),
     }
     const audience = evaluateCondition(candidate.audience, context)
-
-    // Schedule is reported ahead of audience: it applies to everyone, so it is
-    // the more fundamental answer to "why is nobody seeing this".
-    const scheduleBlock = scheduleReason(candidate, now)
-    if (scheduleBlock) {
-      filtered.push({
-        id: candidate.id,
-        key: candidate.key,
-        ...scheduleBlock,
-        trace: audience.trace,
-      })
-      continue
-    }
-
-    if (!audience.passed) {
-      filtered.push({
-        id: candidate.id,
-        key: candidate.key,
-        reason: 'audience_failed',
-        detail:
-          audience.result === 'unknown'
-            ? 'Some conditions could not be judged for this account.'
-            : undefined,
-        trace: audience.trace,
-      })
-      continue
-    }
-
-    if (
-      !input.states &&
-      dependsOnState(candidate) &&
-      !showing.has(String(candidate.id))
-    ) {
-      filtered.push({
-        id: candidate.id,
-        key: candidate.key,
-        reason: 'state_unknown',
-        detail: 'Could not read whether this account closed or saw it.',
-        trace: audience.trace,
-      })
-      continue
-    }
-
-    const percent = candidate.audiencePercent
-    if (
-      typeof percent === 'number' &&
-      !isInAudienceShare(candidate.key, input.accountId, percent)
-    ) {
-      filtered.push({
-        id: candidate.id,
-        key: candidate.key,
-        reason: 'audience_failed',
-        detail: `Not in the share of ${percent} percent.`,
-        trace: audience.trace,
-      })
-      continue
-    }
-
-    const block =
-      closedReason(candidate, state, now) ??
-      (showing.has(String(candidate.id))
-        ? null
-        : frequencyReason(candidate, state, now, input.seed))
-    if (block) {
+    const leaveOut = (block: Block) => {
       filtered.push({
         id: candidate.id,
         key: candidate.key,
         ...block,
         trace: audience.trace,
       })
+      if (couldShow(candidate, state, audience.trace, context, input)) {
+        uncertain.push(candidate.id)
+      }
+    }
+
+    // Schedule is reported ahead of audience: it applies to everyone, so it is
+    // the more fundamental answer to "why is nobody seeing this".
+    const scheduleBlock = scheduleReason(candidate, now)
+    if (scheduleBlock) {
+      leaveOut(scheduleBlock)
+      continue
+    }
+
+    if (!audience.passed) {
+      leaveOut({
+        reason: 'audience_failed',
+        detail:
+          audience.result === 'unknown'
+            ? 'Some conditions could not be judged for this account.'
+            : undefined,
+      })
+      continue
+    }
+
+    if (!isInShare(candidate, input)) {
+      leaveOut({
+        reason: 'audience_failed',
+        detail: `Not in the share of ${candidate.audiencePercent} percent.`,
+      })
+      continue
+    }
+
+    const block =
+      accountReason(candidate, state, input) ??
+      unknownStateReason(candidate, input)
+    if (block) {
+      leaveOut(block)
       continue
     }
 
@@ -625,17 +665,14 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
       rotationSeed(candidate, input),
     )
     if (!variant) {
-      filtered.push({
-        id: candidate.id,
-        key: candidate.key,
-        ...(allowed.length
+      leaveOut(
+        allowed.length
           ? {
-              reason: 'missing_value' as const,
+              reason: 'missing_value',
               detail: 'A value in the text is missing for this account.',
             }
-          : { reason: 'disabled' as const, detail: 'No content to show.' }),
-        trace: audience.trace,
-      })
+          : { reason: 'disabled', detail: 'No content to show.' },
+      )
       continue
     }
 
@@ -673,7 +710,7 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
   // An open pop-up keeps the place, whatever ranks above it now. The dashboard
   // closes it only when it is no longer in the feed.
   const isOpenModal = ({ candidate }: Eligible) =>
-    candidate.placement === 'modal' && showing.has(String(candidate.id))
+    candidate.placement === 'modal' && isShowing(candidate, input)
   const ordered = [
     ...eligible.filter(isOpenModal),
     ...eligible.filter((item) => !isOpenModal(item)),
@@ -745,5 +782,5 @@ export function selectNotifications(input: SelectionInput): SelectionResult {
     })
   }
 
-  return { served, filtered }
+  return { served, filtered, uncertain }
 }

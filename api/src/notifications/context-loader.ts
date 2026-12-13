@@ -72,7 +72,7 @@ export interface BuildContextInput {
 }
 
 export interface AccountFacts
-  extends Pick<SelectionInput, 'checkoutIntervals'> {
+  extends Pick<SelectionInput, 'checkoutIntervals' | 'failedValues'> {
   context: EvaluationContext
   values: TextValues
   /** Names of the lookups that failed. Their facts are UNKNOWN_FACT. */
@@ -117,6 +117,7 @@ export class NotificationContextLoader {
     // show, and all others do.
     const failed: string[] = []
     const unknown: EvaluationContext = {}
+    const failedValues: string[] = []
     const lookup = async <T>(
       name: string,
       load: () => Promise<T>,
@@ -129,6 +130,7 @@ export class NotificationContextLoader {
         for (const key of referenced) {
           if (serves(key)) unknown[key] = UNKNOWN_FACT
         }
+        failedValues.push(...[...names].filter(serves))
         this.logger.error(
           `Notification lookup ${name} failed for ${user._id}: ${error?.message ?? error}`,
         )
@@ -188,7 +190,8 @@ export class NotificationContextLoader {
           ? lookup(
               'devices',
               () => this.outdatedDevices(user._id, settings),
-              (key) => key === 'stats.hasOutdatedApp',
+              (key) =>
+                key === 'stats.hasOutdatedApp' || groupOf(key) === 'devices',
             )
           : undefined,
         needsSubscription ? billing() : ({} as Awaited<ReturnType<typeof billing>>),
@@ -221,6 +224,7 @@ export class NotificationContextLoader {
     return {
       context,
       failed,
+      failedValues,
       values: {
         ...this.accountValues(user, settings, now),
         ...this.usageValues(usage),

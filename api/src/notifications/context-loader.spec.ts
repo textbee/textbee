@@ -776,7 +776,7 @@ describe('a failed lookup fails alone', () => {
       referenced: needs.attributes,
       values: needs.values,
     })
-    const { served } = selectNotifications({
+    const { served, uncertain } = selectNotifications({
       candidates: DEFAULT_NOTICES.filter(
         (notice) => notice.kind === 'system' && !notice.dismiss,
       ).map((notice) => ({ ...notice, id: notice.key })),
@@ -784,11 +784,12 @@ describe('a failed lookup fails alone', () => {
       settings: {},
       baseContext: facts.context,
       values: facts.values,
+      failedValues: facts.failedValues,
       now: NOW,
       seed: 'a',
       accountId: 'a',
     })
-    return { ...facts, keys: served.map((notice) => notice.key) }
+    return { ...facts, uncertain, keys: served.map((notice) => notice.key) }
   }
   const down = () => {
     throw new Error('db down')
@@ -803,8 +804,9 @@ describe('a failed lookup fails alone', () => {
   ]
 
   it('serves them all when nothing fails', async () => {
-    const { keys, failed } = await servedWith(() => undefined)
+    const { keys, failed, uncertain } = await servedWith(() => undefined)
     expect(keys).toEqual(ALL)
+    expect(uncertain).toEqual([])
     expect(failed).toEqual([])
   })
 
@@ -840,9 +842,10 @@ describe('a failed lookup fails alone', () => {
       (t: any) => t.subscriptionModel.findOne.mockImplementation(down),
     ],
   ])('%s', async (name, missing, fail) => {
-    const { keys, failed } = await servedWith(fail)
+    const { keys, failed, uncertain } = await servedWith(fail)
     expect(failed).toEqual([name])
     expect(keys).toEqual(ALL.filter((key) => !missing.includes(key)))
+    expect(uncertain).toEqual(expect.arrayContaining(missing))
   })
 
   it('shows the normal past due text when the usage is not known', async () => {
