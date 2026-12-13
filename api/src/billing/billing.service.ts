@@ -63,7 +63,7 @@ import {
   percentOfLimit,
 } from '../notifications/rules/plan-usage'
 import { checkoutGroup, NoticeGroup } from '../notifications/rules/rollout'
-import { usageEmailKey } from './usage-emails'
+import { planLabel, usageEmailKey } from './usage-emails'
 import {
   decideSync,
   ENDED_STATUSES,
@@ -1085,6 +1085,32 @@ export class BillingService {
 
     // Use custom limits if set, otherwise fall back to plan limits
     return this.getEffectiveLimits(subscription, subscription.plan)
+  }
+
+  /**
+   * The next plan with room for one more than these active devices, or null:
+   * none is big enough, the plan is a custom one, or a payment is due first.
+   */
+  async deviceUpgradeFor(
+    userId: string,
+    activeDevices: number,
+  ): Promise<{ plan: string; name: string; deviceLimit: number | null } | null> {
+    const subscription = await this.subscriptionModel
+      .findOne({ user: new Types.ObjectId(userId), isActive: true })
+      .populate('plan')
+    if (subscription && PAYMENT_ISSUE_STATUSES.includes(subscription.status)) return null
+    const current = (subscription?.plan as Plan | undefined)?.name ?? 'free'
+    const bigger = { free: ['pro', 'scale'], pro: ['scale'] }[current]
+    if (!bigger) return null
+    const plans = await this.planModel.find({ name: { $in: bigger }, isActive: true })
+    for (const name of bigger) {
+      const plan = plans.find((entry) => entry.name === name)
+      if (!plan) continue
+      const devices = plan.deviceLimit ?? -1
+      if (devices === -1) return { plan: name, name: planLabel(name), deviceLimit: null }
+      if (devices > activeDevices) return { plan: name, name: planLabel(name), deviceLimit: devices }
+    }
+    return null
   }
 
   async notifyDeviceLimitReached(

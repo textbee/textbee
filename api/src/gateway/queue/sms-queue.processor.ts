@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/mongoose'
 import { Job } from 'bull'
 import { Model } from 'mongoose'
 import * as firebaseAdmin from 'firebase-admin'
-import { Device } from '../schemas/device.schema'
+import { Device, turnedOffByAccount } from '../schemas/device.schema'
 import { SMS } from '../schemas/sms.schema'
 import { UsersService } from '../../users/users.service'
 import { WebhookService } from '../../webhook/webhook.service'
@@ -14,7 +14,11 @@ import {
   shouldSkipFcmSend,
   skippedBatchResponse,
 } from '../fcm-send-skip'
-import { errorHistoryAppend, literalSetStage } from '../error-history'
+import {
+  DISPATCH_FAILED_ERROR_CODE,
+  errorHistoryAppend,
+  literalSetStage,
+} from '../error-history'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
 import {
   FCM_SEND_TIMEOUT_ERROR_CODE,
@@ -154,6 +158,9 @@ export class SmsQueueProcessor {
       this.logger.warn(
         `Device or user not found for deviceId ${deviceId}, webhooks will be skipped`,
       )
+    }
+    if (device?.enabled === false && turnedOffByAccount(device)) {
+      return this.failForOffDevice(job)
     }
     let fcmMessages = withCurrentToken(job.data.fcmMessages, deviceId, device?.fcmToken)
     const ownership = pushOwnershipEnabled()
@@ -504,6 +511,34 @@ export class SmsQueueProcessor {
 
       throw error
     }
+  }
+
+  // The account turned the device off after this job was queued. Its messages
+  // fail, as the turn-off says, and nothing goes to the phone's old token.
+  private async failForOffDevice(job: Job<any>) {
+    const failedAt = new Date()
+    const errorMessage = 'Device disconnected'
+    await this.smsModel.updateMany(
+      {
+        _id: { $in: job.data.fcmMessages.map(smsIdOf).filter(Boolean) } as any,
+        status: 'pending',
+      },
+      [
+        literalSetStage({
+          status: 'failed',
+          failedAt,
+          errorCode: DISPATCH_FAILED_ERROR_CODE,
+          errorMessage,
+        }),
+        errorHistoryAppend(
+          { code: DISPATCH_FAILED_ERROR_CODE, message: errorMessage, source: 'server' },
+          failedAt,
+        ),
+      ].filter(Boolean),
+      { updatePipeline: true },
+    )
+    await this.batchStatus.refresh([job.data.smsBatchId])
+    return { successCount: 0, failureCount: 0, responses: [] }
   }
 
   // Marks the rows this run will push. A run that repeats finds them marked

@@ -12,6 +12,7 @@ const LOCALE = /^[A-Za-z0-9_-]{1,35}$/
 const INT32_MAX = 2147483647
 const HEADER_MAX = 64
 const NAME_MAX = 60
+const TURN_OFF_MAX = 500
 export const BROWSER_MODEL_MAX = 64
 export const BROWSER_PLATFORM_MAX = 32
 
@@ -40,9 +41,17 @@ export type LinkHeaders = {
   appPackage?: string
 }
 
+// turnOff: active devices to turn off to make room, at least one, no repeats
 export type ApproveInput =
-  | { action: 'new'; name?: string; typedCode?: string; makeDefault?: true }
-  | { action: 'reconnect'; deviceId: string; typedCode?: string; turnOn?: boolean }
+  | { action: 'new'; name?: string; typedCode?: string; makeDefault?: true; turnOff?: string[] }
+  | {
+      action: 'reconnect'
+      deviceId: string
+      typedCode?: string
+      turnOn?: boolean
+      makeDefault?: true
+      turnOff?: string[]
+    }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -158,6 +167,15 @@ export function parsePollToken(body: unknown): string | undefined {
   return typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined
 }
 
+// The listed device ids, an empty list for none, or null for a bad value
+function parseTurnOff(value: unknown): string[] | null {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value) || value.length > TURN_OFF_MAX) return null
+  const ids = value.map(cleanObjectId)
+  if (ids.some((id) => !id) || new Set(ids).size !== ids.length) return null
+  return ids as string[]
+}
+
 /** The approve body, or null when it names no valid choice. */
 export function parseApproveBody(body: unknown): ApproveInput | null {
   if (!isPlainObject(body)) return null
@@ -170,27 +188,38 @@ export function parseApproveBody(body: unknown): ApproveInput | null {
   }
   const withTyped = <T extends object>(input: T) =>
     typedCode === undefined ? input : { ...input, typedCode }
-  // Optional on every action, but kept only for a new device
+  // Optional on every action, but kept only for a new device, or when the
+  // default device may be one that is turned off
   const rawDefault = own(body, 'makeDefault')
   if (rawDefault !== undefined && rawDefault !== null && typeof rawDefault !== 'boolean') return null
   // Optional on every action, but kept only for a device that is off
   const rawTurnOn = own(body, 'turnOn')
   if (rawTurnOn !== undefined && rawTurnOn !== null && typeof rawTurnOn !== 'boolean') return null
 
+  const turnOffIds = parseTurnOff(own(body, 'turnOff'))
+  if (!turnOffIds) return null
+  const turnOff = turnOffIds.length > 0 ? { turnOff: turnOffIds } : {}
+
+  const asDefault = rawDefault === true ? { makeDefault: true as const } : {}
   if (action === 'new') {
-    const asDefault = rawDefault === true ? { makeDefault: true as const } : {}
     const rawName = own(body, 'name')
     if (rawName === undefined || rawName === null) {
-      return withTyped({ action: 'new' as const, ...asDefault })
+      return withTyped({ action: 'new' as const, ...asDefault, ...turnOff })
     }
     const name = cleanName(rawName)
-    return name ? withTyped({ action: 'new' as const, name, ...asDefault }) : null
+    return name ? withTyped({ action: 'new' as const, name, ...asDefault, ...turnOff }) : null
   }
   if (action === 'reconnect') {
     const deviceId = cleanObjectId(own(body, 'deviceId'))
     if (!deviceId) return null
     const turnOn = typeof rawTurnOn === 'boolean' ? { turnOn: rawTurnOn } : {}
-    return withTyped({ action: 'reconnect' as const, deviceId, ...turnOn })
+    return withTyped({
+      action: 'reconnect' as const,
+      deviceId,
+      ...turnOn,
+      ...turnOff,
+      ...(turnOffIds.length > 0 && asDefault),
+    })
   }
   return null
 }

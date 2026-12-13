@@ -306,6 +306,15 @@ describe('connect completion races', () => {
       ])
     })
 
+    it('a reconnect that asked for it takes over the default too', async () => {
+      devices.seed({ user: userId, enabled: true, isDefault: true })
+      const a = await delivered()
+      ask(a.link, { action: 'reconnect', makeDefault: true })
+      await complete(a.key)
+      expect(a.link.status).toBe('completed')
+      expect(defaults()).toEqual([String(device._id)])
+    })
+
     it('runs once: a second update with the same key changes no default', async () => {
       devices.seed({ user: userId, enabled: true, isDefault: true })
       const a = await delivered()
@@ -332,7 +341,7 @@ describe('connect completion races', () => {
     it.each([
       ['without the flag', { action: 'new' }],
       ['with the flag false', { action: 'new', makeDefault: false }],
-      ['for a reconnect', { action: 'reconnect', makeDefault: true }],
+      ['for a reconnect without the flag', { action: 'reconnect' }],
     ])('changes no default %s', async (_label, fields) => {
       const old = devices.seed({ user: userId, enabled: true, isDefault: true })
       const a = await delivered()

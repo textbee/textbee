@@ -9,7 +9,9 @@ import {
   classify,
   defaultDeviceName,
   isOnline,
+  limitBlocks,
   m2Text,
+  phoneLimitText,
   networkFacts,
   networkMatch,
   emailDeviceNames,
@@ -169,7 +171,7 @@ describe('the main cases', () => {
       warning: { code: 'M2', text: m2Text(1) },
       group: 'main',
     })
-    expect(result.deviceLimit).toEqual({ limit: 1, active: 1, reached: true })
+    expect(result.deviceLimit).toEqual({ limit: 1, active: 1, reached: true, upgrade: null })
   })
 
   it('device limit reached, free plan, replacement phone of another model: nothing suggested, M2', () => {
@@ -386,13 +388,19 @@ describe('another network in mode choose', () => {
 })
 
 describe('the device the dashboard asked to reconnect', () => {
-  it('is suggested in place of a new device, with W1 for an unknown match', () => {
-    const result = choices({
-      devices: [device(1, { model: 'Pixel 6' })],
-      preferredDeviceId: id(1),
-    })
+  it('is suggested with W1 for an unknown match of the same model', () => {
+    const result = choices({ devices: [device(1), device(2)], preferredDeviceId: id(1) })
     expect(result.suggested).toBe(id(1))
     expect(deviceOption(result, 1)?.warning).toMatchObject({ code: 'W1' })
+  })
+
+  it.each([
+    ['another model', { model: 'Pixel 6' }],
+    ['another phone of the same model', { phoneId: 'P2', phoneSigner: 'S1' }],
+  ])('is not suggested for %s: that phone is a new device', (_, fields) => {
+    const result = choices({ devices: [device(1, fields)], preferredDeviceId: id(1) })
+    expect(result.suggested).toBe('new')
+    expect(deviceOption(result, 1)?.allowed).toBe(true)
   })
 
   it('is suggested in place of another candidate', () => {
@@ -405,7 +413,7 @@ describe('the device the dashboard asked to reconnect', () => {
 
   it('is not suggested without a strong network match', () => {
     const result = choices({
-      devices: [device(1, { model: 'Pixel 6' })],
+      devices: [device(1)],
       preferredDeviceId: id(1),
       strongSameNetwork: false,
     })
@@ -723,10 +731,10 @@ describe('texts', () => {
   it('writes short warnings without the last activity, which the page shows itself', () => {
     expect(TEXTS.W1).toBe('Choose this only if it is the same phone.')
     expect(TEXTS.W2SignIn).toBe(
-      'This device is in use on another phone. That phone stops sending and receiving SMS if you continue.',
+      'If another phone uses this device now, that phone stops sending and receiving SMS.',
     )
     expect(TEXTS.W2HandMade).toBe(
-      'This device is in use on another phone. Both phones would share it. Disconnect the other phone first.',
+      'If another phone uses this device now, both phones share it. Disconnect the other phone first.',
     )
     expect(TEXTS.differentNetwork).toBe(
       'This phone and this browser may be on different networks, so nothing is selected. Choose a device only if this phone used it before.',
@@ -734,7 +742,48 @@ describe('texts', () => {
   })
 
   it('writes the device limit in singular and plural', () => {
-    expect(m2Text(1)).toContain('allows 1 active device.')
-    expect(m2Text(3)).toContain('allows 3 active devices.')
+    expect(m2Text(1)).toBe(
+      'Your plan allows 1 active device, and it is in use. Turn that device off, then add this phone as a new device.',
+    )
+    expect(m2Text(3, true)).toBe(
+      'Your plan allows 3 active devices, and all of them are in use. Turn off one you do not use or upgrade your plan, then add this phone as a new device.',
+    )
+    expect(phoneLimitText(1)).not.toMatch(/upgrade/i)
+    expect(phoneLimitText(1, true)).toContain('or upgrade your plan')
+  })
+
+  describe('when the limit keeps a new phone out', () => {
+    const otherModel = { brand: 'samsung', model: 'A34' }
+    it.each([
+      ['a phone the account does not have', [device(1, otherModel)], true],
+      ['the same phone', [device(1, samePhone)], false],
+      ['one device that may be this phone', [device(1)], false],
+      ['two devices that may be this phone', [device(1), device(2, { enabled: false })], false],
+      ['room left', [device(1, { ...otherModel, enabled: false })], false],
+    ])('%s', (_, devices, expected) => {
+      for (const strongSameNetwork of [true, false]) {
+        expect(limitBlocks(choices({ devices, limit: 1, strongSameNetwork }))).toBe(expected)
+      }
+    })
+
+    it('another phone for a device the dashboard asked to reconnect', () => {
+      const result = choices({
+        devices: [device(1, otherModel)],
+        limit: 1,
+        preferredDeviceId: id(1),
+        strongSameNetwork: false,
+      })
+      expect(result.suggested).toBeNull()
+      expect(limitBlocks(result)).toBe(true)
+    })
+
+    it('a phone that names its device, stored with another model', () => {
+      const result = choices({
+        devices: [device(1, otherModel)],
+        limit: 1,
+        request: { ...request, requestDeviceId: id(1) },
+      })
+      expect(limitBlocks(result)).toBe(false)
+    })
   })
 })
