@@ -10,9 +10,6 @@ import {
   useConversations,
   useConversationThread,
   useMarkConversationRead,
-  pollFewPages,
-  MAX_POLLED_PAGES,
-  CONVERSATION_REFRESH_MS,
 } from './hooks'
 import { queryKeys } from './query-keys'
 import type { Conversation } from './types'
@@ -148,10 +145,99 @@ describe('conversation hooks', () => {
     expect(cached?.pages[0].data[0].unread).toBe(true)
   })
 
-  it('polls up to five loaded pages, then stops', () => {
-    const state = (pages: number) => ({ state: { data: { pages: Array(pages).fill({}) } } })
-    expect(pollFewPages({ state: {} })).toBe(CONVERSATION_REFRESH_MS)
-    expect(pollFewPages(state(MAX_POLLED_PAGES))).toBe(CONVERSATION_REFRESH_MS)
-    expect(pollFewPages(state(MAX_POLLED_PAGES + 1))).toBe(false)
+  it('useConversationThread polls its newest page and merges a new message', async () => {
+    let newestPage = [{ _id: 'm2' }, { _id: 'm1' }]
+    server.use(
+      http.get(url(ApiEndpoints.gateway.getMessages()), () =>
+        HttpResponse.json({ data: newestPage, meta: { nextCursor: null, hasMore: false } })
+      )
+    )
+    const queryClient = makeClient()
+    const { result } = renderHook(() => useConversationThread('+15555550101'), {
+      wrapper: ({ children }) => <TestProviders queryClient={queryClient}>{children}</TestProviders>,
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    const newestKey = queryKeys.newestPage(queryKeys.conversationThread('+15555550101'))
+    await waitFor(() => expect(queryClient.getQueryData(newestKey)).toBeDefined())
+    newestPage = [{ _id: 'm3' }, ...newestPage]
+    await act(() => queryClient.refetchQueries({ queryKey: newestKey }))
+    await waitFor(() =>
+      expect(
+        (result.current.data?.pages[0].data as Array<{ _id: string }>).map((m) => m._id)
+      ).toEqual(['m3', 'm2', 'm1'])
+    )
+  })
+
+  describe('newest page poll', () => {
+    // A list endpoint whose first page can change between requests
+    let first: Conversation[]
+    let seen: URLSearchParams[]
+    const firstPageRequests = () => seen.filter((p) => !p.get('cursor')).length
+    const cursorRequests = () => seen.filter((p) => p.get('cursor')).length
+    const listKey = queryKeys.conversations('all', '')
+
+    const setup = async (pages: number) => {
+      first = [row('+15555550101', false)]
+      seen = []
+      server.use(
+        http.get(url(ApiEndpoints.gateway.getConversations()), ({ request }) => {
+          const params = new URL(request.url).searchParams
+          seen.push(params)
+          return params.get('cursor')
+            ? HttpResponse.json({ data: [row('+15555550109', false)], nextCursor: null, hasMore: false })
+            : HttpResponse.json({ data: first, nextCursor: 'c1', hasMore: true })
+        })
+      )
+      const queryClient = makeClient()
+      const { result } = renderHook(() => useConversations([], ''), {
+        wrapper: ({ children }) => <TestProviders queryClient={queryClient}>{children}</TestProviders>,
+      })
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      if (pages > 1) {
+        await act(() => result.current.fetchNextPage())
+        await waitFor(() => expect(result.current.data?.pages).toHaveLength(2))
+      }
+      // The poll starts from the page the list loaded, without a request
+      await waitFor(() =>
+        expect(queryClient.getQueryData(queryKeys.newestPage(listKey))).toBeDefined()
+      )
+      expect(firstPageRequests()).toBe(1)
+      const poll = () =>
+        act(() => queryClient.refetchQueries({ queryKey: queryKeys.newestPage(listKey) }))
+      return { result, poll }
+    }
+
+    it('merges a changed newest page and reloads the other pages once', async () => {
+      const { result, poll } = await setup(2)
+      first = [row('+15555550199', true), row('+15555550101', false)]
+      await poll()
+      await waitFor(() =>
+        expect(result.current.data?.pages[0].data.map((c) => c.contact)).toEqual([
+          '+15555550199',
+          '+15555550101',
+        ])
+      )
+      // The poll and one reload of both pages
+      await waitFor(() => expect(cursorRequests()).toBe(2))
+      expect(firstPageRequests()).toBe(3)
+      expect(result.current.data?.pages).toHaveLength(2)
+    })
+
+    it('sends one request per poll while nothing changes', async () => {
+      const { poll } = await setup(2)
+      await poll()
+      await poll()
+      expect(firstPageRequests()).toBe(3)
+      expect(cursorRequests()).toBe(1)
+    })
+
+    it('merges into a single loaded page without another request', async () => {
+      const { result, poll } = await setup(1)
+      first = [row('+15555550101', true)]
+      await poll()
+      await waitFor(() => expect(result.current.data?.pages[0].data[0].unread).toBe(true))
+      expect(firstPageRequests()).toBe(2)
+      expect(cursorRequests()).toBe(0)
+    })
   })
 })

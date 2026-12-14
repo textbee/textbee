@@ -40,6 +40,9 @@ export const queryKeys = {
   conversations: (selection: string, search: string) =>
     ['conversations', 'list', selection, search] as const,
   conversationUnreadCount: ['conversations', 'unread-count'] as const,
+  // The polled newest page of an infinite query. Outside the list prefixes,
+  // so a change to every cached list skips it.
+  newestPage: (key: readonly unknown[]) => ['newest-page', ...key] as const,
   // Prefix covering the conversation lists and the unread count
   conversationsAll: ['conversations'] as const,
   // start/end must be part of the key: they are sent on the request URL, and
