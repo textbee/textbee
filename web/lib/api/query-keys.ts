@@ -34,6 +34,14 @@ export const queryKeys = {
   // filters. A send must invalidate this: the sending device may not be part
   // of the selection key currently on screen (e.g. the 'all' view).
   messagesAll: ['messages'] as const,
+  // Under the messages prefix, so a send refreshes the open thread too
+  conversationThread: (contact: string) =>
+    ['messages', 'conversation', contact] as const,
+  conversations: (selection: string, search: string) =>
+    ['conversations', 'list', selection, search] as const,
+  conversationUnreadCount: ['conversations', 'unread-count'] as const,
+  // Prefix covering the conversation lists and the unread count
+  conversationsAll: ['conversations'] as const,
   // start/end must be part of the key: they are sent on the request URL, and
   // react-query only refetches when the key changes (see issue #256).
   webhookNotifications: (filters: {

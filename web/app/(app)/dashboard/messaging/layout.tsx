@@ -1,7 +1,7 @@
 import type { PropsWithChildren } from 'react'
 import { MessageSquareTextIcon } from 'lucide-react'
-import RouteTabs from '@/components/shared/route-tabs'
 import PageHeader from '@/components/shared/page-header'
+import MessagingTabs from './messaging-tabs'
 
 // Messaging section shell: shared header + route-based tabs, so the active
 // tab survives refresh and every view has a shareable URL.
@@ -20,15 +20,7 @@ export default function MessagingLayout({ children }: PropsWithChildren) {
           description='Send messages and view your SMS history'
         />
 
-        <RouteTabs
-          className='mb-6'
-          tabs={[
-            { href: '/dashboard/messaging', label: 'Send', exact: true },
-            { href: '/dashboard/messaging/bulk', label: 'Bulk Send' },
-            { href: '/dashboard/messaging/history', label: 'History' },
-            { href: '/dashboard/messaging/api-guide', label: 'API' },
-          ]}
-        />
+        <MessagingTabs />
 
         {children}
       </div>
