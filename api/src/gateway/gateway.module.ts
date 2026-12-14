@@ -10,6 +10,11 @@ import {
   ConversationsService,
 } from './conversations.service'
 import { ConversationRepairProcessor } from './queue/conversation-repair.processor'
+import { ConversationRepairTask } from './tasks/conversation-repair.task'
+import {
+  ConversationRepair,
+  ConversationRepairSchema,
+} from './schemas/conversation-repair.schema'
 import { Conversation, ConversationSchema } from './schemas/conversation.schema'
 import { AuthModule } from '../auth/auth.module'
 import { UsersModule } from '../users/users.module'
@@ -70,6 +75,7 @@ import {
       { name: DeviceLink.name, schema: DeviceLinkSchema },
       { name: IdempotencyKey.name, schema: IdempotencyKeySchema },
       { name: Conversation.name, schema: ConversationSchema },
+      { name: ConversationRepair.name, schema: ConversationRepairSchema },
     ]),
     BullModule.registerQueueAsync({
       name: 'sms',
@@ -108,6 +114,7 @@ import {
     GatewayService,
     ConversationsService,
     ConversationRepairProcessor,
+    ConversationRepairTask,
     SmsQueueService,
     SmsQueueProcessor,
     SmsStatusUpdateTask,

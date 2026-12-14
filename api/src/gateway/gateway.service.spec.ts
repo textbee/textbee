@@ -3590,11 +3590,12 @@ describe('GatewayService', () => {
       expect(mockConversations.recordMessages).toHaveBeenCalledWith([mockSms])
     })
 
-    it('does not record a duplicate that was already stored', async () => {
+    it('records a duplicate again, so a retry repairs a failed summary write', async () => {
       mockConversations.recordMessages.mockClear()
       mockSmsModel.findOne.mockResolvedValue(mockSms)
       await service.receiveSMS(mockDeviceId, mockReceivedSmsData)
-      expect(mockConversations.recordMessages).not.toHaveBeenCalled()
+      expect(mockConversations.recordMessages).toHaveBeenCalledWith([mockSms])
+      expect(mockSmsModel.create).not.toHaveBeenCalled()
     })
 
     it('stores the app version that reported the message', async () => {

@@ -42,6 +42,10 @@ describe('ConversationsService', () => {
           return arg.some((x: any) => values.some((v) => value(v) === value(x)))
         if (op === '$lt') return value(field) < value(arg)
         if (op === '$regex') return arg.test(field)
+        if (op === '$not' && arg.$elemMatch?.$in)
+          return !arg.$elemMatch.$in.some((x: any) =>
+            values.some((v) => value(v) === value(x)),
+          )
         throw new Error(`operator ${op} not handled`)
       })
     })
@@ -338,15 +342,29 @@ describe('ConversationsService', () => {
       }
       return out
     }
-    let queue: { add: jest.Mock }
+    let queue: { add: jest.Mock; getJob: jest.Mock }
+    let repairModel: {
+      updateOne: jest.Mock
+      deleteOne: jest.Mock
+      find: jest.Mock
+    }
 
     beforeEach(() => {
       smsRows = []
-      queue = { add: jest.fn().mockResolvedValue({}) }
+      queue = {
+        add: jest.fn().mockResolvedValue({}),
+        getJob: jest.fn().mockResolvedValue(null),
+      }
+      repairModel = {
+        updateOne: jest.fn().mockResolvedValue({}),
+        deleteOne: jest.fn().mockResolvedValue({}),
+        find: jest.fn(),
+      }
       service = new ConversationsService(
         smsModel as any,
         deviceModel as any,
         conversationModel as any,
+        repairModel as any,
         queue as any,
       )
       // The deleted device is gone from the account
@@ -412,6 +430,7 @@ describe('ConversationsService', () => {
           smsModel as any,
           deviceModel as any,
           conversationModel as any,
+          repairModel as any,
           queue as any,
         )
         batches++
@@ -420,16 +439,24 @@ describe('ConversationsService', () => {
       return batches
     }
 
-    it('queues the first batch with a job id per device', async () => {
+    it('stores the repair, then queues the first batch with a job id per device', async () => {
       await service.removeDevice(userId, deletedDevice)
+      expect(repairModel.updateOne).toHaveBeenCalledWith(
+        { deviceId: deletedDevice },
+        { $setOnInsert: { user: userId, deviceId: deletedDevice, step: 0 } },
+        { upsert: true },
+      )
       expect(queue.add).toHaveBeenCalledWith(
         REMOVE_DEVICE_JOB,
         { userId: String(userId), deviceId: String(deletedDevice), step: 0 },
         { jobId: `${deletedDevice}:0` },
       )
+      expect(repairModel.updateOne.mock.invocationCallOrder[0]).toBeLessThan(
+        queue.add.mock.invocationCallOrder[0],
+      )
     })
 
-    it('logs a failed enqueue instead of throwing', async () => {
+    it('keeps the stored repair when the queue rejects the job', async () => {
       queue.add.mockRejectedValue(new Error('redis down'))
       const log = jest
         .spyOn((service as any).logger, 'error')
@@ -437,7 +464,95 @@ describe('ConversationsService', () => {
       await expect(
         service.removeDevice(userId, deletedDevice),
       ).resolves.toBeUndefined()
+      expect(repairModel.updateOne).toHaveBeenCalled()
+      expect(repairModel.deleteOne).not.toHaveBeenCalled()
       expect(log).toHaveBeenCalled()
+    })
+
+    it('still queues the repair when storing it fails', async () => {
+      repairModel.updateOne.mockRejectedValue(new Error('db down'))
+      jest
+        .spyOn((service as any).logger, 'error')
+        .mockImplementation(() => undefined)
+      await service.removeDevice(userId, deletedDevice)
+      expect(queue.add).toHaveBeenCalled()
+    })
+
+    it('moves the stored step forward, and deletes the repair after the last batch', async () => {
+      await service.recordRepairStep(deletedDevice, 3)
+      expect(repairModel.updateOne).toHaveBeenCalledWith(
+        { deviceId: deletedDevice, step: { $lt: 3 } },
+        { $set: { step: 3 } },
+      )
+      await service.recordRepairStep(deletedDevice, null)
+      expect(repairModel.deleteOne).toHaveBeenCalledWith({
+        deviceId: deletedDevice,
+      })
+    })
+
+    describe('resumeStalledRepairs', () => {
+      const before = new Date('2026-12-14T10:00:00.000Z')
+      const stored = (step: number) => ({
+        user: userId,
+        deviceId: deletedDevice,
+        step,
+      })
+      const storedRepairs = (list: any[]) =>
+        repairModel.find.mockReturnValue({
+          lean: () => ({ exec: async () => list }),
+        })
+      const jobIn = (state: string) => {
+        const job = {
+          getState: jest.fn().mockResolvedValue(state),
+          retry: jest.fn(),
+        }
+        queue.getJob.mockResolvedValue(job)
+        return job
+      }
+
+      it('reads only repairs with no progress since the cutoff', async () => {
+        storedRepairs([])
+        expect(await service.resumeStalledRepairs(before)).toBe(0)
+        expect(repairModel.find.mock.calls[0][0]).toEqual({
+          updatedAt: { $lt: before },
+        })
+      })
+
+      it('adds a lost job again under the same job id', async () => {
+        storedRepairs([stored(2)])
+        expect(await service.resumeStalledRepairs(before)).toBe(1)
+        expect(queue.getJob).toHaveBeenCalledWith(`${deletedDevice}:2`)
+        expect(queue.add).toHaveBeenCalledWith(
+          REMOVE_DEVICE_JOB,
+          { userId: String(userId), deviceId: String(deletedDevice), step: 2 },
+          { jobId: `${deletedDevice}:2` },
+        )
+      })
+
+      it('retries a job that used up its attempts', async () => {
+        storedRepairs([stored(0)])
+        const job = jobIn('failed')
+        expect(await service.resumeStalledRepairs(before)).toBe(1)
+        expect(job.retry).toHaveBeenCalled()
+        expect(queue.add).not.toHaveBeenCalled()
+      })
+
+      it('queues the next step when a step finished without its mark', async () => {
+        storedRepairs([stored(1)])
+        jobIn('completed')
+        await service.resumeStalledRepairs(before)
+        expect(queue.add.mock.calls[0][2]).toEqual({
+          jobId: `${deletedDevice}:2`,
+        })
+      })
+
+      it('leaves a job that is still in line', async () => {
+        storedRepairs([stored(1)])
+        const job = jobIn('waiting')
+        expect(await service.resumeStalledRepairs(before)).toBe(0)
+        expect(job.retry).not.toHaveBeenCalled()
+        expect(queue.add).not.toHaveBeenCalled()
+      })
     })
 
     it('only takes the device out when another device had the newest message', async () => {
@@ -468,8 +583,49 @@ describe('ConversationsService', () => {
     it('deletes a conversation with no message left on a live device', async () => {
       row('+15555550101', 10, { lastDeviceId: deletedDevice })
       sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
-      await service.repairDeviceBatch(userId, deletedDevice)
+      // One more batch confirms nothing was left behind
+      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(true)
       expect(rows).toEqual([])
+      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(false)
+    })
+
+    it('keeps a row that a late SMS from a live device joined during the batch', async () => {
+      // Only the deleted device has messages with this contact
+      row('+15555550101', 10, { lastDeviceId: deletedDevice })
+      sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
+      // The batch reads a snapshot of the rows
+      const read = conversationModel.find.getMockImplementation()!
+      conversationModel.find.mockImplementationOnce((...args: any[]) => {
+        const chain = read(...args)
+        const exec = chain.exec
+        chain.exec = async () =>
+          (await exec()).map((r: any) => ({
+            ...r,
+            deviceIds: [...r.deviceIds],
+          }))
+        return chain
+      })
+      const aggregate = smsModel.aggregate.getMockImplementation()!
+      smsModel.aggregate.mockImplementationOnce((pipeline: any[]) => {
+        const result = aggregate(pipeline)
+        // After the repair read the sms: a live device reports an older SMS.
+        // Recording it adds the device, but the deleted device keeps the
+        // newest pointer.
+        sms('+15555550101', 3, SMSType.RECEIVED, deviceA)
+        rows[0].deviceIds = [...rows[0].deviceIds, deviceA]
+        return result
+      })
+
+      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(true)
+      expect(rows).toHaveLength(1)
+      // The skipped row keeps the device, so the next batch reads it again
+      expect(rows[0].deviceIds.map(String)).toContain(String(deletedDevice))
+      await service.repairDeviceBatch(userId, deletedDevice)
+      expect(rows[0]).toMatchObject({
+        lastMessageAt: at(3),
+        lastDeviceId: deviceA,
+        deviceIds: [deviceA],
+      })
     })
 
     it('clears an unread mark that only the deleted device made', async () => {

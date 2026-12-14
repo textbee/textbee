@@ -32,6 +32,10 @@ export class ConversationRepairProcessor {
           step + 1,
         )
       }
+      await this.conversations.recordRepairStep(
+        new Types.ObjectId(deviceId),
+        more ? step + 1 : null,
+      )
     } catch (error) {
       this.logger.error(
         `conversation repair of device ${deviceId} failed at batch ${step}`,

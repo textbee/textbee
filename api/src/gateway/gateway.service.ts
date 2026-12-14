@@ -2058,6 +2058,9 @@ export class GatewayService {
       console.log(
         `Duplicate SMS detected for device ${deviceId}, sender ${dto.sender}, returning existing record: ${existingSMS._id}`,
       )
+      // The upsert is idempotent, so a retried report repairs a summary
+      // write that failed the first time
+      void this.conversations?.recordMessages([existingSMS])
       return existingSMS
     }
 

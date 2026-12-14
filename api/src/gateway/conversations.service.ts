@@ -28,6 +28,10 @@ import {
   Conversation,
   ConversationDocument,
 } from './schemas/conversation.schema'
+import {
+  ConversationRepair,
+  ConversationRepairDocument,
+} from './schemas/conversation-repair.schema'
 import { Device, DeviceDocument } from './schemas/device.schema'
 import { SMS } from './schemas/sms.schema'
 import { SMSType } from './sms-type.enum'
@@ -40,6 +44,8 @@ export const CONVERSATIONS_MAX_TIME_MS = 5_000
 export const CONVERSATION_REPAIR_QUEUE = 'conversation-repair'
 export const REMOVE_DEVICE_JOB = 'remove-device'
 export const REPAIR_BATCH = 200
+// Stored repairs checked per run of the repair task
+const RESUME_BATCH = 100
 // A background job may read longer than a request
 const REPAIR_MAX_TIME_MS = 30_000
 
@@ -52,6 +58,7 @@ type RepairRow = {
   lastDeviceId?: Types.ObjectId
   lastReceivedAt?: Date
   unread?: boolean
+  deviceIds?: Types.ObjectId[]
 }
 
 type NewestLive = {
@@ -81,6 +88,9 @@ export class ConversationsService {
     @InjectModel(Device.name) private deviceModel: Model<DeviceDocument>,
     @InjectModel(Conversation.name)
     private conversationModel: Model<ConversationDocument>,
+    @Optional()
+    @InjectModel(ConversationRepair.name)
+    private readonly repairModel?: Model<ConversationRepairDocument>,
     @Optional()
     @InjectQueue(CONVERSATION_REPAIR_QUEUE)
     private readonly repairQueue?: Queue<DeviceRepairJob>,
@@ -213,14 +223,27 @@ export class ConversationsService {
 
   /**
    * Takes a deleted device out of the account's conversations, in the
-   * background. Call it after the device is deleted. It queues the first
-   * batch of a repair that resumes after a restart; a second call for the
-   * same device adds nothing. It never throws.
+   * background. Call it after the device is deleted. It stores the repair,
+   * then queues its first batch; ConversationRepairTask queues it again if
+   * the queue lost it. A second call for the same device adds nothing. It
+   * never throws.
    */
   async removeDevice(
     userId: Types.ObjectId,
     deviceId: Types.ObjectId,
   ): Promise<void> {
+    try {
+      await this.repairModel?.updateOne(
+        { deviceId },
+        { $setOnInsert: { user: userId, deviceId, step: 0 } },
+        { upsert: true },
+      )
+    } catch (error) {
+      this.logger.error(
+        `failed to store the conversation repair of device ${deviceId}`,
+        error instanceof Error ? error.stack : String(error),
+      )
+    }
     try {
       await this.enqueueDeviceRepair(
         { userId: String(userId), deviceId: String(deviceId) },
@@ -228,10 +251,66 @@ export class ConversationsService {
       )
     } catch (error) {
       this.logger.error(
-        `failed to queue the conversation repair of device ${deviceId}`,
+        `failed to queue the conversation repair of device ${deviceId}; the repair task queues it again`,
         error instanceof Error ? error.stack : String(error),
       )
     }
+  }
+
+  /** Called by a finished batch: the next one is queued, or none is left. */
+  async recordRepairStep(
+    deviceId: Types.ObjectId,
+    nextStep: number | null,
+  ): Promise<void> {
+    if (!this.repairModel) return
+    if (nextStep === null) {
+      await this.repairModel.deleteOne({ deviceId })
+      return
+    }
+    // Moves forward only; also renews updatedAt, the progress mark
+    await this.repairModel.updateOne(
+      { deviceId, step: { $lt: nextStep } },
+      { $set: { step: nextStep } },
+    )
+  }
+
+  /**
+   * Queues again the step of each repair with no progress since `before`:
+   * a lost job is added again, a job that used up its attempts is retried,
+   * and a job still in line is left alone. Returns how many it queued.
+   */
+  async resumeStalledRepairs(before: Date): Promise<number> {
+    if (!this.repairModel || !this.repairQueue) return 0
+    const stalled = await this.repairModel
+      .find({ updatedAt: { $lt: before } }, 'user deviceId step', {
+        limit: RESUME_BATCH,
+      })
+      .lean<
+        Array<{ user: Types.ObjectId; deviceId: Types.ObjectId; step: number }>
+      >()
+      .exec()
+    let resumed = 0
+    for (const repair of stalled) {
+      const job = {
+        userId: String(repair.user),
+        deviceId: String(repair.deviceId),
+      }
+      const step = repair.step ?? 0
+      const queued = await this.repairQueue.getJob(`${job.deviceId}:${step}`)
+      const state = queued ? await queued.getState() : 'missing'
+      if (state === 'missing') {
+        await this.enqueueDeviceRepair(job, step)
+      } else if (state === 'failed') {
+        await queued!.retry()
+      } else if (state === 'completed') {
+        // The step ran, but its progress mark was not stored
+        await this.enqueueDeviceRepair(job, step + 1)
+      } else {
+        continue
+      }
+      resumed++
+    }
+    return resumed
   }
 
   async enqueueDeviceRepair(
@@ -263,7 +342,7 @@ export class ConversationsService {
     const rows = await this.conversationModel
       .find(
         { user: userId, deviceIds: deviceId },
-        'contactNumber lastMessageId lastDeviceId lastReceivedAt unread',
+        'contactNumber lastMessageId lastDeviceId lastReceivedAt unread deviceIds',
         { limit: REPAIR_BATCH },
       )
       .maxTimeMS(REPAIR_MAX_TIME_MS)
@@ -312,7 +391,11 @@ export class ConversationsService {
       for (const group of groups) newest.set(group._id, group)
     }
 
+    const liveSet = new Set(live.map(String))
     const ops: any[] = []
+    // Rows a delete may have skipped keep the device, so a later batch
+    // reads them again
+    const keep = new Set<string>()
     for (const row of needed) {
       const found = newest.get(row.contactNumber)
       if (isLast(row)) {
@@ -322,24 +405,40 @@ export class ConversationsService {
           lastMessageId: row.lastMessageId,
           lastDeviceId: deviceId,
         }
-        if (!found) {
-          ops.push({ deleteOne: { filter: unchanged } })
-          continue
-        }
-        ops.push({
-          updateOne: {
-            filter: unchanged,
-            update: {
-              $set: {
-                lastMessageId: found.messageId,
-                lastMessageAt: found.createdAt,
-                lastDirection:
-                  found.type === SMSType.RECEIVED ? 'received' : 'sent',
-                lastDeviceId: found.device,
+        const hadLive = (row.deviceIds ?? []).some((id) =>
+          liveSet.has(String(id)),
+        )
+        if (!found && !hadLive) {
+          // A late message from a live device joins deviceIds without
+          // becoming the newest one; then the row stays
+          ops.push({
+            deleteOne: {
+              filter: {
+                ...unchanged,
+                deviceIds: { $not: { $elemMatch: { $in: live } } },
               },
             },
-          },
-        })
+          })
+          keep.add(String(row._id))
+          continue
+        }
+        // Without a live message here the row keeps its old preview
+        if (found) {
+          ops.push({
+            updateOne: {
+              filter: unchanged,
+              update: {
+                $set: {
+                  lastMessageId: found.messageId,
+                  lastMessageAt: found.createdAt,
+                  lastDirection:
+                    found.type === SMSType.RECEIVED ? 'received' : 'sent',
+                  lastDeviceId: found.device,
+                },
+              },
+            },
+          })
+        }
       }
       if (row.unread) {
         const at = found?.receivedAt
@@ -368,10 +467,16 @@ export class ConversationsService {
     const conversations = this.conversationModel.collection
     if (ops.length) await conversations.bulkWrite(ops, { ordered: false })
     await conversations.updateMany(
-      { _id: { $in: rows.map((row) => row._id) } },
+      {
+        _id: {
+          $in: rows
+            .filter((row) => !keep.has(String(row._id)))
+            .map((row) => row._id),
+        },
+      },
       { $pull: { deviceIds: deviceId } } as any,
     )
-    return rows.length === REPAIR_BATCH
+    return rows.length === REPAIR_BATCH || keep.size > 0
   }
 
   // Messages of deleted devices keep a dangling ref and never show

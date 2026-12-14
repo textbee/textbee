@@ -7,6 +7,7 @@ describe('ConversationRepairProcessor', () => {
   let conversations: {
     repairDeviceBatch: jest.Mock
     enqueueDeviceRepair: jest.Mock
+    recordRepairStep: jest.Mock
   }
   let processor: ConversationRepairProcessor
   const job = (step: number) => ({ data: { userId, deviceId, step } }) as any
@@ -15,6 +16,7 @@ describe('ConversationRepairProcessor', () => {
     conversations = {
       repairDeviceBatch: jest.fn(),
       enqueueDeviceRepair: jest.fn().mockResolvedValue(undefined),
+      recordRepairStep: jest.fn().mockResolvedValue(undefined),
     }
     processor = new ConversationRepairProcessor(conversations as any)
   })
@@ -29,12 +31,18 @@ describe('ConversationRepairProcessor', () => {
       { userId, deviceId },
       3,
     )
+    expect(String(conversations.recordRepairStep.mock.calls[0][0])).toBe(
+      deviceId,
+    )
+    expect(conversations.recordRepairStep.mock.calls[0][1]).toBe(3)
   })
 
   it('stops when no row lists the device', async () => {
     conversations.repairDeviceBatch.mockResolvedValue(false)
     await processor.removeDevice(job(0))
     expect(conversations.enqueueDeviceRepair).not.toHaveBeenCalled()
+    // The stored repair is done
+    expect(conversations.recordRepairStep.mock.calls[0][1]).toBeNull()
   })
 
   it('fails the job so the queue tries it again', async () => {
@@ -44,5 +52,6 @@ describe('ConversationRepairProcessor', () => {
       .mockImplementation(() => undefined)
     await expect(processor.removeDevice(job(1))).rejects.toThrow('timeout')
     expect(conversations.enqueueDeviceRepair).not.toHaveBeenCalled()
+    expect(conversations.recordRepairStep).not.toHaveBeenCalled()
   })
 })
