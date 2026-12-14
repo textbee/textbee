@@ -49,7 +49,13 @@ const RESUME_BATCH = 100
 // A background job may read longer than a request
 const REPAIR_MAX_TIME_MS = 30_000
 
-export type DeviceRepairJob = { userId: string; deviceId: string; step: number }
+export type DeviceRepairJob = {
+  userId: string
+  deviceId: string
+  step: number
+  // Rows a delete already skipped once
+  kept?: string[]
+}
 
 type RepairRow = {
   _id: Types.ObjectId
@@ -333,12 +339,15 @@ export class ConversationsService {
    * - unread: unread again only when a live device received a message after
    *   the last read, so a mark only the device made clears;
    * - then the device leaves deviceIds, so the next batch moves on.
-   * Safe to run again after a crash. Returns true while rows are left.
+   * A row whose delete is skipped keeps the device for one more try; a
+   * second skip only takes the device out, so the repair always ends.
+   * Safe to run again after a crash. `more` is true while rows are left.
    */
   async repairDeviceBatch(
     userId: Types.ObjectId,
     deviceId: Types.ObjectId,
-  ): Promise<boolean> {
+    keptBefore: string[] = [],
+  ): Promise<{ more: boolean; kept: string[] }> {
     const rows = await this.conversationModel
       .find(
         { user: userId, deviceIds: deviceId },
@@ -348,7 +357,7 @@ export class ConversationsService {
       .maxTimeMS(REPAIR_MAX_TIME_MS)
       .lean<RepairRow[]>()
       .exec()
-    if (rows.length === 0) return false
+    if (rows.length === 0) return { more: false, kept: [] }
 
     const isLast = (row: RepairRow) =>
       Boolean(row.lastDeviceId && deviceId.equals(row.lastDeviceId))
@@ -396,6 +405,7 @@ export class ConversationsService {
     // Rows a delete may have skipped keep the device, so a later batch
     // reads them again
     const keep = new Set<string>()
+    const triedBefore = new Set(keptBefore)
     for (const row of needed) {
       const found = newest.get(row.contactNumber)
       if (isLast(row)) {
@@ -408,7 +418,7 @@ export class ConversationsService {
         const hadLive = (row.deviceIds ?? []).some((id) =>
           liveSet.has(String(id)),
         )
-        if (!found && !hadLive) {
+        if (!found && !hadLive && !triedBefore.has(String(row._id))) {
           // A late message from a live device joins deviceIds without
           // becoming the newest one; then the row stays
           ops.push({
@@ -476,7 +486,10 @@ export class ConversationsService {
       },
       { $pull: { deviceIds: deviceId } } as any,
     )
-    return rows.length === REPAIR_BATCH || keep.size > 0
+    // Carries kept rows this batch did not read to the next one
+    const read = new Set(rows.map((row) => String(row._id)))
+    const kept = [...keptBefore.filter((id) => !read.has(id)), ...keep]
+    return { more: rows.length === REPAIR_BATCH || keep.size > 0, kept }
   }
 
   // Messages of deleted devices keep a dangling ref and never show

@@ -425,6 +425,7 @@ describe('ConversationsService', () => {
     // batch, as after a restart between two jobs
     const runAll = async () => {
       let batches = 0
+      let kept: string[] = []
       for (;;) {
         const fresh = new ConversationsService(
           smsModel as any,
@@ -434,7 +435,13 @@ describe('ConversationsService', () => {
           queue as any,
         )
         batches++
-        if (!(await fresh.repairDeviceBatch(userId, deletedDevice))) break
+        const result = await fresh.repairDeviceBatch(
+          userId,
+          deletedDevice,
+          kept,
+        )
+        if (!result.more) break
+        kept = result.kept
       }
       return batches
     }
@@ -557,7 +564,9 @@ describe('ConversationsService', () => {
 
     it('only takes the device out when another device had the newest message', async () => {
       row('+15555550101', 10, { deviceIds: [deviceA, deletedDevice] })
-      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(false)
+      expect(
+        (await service.repairDeviceBatch(userId, deletedDevice)).more,
+      ).toBe(false)
       expect(smsModel.aggregate).not.toHaveBeenCalled()
       expect(rows[0].deviceIds).toEqual([deviceA])
     })
@@ -584,9 +593,13 @@ describe('ConversationsService', () => {
       row('+15555550101', 10, { lastDeviceId: deletedDevice })
       sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
       // One more batch confirms nothing was left behind
-      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(true)
+      expect(
+        (await service.repairDeviceBatch(userId, deletedDevice)).more,
+      ).toBe(true)
       expect(rows).toEqual([])
-      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(false)
+      expect(
+        (await service.repairDeviceBatch(userId, deletedDevice)).more,
+      ).toBe(false)
     })
 
     it('keeps a row that a late SMS from a live device joined during the batch', async () => {
@@ -616,7 +629,9 @@ describe('ConversationsService', () => {
         return result
       })
 
-      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(true)
+      expect(
+        (await service.repairDeviceBatch(userId, deletedDevice)).more,
+      ).toBe(true)
       expect(rows).toHaveLength(1)
       // The skipped row keeps the device, so the next batch reads it again
       expect(rows[0].deviceIds.map(String)).toContain(String(deletedDevice))
@@ -626,6 +641,36 @@ describe('ConversationsService', () => {
         lastDeviceId: deviceA,
         deviceIds: [deviceA],
       })
+    })
+
+    it('takes only the device out of a row whose delete was skipped twice', async () => {
+      row('+15555550101', 10, { lastDeviceId: deletedDevice })
+      sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
+      // Each delete is skipped: a write moved the row on without a live
+      // device, so the next batch reads it again
+      const bulkWrite = conversationModel.collection.bulkWrite
+      bulkWrite.mockImplementation(async () => {
+        rows[0].lastMessageId = new Types.ObjectId()
+        return {}
+      })
+
+      const first = await service.repairDeviceBatch(userId, deletedDevice)
+      expect(first).toEqual({ more: true, kept: [String(rows[0]._id)] })
+      expect(rows[0].deviceIds.map(String)).toContain(String(deletedDevice))
+
+      const second = await service.repairDeviceBatch(
+        userId,
+        deletedDevice,
+        first.kept,
+      )
+      // The row stays with its last message; the chain ends
+      expect(second).toEqual({ more: false, kept: [] })
+      expect(rows).toHaveLength(1)
+      expect(rows[0].deviceIds).toEqual([])
+      expect(
+        (await service.repairDeviceBatch(userId, deletedDevice, second.kept))
+          .more,
+      ).toBe(false)
     })
 
     it('clears an unread mark that only the deleted device made', async () => {
@@ -713,7 +758,9 @@ describe('ConversationsService', () => {
       sms('+15555550101', 4, SMSType.SENT, deviceA)
       await service.repairDeviceBatch(userId, deletedDevice)
       const after = { ...rows[0] }
-      expect(await service.repairDeviceBatch(userId, deletedDevice)).toBe(false)
+      expect(
+        (await service.repairDeviceBatch(userId, deletedDevice)).more,
+      ).toBe(false)
       expect(rows[0]).toEqual(after)
     })
   })

@@ -22,13 +22,14 @@ export class ConversationRepairProcessor {
   async removeDevice(job: Job<DeviceRepairJob>): Promise<void> {
     const { userId, deviceId, step } = job.data
     try {
-      const more = await this.conversations.repairDeviceBatch(
+      const { more, kept } = await this.conversations.repairDeviceBatch(
         new Types.ObjectId(userId),
         new Types.ObjectId(deviceId),
+        job.data.kept ?? [],
       )
       if (more) {
         await this.conversations.enqueueDeviceRepair(
-          { userId, deviceId },
+          { userId, deviceId, kept },
           step + 1,
         )
       }

@@ -22,13 +22,20 @@ describe('ConversationRepairProcessor', () => {
   })
 
   it('queues the next batch while rows are left', async () => {
-    conversations.repairDeviceBatch.mockResolvedValue(true)
-    await processor.removeDevice(job(2))
-    const [user, device] = conversations.repairDeviceBatch.mock.calls[0]
+    conversations.repairDeviceBatch.mockResolvedValue({
+      more: true,
+      kept: ['row-2'],
+    })
+    await processor.removeDevice({
+      data: { userId, deviceId, step: 2, kept: ['row-1'] },
+    } as any)
+    const [user, device, kept] = conversations.repairDeviceBatch.mock.calls[0]
     expect(String(user)).toBe(userId)
     expect(String(device)).toBe(deviceId)
+    expect(kept).toEqual(['row-1'])
+    // Rows kept once travel to the next batch
     expect(conversations.enqueueDeviceRepair).toHaveBeenCalledWith(
-      { userId, deviceId },
+      { userId, deviceId, kept: ['row-2'] },
       3,
     )
     expect(String(conversations.recordRepairStep.mock.calls[0][0])).toBe(
@@ -38,7 +45,7 @@ describe('ConversationRepairProcessor', () => {
   })
 
   it('stops when no row lists the device', async () => {
-    conversations.repairDeviceBatch.mockResolvedValue(false)
+    conversations.repairDeviceBatch.mockResolvedValue({ more: false, kept: [] })
     await processor.removeDevice(job(0))
     expect(conversations.enqueueDeviceRepair).not.toHaveBeenCalled()
     // The stored repair is done
