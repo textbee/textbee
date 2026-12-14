@@ -3,10 +3,12 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { QueryClient } from '@tanstack/react-query'
 import { server } from '@/test/msw/server'
-import { TestProviders } from '@/test/render'
+import { TestProviders, mockSession } from '@/test/render'
 import { API_BASE_URL } from '@/test/fixtures'
 import { ApiEndpoints } from '@/config/api'
-import { DRAFT_KEY } from './bulk-draft'
+import { draftKey } from './bulk-draft'
+
+const DRAFT_KEY = draftKey(mockSession.user?.id ?? '')
 import { useBulkSend } from './use-bulk-send'
 
 const url = (path: string) => `${API_BASE_URL}${path.split('?')[0]}`

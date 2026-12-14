@@ -70,13 +70,26 @@ export function detectDelimiter(text: string): ',' | ';' | '\t' {
   return DELIMITERS.reduce((best, d) => (counts[d] > counts[best] ? d : best), ',')
 }
 
-// Papa names a repeated header "name_1"; Excel headers get the same treatment
-function uniqueNames(names: string[]): string[] {
-  const seen = new Map<string, number>()
+// A repeated header gets a suffix no other header of the sheet uses:
+// "name", "name" becomes "name", "name_1"
+export function uniqueNames(names: string[]): string[] {
+  const used = new Set(names)
+  const first = new Set<string>()
+  const suffix = new Map<string, number>()
   return names.map((name) => {
-    const count = seen.get(name) ?? 0
-    seen.set(name, count + 1)
-    return count === 0 ? name : `${name}_${count}`
+    if (!first.has(name)) {
+      first.add(name)
+      return name
+    }
+    let count = suffix.get(name) ?? 0
+    let next: string
+    do {
+      count++
+      next = `${name}_${count}`
+    } while (used.has(next))
+    suffix.set(name, count)
+    used.add(next)
+    return next
   })
 }
 

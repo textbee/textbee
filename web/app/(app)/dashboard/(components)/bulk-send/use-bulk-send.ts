@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDropzone, type FileRejection } from 'react-dropzone'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSession } from 'next-auth/react'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { ApiEndpoints } from '@/config/api'
 import { invalidateAfterSend, useDevices, useSubscription } from '@/lib/api'
@@ -136,10 +137,15 @@ export function useBulkSend() {
   } | null>(null)
   const templateRef = useRef<HTMLTextAreaElement>(null)
 
+  // Drafts are kept per account, so nothing is read before the account is known
+  const { data: session } = useSession()
+  const userId = session?.user?.id ?? ''
+
   // Restore the choices of a send that was not started. Storage exists only in
   // the browser, so this runs after hydration.
   useEffect(() => {
-    const saved = loadDraft(window.localStorage)
+    if (!userId) return
+    const saved = loadDraft(window.localStorage, userId)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setDraftLoaded(true)
     if (!saved) return
@@ -148,7 +154,7 @@ export function useBulkSend() {
     setDeviceId(saved.deviceId)
     setSimSlotIndex(saved.simSlotIndex)
     setSimSubscriptionId(saved.simSubscriptionId)
-  }, [])
+  }, [userId])
 
   const queryClient = useQueryClient()
   const { data: devices } = useDevices()
@@ -438,7 +444,7 @@ export function useBulkSend() {
       }
     },
     onSuccess: () => {
-      clearDraft(window.localStorage)
+      clearDraft(window.localStorage, userId)
       setDraft(null)
       // A campaign moves the quota bar the most, so it invalidates the same
       // keys as a single send.
@@ -471,8 +477,8 @@ export function useBulkSend() {
   // Keep the choices for 24 hours until the send starts. Before the file is
   // dropped again, the draft's file and column stay as they were.
   useEffect(() => {
-    if (!draftLoaded || isSuccess) return
-    saveDraft(window.localStorage, {
+    if (!draftLoaded || !userId || isSuccess) return
+    saveDraft(window.localStorage, userId, {
       fileName: hasFile ? fileName : (draft?.fileName ?? null),
       recipientColumn: hasFile ? recipientColumn : (draft?.recipientColumn ?? ''),
       template,
@@ -482,6 +488,7 @@ export function useBulkSend() {
     })
   }, [
     draftLoaded,
+    userId,
     draft,
     hasFile,
     fileName,
@@ -494,7 +501,7 @@ export function useBulkSend() {
   ])
 
   const discardDraft = () => {
-    clearDraft(window.localStorage)
+    clearDraft(window.localStorage, userId)
     setDraft(null)
     setTemplate('')
     if (!hasFile) setRecipientColumn('')

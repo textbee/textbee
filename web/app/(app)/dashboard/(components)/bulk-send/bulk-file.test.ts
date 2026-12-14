@@ -93,6 +93,18 @@ describe('cellText', () => {
   })
 })
 
+describe('CSV headers', () => {
+  it('keeps every column when a repeated header clashes with another', () => {
+    const sheet = parseCsvText('phone,phone,phone_1\n+15550100121,+15550100122,+15550100123')
+    expect(new Set(sheet.columns).size).toBe(3)
+    expect(Object.values(sheet.rows[0]).sort()).toEqual([
+      '+15550100121',
+      '+15550100122',
+      '+15550100123',
+    ])
+  })
+})
+
 describe('sheetFromCells', () => {
   it('takes the first filled row as the header and drops empty rows', () => {
     const sheet = sheetFromCells('S', [
@@ -104,6 +116,17 @@ describe('sheetFromCells', () => {
     expect(sheet.columns).toEqual(['name', 'phone', 'name_1'])
     expect(sheet.rows).toEqual([{ name: 'Ada', phone: '15550100123', name_1: 'Lovelace' }])
     expect(sheet.numericColumns).toEqual(['phone'])
+  })
+
+  it('gives a repeated header a name no other header uses', () => {
+    const sheet = sheetFromCells('S', [
+      ['phone', 'phone', 'phone_1'],
+      ['+15550100121', '+15550100122', '+15550100123'],
+    ])
+    expect(sheet.columns).toEqual(['phone', 'phone_2', 'phone_1'])
+    expect(sheet.rows).toEqual([
+      { phone: '+15550100121', phone_2: '+15550100122', phone_1: '+15550100123' },
+    ])
   })
 })
 

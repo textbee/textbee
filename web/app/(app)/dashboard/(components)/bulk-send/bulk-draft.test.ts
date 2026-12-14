@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { DRAFT_KEY, DRAFT_TTL_MS, clearDraft, loadDraft, saveDraft } from './bulk-draft'
+import {
+  DRAFT_TTL_MS,
+  clearDraft,
+  draftKey,
+  forgetDrafts,
+  loadDraft,
+  saveDraft,
+} from './bulk-draft'
 
 const memory = () => {
   const items = new Map<string, string>()
@@ -22,26 +29,46 @@ const choices = {
 describe('bulk send draft', () => {
   it('keeps the choices for 24 hours', () => {
     const storage = memory()
-    saveDraft(storage, choices, 1000)
+    saveDraft(storage, 'u1', choices, 1000)
 
-    expect(loadDraft(storage, 1000 + DRAFT_TTL_MS)).toEqual({ ...choices, savedAt: 1000 })
-    expect(loadDraft(storage, 1001 + DRAFT_TTL_MS)).toBeNull()
-    expect(storage.items.has(DRAFT_KEY)).toBe(false)
+    expect(loadDraft(storage, 'u1', 1000 + DRAFT_TTL_MS)).toEqual({ ...choices, savedAt: 1000 })
+    expect(loadDraft(storage, 'u1', 1001 + DRAFT_TTL_MS)).toBeNull()
+    expect(storage.items.has(draftKey('u1'))).toBe(false)
   })
 
   it('removes the draft when nothing is chosen', () => {
     const storage = memory()
-    saveDraft(storage, choices)
-    saveDraft(storage, { fileName: null, recipientColumn: '', template: ' ', deviceId: null })
-    expect(loadDraft(storage)).toBeNull()
+    saveDraft(storage, 'u1', choices)
+    saveDraft(storage, 'u1', { fileName: null, recipientColumn: '', template: ' ', deviceId: null })
+    expect(loadDraft(storage, 'u1')).toBeNull()
   })
 
   it('ignores a damaged entry and clears on request', () => {
     const storage = memory()
-    storage.setItem(DRAFT_KEY, '{not json')
-    expect(loadDraft(storage)).toBeNull()
-    saveDraft(storage, choices)
-    clearDraft(storage)
-    expect(loadDraft(storage)).toBeNull()
+    storage.setItem(draftKey('u1'), '{not json')
+    expect(loadDraft(storage, 'u1')).toBeNull()
+    saveDraft(storage, 'u1', choices)
+    clearDraft(storage, 'u1')
+    expect(loadDraft(storage, 'u1')).toBeNull()
+  })
+
+  it('never shows one account the draft of another', () => {
+    const storage = memory()
+    saveDraft(storage, 'u1', choices)
+    expect(loadDraft(storage, 'u2')).toBeNull()
+    expect(loadDraft(storage, 'u1')).toEqual(expect.objectContaining(choices))
+  })
+
+  it('forgets every account draft at sign-out', () => {
+    window.localStorage.clear()
+    saveDraft(window.localStorage, 'u1', choices)
+    saveDraft(window.localStorage, 'u2', choices)
+    window.localStorage.setItem('other', 'kept')
+
+    forgetDrafts(window.localStorage)
+
+    expect(loadDraft(window.localStorage, 'u1')).toBeNull()
+    expect(loadDraft(window.localStorage, 'u2')).toBeNull()
+    expect(window.localStorage.getItem('other')).toBe('kept')
   })
 })
