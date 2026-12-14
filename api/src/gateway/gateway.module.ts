@@ -4,6 +4,7 @@ import { Device, DeviceSchema } from './schemas/device.schema'
 import { DeviceTombstone, DeviceTombstoneSchema } from './schemas/device-tombstone.schema'
 import { GatewayController } from './gateway.controller'
 import { GatewayService } from './gateway.service'
+import { ConversationsController } from './conversations.controller'
 import { ConversationsService } from './conversations.service'
 import {
   Conversation,
@@ -91,7 +92,7 @@ import {
     forwardRef(() => BillingModule),
     ConfigModule,
   ],
-  controllers: [GatewayController],
+  controllers: [GatewayController, ConversationsController],
   providers: [
     GatewayService,
     ConversationsService,
