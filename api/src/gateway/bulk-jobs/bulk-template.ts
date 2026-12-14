@@ -4,14 +4,16 @@ const VARIABLE = /\{\{\s*([^}]+?)\s*\}\}/g
 
 export type TemplateVars = Record<string, string>
 
+// Bounds the work of rendering a template for every row
+export const MAX_TEMPLATE_VARIABLES = 100
+
 /** Variable names in a template, in order of first use, each once. */
 export function templateVariables(template: string): string[] {
-  const found: string[] = []
+  const found = new Set<string>()
   for (const match of String(template ?? '').matchAll(VARIABLE)) {
-    const name = match[1].trim()
-    if (!found.includes(name)) found.push(name)
+    found.add(match[1].trim())
   }
-  return found
+  return [...found]
 }
 
 export function renderTemplate(
@@ -19,7 +21,9 @@ export function renderTemplate(
   vars: TemplateVars | null | undefined,
 ): string {
   return String(template ?? '').replace(VARIABLE, (_, key: string) => {
-    const value = vars?.[key.trim()]
+    const name = key.trim()
+    // Own keys only: {{ constructor }} is not a column
+    const value = vars && Object.hasOwn(vars, name) ? vars[name] : undefined
     return value == null ? '' : String(value)
   })
 }

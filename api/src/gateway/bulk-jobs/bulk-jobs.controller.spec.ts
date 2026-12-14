@@ -59,7 +59,10 @@ describe('bulk job routes', () => {
         },
         {
           provide: BillingService,
-          useValue: { canPerformAction: jest.fn().mockResolvedValue({}) },
+          useValue: {
+            canPerformAction: jest.fn().mockResolvedValue({}),
+            bulkSendLimitFor: jest.fn().mockResolvedValue(-1),
+          },
         },
         {
           provide: SmsBatchStatusService,

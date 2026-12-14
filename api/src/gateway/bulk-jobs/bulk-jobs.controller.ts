@@ -73,7 +73,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 400,
     description:
-      'messageTemplate is missing or too long, scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device.',
+      'messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse({
@@ -103,7 +103,7 @@ export class BulkJobsController {
   })
   @ApiResponse({
     status: 400,
-    description: 'rows is not a list of 1 to 5,000 rows.',
+    description: 'rows is not a list of 1 to 5,000 rows, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000).',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(NOT_FOUND_RESPONSE)
@@ -136,7 +136,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 400,
     description:
-      'The job has no valid rows ({"message":"Job has no valid rows"}), scheduledAt has passed, the device is disabled, the SIM choice no longer works on the device, or your email is not verified.',
+      'The job has no valid rows ({"message":"Job has no valid rows"}), scheduledAt has passed, the device is disabled or no longer on your account (the job then fails), the SIM choice no longer works on the device, or your email is not verified.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse({
@@ -147,7 +147,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 409,
     description:
-      'The job was already started or cancelled: {"message":"Job is not a draft"}.',
+      'The job was already started or cancelled ({"message":"Job is not a draft"}), or rows were added while it was starting. Start it again in that case.',
   })
   @ApiResponse({
     status: 429,

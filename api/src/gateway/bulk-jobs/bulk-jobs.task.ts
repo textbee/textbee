@@ -15,8 +15,11 @@ export class BulkJobsTask {
       const completed = await this.bulkJobs.settleRunning()
       if (completed > 0)
         this.logger.log(`Marked ${completed} bulk jobs completed`)
+      const recovered = await this.bulkJobs.recoverStalled()
+      if (recovered > 0)
+        this.logger.log(`Queued work again for ${recovered} stalled bulk jobs`)
     } catch (error) {
-      this.logger.error('Error marking finished bulk jobs completed', error)
+      this.logger.error('Error settling bulk jobs', error)
     }
   }
 }

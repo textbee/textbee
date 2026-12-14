@@ -180,14 +180,17 @@ SMSSchema.index(
   { status: 1, 'metadata.claimableAt': 1 },
   { partialFilterExpression: { 'metadata.claimableAt': { $exists: true } } },
 )
-// Serves the contact filter on the account message list. Only rows that
-// carry contactNumber are in it. Build on Atlas before deploying.
 // Serves the count of cancelled messages that the plan quota leaves out.
 // Only cancelled rows are in it. Build on Atlas before deploying.
 SMSSchema.index(
   { user: 1, createdAt: -1 },
-  { partialFilterExpression: { status: 'cancelled' } },
+  {
+    name: 'user_1_createdAt_-1_cancelled',
+    partialFilterExpression: { status: 'cancelled' },
+  },
 )
+// Serves the contact filter on the account message list. Only rows that
+// carry contactNumber are in it. Build on Atlas before deploying.
 SMSSchema.index(
   { user: 1, contactNumber: 1, createdAt: -1 },
   { partialFilterExpression: { contactNumber: { $exists: true } } },

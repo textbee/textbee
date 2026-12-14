@@ -144,6 +144,25 @@ import {
 } from './part-report'
 import { presentSmsBatch } from './sms-batch-response'
 import { insertSkippingDuplicates } from './bulk-jobs/insert-new'
+import { PARKED, UNSENT } from './bulk-jobs/bulk-sms-state'
+
+export type BulkJobQueueInput = {
+  device: any
+  smsBatchId: Types.ObjectId
+  bulkJobId: string
+  sim: {
+    stored: Record<string, any>
+    payload: SimPayload
+    metadata: Record<string, any>
+  }
+  scheduledAt?: Date
+  messages: Array<{
+    smsId: Types.ObjectId
+    recipient: string
+    contactNumber?: string
+    message: string
+  }>
+}
 import { BatchRequestDetails } from './batch-request'
 import { apiKeyUsageUpdate } from './api-key-usage'
 import { LinkHeaders, storedPhoneId } from '../device-links/device-link-input'
@@ -1367,27 +1386,12 @@ export class GatewayService {
 
   /**
    * Stores one chunk of a bulk job's messages and hands them to the wave
-   * queue. A message whose id is already stored was handled by an earlier
-   * run and is skipped, so a repeated run never sends twice. Returns how
-   * many messages were queued.
+   * queue. A message an earlier run stored is queued again only while no
+   * wave took it, so a run that stopped between the insert and the queue
+   * loses nothing and a repeated run never sends twice. Returns how many
+   * messages were queued.
    */
-  async queueBulkJobMessages(input: {
-    device: any
-    smsBatchId: Types.ObjectId
-    bulkJobId: string
-    sim: {
-      stored: Record<string, any>
-      payload: SimPayload
-      metadata: Record<string, any>
-    }
-    scheduledAt?: Date
-    messages: Array<{
-      smsId: Types.ObjectId
-      recipient: string
-      contactNumber?: string
-      message: string
-    }>
-  }): Promise<number> {
+  async queueBulkJobMessages(input: BulkJobQueueInput): Promise<number> {
     const { device, smsBatchId, sim } = input
     const queuedAppVersion = appVersionMetadata(device)
     const documents = input.messages.map((entry) =>
@@ -1398,20 +1402,58 @@ export class GatewayService {
         contactNumber: entry.contactNumber,
       }),
     )
-    // An id already stored was handled by an earlier run
     const skipped = await insertSkippingDuplicates(this.smsModel, documents)
-    const fresh = input.messages.filter(
-      (entry) => !skipped.has(String(entry.smsId)),
+    const unsent =
+      skipped.size === 0
+        ? new Set<string>()
+        : new Set(
+            (
+              await this.smsModel
+                .find(
+                  {
+                    _id: { $in: [...skipped] },
+                    ...UNSENT,
+                    [PARKED]: { $exists: false },
+                  } as any,
+                  { _id: 1 },
+                )
+                .lean()
+            ).map((row) => String(row._id)),
+          )
+    const toQueue = input.messages.filter(
+      (entry) =>
+        !skipped.has(String(entry.smsId)) || unsent.has(String(entry.smsId)),
     )
-    if (fresh.length === 0) return 0
+    await this.queueBulkEntries(input, toQueue)
+    return toQueue.length
+  }
 
+  /** Queues stored messages of a bulk job again, as after a resume. */
+  async requeueBulkJobMessages(input: BulkJobQueueInput): Promise<void> {
+    await this.queueBulkEntries(input, input.messages)
+  }
+
+  /** Fails the messages of a bulk job that no wave pushed. */
+  async failBulkJobMessages(smsBatchId: Types.ObjectId, errorMessage: string) {
+    await this.failUnsentMessages(
+      { smsBatch: smsBatchId, ...UNSENT },
+      errorMessage,
+    )
+  }
+
+  private async queueBulkEntries(
+    input: BulkJobQueueInput,
+    messages: BulkJobQueueInput['messages'],
+  ): Promise<void> {
+    if (messages.length === 0) return
+    const { device, smsBatchId, sim } = input
     const scheduledTime =
       input.scheduledAt && input.scheduledAt.getTime() > Date.now()
         ? input.scheduledAt.getTime()
         : undefined
     const scheduledAt =
       scheduledTime === undefined ? undefined : input.scheduledAt.toISOString()
-    const entries = fresh.map((entry) => ({
+    const entries = messages.map((entry) => ({
       smsId: entry.smsId,
       scheduledTime,
       message: this.smsPushMessage(device, entry.smsId, smsBatchId, {
@@ -1432,19 +1474,10 @@ export class GatewayService {
         run,
         { bulkJobId: input.bulkJobId },
       )
-      return fresh.length
     } catch (e) {
+      // The rows stay pending for the next try of the chunk
       await this.quietly('release the device backlog', () =>
         this.releaseDeviceDispatch(device._id, run.reservation, run.keptJobs),
-      )
-      await this.quietly('fail unsent messages', () =>
-        this.failUnsentMessages(
-          { _id: { $in: fresh.map((entry) => entry.smsId) } },
-          e.message,
-        ),
-      )
-      await this.quietly('refresh the sms batch', () =>
-        this.batchStatus.refresh([smsBatchId]),
       )
       throw e
     }

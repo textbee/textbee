@@ -431,6 +431,22 @@ describe('BillingService - canPerformAction account checks', () => {
       )
     })
 
+    it.each([
+      [[{ today: 10, period: 40 }], false],
+      [[], true],
+    ])('turns a refusal into a pass once cancelled rows are left out (%j)', async (cancelled, refused) => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest.fn().mockResolvedValue(cancelled)
+
+      const verdict = service.canPerformAction(userId, 'bulk_send_sms', 10)
+
+      if (refused) await expect(verdict).rejects.toMatchObject({ status: 429 })
+      else await expect(verdict).resolves.toEqual({ overLimit: false })
+    })
+
     it('counts every row when the cancelled count cannot be read', async () => {
       givenUser({ emailVerifiedAt: new Date() })
       mockSmsModel.countDocuments

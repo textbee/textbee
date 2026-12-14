@@ -41,6 +41,7 @@ export const BULK_JOB_ERRORS = {
   notStarted: 'Job has not started',
   notPaused: 'Job is not paused',
   noValidRows: 'Job has no valid rows',
+  rowsChanged: 'Rows were added while the job was starting. Start it again.',
 } as const
 
 export function allowedFrom(action: BulkJobAction): readonly BulkJobStatus[] {

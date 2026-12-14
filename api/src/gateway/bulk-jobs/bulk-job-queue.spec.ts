@@ -1,6 +1,7 @@
 import { Types } from 'mongoose'
 import { BulkFakeModel } from '../../../test/bulk-job-fakes'
 import { GatewayService } from '../gateway.service'
+import { PARKED, WAVE_RUN } from './bulk-sms-state'
 
 // GatewayService.queueBulkJobMessages: the hand-off from a bulk job chunk to
 // the wave queue, shared with send-bulk-sms
@@ -131,25 +132,39 @@ describe('GatewayService.queueBulkJobMessages', () => {
     expect(delayMs).toBeGreaterThan(3_500_000)
   })
 
-  it('fails the chunk when the queue refuses it', async () => {
-    queue.addSendSmsJob.mockRejectedValue(new Error('redis down'))
-    jest.spyOn(sms, 'updateMany')
-
-    await expect(
-      gateway.queueBulkJobMessages({
-        device,
-        smsBatchId: batchId,
-        bulkJobId: 'job-1',
-        sim,
-        messages: [message(1)],
-      }),
-    ).rejects.toThrow('redis down')
-    // The failure write is a pipeline on the pending rows of this chunk
-    expect(sms.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'pending' }),
-      expect.any(Array),
-      { updatePipeline: true },
+  const queueChunk = (messages: any[]) =>
+    gateway.queueBulkJobMessages({
+      device,
+      smsBatchId: batchId,
+      bulkJobId: 'job-1',
+      sim,
+      messages,
+    })
+  const queuedIds = (call: number) =>
+    queue.addSendSmsJob.mock.calls[call][1].map(
+      (m: any) => JSON.parse(m.data.smsData).smsId,
     )
-    expect(batchStatus.refresh).toHaveBeenCalledWith([batchId])
+
+  it('queues rows an earlier run stored but never queued', async () => {
+    const [stored, taken, parked, fresh] = [1, 2, 3, 4].map(message)
+    // The earlier run stopped between the insert and the queue step
+    sms.seed({ _id: stored.smsId, status: 'pending' })
+    sms.seed({ _id: taken.smsId, status: 'pending', [WAVE_RUN]: 'w' })
+    sms.seed({ _id: parked.smsId, status: 'pending', [PARKED]: true })
+
+    expect(await queueChunk([stored, taken, parked, fresh])).toBe(2)
+    expect(queuedIds(0)).toEqual([String(stored.smsId), String(fresh.smsId)])
+    expect(sms.rows).toHaveLength(4)
+  })
+
+  it('leaves the rows pending when the queue refuses them, and the retry queues them', async () => {
+    queue.addSendSmsJob.mockRejectedValueOnce(new Error('redis down'))
+    const messages = [message(1)]
+
+    await expect(queueChunk(messages)).rejects.toThrow('redis down')
+    expect(sms.rows[0].status).toBe('pending')
+
+    expect(await queueChunk(messages)).toBe(1)
+    expect(queuedIds(1)).toEqual([String(messages[0].smsId)])
   })
 })

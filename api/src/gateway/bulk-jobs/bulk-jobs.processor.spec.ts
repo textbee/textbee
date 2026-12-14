@@ -1,23 +1,35 @@
 import { Types } from 'mongoose'
 import { bulkJobModels } from '../../../test/bulk-job-fakes'
 import { BulkJobsProcessor, CHUNK_SIZE } from './bulk-jobs.processor'
+import { PARKED, UNPARK_RUN } from './bulk-sms-state'
 
 describe('BulkJobsProcessor', () => {
   let models: ReturnType<typeof bulkJobModels>
-  let gateway: { queueBulkJobMessages: jest.Mock }
-  let bulkJobs: { enqueueChunk: jest.Mock; fail: jest.Mock }
+  let gateway: {
+    queueBulkJobMessages: jest.Mock
+    requeueBulkJobMessages: jest.Mock
+  }
+  let bulkJobs: {
+    enqueueChunk: jest.Mock
+    enqueueUnpark: jest.Mock
+    fail: jest.Mock
+  }
   let batchStatus: { refresh: jest.Mock }
   let processor: BulkJobsProcessor
   let job: Record<string, any>
   const batchId = new Types.ObjectId()
+  const owner = new Types.ObjectId()
+  const call = new Types.ObjectId()
 
   beforeEach(() => {
     models = bulkJobModels()
     gateway = {
       queueBulkJobMessages: jest.fn(async ({ messages }) => messages.length),
+      requeueBulkJobMessages: jest.fn().mockResolvedValue(undefined),
     }
     bulkJobs = {
       enqueueChunk: jest.fn().mockResolvedValue(undefined),
+      enqueueUnpark: jest.fn().mockResolvedValue(undefined),
       fail: jest.fn().mockResolvedValue(undefined),
     }
     batchStatus = { refresh: jest.fn().mockResolvedValue(undefined) }
@@ -25,27 +37,30 @@ describe('BulkJobsProcessor', () => {
       models.jobs as any,
       models.rows as any,
       models.devices as any,
+      models.sms as any,
       gateway as any,
       bulkJobs as any,
       batchStatus as any,
     )
-    const device = models.devices.seed({
-      enabled: true,
-      user: new Types.ObjectId(),
-    })
+    const device = models.devices.seed({ enabled: true, user: owner })
     job = models.jobs.seed({
       status: 'queued',
+      user: owner,
       device: device._id,
+      rowCalls: [call],
+      validRows: 0,
       smsBatch: batchId,
       messageTemplate: 'Hi {{ name }}',
       queuedRows: 0,
     })
   })
 
-  const seedRows = (count: number) => {
+  const seedRows = (count: number, rowCall = call) => {
+    if (rowCall === call) models.jobs.rows[0].validRows += count
     for (let i = 0; i < count; i++) {
       models.rows.seed({
         job: job._id,
+        call: rowCall,
         phone: `+1555${String(i).padStart(7, '0')}`,
         vars: { name: `n${i}` },
       })
@@ -105,19 +120,17 @@ describe('BulkJobsProcessor', () => {
     expect(retryIds).toEqual(firstIds)
   })
 
-  it('keeps building while paused and sets the status a resume returns to', async () => {
+  it('stops the chunk chain while paused, with no new queue jobs', async () => {
     seedRows(2)
     models.jobs.rows[0].status = 'paused'
-    models.jobs.rows[0].statusBeforePause = 'queued'
 
-    await processor.processChunk(String(job._id))
-
-    expect(models.jobs.rows[0]).toEqual(
-      expect.objectContaining({
-        status: 'paused',
-        statusBeforePause: 'running',
-      }),
-    )
+    expect(await processor.processChunk(String(job._id))).toEqual({
+      queued: 0,
+      done: true,
+    })
+    expect(gateway.queueBulkJobMessages).not.toHaveBeenCalled()
+    expect(bulkJobs.enqueueChunk).not.toHaveBeenCalled()
+    expect(models.jobs.rows[0].materializedAt).toBeUndefined()
   })
 
   it.each([['cancelled'], ['failed'], ['completed'], ['draft']])(
@@ -133,6 +146,112 @@ describe('BulkJobsProcessor', () => {
       expect(gateway.queueBulkJobMessages).not.toHaveBeenCalled()
     },
   )
+
+  it('never sends rows of a call that start did not count', async () => {
+    seedRows(2)
+    // A rows call that lost the race with start: stored, never counted
+    seedRows(3, new Types.ObjectId())
+
+    await processor.processChunk(String(job._id))
+
+    const [input] = gateway.queueBulkJobMessages.mock.calls[0]
+    expect(input.messages).toHaveLength(2)
+  })
+
+  it('sends at most the rows start counted', async () => {
+    seedRows(4)
+    models.jobs.rows[0].validRows = 3
+
+    await processor.processChunk(String(job._id))
+    const done = await processor.processChunk(String(job._id))
+
+    expect(gateway.queueBulkJobMessages.mock.calls[0][0].messages).toHaveLength(
+      3,
+    )
+    expect(done).toEqual({ queued: 0, done: true })
+    expect(models.jobs.rows[0].materializedAt).toBeInstanceOf(Date)
+  })
+
+  it('fails the job when its device moved to another account', async () => {
+    seedRows(2)
+    models.devices.rows[0].user = new Types.ObjectId()
+
+    await processor.processChunk(String(job._id))
+
+    expect(bulkJobs.fail).toHaveBeenCalledWith(
+      job._id,
+      'The device is no longer on this account',
+    )
+    expect(gateway.queueBulkJobMessages).not.toHaveBeenCalled()
+  })
+
+  describe('after a resume', () => {
+    const parked = (count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        models.sms.seed({
+          smsBatch: batchId,
+          status: 'pending',
+          recipient: `+1555000000${i}`,
+          message: `m${i}`,
+          [PARKED]: true,
+          dispatchDueAt: new Date(Date.now() + 1e10),
+        }),
+      )
+
+    beforeEach(() => {
+      models.jobs.rows[0].status = 'running'
+    })
+
+    it('queues the parked messages again and chains the next chunk', async () => {
+      parked(2)
+      models.sms.seed({ smsBatch: batchId, status: 'pending' })
+
+      expect(await processor.unparkChunk(String(job._id))).toEqual({
+        queued: 2,
+        done: false,
+      })
+
+      const [input] = gateway.requeueBulkJobMessages.mock.calls[0]
+      expect(input.messages.map((m) => m.message)).toEqual(['m0', 'm1'])
+      expect(models.sms.rows[0][PARKED]).toBeUndefined()
+      expect(models.sms.rows[0][UNPARK_RUN]).toBeUndefined()
+      expect(models.sms.rows[0].dispatchDueAt.getTime()).toBeLessThanOrEqual(
+        Date.now(),
+      )
+      expect(bulkJobs.enqueueUnpark).toHaveBeenCalledWith(
+        String(job._id),
+        String(models.sms.rows[1]._id),
+      )
+      expect(await processor.unparkChunk(String(job._id))).toEqual({
+        queued: 0,
+        done: true,
+      })
+    })
+
+    it('parks the messages again when the queue refuses them', async () => {
+      parked(1)
+      gateway.requeueBulkJobMessages.mockRejectedValue(new Error('redis down'))
+
+      await expect(processor.unparkChunk(String(job._id))).rejects.toThrow(
+        'redis down',
+      )
+      expect(models.sms.rows[0][PARKED]).toBe(true)
+      expect(models.sms.rows[0].dispatchDueAt.getTime()).toBeGreaterThan(
+        Date.now(),
+      )
+    })
+
+    it('leaves the messages parked while the job is paused again', async () => {
+      parked(1)
+      models.jobs.rows[0].status = 'paused'
+
+      expect(await processor.unparkChunk(String(job._id))).toEqual({
+        queued: 0,
+        done: true,
+      })
+      expect(models.sms.rows[0][PARKED]).toBe(true)
+    })
+  })
 
   it('fails the job when the device was turned off', async () => {
     seedRows(2)

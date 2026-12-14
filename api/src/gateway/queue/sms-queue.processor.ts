@@ -44,6 +44,7 @@ import {
   resolveSendDelaySeconds,
 } from './dispatch-pacing'
 import { BulkWaveControl } from '../bulk-jobs/bulk-wave-control'
+import { UNSENT, WAVE_RUN } from '../bulk-jobs/bulk-sms-state'
 
 function getFcmErrorCode(error: { code?: string; message?: string } | null): string {
   if (!error?.code) return 'FCM_DELIVERY_FAILED'
@@ -156,13 +157,11 @@ export class SmsQueueProcessor {
     if (job.data?.bulkJobId && this.bulkWaves) {
       const outcome = await this.bulkWaves.apply(job.data)
       if (outcome !== 'send') {
-        if (outcome === 'cancel') {
-          await this.releaseDeviceBacklog(
-            job,
-            null,
-            job.data.fcmMessages?.length ?? 0,
-          )
-        }
+        await this.releaseDeviceBacklog(
+          job,
+          null,
+          job.data.fcmMessages?.length ?? 0,
+        )
         return { successCount: 0, failureCount: 0, responses: [] }
       }
     }
@@ -181,6 +180,18 @@ export class SmsQueueProcessor {
     }
     let fcmMessages = withCurrentToken(job.data.fcmMessages, deviceId, device?.fcmToken)
     const ownership = pushOwnershipEnabled()
+    // Push ownership takes rows below. Without it, a bulk wave still takes
+    // only rows that are pending and no other wave took, so a cancelled row
+    // or one a repeated wave carries is never pushed.
+    if (job.data?.bulkJobId && !ownership) {
+      const queuedCount = fcmMessages.length
+      fcmMessages = await this.takeBulkRows(fcmMessages)
+      await this.releaseDeviceBacklog(job, device, queuedCount - fcmMessages.length)
+      if (fcmMessages.length === 0) {
+        await this.batchStatus.refresh([smsBatchId])
+        return { successCount: 0, failureCount: 0, responses: [] }
+      }
+    }
     const canClaim = ownership && deviceCanClaim(device as any)
     let leasedSmsIds = new Set<string>()
     // Writes after the push touch only rows this run still holds. A row a
@@ -561,6 +572,21 @@ export class SmsQueueProcessor {
   // Marks the rows this run will push. A run that repeats finds them marked
   // and pushes nothing. Rows for a claiming build get a short-lived push and,
   // in the same write, the time from which the phone may claim them.
+  private async takeBulkRows(fcmMessages: any[]): Promise<any[]> {
+    const ids = fcmMessages.map(smsIdOf).filter(Boolean) as string[]
+    const token = newRunToken()
+    await this.smsModel.updateMany(
+      { _id: { $in: ids } as any, ...UNSENT } as any,
+      { $set: { [WAVE_RUN]: token } },
+    )
+    const won = await this.smsModel
+      .find({ _id: { $in: ids } as any, [WAVE_RUN]: token } as any)
+      .select('_id')
+      .lean()
+    const wonIds = new Set(won.map((row) => String(row._id)))
+    return fcmMessages.filter((message) => wonIds.has(smsIdOf(message) ?? ''))
+  }
+
   private async takeRows(
     fcmMessages: any[],
     device: any,

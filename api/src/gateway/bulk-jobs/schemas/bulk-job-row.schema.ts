@@ -11,6 +11,10 @@ export class BulkJobRow {
   @Prop({ type: SchemaTypes.ObjectId, required: true })
   job: Types.ObjectId
 
+  // The rows call that added it; see BulkJob.rowCalls
+  @Prop({ type: SchemaTypes.ObjectId, required: true })
+  call: Types.ObjectId
+
   // Digits with a leading plus when one was typed
   @Prop({ type: String, required: true })
   phone: string

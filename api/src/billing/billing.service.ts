@@ -1133,6 +1133,13 @@ export class BillingService {
     return this.getEffectiveLimits(subscription, subscription.plan)
   }
 
+  /** Recipients one bulk send may hold, or -1 when no limit applies. */
+  async bulkSendLimitFor(userId: string): Promise<number> {
+    if (this.isLimitExempt(userId)) return -1
+    const { bulkSendLimit } = await this.getUserLimits(userId)
+    return typeof bulkSendLimit === 'number' ? bulkSendLimit : -1
+  }
+
   /**
    * The next plan with room for one more than these active devices, or null:
    * none is big enough, the plan is a custom one, or a payment is due first.

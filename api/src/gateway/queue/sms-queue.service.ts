@@ -29,17 +29,6 @@ export function jobsKeptAfter(error: unknown): Job[] {
   return error instanceof EnqueueFailedError ? error.keptJobs : []
 }
 
-function sendJobOptions(delayMs: number) {
-  return {
-    priority: 1, // TODO: Make this dynamic based on users subscription plan
-    attempts: 1,
-    delay: delayMs,
-    timeout: SEND_JOB_TIMEOUT_MS,
-    removeOnComplete: { age: 24 * 3600 }, // 24 hours
-    removeOnFail: { age: 72 * 3600 }, // 72 hours
-  }
-}
-
 @Injectable()
 export class SmsQueueService {
   private readonly logger = new Logger(SmsQueueService.name)
@@ -118,18 +107,6 @@ export class SmsQueueService {
     })
   }
 
-  /** Adds a wave again to run later, with the same data. */
-  async requeueSendSmsJob(
-    data: Record<string, unknown>,
-    delayMs: number,
-  ): Promise<Job> {
-    return this.smsQueue.add(
-      'send-sms',
-      data,
-      sendJobOptions(Math.max(0, delayMs)),
-    )
-  }
-
   /**
    * Remove jobs that were added but must not run. Jobs already picked up by
    * a worker cannot be removed; those are left alone. Returns the jobs that
@@ -145,8 +122,7 @@ export class SmsQueueService {
    * added jobs so a caller can roll them back if a later step fails. If a
    * wave fails to enqueue, the waves already added are removed first.
    * backlogDelayMs is the per-message time reserved on the device for these
-   * messages, or 0 when none was reserved. jobData is added to every wave,
-   * with dueAt, the time the wave is planned to go out.
+   * messages, or 0 when none was reserved. jobData is added to every wave.
    */
   async addSendSmsJob(
     deviceId: string,
@@ -162,7 +138,6 @@ export class SmsQueueService {
     backlogDelayMs = 0,
     jobData?: Record<string, unknown>,
   ): Promise<Job[]> {
-    const plannedAt = Date.now()
     // Time from the first wave to the end, so a backlog wait does not count
     const firstWaveMs = plan.waves[0]?.delayMs ?? this.resolveBaseDelayMs(delayMs)
     const pacedDurationMs = plan.projectedCompletionMs - firstWaveMs
@@ -183,9 +158,16 @@ export class SmsQueueService {
             smsBatchId,
             // Lets the processor give back the time of failed pushes
             ...(backlogDelayMs > 0 && { inDeviceBacklog: true, backlogDelayMs }),
-            ...(jobData && { ...jobData, dueAt: plannedAt + wave.delayMs }),
+            ...jobData,
           },
-          sendJobOptions(wave.delayMs),
+          {
+            priority: 1, // TODO: Make this dynamic based on users subscription plan
+            attempts: 1,
+            delay: wave.delayMs,
+            timeout: SEND_JOB_TIMEOUT_MS,
+            removeOnComplete: { age: 24 * 3600 }, // 24 hours
+            removeOnFail: { age: 72 * 3600 }, // 72 hours
+          },
         )
         added.push(job)
       }

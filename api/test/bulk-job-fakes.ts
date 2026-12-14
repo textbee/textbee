@@ -35,20 +35,38 @@ export class BulkFakeModel extends InMemoryModel {
     return docs
   }
 
-  findOneAndUpdate(filter: Row, update: Row, options: Row = {}) {
-    const addToSet = update.$addToSet
-    if (addToSet) {
-      const { $addToSet, ...rest } = update
-      const row = this.rows.find((entry) => matches(entry, filter))
-      if (row) {
-        for (const [field, value] of Object.entries<any>($addToSet)) {
-          const values = value?.$each ?? [value]
-          row[field] = [...new Set([...(row[field] ?? []), ...values])]
-        }
-      }
-      return super.findOneAndUpdate(filter, rest, options)
+  // Array operators on top of the base model: $addToSet, $push and $pull
+  findOneAndUpdate(
+    filter: Row,
+    update: Row,
+    options: Row = {},
+  ): ReturnType<InMemoryModel['findOneAndUpdate']> {
+    const { $addToSet, $push, $pull, ...rest } = update
+    if (!$addToSet && !$push && !$pull) {
+      return super.findOneAndUpdate(filter, update, options)
     }
-    return super.findOneAndUpdate(filter, update, options)
+    const row = this.rows.find((entry) => matches(entry, filter))
+    if (row) {
+      for (const [field, value] of Object.entries<any>($addToSet ?? {})) {
+        const values = value?.$each ?? [value]
+        row[field] = [...new Set([...(row[field] ?? []), ...values])]
+      }
+      for (const [field, value] of Object.entries<any>($push ?? {})) {
+        row[field] = [...(row[field] ?? []), value]
+      }
+      for (const [field, value] of Object.entries<any>($pull ?? {})) {
+        const out: unknown[] = value?.$in ?? [value]
+        row[field] = (row[field] ?? []).filter(
+          (entry: unknown) => !out.some((o) => String(o) === String(entry)),
+        )
+      }
+    }
+    // The base write sees the same filter; a missed row stays missed
+    return super.findOneAndUpdate(
+      row ? { _id: row._id } : filter,
+      rest,
+      options,
+    )
   }
 
   async deleteMany(filter: Row) {

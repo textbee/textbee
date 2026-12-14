@@ -595,7 +595,7 @@
             }
           },
           "400": {
-            "description": "messageTemplate is missing or too long, scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device."
+            "description": "messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -691,7 +691,7 @@
             }
           },
           "400": {
-            "description": "rows is not a list of 1 to 5,000 rows."
+            "description": "rows is not a list of 1 to 5,000 rows, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000)."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -741,7 +741,7 @@
             }
           },
           "400": {
-            "description": "The job has no valid rows ({\"message\":\"Job has no valid rows\"}), scheduledAt has passed, the device is disabled, the SIM choice no longer works on the device, or your email is not verified."
+            "description": "The job has no valid rows ({\"message\":\"Job has no valid rows\"}), scheduledAt has passed, the device is disabled or no longer on your account (the job then fails), the SIM choice no longer works on the device, or your email is not verified."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -753,7 +753,7 @@
             "description": "No bulk job with that id on your account: {\"message\":\"Job not found\"}."
           },
           "409": {
-            "description": "The job was already started or cancelled: {\"message\":\"Job is not a draft\"}."
+            "description": "The job was already started or cancelled ({\"message\":\"Job is not a draft\"}), or rows were added while it was starting. Start it again in that case."
           },
           "429": {
             "description": "Your daily, monthly, or per-batch plan limit does not fit the valid rows. The body says which one. Nothing was sent."

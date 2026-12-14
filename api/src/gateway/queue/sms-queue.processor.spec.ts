@@ -128,15 +128,32 @@ describe('SmsQueueProcessor.handleSendSms', () => {
       return bulkWaves
     }
 
-    it('pushes nothing while the job is paused', async () => {
-      const bulkWaves = withControl('defer')
+    // Rows the wave wins in its claim, as the find chain returns them
+    const wonRows = (rows: { _id: string }[]) =>
+      mockSmsModel.find.mockReturnValue({
+        select: () => ({ lean: () => Promise.resolve(rows) }),
+      })
+    const pushes = () =>
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        responses: [{ success: true, messageId: 'fcm-1' }],
+      } as any)
+
+    beforeEach(() => {
+      delete process.env.RECOVERABLE_PUSH_FAILURES_ENABLED
+    })
+
+    it('parks a paused wave: no push, no new queue job, device time given back', async () => {
+      const bulkWaves = withControl('park')
       const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
 
-      await processor.handleSendSms(bulkJob)
+      const result = await processor.handleSendSms(bulkJob)
 
       expect(bulkWaves.apply).toHaveBeenCalledWith(bulkJob.data)
+      expect(result).toEqual({ successCount: 0, failureCount: 0, responses: [] })
       expect(sendEach).not.toHaveBeenCalled()
-      expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
     })
 
     it('pushes nothing for a cancelled job and gives back the device time', async () => {
@@ -149,19 +166,37 @@ describe('SmsQueueProcessor.handleSendSms', () => {
       expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
     })
 
-    it('pushes as usual while the job runs', async () => {
+    it('takes only rows still pending, so a row cancelled during the wave is not pushed', async () => {
       withControl('send')
-      const sendEach = jest
-        .spyOn(firebaseAdmin.messaging(), 'sendEach')
-        .mockResolvedValue({
-          successCount: 1,
-          failureCount: 0,
-          responses: [{ success: true, messageId: 'fcm-1' }],
-        } as any)
+      // The job was cancelled after the wave read it: the claim wins nothing
+      wonRows([])
+      const sendEach = pushes()
+
+      await processor.handleSendSms(bulkJob)
+
+      const [filter, update] = mockSmsModel.updateMany.mock.calls[0]
+      expect(filter).toEqual(
+        expect.objectContaining({
+          _id: { $in: ['sms-1'] },
+          status: 'pending',
+          'metadata.pushJob': { $exists: false },
+          'metadata.bulkWaveRun': { $exists: false },
+        }),
+      )
+      expect(update.$set['metadata.bulkWaveRun']).toEqual(expect.any(String))
+      expect(sendEach).not.toHaveBeenCalled()
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+    })
+
+    it('pushes the rows it took while the job runs', async () => {
+      withControl('send')
+      wonRows([{ _id: 'sms-1' }])
+      const sendEach = pushes()
 
       await processor.handleSendSms(bulkJob)
 
       expect(sendEach).toHaveBeenCalledTimes(1)
+      expect(sendEach.mock.calls[0][0]).toHaveLength(1)
     })
   })
 

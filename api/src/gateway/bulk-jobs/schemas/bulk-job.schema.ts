@@ -52,6 +52,16 @@ export class BulkJob {
   @Prop({ type: [String], default: [] })
   variables: string[]
 
+  // Template variables that no stored row provides, kept up to date by
+  // each rows call
+  @Prop({ type: [String], default: [] })
+  unknownVariables: string[]
+
+  // One id per rows call that was counted. Rows of any other call (one that
+  // lost a race with start) are never sent.
+  @Prop({ type: [SchemaTypes.ObjectId], default: [] })
+  rowCalls: Types.ObjectId[]
+
   @Prop({ type: SchemaTypes.ObjectId, ref: SMSBatch.name })
   smsBatch?: Types.ObjectId
 
@@ -75,10 +85,6 @@ export class BulkJob {
   // The status a resume returns to
   @Prop({ type: String })
   statusBeforePause?: BulkJobStatus
-
-  // Every pause adds its length; waves planned before it move back by this much
-  @Prop({ type: Number, default: 0 })
-  pausedTotalMs: number
 
   @Prop({ type: Date })
   completedAt?: Date
