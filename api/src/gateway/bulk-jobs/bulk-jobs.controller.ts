@@ -103,7 +103,8 @@ export class BulkJobsController {
   })
   @ApiResponse({
     status: 400,
-    description: 'rows is not a list of 1 to 5,000 rows, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000).',
+    description:
+      'rows is not a list of 1 to 5,000 rows, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000).',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(NOT_FOUND_RESPONSE)

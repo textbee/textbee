@@ -333,8 +333,8 @@ describe('BulkJobsService', () => {
       )
       expect(queue.add).toHaveBeenCalledWith(
         'materialize',
-        { jobId: id },
-        expect.objectContaining({ jobId: `${id}:first` }),
+        { jobId: id, chain: 0, after: 'first' },
+        expect.objectContaining({ jobId: `${id}:0:first` }),
       )
       // Rows outlive the draft window while the job runs
       for (const row of models.rows.rows) {
@@ -499,11 +499,12 @@ describe('BulkJobsService', () => {
           jobId: expect.stringContaining(`${id}:unpark:`),
         }),
       )
-      // The chunk chain, stopped by the pause, starts again at its cursor
+      // A new chain starts at the cursor; chunks of the old one stop
+      expect(jobRow(id).chain).toBe(1)
       expect(queue.add).toHaveBeenCalledWith(
         'materialize',
-        { jobId: id },
-        expect.objectContaining({ jobId: `${id}:first` }),
+        { jobId: id, chain: 1, after: 'first' },
+        expect.objectContaining({ jobId: `${id}:1:first` }),
       )
     })
 
@@ -666,9 +667,28 @@ describe('BulkJobsService', () => {
       expect(queue.add).toHaveBeenCalledTimes(1)
       expect(queue.add).toHaveBeenCalledWith(
         'materialize',
-        { jobId: String(stale._id) },
-        expect.objectContaining({ jobId: `${stale._id}:${cursor}` }),
+        { jobId: String(stale._id), chain: 0, after: String(cursor) },
+        expect.objectContaining({ jobId: `${stale._id}:0:${cursor}` }),
       )
+    })
+
+    it('goes through every stalled job, oldest first, a page at a time', async () => {
+      for (const minutes of [30, 50, 20, 40, 60]) {
+        models.jobs.seed({
+          user: user._id,
+          status: 'queued',
+          messageTemplate: 'Hi',
+          note: minutes,
+          updatedAt: new Date(Date.now() - minutes * 60_000),
+        })
+      }
+
+      expect(await service.recoverStalled(2)).toBe(5)
+      const order = queue.add.mock.calls.map(
+        ([, data]) =>
+          models.jobs.rows.find((row) => String(row._id) === data.jobId)!.note,
+      )
+      expect(order).toEqual([60, 50, 40, 30, 20])
     })
 
     it('queues the parked messages of a job no longer paused', async () => {
@@ -681,13 +701,14 @@ describe('BulkJobsService', () => {
         messageTemplate: 'Hi',
         updatedAt: new Date(Date.now() - 11 * 60_000),
       })
-      models.sms.seed({
-        smsBatch: batchId,
-        status: 'pending',
-        'metadata.bulkParked': true,
-      })
+      job.hasParked = true
+      // Read from the job, never from its messages
+      const smsFind = jest.spyOn(models.sms, 'find')
+      const smsFindOne = jest.spyOn(models.sms, 'findOne')
 
       expect(await service.recoverStalled()).toBe(1)
+      expect(smsFind).not.toHaveBeenCalled()
+      expect(smsFindOne).not.toHaveBeenCalled()
       expect(queue.add).toHaveBeenCalledWith(
         'unpark',
         { jobId: String(job._id) },

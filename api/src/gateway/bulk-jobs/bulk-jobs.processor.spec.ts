@@ -1,7 +1,7 @@
 import { Types } from 'mongoose'
 import { bulkJobModels } from '../../../test/bulk-job-fakes'
 import { BulkJobsProcessor, CHUNK_SIZE } from './bulk-jobs.processor'
-import { PARKED, UNPARK_RUN } from './bulk-sms-state'
+import { PARKED, PARKED_DUE_MS, UNPARK_RUN } from './bulk-sms-state'
 
 describe('BulkJobsProcessor', () => {
   let models: ReturnType<typeof bulkJobModels>
@@ -88,6 +88,7 @@ describe('BulkJobsProcessor', () => {
     const lastOfChunk = models.rows.rows[CHUNK_SIZE - 1]._id
     expect(bulkJobs.enqueueChunk).toHaveBeenLastCalledWith(
       String(job._id),
+      0,
       String(lastOfChunk),
     )
 
@@ -118,6 +119,32 @@ describe('BulkJobsProcessor', () => {
     )
 
     expect(retryIds).toEqual(firstIds)
+  })
+
+  it('drops a chunk of an older chain or cursor, so only one chain runs', async () => {
+    seedRows(3)
+    // A resume started chain 1 while a chunk of chain 0 waited
+    models.jobs.rows[0].chain = 1
+
+    expect(await processor.processChunk(String(job._id), 0, 'first')).toEqual({
+      queued: 0,
+      done: true,
+    })
+    expect(await processor.processChunk(String(job._id), 1, 'first')).toEqual({
+      queued: 3,
+      done: false,
+    })
+    // The same chunk again finds the cursor moved on
+    expect(await processor.processChunk(String(job._id), 1, 'first')).toEqual({
+      queued: 0,
+      done: true,
+    })
+    expect(gateway.queueBulkJobMessages).toHaveBeenCalledTimes(1)
+    expect(bulkJobs.enqueueChunk).toHaveBeenCalledWith(
+      String(job._id),
+      1,
+      String(models.rows.rows[2]._id),
+    )
   })
 
   it('stops the chunk chain while paused, with no new queue jobs', async () => {
@@ -194,12 +221,13 @@ describe('BulkJobsProcessor', () => {
           recipient: `+1555000000${i}`,
           message: `m${i}`,
           [PARKED]: true,
-          dispatchDueAt: new Date(Date.now() + 1e10),
+          dispatchDueAt: new Date(Date.now() + PARKED_DUE_MS),
         }),
       )
 
     beforeEach(() => {
       models.jobs.rows[0].status = 'running'
+      models.jobs.rows[0].hasParked = true
     })
 
     it('queues the parked messages again and chains the next chunk', async () => {
@@ -228,17 +256,72 @@ describe('BulkJobsProcessor', () => {
       })
     })
 
-    it('parks the messages again when the queue refuses them', async () => {
+    it('keeps the messages parked and free when the queue refuses them', async () => {
       parked(1)
-      gateway.requeueBulkJobMessages.mockRejectedValue(new Error('redis down'))
+      gateway.requeueBulkJobMessages.mockRejectedValueOnce(
+        new Error('redis down'),
+      )
 
       await expect(processor.unparkChunk(String(job._id))).rejects.toThrow(
         'redis down',
       )
       expect(models.sms.rows[0][PARKED]).toBe(true)
+      expect(models.sms.rows[0][UNPARK_RUN]).toBeUndefined()
       expect(models.sms.rows[0].dispatchDueAt.getTime()).toBeGreaterThan(
         Date.now(),
       )
+
+      // The retry queues them
+      await processor.unparkChunk(String(job._id))
+      expect(gateway.requeueBulkJobMessages).toHaveBeenCalledTimes(2)
+      expect(models.sms.rows[0][PARKED]).toBeUndefined()
+    })
+
+    it('redoes a run that stopped between taking the rows and queueing them', async () => {
+      parked(2)
+      // The process dies inside the queue step: nothing after it runs
+      let atCrash: any[] = []
+      gateway.requeueBulkJobMessages.mockImplementationOnce(async () => {
+        atCrash = models.sms.rows.map((row) => ({ ...row }))
+        throw new Error('process died')
+      })
+      await processor.unparkChunk(String(job._id)).catch(() => {})
+      models.sms.rows = atCrash
+
+      // Still parked and held by the dead run, so nothing is lost or billed
+      // without a send
+      expect(models.sms.rows.every((row) => row[PARKED] === true)).toBe(true)
+      expect(models.sms.rows.every((row) => row[UNPARK_RUN])).toBe(true)
+      expect(models.jobs.rows[0].hasParked).toBe(true)
+
+      // A fresh run leaves rows a live run holds alone
+      expect(await processor.unparkChunk(String(job._id))).toEqual({
+        queued: 0,
+        done: true,
+      })
+      expect(models.jobs.rows[0].hasParked).toBe(true)
+
+      // Once the dead run is stale, the next run takes the rows again
+      const stale = Types.ObjectId.createFromTime(
+        Math.floor((Date.now() - 11 * 60_000) / 1000),
+      )
+      for (const row of models.sms.rows) row[UNPARK_RUN] = stale
+      expect(await processor.unparkChunk(String(job._id))).toEqual({
+        queued: 2,
+        done: false,
+      })
+      expect(gateway.requeueBulkJobMessages).toHaveBeenCalledTimes(2)
+      expect(models.sms.rows.some((row) => row[PARKED])).toBe(false)
+    })
+
+    it('clears the job flag once no parked messages are left', async () => {
+      models.jobs.rows[0].hasParked = true
+
+      expect(await processor.unparkChunk(String(job._id))).toEqual({
+        queued: 0,
+        done: true,
+      })
+      expect(models.jobs.rows[0].hasParked).toBeUndefined()
     })
 
     it('leaves the messages parked while the job is paused again', async () => {

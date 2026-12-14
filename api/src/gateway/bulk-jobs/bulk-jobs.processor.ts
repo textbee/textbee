@@ -12,13 +12,19 @@ import { BulkJob } from './schemas/bulk-job.schema'
 import { BulkJobRow } from './schemas/bulk-job-row.schema'
 import { renderTemplate } from './bulk-template'
 import { BulkJobsService, DEVICE_GONE } from './bulk-jobs.service'
-import { BULK_JOBS_QUEUE, MATERIALIZE_JOB, UNPARK_JOB } from './bulk-jobs.queue'
+import {
+  BULK_JOBS_QUEUE,
+  ChunkData,
+  MATERIALIZE_JOB,
+  UNPARK_JOB,
+} from './bulk-jobs.queue'
 import { PARKED, PARKED_DUE_MS, UNPARK_RUN, UNSENT } from './bulk-sms-state'
+
+// An unpark run that took rows this long ago and never finished is redone
+export const UNPARK_STALE_MS = 10 * 60 * 1000
 
 export const CHUNK_SIZE = 500
 
-// Statuses in which rows still become messages. A paused job keeps building
-// them; its waves wait.
 // Statuses in which rows are turned into messages and parked messages go
 // back to the queue. A paused job stops its chunk chain; resume restarts it.
 const SENDING = ['queued', 'running']
@@ -40,9 +46,10 @@ export class BulkJobsProcessor {
   // Turns the next chunk of rows into queued messages, then queues the
   // chunk after it. Never runs inside a request.
   @Process({ name: MATERIALIZE_JOB, concurrency: 2 })
-  async handleChunk(queueJob: Job<{ jobId: string }>) {
+  async handleChunk(queueJob: Job<ChunkData>) {
+    const { jobId, chain, after } = queueJob.data
     return this.failOnLastAttempt(queueJob, () =>
-      this.processChunk(queueJob.data.jobId),
+      this.processChunk(jobId, chain, after),
     )
   }
 
@@ -79,15 +86,21 @@ export class BulkJobsProcessor {
     }
   }
 
+  // chain and after name the chunk; one of an older chain or an older
+  // cursor is dropped, so only one chain ever runs
   async processChunk(
     jobId: string,
+    chain?: number,
+    after?: string,
   ): Promise<{ queued: number; done: boolean }> {
     const job: any = await this.bulkJobModel.findById(jobId).lean()
     if (
       !job ||
       !SENDING.includes(job.status) ||
       job.materializedAt ||
-      !job.smsBatch
+      !job.smsBatch ||
+      (chain !== undefined && chain !== (job.chain ?? 0)) ||
+      (after !== undefined && after !== String(job.cursor ?? 'first'))
     ) {
       return { queued: 0, done: true }
     }
@@ -141,14 +154,20 @@ export class BulkJobsProcessor {
       { $set: { cursor: last }, $inc: { queuedRows: rows.length } },
     )
     await this.markRunning(job._id)
-    await this.bulkJobs.enqueueChunk(String(job._id), String(last))
+    await this.bulkJobs.enqueueChunk(
+      String(job._id),
+      job.chain ?? 0,
+      String(last),
+    )
     return { queued, done: false }
   }
 
   /**
    * Takes up to one chunk of parked messages of a resumed job and queues
-   * them again, then queues the next chunk. Taking marks the rows first, so
-   * two runs never queue the same row.
+   * them again, then queues the next chunk. Taking marks the rows with a run
+   * id, so two runs never queue the same row. The parked flag stays until
+   * the queue has the rows; a run that stops in between is redone once its
+   * run id is stale.
    */
   async unparkChunk(jobId: string): Promise<{ queued: number; done: boolean }> {
     const job: any = await this.bulkJobModel.findById(jobId).lean()
@@ -158,29 +177,34 @@ export class BulkJobsProcessor {
     const sender = await this.sender(job)
     if (!sender) return { queued: 0, done: true }
 
-    const parked = await this.smsModel
-      .find(
-        { smsBatch: job.smsBatch, [PARKED]: true, ...UNSENT } as any,
-        { _id: 1 },
-        {
-          sort: { _id: 1 },
-          limit: CHUNK_SIZE,
-        },
+    let ids = await this.freeParkedIds(job)
+    if (ids.length === 0) {
+      // Clear the flag, then look again: a wave may have parked rows since
+      await this.bulkJobModel.updateOne(
+        { _id: job._id },
+        { $unset: { hasParked: 1 } },
       )
-      .lean()
-    if (parked.length === 0) return { queued: 0, done: true }
+      ids = await this.freeParkedIds(job)
+      const held = await this.smsModel
+        .findOne({ smsBatch: job.smsBatch, [PARKED]: true, ...UNSENT } as any)
+        .lean()
+      // Rows another run holds keep the flag, so the sweep redoes them
+      if (held) {
+        await this.bulkJobModel.updateOne(
+          { _id: job._id },
+          { $set: { hasParked: true } },
+        )
+      }
+      if (ids.length === 0) return { queued: 0, done: true }
+    }
 
-    const token = new Types.ObjectId()
-    const ids = parked.map((row) => row._id)
+    const run = new Types.ObjectId()
     await this.smsModel.updateMany(
-      { _id: { $in: ids }, [PARKED]: true, ...UNSENT } as any,
-      {
-        $set: { [UNPARK_RUN]: token, dispatchDueAt: new Date() },
-        $unset: { [PARKED]: 1 },
-      },
+      { _id: { $in: ids }, ...this.freeParked(job) } as any,
+      { $set: { [UNPARK_RUN]: run } },
     )
     const taken: any[] = await this.smsModel
-      .find({ _id: { $in: ids }, [UNPARK_RUN]: token } as any, {
+      .find({ _id: { $in: ids }, [UNPARK_RUN]: run, ...UNSENT } as any, {
         recipient: 1,
         message: 1,
       })
@@ -199,26 +223,60 @@ export class BulkJobsProcessor {
         })),
       })
     } catch (error) {
-      // Parked again, so the retry finds them
-      await this.smsModel.updateMany(
-        { [UNPARK_RUN]: token, ...UNSENT } as any,
-        {
-          $set: {
-            [PARKED]: true,
-            dispatchDueAt: new Date(Date.now() + PARKED_DUE_MS),
-          },
-        },
-      )
+      // Free for the retry at once
+      await this.smsModel.updateMany({ [UNPARK_RUN]: run } as any, {
+        $unset: { [UNPARK_RUN]: 1 },
+      })
       throw error
     }
-    await this.smsModel.updateMany({ [UNPARK_RUN]: token } as any, {
-      $unset: { [UNPARK_RUN]: 1 },
+    // Queued: no longer parked. A row the queue did not give a due time
+    // is due now.
+    const now = new Date()
+    await this.smsModel.updateMany(
+      {
+        [UNPARK_RUN]: run,
+        dispatchDueAt: { $gt: new Date(now.getTime() + PARKED_DUE_MS / 2) },
+      } as any,
+      { $set: { dispatchDueAt: now } },
+    )
+    await this.smsModel.updateMany({ [UNPARK_RUN]: run } as any, {
+      $unset: { [PARKED]: 1, [UNPARK_RUN]: 1 },
     })
     await this.bulkJobs.enqueueUnpark(
       String(job._id),
       String(ids[ids.length - 1]),
     )
     return { queued: taken.length, done: false }
+  }
+
+  // Parked rows of the job that no unpark run holds, or whose run is stale
+  private freeParked(job: any) {
+    const stale = Types.ObjectId.createFromTime(
+      Math.floor((Date.now() - UNPARK_STALE_MS) / 1000),
+    )
+    return {
+      smsBatch: job.smsBatch,
+      [PARKED]: true,
+      ...UNSENT,
+      $or: [
+        { [UNPARK_RUN]: { $exists: false } },
+        { [UNPARK_RUN]: { $lt: stale } },
+      ],
+    }
+  }
+
+  private async freeParkedIds(job: any): Promise<Types.ObjectId[]> {
+    const rows = await this.smsModel
+      .find(
+        this.freeParked(job) as any,
+        { _id: 1 },
+        {
+          sort: { _id: 1 },
+          limit: CHUNK_SIZE,
+        },
+      )
+      .lean()
+    return rows.map((row) => row._id)
   }
 
   // The job's device and SIM, or null after the job was failed for them

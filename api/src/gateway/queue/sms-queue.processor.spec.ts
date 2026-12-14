@@ -197,6 +197,17 @@ describe('SmsQueueProcessor.handleSendSms', () => {
 
       expect(sendEach).toHaveBeenCalledTimes(1)
       expect(sendEach.mock.calls[0][0]).toHaveLength(1)
+      // A parked row it pushes loses the flag and its far due time
+      expect(mockSmsModel.updateMany).toHaveBeenCalledWith(
+        { _id: { $in: ['sms-1'] }, 'metadata.bulkParked': true },
+        {
+          $unset: {
+            'metadata.bulkParked': 1,
+            'metadata.bulkUnpark': 1,
+            dispatchDueAt: 1,
+          },
+        },
+      )
     })
   })
 

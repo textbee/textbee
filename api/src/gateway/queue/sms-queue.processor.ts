@@ -44,7 +44,7 @@ import {
   resolveSendDelaySeconds,
 } from './dispatch-pacing'
 import { BulkWaveControl } from '../bulk-jobs/bulk-wave-control'
-import { UNSENT, WAVE_RUN } from '../bulk-jobs/bulk-sms-state'
+import { PARKED, UNPARK_RUN, UNSENT, WAVE_RUN } from '../bulk-jobs/bulk-sms-state'
 
 function getFcmErrorCode(error: { code?: string; message?: string } | null): string {
   if (!error?.code) return 'FCM_DELIVERY_FAILED'
@@ -205,6 +205,7 @@ export class SmsQueueProcessor {
         const taken = await this.takeRows(fcmMessages, device)
         rowsTaken = true
         fcmMessages = taken.fcmMessages
+        if (job.data?.bulkJobId) await this.clearParked(fcmMessages)
         leasedSmsIds = taken.leasedSmsIds
         heldByRun = {
           'metadata.pushJob': taken.token,
@@ -584,7 +585,20 @@ export class SmsQueueProcessor {
       .select('_id')
       .lean()
     const wonIds = new Set(won.map((row) => String(row._id)))
-    return fcmMessages.filter((message) => wonIds.has(smsIdOf(message) ?? ''))
+    const taken = fcmMessages.filter((message) => wonIds.has(smsIdOf(message) ?? ''))
+    await this.clearParked(taken)
+    return taken
+  }
+
+  // A parked row this wave pushes is parked no longer, and its far due time
+  // must not hide it from the sweep
+  private async clearParked(fcmMessages: any[]): Promise<void> {
+    const ids = fcmMessages.map(smsIdOf).filter(Boolean)
+    if (ids.length === 0) return
+    await this.smsModel.updateMany(
+      { _id: { $in: ids } as any, [PARKED]: true } as any,
+      { $unset: { [PARKED]: 1, [UNPARK_RUN]: 1, dispatchDueAt: 1 } },
+    )
   }
 
   private async takeRows(

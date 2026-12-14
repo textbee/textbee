@@ -402,7 +402,7 @@ export class BulkJobsService {
     )
 
     try {
-      await this.enqueueChunk(String(job._id))
+      await this.enqueueChunk(String(job._id), 0)
     } catch (error) {
       await this.fail(job._id, `Failed to queue the job: ${error?.message}`)
       throw new HttpException(
@@ -460,14 +460,20 @@ export class BulkJobsService {
   }
 
   async resume(user: any, id: string) {
+    // A new chain: chunks of the old one stop when they see it
     const job = await this.transition(user, id, 'resume', (current) => ({
       $set: { status: current.statusBeforePause ?? 'running' },
       $unset: { pausedAt: 1, statusBeforePause: 1 },
+      $inc: { chain: 1 },
     }))
     // The chunk chain stopped at the pause, and waves that came up while
     // paused parked their messages: start both again
     if (!job.materializedAt) {
-      await this.enqueueChunk(String(job._id), job.cursor && String(job.cursor))
+      await this.enqueueChunk(
+        String(job._id),
+        job.chain ?? 0,
+        job.cursor && String(job.cursor),
+      )
     }
     await this.enqueueUnpark(String(job._id), `resume-${Date.now()}`)
     return { data: await this.present(job) }
@@ -503,8 +509,8 @@ export class BulkJobsService {
     return settled.filter((job) => job.status === 'completed').length
   }
 
-  async enqueueChunk(jobId: string, afterRow?: string) {
-    await enqueueChunk(this.bulkJobsQueue, jobId, afterRow)
+  async enqueueChunk(jobId: string, chain: number, afterRow?: string) {
+    await enqueueChunk(this.bulkJobsQueue, jobId, chain, afterRow)
   }
 
   async enqueueUnpark(jobId: string, key: string) {
@@ -514,44 +520,59 @@ export class BulkJobsService {
   /**
    * Queues work again for started jobs that stopped moving: the next chunk of
    * a job whose chunk chain was lost, and the parked messages of a job that
-   * is no longer paused. The chunk's queue job id and the cursor keep a
-   * repeat harmless.
+   * is no longer paused. Reads job documents only, oldest first, a page at a
+   * time. The chunk's queue job id and the cursor keep a repeat harmless.
    */
-  async recoverStalled(limit = 200): Promise<number> {
+  async recoverStalled(pageSize = 200): Promise<number> {
     const idleSince = new Date(Date.now() - STALLED_AFTER_MS)
-    const stalled: any[] = await this.bulkJobModel
-      .find(
-        {
-          status: { $in: ['queued', 'running'] },
-          materializedAt: { $exists: false },
-          updatedAt: { $lt: idleSince },
-        },
-        { cursor: 1 },
-        { limit },
-      )
-      .lean()
-    for (const job of stalled) {
-      await this.enqueueChunk(String(job._id), job.cursor && String(job.cursor))
+    const sending = {
+      status: { $in: ['queued', 'running'] },
+      updatedAt: { $lt: idleSince },
     }
-
-    const sending: any[] = await this.bulkJobModel
-      .find(
-        {
-          status: { $in: ['queued', 'running'] },
-          updatedAt: { $lt: idleSince },
-        },
-        { smsBatch: 1 },
-        { limit },
-      )
-      .lean()
-    let unparked = 0
-    for (const job of sending) {
-      if (job.smsBatch && (await this.bulkWaves.hasParkedRows(job.smsBatch))) {
+    let recovered = 0
+    await this.eachPage(
+      { ...sending, materializedAt: { $exists: false } },
+      pageSize,
+      async (job) => {
+        await this.enqueueChunk(
+          String(job._id),
+          job.chain ?? 0,
+          job.cursor && String(job.cursor),
+        )
+        recovered++
+      },
+    )
+    await this.eachPage(
+      { ...sending, hasParked: true },
+      pageSize,
+      async (job) => {
         await this.enqueueUnpark(String(job._id), `recover-${Date.now()}`)
-        unparked++
-      }
+        recovered++
+      },
+    )
+    return recovered
+  }
+
+  private async eachPage(
+    filter: Record<string, unknown>,
+    pageSize: number,
+    visit: (job: any) => Promise<void>,
+  ) {
+    for (let skip = 0; ; skip += pageSize) {
+      const page: any[] = await this.bulkJobModel
+        .find(
+          filter,
+          { cursor: 1, chain: 1 },
+          {
+            sort: { updatedAt: 1 },
+            skip,
+            limit: pageSize,
+          },
+        )
+        .lean()
+      for (const job of page) await visit(job)
+      if (page.length < pageSize) return
     }
-    return stalled.length + unparked
   }
 
   async fail(jobId: Types.ObjectId | string, error: string) {

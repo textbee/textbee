@@ -13,17 +13,25 @@ const RETRIES = {
   removeOnFail: { age: 7 * 24 * 3600 },
 }
 
+export type ChunkData = { jobId: string; chain?: number; after?: string }
+
+/**
+ * Queues the chunk after afterRow for one chain of the job. The id is fixed
+ * per chain and cursor, so a repeated add of a waiting chunk is ignored, and
+ * the processor drops a chunk whose chain or cursor is no longer current.
+ */
 export async function enqueueChunk(
   queue: Queue,
   jobId: string,
+  chain: number,
   afterRow?: string,
 ) {
-  // One queue job per chunk; a repeated add of the same chunk is ignored
-  await queue.add(
-    MATERIALIZE_JOB,
-    { jobId },
-    { jobId: `${jobId}:${afterRow ?? 'first'}`, ...RETRIES },
-  )
+  const after = afterRow ?? 'first'
+  const data: ChunkData = { jobId, chain, after }
+  await queue.add(MATERIALIZE_JOB, data, {
+    jobId: `${jobId}:${chain}:${after}`,
+    ...RETRIES,
+  })
 }
 
 export async function enqueueUnpark(queue: Queue, jobId: string, key: string) {

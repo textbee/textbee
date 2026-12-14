@@ -71,7 +71,13 @@ export class BulkWaveControl {
       if (decision === 'cancel') {
         await this.cancelRows(ids, new Date(now))
       } else {
-        await this.parkRows(ids, now)
+        const parked = await this.parkRows(ids, now)
+        if ((parked?.modifiedCount ?? 0) > 0) {
+          await this.bulkJobModel.updateOne(
+            { _id: data.bulkJobId },
+            { $set: { hasParked: true } },
+          )
+        }
         // A resume between the read and the park would miss these rows
         const after = await this.readJob(data.bulkJobId)
         if (after?.status === 'queued' || after?.status === 'running') {
@@ -107,13 +113,6 @@ export class BulkWaveControl {
       { $set: { status: 'cancelled', cancelledAt: at } },
     )
     return result?.modifiedCount ?? 0
-  }
-
-  async hasParkedRows(smsBatch: unknown): Promise<boolean> {
-    const row = await this.smsModel
-      .findOne({ smsBatch, [PARKED]: true, ...UNSENT } as any, { _id: 1 })
-      .lean()
-    return Boolean(row)
   }
 
   private parkRows(ids: string[], now: number) {

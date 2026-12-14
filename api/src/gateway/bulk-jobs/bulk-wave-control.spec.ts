@@ -63,6 +63,8 @@ describe('BulkWaveControl', () => {
 
     expect(queue.add).not.toHaveBeenCalled()
     expect(sms.rows[0][PARKED]).toBe(true)
+    // The sweep finds the job by this flag, without reading its messages
+    expect(jobs.rows[0].hasParked).toBe(true)
     // Far ahead, so the status sweep leaves it alone
     expect(sms.rows[0].dispatchDueAt.getTime()).toBeGreaterThan(
       now + 300 * 24 * 3600 * 1000,

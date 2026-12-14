@@ -127,6 +127,25 @@ describe('SmsQueueProcessor push ownership', () => {
         : update.$set?.[key] !== undefined,
     )
 
+  it('clears the parked state of a bulk row it takes, so the sweep sees it', async () => {
+    sendEach.mockResolvedValue(ok(1) as any)
+    const bulkWave = job('sms-1')
+    bulkWave.data.bulkJobId = 'job-1'
+
+    await processor.handleSendSms(bulkWave)
+
+    expect(smsModel.updateMany).toHaveBeenCalledWith(
+      { _id: { $in: ['sms-1'] }, 'metadata.bulkParked': true },
+      {
+        $unset: {
+          'metadata.bulkParked': 1,
+          'metadata.bulkUnpark': 1,
+          dispatchDueAt: 1,
+        },
+      },
+    )
+  })
+
   it('pushes nothing when the same job runs a second time', async () => {
     sendEach.mockResolvedValue(ok(2) as any)
 

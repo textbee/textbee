@@ -72,6 +72,16 @@ export class BulkJob {
   @Prop({ type: Number, default: 0 })
   queuedRows: number
 
+  // Raised by each resume. Only chunks of the current chain run, so a resume
+  // racing a running chunk never starts a second chain.
+  @Prop({ type: Number, default: 0 })
+  chain: number
+
+  // Set while waves of a pause may have parked messages; the sweep reads it
+  // instead of the messages
+  @Prop({ type: Boolean })
+  hasParked?: boolean
+
   // Set when every row is a message
   @Prop({ type: Date })
   materializedAt?: Date
