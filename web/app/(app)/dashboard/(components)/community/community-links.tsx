@@ -112,6 +112,34 @@ export default function CommunityLinks() {
 
         <Card>
           <CardHeader>
+            <CardTitle>Telegram</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className='text-sm text-muted-foreground mb-4'>
+              Join our Telegram group for support and updates.
+            </p>
+            <Button asChild className='w-full' variant='outline'>
+              <Link
+                href={ExternalLinks.telegram}
+                prefetch={false}
+                target='_blank'
+                rel='noopener noreferrer'
+              >
+                <Image
+                  src='/images/telegram.svg'
+                  alt=''
+                  width={16}
+                  height={16}
+                  className='mr-2 h-4 w-4'
+                />
+                Join Telegram
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
             <CardTitle>X (Twitter)</CardTitle>
           </CardHeader>
           <CardContent>
