@@ -43,8 +43,12 @@ async function gotoBulkPage(page: import('@playwright/test').Page) {
 // Keyboard selection rather than clicking the option: the Radix popper can
 // render outside the viewport on a short page, which made the click flaky.
 async function selectDevice(page: import('@playwright/test').Page) {
+  const trigger = page.getByLabel('Send from', { exact: true })
+  // The step stays inert until the file is read in its worker, and a key
+  // press on an inert control does nothing
+  await expect(page.locator('[inert]').filter({ has: trigger })).toHaveCount(0)
   // Fixtures: Google Pixel 8 is the enabled device.
-  await page.getByLabel('Send from', { exact: true }).press('Enter')
+  await trigger.press('Enter')
   await page.getByRole('option', { name: /Google Pixel 8/ }).press('Enter')
   await expect(page.getByLabel('Send from', { exact: true })).toContainText('Google Pixel 8')
 }

@@ -142,19 +142,38 @@ export function buildRecipientPlan(
   }
 }
 
+/**
+ * Each {{ name }} in a template, in order, as [start, end, name]. A linear
+ * scan: a regex for this can backtrack for a long time on runs of braces or
+ * spaces. Matches what /\{\{\s*([^}]+?)\s*\}\}/g matched.
+ */
+function findVariables(template: string): Array<[number, number, string]> {
+  const found: Array<[number, number, string]> = []
+  let from = 0
+  for (;;) {
+    const open = template.indexOf('{{', from)
+    if (open === -1) break
+    const close = template.indexOf('}', open + 2)
+    if (close === -1) break
+    if (template[close + 1] !== '}') {
+      // No start before close - 1 can end anywhere else
+      from = Math.max(open + 1, close - 1)
+    } else if (close === open + 2) {
+      from = open + 1
+    } else {
+      found.push([open, close + 2, template.slice(open + 2, close).trim()])
+      from = close + 2
+    }
+  }
+  return found
+}
+
 /** Column placeholders present in a template, in order of first appearance. */
 export function extractTemplateVariables(template: string): string[] {
-  // Collected with exec rather than matchAll: the project targets ES5, where
-  // iterating a RegExp iterator needs downlevelIteration.
-  const pattern = /\{\{\s*([^}]+?)\s*\}\}/g
   const found: string[] = []
-  let match: RegExpExecArray | null
-
-  while ((match = pattern.exec(template)) !== null) {
-    const name = match[1].trim()
+  findVariables(template).forEach(([, , name]) => {
     if (found.indexOf(name) === -1) found.push(name)
-  }
-
+  })
   return found
 }
 
@@ -172,11 +191,14 @@ export function findUnknownVariables(
  * up front with findUnknownVariables.
  */
 export function renderTemplate(template: string, row: CsvRow): string {
-  return template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, key) => {
-    const name = String(key).trim()
+  let out = ''
+  let at = 0
+  findVariables(template).forEach(([start, end, name]) => {
     // Own keys only, so {{ constructor }} renders empty
-    return (Object.hasOwn(row, name) ? row[name] : undefined) ?? ''
+    out += template.slice(at, start) + ((Object.hasOwn(row, name) ? row[name] : undefined) ?? '')
+    at = end
   })
+  return out + template.slice(at)
 }
 
 /** Human-readable file size, so limits are not shown in raw bytes. */

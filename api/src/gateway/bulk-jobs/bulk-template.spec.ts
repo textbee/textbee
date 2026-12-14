@@ -31,4 +31,36 @@ describe('bulk template', () => {
     ])
     expect(unknownVariables('plain text', [])).toEqual([])
   })
+
+  describe('variable scan', () => {
+    // The regex the scan replaced, kept here to check both agree
+    const OLD = /\{\{\s*([^}]+?)\s*\}\}/g
+    const oldRender = (t: string, vars: Record<string, string>) =>
+      t.replace(OLD, (_, key: string) => vars[key.trim()] ?? '')
+
+    it.each([
+      'Hi {{ name }}!',
+      '{{name}}{{ name }}',
+      '{{}} {{ }} {{ name }',
+      '{{{ name }}}',
+      '{{ a } b }} {{ c }}',
+      '{ {{x}} }} {{',
+      'no variables',
+    ])('renders %j as the old pattern did', (template) => {
+      const vars = { name: 'Ada', c: 'C', x: 'X', '{ name': 'B', a: 'A' }
+      expect(renderTemplate(template, vars)).toBe(oldRender(template, vars))
+    })
+
+    it.each([
+      ['open braces', '{{'.repeat(4500)],
+      ['spaces after braces', '{{' + ' '.repeat(8998)],
+      ['braces and spaces', '{{ '.repeat(3000)],
+      ['single closing braces', '{{ a }'.repeat(1500)],
+    ])('scans 9,000 bytes of %s quickly', (_, template) => {
+      const started = Date.now()
+      templateVariables(template)
+      renderTemplate(template, {})
+      expect(Date.now() - started).toBeLessThan(100)
+    })
+  })
 })

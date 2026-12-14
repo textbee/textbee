@@ -241,3 +241,29 @@ describe('formatSendDuration', () => {
     expect(formatSendDuration(30 * 3_600_000)).toBe('about 1.3 days')
   })
 })
+
+describe('template variable scan', () => {
+  // The regex the scan replaced, kept here to check both agree
+  const OLD = /\{\{\s*([^}]+?)\s*\}\}/g
+  const oldRender = (t: string, row: Record<string, string>) =>
+    t.replace(OLD, (_, key: string) => row[key.trim()] ?? '')
+
+  it.each([
+    'Hi {{ name }}!',
+    '{{name}}{{ name }}',
+    '{{}} {{ }} {{ name }',
+    '{{{ name }}}',
+    '{{ a } b }} {{ c }}',
+    '{ {{x}} }} {{',
+  ])('renders %j as the old pattern did', (template) => {
+    const row = { name: 'Ada', c: 'C', x: 'X', '{ name': 'B', a: 'A' }
+    expect(renderTemplate(template, row)).toBe(oldRender(template, row))
+  })
+
+  it('scans a 9,000-byte template of braces and spaces quickly', () => {
+    const started = Date.now()
+    extractTemplateVariables('{{' + ' '.repeat(8998))
+    renderTemplate('{{ '.repeat(3000), {})
+    expect(Date.now() - started).toBeLessThan(100)
+  })
+})
