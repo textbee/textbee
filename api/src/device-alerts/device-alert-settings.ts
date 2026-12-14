@@ -19,6 +19,11 @@ export interface DeviceAlertSettings {
   /** Plan names that get alerts. Empty means every plan. */
   plans: string[]
   channels: Record<string, ChannelSwitch>
+  /**
+   * Only a device whose last heartbeat is at or after this gets an alert.
+   * Null until the first run of the check sets it.
+   */
+  alertsSince: Date | null
 }
 
 type NumberKey =
@@ -54,6 +59,9 @@ const numberOr = (value: unknown, key: NumberKey): number => {
 
 const booleanOr = (value: unknown, fallback: boolean): boolean =>
   typeof value === 'boolean' ? value : fallback
+
+const dateOrNull = (value: unknown): Date | null =>
+  value instanceof Date && !Number.isNaN(value.getTime()) ? value : null
 
 /**
  * The settings in force. `channelDefaults` holds each known channel's switch
@@ -100,5 +108,6 @@ export function resolveDeviceAlertSettings(
         ]
       : [],
     channels,
+    alertsSince: dateOrNull(raw.alertsSince),
   }
 }

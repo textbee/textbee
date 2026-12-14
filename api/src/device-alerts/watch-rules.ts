@@ -35,11 +35,21 @@ export type SkipReason =
 export const offlineBefore = (settings: DeviceAlertSettings, now: Date): Date =>
   new Date(now.getTime() - settings.offlineAfterMinutes * MINUTE_MS)
 
-/** A device silent since before this is abandoned, not offline. */
+/**
+ * The oldest last heartbeat that can get an alert: a device silent for
+ * longer than the watch window is abandoned, not offline, and a device that
+ * last reported before alertsSince was already offline when alerts started.
+ */
 export const watchWindowStart = (
   settings: DeviceAlertSettings,
   now: Date,
-): Date => new Date(now.getTime() - settings.watchWindowDays * DAY_MS)
+): Date =>
+  new Date(
+    Math.max(
+      now.getTime() - settings.watchWindowDays * DAY_MS,
+      settings.alertsSince?.getTime() ?? -Infinity,
+    ),
+  )
 
 /**
  * The build used for the version rule: the higher of the heartbeat build and

@@ -56,6 +56,8 @@ type Account = AlertAccount & {
 
 export interface OfflineCheckSummary {
   enabled: boolean
+  /** This run set alertsSince and checked nothing. */
+  started: boolean
   candidates: number
   alerted: number
   skipped: Partial<Record<SkipReason, number>>
@@ -102,12 +104,24 @@ export class DeviceAlertsService {
     const settings = await this.settings()
     const summary: OfflineCheckSummary = {
       enabled: settings.enabled,
+      started: false,
       candidates: 0,
       alerted: 0,
       skipped: {},
       raced: 0,
     }
     if (!settings.enabled) return summary
+
+    // First run: alerts start now. Devices already offline never alert.
+    if (!settings.alertsSince) {
+      await this.settingsModel.updateOne(
+        { key: DEVICE_ALERT_SETTINGS_KEY },
+        { $set: { alertsSince: now } },
+        { upsert: true },
+      )
+      summary.started = true
+      return summary
+    }
 
     // Served by { 'offlineAlert.since': 1, lastHeartbeat: 1 }
     const devices = (await this.deviceModel

@@ -152,6 +152,22 @@ describe('query bounds', () => {
     expect(offlineBefore(settings, NOW)).toEqual(ago(120))
     expect(watchWindowStart(settings, NOW)).toEqual(ago(7 * 24 * 60))
   })
+
+  it('start no earlier than alertsSince', () => {
+    const started = { ...settings, alertsSince: ago(600) }
+    expect(watchWindowStart(started, NOW)).toEqual(ago(600))
+    expect(
+      reason(device({ lastHeartbeat: ago(601) }), account, 'free', started),
+    ).toBe('silent-too-long')
+    expect(
+      reason(device({ lastHeartbeat: ago(599) }), account, 'free', started),
+    ).toBeNull()
+  })
+
+  it('keep the watch window when alertsSince is older', () => {
+    const old = { ...settings, alertsSince: ago(30 * 24 * 60) }
+    expect(watchWindowStart(old, NOW)).toEqual(ago(7 * 24 * 60))
+  })
 })
 
 describe('withinRepeatWindow', () => {

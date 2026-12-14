@@ -38,6 +38,11 @@ export class DeviceAlertSetting {
   @Prop({ type: SchemaTypes.Mixed })
   channels?: Record<string, { enabled?: boolean; backOnline?: boolean }>
 
+  // Only devices that reported at or after this get alerts. Set by the first
+  // run, so devices already offline at launch never alert.
+  @Prop({ type: Date })
+  alertsSince?: Date
+
   @Prop({ type: Date })
   updatedAt?: Date
 

@@ -19,7 +19,21 @@ describe('resolveDeviceAlertSettings', () => {
       maxAlertsPerAccountPerDay: 10,
       plans: [],
       channels: CHANNELS,
+      alertsSince: null,
     })
+  })
+
+  it('reads alertsSince only as a valid date', () => {
+    const since = new Date('2026-12-14T00:00:00Z')
+    expect(
+      resolveDeviceAlertSettings({ alertsSince: since }, CHANNELS).alertsSince,
+    ).toEqual(since)
+    for (const wrong of ['2026-12-14', new Date('nope'), 0]) {
+      expect(
+        resolveDeviceAlertSettings({ alertsSince: wrong }, CHANNELS)
+          .alertsSince,
+      ).toBeNull()
+    }
   })
 
   it('keeps stored values inside their ranges', () => {

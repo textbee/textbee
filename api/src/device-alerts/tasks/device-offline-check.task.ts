@@ -55,6 +55,11 @@ export class DeviceOfflineCheckTask implements OnModuleDestroy {
 
     try {
       const summary = await this.deviceAlerts.checkOffline(new Date())
+      if (summary.started) {
+        this.logger.log(
+          'Device offline check: alerts start now (alertsSince set)',
+        )
+      }
       if (summary.candidates) {
         const skipped = Object.entries(summary.skipped)
           .map(([reason, count]) => `${reason}=${count}`)

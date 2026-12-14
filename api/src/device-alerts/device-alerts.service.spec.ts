@@ -56,7 +56,7 @@ describe('DeviceAlertsService', () => {
   let settingsDoc: Record<string, unknown> | null
 
   beforeEach(() => {
-    settingsDoc = null
+    settingsDoc = {}
     deviceModel = {
       find: jest.fn(() => query([device()])),
       updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
@@ -69,7 +69,15 @@ describe('DeviceAlertsService', () => {
       ),
     }
     subscriptionModel = { find: jest.fn(() => query([])) }
-    settingsModel = { findOne: jest.fn(() => query(settingsDoc)) }
+    // Alerts started a month ago unless a test says otherwise
+    settingsModel = {
+      findOne: jest.fn(() =>
+        query(
+          settingsDoc && { alertsSince: ago(30 * 24 * 60), ...settingsDoc },
+        ),
+      ),
+      updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+    }
     email = channel('email')
     inApp = channel('inApp', false)
     webhook = channel('webhook')
@@ -90,6 +98,41 @@ describe('DeviceAlertsService', () => {
 
       expect(summary).toMatchObject({ enabled: false, candidates: 0 })
       expect(deviceModel.find).not.toHaveBeenCalled()
+    })
+
+    it('starts alerts on the first run and checks nothing then', async () => {
+      settingsDoc = null
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary).toMatchObject({ started: true, candidates: 0 })
+      expect(settingsModel.updateOne).toHaveBeenCalledWith(
+        { key: 'default' },
+        { $set: { alertsSince: NOW } },
+        { upsert: true },
+      )
+      expect(deviceModel.find).not.toHaveBeenCalled()
+    })
+
+    it('does not start alerts while they are off', async () => {
+      settingsDoc = null
+      settingsModel.findOne.mockReturnValue(query({ enabled: false }))
+
+      await service.checkOffline(NOW)
+
+      expect(settingsModel.updateOne).not.toHaveBeenCalled()
+    })
+
+    it('reads only devices that reported after alerts started', async () => {
+      settingsDoc = { alertsSince: ago(600) }
+
+      await service.checkOffline(NOW)
+
+      expect(deviceModel.find).toHaveBeenCalledWith({
+        'offlineAlert.since': null,
+        lastHeartbeat: { $gte: ago(600), $lt: ago(120) },
+      })
+      expect(settingsModel.updateOne).not.toHaveBeenCalled()
     })
 
     it('reads only devices without an episode, silent inside the window', async () => {
