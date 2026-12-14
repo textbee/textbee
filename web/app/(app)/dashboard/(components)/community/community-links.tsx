@@ -79,23 +79,6 @@ export default function CommunityLinks() {
       <div className='grid gap-4 md:grid-cols-2'>
         <Card>
           <CardHeader>
-            <CardTitle>GitHub</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className='text-sm text-muted-foreground mb-4'>
-              Check out our source code and contribute to the project.
-            </p>
-            <Button asChild className='w-full'>
-              <Link href={ExternalLinks.github} prefetch={false} target='_blank'>
-                <Github className='mr-2 h-4 w-4' />
-                View Source
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
             <CardTitle>Discord</CardTitle>
           </CardHeader>
           <CardContent>
@@ -128,6 +111,23 @@ export default function CommunityLinks() {
               >
                 <Send className='mr-2 h-4 w-4' />
                 Join Telegram
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>GitHub</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className='text-sm text-muted-foreground mb-4'>
+              Check out our source code and contribute to the project.
+            </p>
+            <Button asChild className='w-full'>
+              <Link href={ExternalLinks.github} prefetch={false} target='_blank'>
+                <Github className='mr-2 h-4 w-4' />
+                View Source
               </Link>
             </Button>
           </CardContent>
