@@ -21,6 +21,7 @@ import { PartiallySentError } from './partially-sent.error'
 import { UsersService } from '../users/users.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { SmsBatchStatusService } from './sms-batch-status.service'
+import { ConversationsService } from './conversations.service'
 import * as mongoose from 'mongoose'
 import { Model, Types } from 'mongoose'
 import { ConfigModule } from '@nestjs/config'
@@ -140,6 +141,11 @@ describe('GatewayService', () => {
     markMilestone: jest.fn().mockResolvedValue(false),
   }
 
+  const mockConversations = {
+    recordMessages: jest.fn().mockResolvedValue(undefined),
+    removeDevice: jest.fn().mockResolvedValue(undefined),
+  }
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -196,6 +202,7 @@ describe('GatewayService', () => {
           provide: getModelToken(DeviceLink.name),
           useValue: { findOne: jest.fn(), updateOne: jest.fn() },
         },
+        { provide: ConversationsService, useValue: mockConversations },
       ],
       imports: [ConfigModule],
     }).compile()
@@ -1647,6 +1654,29 @@ describe('GatewayService', () => {
       ).toBe(mockDeviceId)
     })
 
+    it('repairs the conversations of the device after the delete', async () => {
+      leanFindById(mockDevice)
+      mockConversations.removeDevice.mockClear()
+
+      await service.deleteDevice(mockDeviceId)
+
+      expect(mockConversations.removeDevice).toHaveBeenCalledTimes(1)
+      const [userId, deviceId] = mockConversations.removeDevice.mock.calls[0]
+      expect(userId).toBe(mockUserId)
+      expect(String(deviceId)).toBe(mockDeviceId)
+    })
+
+    it('leaves the conversations alone when the delete fails', async () => {
+      leanFindById(mockDevice)
+      mockConversations.removeDevice.mockClear()
+      mockDeviceModel.findByIdAndDelete.mockRejectedValueOnce(
+        new Error('write failed'),
+      )
+
+      await expect(service.deleteDevice(mockDeviceId)).rejects.toThrow()
+      expect(mockConversations.removeDevice).not.toHaveBeenCalled()
+    })
+
     it('should keep the tombstone when the delete landed before the error', async () => {
       leanFindById(mockDevice)
       mockDeviceTombstoneModel.updateOne.mockResolvedValue({ upsertedCount: 1 })
@@ -1758,6 +1788,16 @@ describe('GatewayService', () => {
         smsBatchId: mockSmsBatch._id,
         recipientCount: 1,
       })
+    })
+
+    it('records the created messages in conversations', async () => {
+      mockConversations.recordMessages.mockClear()
+      await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+      expect(mockConversations.recordMessages).toHaveBeenCalledTimes(1)
+      expect(mockConversations.recordMessages.mock.calls[0][0]).toEqual([mockSms, mockSms])
     })
 
     it('returns the queued response fields when sending without the queue', async () => {
@@ -2546,6 +2586,40 @@ describe('GatewayService', () => {
         failUnsent.mockRestore()
         consoleError.mockRestore()
         consoleLog.mockRestore()
+      }
+    })
+
+    it('records each inserted chunk in conversations', async () => {
+      mockConversations.recordMessages.mockClear()
+      await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput)
+      expect(mockConversations.recordMessages).toHaveBeenCalledTimes(1)
+      expect(mockConversations.recordMessages.mock.calls[0][0]).toHaveLength(2)
+    })
+
+    it('records a chunk right after it is stored, 500 messages at a time', async () => {
+      mockConversations.recordMessages.mockClear()
+      const insertMany = jest.fn(async (docs: any[]) =>
+        docs.map((doc, i) => ({ ...doc, _id: `sms-${insertMany.mock.calls.length}-${i}` })),
+      )
+      ;(mockSmsModel as any).insertMany = insertMany
+      try {
+        const recipients = Array.from({ length: 501 }, (_, i) =>
+          `+1555555${String(i).padStart(4, '0')}`,
+        )
+        await service.sendBulkSMS(mockDeviceId, {
+          messageTemplate: 'Hi',
+          messages: [{ message: 'Hi', recipients } as any],
+        })
+        expect(insertMany).toHaveBeenCalledTimes(2)
+        expect(
+          mockConversations.recordMessages.mock.calls.map((c) => c[0].length),
+        ).toEqual([500, 1])
+        // The first chunk is recorded before the second insert starts
+        expect(
+          mockConversations.recordMessages.mock.invocationCallOrder[0],
+        ).toBeLessThan(insertMany.mock.invocationCallOrder[1])
+      } finally {
+        delete (mockSmsModel as any).insertMany
       }
     })
 
@@ -3508,6 +3582,19 @@ describe('GatewayService', () => {
         event: WebhookEvent.MESSAGE_RECEIVED,
       })
       expect(result).toEqual(mockSms)
+    })
+
+    it('records the received message in conversations', async () => {
+      mockConversations.recordMessages.mockClear()
+      await service.receiveSMS(mockDeviceId, mockReceivedSmsData)
+      expect(mockConversations.recordMessages).toHaveBeenCalledWith([mockSms])
+    })
+
+    it('does not record a duplicate that was already stored', async () => {
+      mockConversations.recordMessages.mockClear()
+      mockSmsModel.findOne.mockResolvedValue(mockSms)
+      await service.receiveSMS(mockDeviceId, mockReceivedSmsData)
+      expect(mockConversations.recordMessages).not.toHaveBeenCalled()
     })
 
     it('stores the app version that reported the message', async () => {

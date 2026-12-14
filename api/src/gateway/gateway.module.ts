@@ -4,6 +4,11 @@ import { Device, DeviceSchema } from './schemas/device.schema'
 import { DeviceTombstone, DeviceTombstoneSchema } from './schemas/device-tombstone.schema'
 import { GatewayController } from './gateway.controller'
 import { GatewayService } from './gateway.service'
+import { ConversationsService } from './conversations.service'
+import {
+  Conversation,
+  ConversationSchema,
+} from './schemas/conversation.schema'
 import { AuthModule } from '../auth/auth.module'
 import { UsersModule } from '../users/users.module'
 import { SMS, SMSSchema } from './schemas/sms.schema'
@@ -62,6 +67,7 @@ import {
       // Read and updated when a phone sign-in completes
       { name: DeviceLink.name, schema: DeviceLinkSchema },
       { name: IdempotencyKey.name, schema: IdempotencyKeySchema },
+      { name: Conversation.name, schema: ConversationSchema },
     ]),
     BullModule.registerQueueAsync({
       name: 'sms',
@@ -88,6 +94,7 @@ import {
   controllers: [GatewayController],
   providers: [
     GatewayService,
+    ConversationsService,
     SmsQueueService,
     SmsQueueProcessor,
     SmsStatusUpdateTask,
@@ -96,6 +103,6 @@ import {
     appConfigProviderFactory,
     IdempotencyInterceptor,
   ],
-  exports: [MongooseModule, GatewayService, SmsQueueService],
+  exports: [MongooseModule, GatewayService, SmsQueueService, ConversationsService],
 })
 export class GatewayModule {}

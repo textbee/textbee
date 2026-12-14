@@ -40,12 +40,12 @@ export interface ParsedMessageQuery {
   cursor?: MessageCursor
 }
 
-function badRequest(error: string): never {
+export function badRequest(error: string): never {
   throw new HttpException({ error }, HttpStatus.BAD_REQUEST)
 }
 
 // Repeated keys arrive from qs as arrays; a single param must not be one.
-function asSingleString(value: unknown, name: string): string | undefined {
+export function asSingleString(value: unknown, name: string): string | undefined {
   if (value === undefined || value === null) return undefined
   if (Array.isArray(value)) {
     badRequest(`Pass ${name} once, not multiple times`)
@@ -54,7 +54,7 @@ function asSingleString(value: unknown, name: string): string | undefined {
   return value as string
 }
 
-function parseDeviceIds(value: unknown): Types.ObjectId[] | undefined {
+export function parseDeviceIds(value: unknown): Types.ObjectId[] | undefined {
   if (value === undefined || value === null) return undefined
   // Accept both ?deviceIds=a,b and repeated ?deviceIds=a&deviceIds=b
   const parts: string[] = (Array.isArray(value) ? value : [value])
