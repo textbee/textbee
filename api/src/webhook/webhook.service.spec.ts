@@ -754,7 +754,7 @@ describe('WebhookService', () => {
 
       const pipeline = webhookNotificationModel.aggregate.mock.calls[0][0]
       expect(pipeline[pipeline.length - 1]).toEqual({
-        $project: { 'webhookSubscriptionData.signingSecret': 0 },
+        $project: { 'webhookSubscriptionData.signingSecret': 0, deviceRef: 0 },
       })
     })
 
@@ -1501,10 +1501,20 @@ describe('WebhookService.deliverDeviceEvent', () => {
       {} as any,
       {} as any,
     )
-    return { service, webhookSubscriptionModel, webhookNotificationModel, webhookQueueService }
+    return {
+      service,
+      webhookSubscriptionModel,
+      webhookNotificationModel,
+      webhookQueueService,
+    }
   }
 
-  const deliver = (service: WebhookService, event = WebhookEvent.DEVICE_OFFLINE) =>
+  const deliver = (
+    service: WebhookService,
+    event:
+      | WebhookEvent.DEVICE_OFFLINE
+      | WebhookEvent.DEVICE_ONLINE = WebhookEvent.DEVICE_OFFLINE,
+  ) =>
     service.deliverDeviceEvent({
       userId,
       event,
@@ -1528,7 +1538,7 @@ describe('WebhookService.deliverDeviceEvent', () => {
       $or: [
         { deviceIds: { $exists: false } },
         { deviceIds: { $size: 0 } },
-        { deviceIds: deviceId },
+        { deviceIds: { $in: [deviceId] } },
       ],
     })
   })
@@ -1558,7 +1568,9 @@ describe('WebhookService.deliverDeviceEvent', () => {
       webhookSubscriptionId: subscriptionId,
       idempotencyKey: created.idempotencyKey,
     })
-    expect(JSON.parse(JSON.stringify(created.payload)).deviceId).toBe(String(deviceId))
+    expect(JSON.parse(JSON.stringify(created.payload)).deviceId).toBe(
+      String(deviceId),
+    )
     expect(webhookQueueService.addWebhookDeliveryJob).toHaveBeenCalledTimes(1)
   })
 
@@ -1569,7 +1581,9 @@ describe('WebhookService.deliverDeviceEvent', () => {
 
     await deliver(service, WebhookEvent.DEVICE_ONLINE)
 
-    expect(webhookNotificationModel.create.mock.calls[0][0].payload).toMatchObject({
+    expect(
+      webhookNotificationModel.create.mock.calls[0][0].payload,
+    ).toMatchObject({
       webhookEvent: 'DEVICE_ONLINE',
       event: 'DEVICE_ONLINE',
     })

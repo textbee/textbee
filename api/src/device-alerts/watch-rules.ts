@@ -62,7 +62,9 @@ export function watchSkipReason(
   if (device.enabled !== true) return 'turned-off'
   if (alertVersionCode(device) < settings.minVersionCode) return 'old-build'
 
-  const last = device.lastHeartbeat ? new Date(device.lastHeartbeat).getTime() : NaN
+  const last = device.lastHeartbeat
+    ? new Date(device.lastHeartbeat).getTime()
+    : NaN
   if (!Number.isFinite(last)) return 'silent-too-long'
   if (last >= offlineBefore(settings, now).getTime()) return 'not-offline'
   if (last < watchWindowStart(settings, now).getTime()) return 'silent-too-long'

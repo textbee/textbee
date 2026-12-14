@@ -54,7 +54,10 @@ describe('watchSkipReason', () => {
     })
 
     it('uses the newer build the heartbeat reports', () => {
-      const d = device({ appVersionCode: 12, appVersionInfo: { versionCode: 18 } })
+      const d = device({
+        appVersionCode: 12,
+        appVersionInfo: { versionCode: 18 },
+      })
       expect(alertVersionCode(d)).toBe(18)
       expect(reason(d)).toBeNull()
     })
@@ -70,8 +73,12 @@ describe('watchSkipReason', () => {
       expect(reason(device({ lastHeartbeat: ago(119) }))).toBe('not-offline')
     })
 
-    it('is offline at offlineAfterMinutes', () => {
-      expect(reason(device({ lastHeartbeat: ago(120) }))).toBeNull()
+    it('is still online at exactly offlineAfterMinutes, as the query', () => {
+      expect(reason(device({ lastHeartbeat: ago(120) }))).toBe('not-offline')
+    })
+
+    it('is offline just past offlineAfterMinutes', () => {
+      expect(reason(device({ lastHeartbeat: ago(121) }))).toBeNull()
     })
 
     it('watches a device silent for just under watchWindowDays', () => {
@@ -94,9 +101,12 @@ describe('watchSkipReason', () => {
       expect(reason(device({ offlineAlertsEnabled: false }))).toBe('switch-off')
     })
 
-    it.each([true, undefined])('watches a device whose switch is %s', (value) => {
-      expect(reason(device({ offlineAlertsEnabled: value }))).toBeNull()
-    })
+    it.each([true, undefined])(
+      'watches a device whose switch is %s',
+      (value) => {
+        expect(reason(device({ offlineAlertsEnabled: value }))).toBeNull()
+      },
+    )
   })
 
   describe('the account', () => {
@@ -105,7 +115,9 @@ describe('watchSkipReason', () => {
     })
 
     it('skips an account pending deletion', () => {
-      expect(reason(device(), { accountDeletionRequestedAt: ago(10) })).toBe('account')
+      expect(reason(device(), { accountDeletionRequestedAt: ago(10) })).toBe(
+        'account',
+      )
     })
 
     it('skips a device whose account is gone', () => {
@@ -149,13 +161,21 @@ describe('withinRepeatWindow', () => {
 
   it('is true inside repeatAfterMinutes of the last alert', () => {
     expect(
-      withinRepeatWindow(device({ offlineAlertNotifiedAt: ago(359) }), settings, NOW),
+      withinRepeatWindow(
+        device({ offlineAlertNotifiedAt: ago(359) }),
+        settings,
+        NOW,
+      ),
     ).toBe(true)
   })
 
   it('is false once repeatAfterMinutes have passed', () => {
     expect(
-      withinRepeatWindow(device({ offlineAlertNotifiedAt: ago(360) }), settings, NOW),
+      withinRepeatWindow(
+        device({ offlineAlertNotifiedAt: ago(360) }),
+        settings,
+        NOW,
+      ),
     ).toBe(false)
   })
 })

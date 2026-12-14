@@ -78,7 +78,10 @@ export function resolveDeviceAlertSettings(
 
   return {
     enabled: booleanOr(raw.enabled, true),
-    offlineAfterMinutes: numberOr(raw.offlineAfterMinutes, 'offlineAfterMinutes'),
+    offlineAfterMinutes: numberOr(
+      raw.offlineAfterMinutes,
+      'offlineAfterMinutes',
+    ),
     repeatAfterMinutes: numberOr(raw.repeatAfterMinutes, 'repeatAfterMinutes'),
     minVersionCode: numberOr(raw.minVersionCode, 'minVersionCode'),
     watchWindowDays: numberOr(raw.watchWindowDays, 'watchWindowDays'),

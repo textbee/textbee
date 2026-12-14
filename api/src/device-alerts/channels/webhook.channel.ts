@@ -21,7 +21,10 @@ export class WebhookAlertChannel implements DeviceAlertChannel {
     return this.deliver(WebhookEvent.DEVICE_ONLINE, event)
   }
 
-  private deliver(event: WebhookEvent, alert: DeviceAlertEvent) {
+  private deliver(
+    event: WebhookEvent.DEVICE_OFFLINE | WebhookEvent.DEVICE_ONLINE,
+    alert: DeviceAlertEvent,
+  ) {
     return this.webhookService.deliverDeviceEvent({
       userId: alert.account._id,
       event,

@@ -887,7 +887,8 @@ export class DeviceOfflineAlertDTO {
   @ApiProperty({
     type: [String],
     required: false,
-    description: 'Channels the alert went to, such as email, inApp and webhook.',
+    description:
+      'Channels the alert went to, such as email, inApp and webhook.',
   })
   channels?: string[]
 
@@ -904,7 +905,8 @@ export class OfflineAlertsInputDTO {
   @ApiProperty({
     type: Boolean,
     required: true,
-    description: 'True to get offline alerts for this device, false to stop them.',
+    description:
+      'True to get offline alerts for this device, false to stop them.',
   })
   enabled: boolean
 }

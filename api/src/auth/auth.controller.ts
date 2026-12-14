@@ -407,8 +407,7 @@ export class AuthController {
   })
   @ApiResponse({
     status: 400,
-    description:
-      'Neither field was sent, or a field is not true or false.',
+    description: 'Neither field was sent, or a field is not true or false.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiBearerAuth()

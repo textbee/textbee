@@ -448,7 +448,10 @@ export class DeviceEventPayloadDTO {
   })
   occurredAt: string
 
-  @ApiProperty({ type: String, description: 'Subscription this delivery is for.' })
+  @ApiProperty({
+    type: String,
+    description: 'Subscription this delivery is for.',
+  })
   webhookSubscriptionId: string
 
   @ApiProperty({

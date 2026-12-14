@@ -59,10 +59,10 @@ describe('WebhookDeliveriesTable details', () => {
     expect(modalOpen()).toBe(true)
   })
 
-  it('does not open or focus rows without both payload and sms data', async () => {
+  it('does not open or focus rows without a payload', async () => {
     const user = userEvent.setup()
     render(<WebhookDeliveriesTable data={rows as any} />)
-    for (const event of ['payload-only', 'empty', 'sms-only']) {
+    for (const event of ['empty', 'sms-only']) {
       const row = getRow(event)
       expect(row).not.toHaveAttribute('tabindex')
       expect(row).toHaveAttribute('aria-disabled', 'true')
@@ -71,5 +71,14 @@ describe('WebhookDeliveriesTable details', () => {
       await user.click(row)
       expect(modalOpen()).toBe(false)
     }
+  })
+
+  it('opens a device event, which has a payload and no SMS', async () => {
+    const user = userEvent.setup()
+    render(<WebhookDeliveriesTable data={rows as any} />)
+    await user.click(
+      within(getRow('payload-only')).getByRole('button', { name: 'View payload' })
+    )
+    expect(modalOpen()).toBe(true)
   })
 })

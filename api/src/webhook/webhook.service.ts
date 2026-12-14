@@ -886,14 +886,14 @@ export class WebhookService {
     occurredAt: Date
   }): Promise<void> {
     const subscriptions = await this.webhookSubscriptionModel.find({
-      user: userId,
+      user: userId as any,
       events: { $in: [event] },
       isActive: true,
       deletedAt: null,
       $or: [
         { deviceIds: { $exists: false } },
         { deviceIds: { $size: 0 } },
-        { deviceIds: deviceId },
+        { deviceIds: { $in: [deviceId] } },
       ],
     })
 

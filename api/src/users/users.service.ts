@@ -223,7 +223,8 @@ export class UsersService {
       .select('notificationPreferences emailPreferences')
       .lean()
     return {
-      deviceOfflineEmail: user?.notificationPreferences?.deviceOfflineEmail !== false,
+      deviceOfflineEmail:
+        user?.notificationPreferences?.deviceOfflineEmail !== false,
       productEmails: user?.emailPreferences?.productEmails !== false,
     }
   }

@@ -500,7 +500,7 @@ describe('account notices', () => {
     expect(notice).toMatchObject({
       key: 'device-offline',
       tone: 'warning',
-      title: 'Office \\(samsung SM\\-A346E\\) is offline.',
+      title: 'Office (samsung SM-A346E) is offline.',
       body: 'It last connected on {{devices.offlineSince}}. Messages wait until it reconnects.',
       actions: [{ label: 'Show devices', href: '/dashboard', target: 'self' }],
     })

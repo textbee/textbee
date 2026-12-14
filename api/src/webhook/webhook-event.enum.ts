@@ -8,4 +8,3 @@ export enum WebhookEvent {
   DEVICE_OFFLINE = 'DEVICE_OFFLINE',
   DEVICE_ONLINE = 'DEVICE_ONLINE',
 }
-

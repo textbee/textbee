@@ -49,23 +49,29 @@ describe('resolveDeviceAlertSettings', () => {
     (key) => {
       const range = NUMBER_RANGES[key as keyof typeof NUMBER_RANGES]
       for (const value of [range.min - 1, range.max + 1, 1.5, '60', null]) {
-        expect(resolveDeviceAlertSettings({ [key]: value }, CHANNELS)[key]).toBe(
-          range.default,
-        )
+        expect(
+          resolveDeviceAlertSettings({ [key]: value }, CHANNELS)[key],
+        ).toBe(range.default)
       }
     },
   )
 
   it('treats a wrong global switch as on', () => {
-    expect(resolveDeviceAlertSettings({ enabled: 'no' }, CHANNELS).enabled).toBe(true)
+    expect(
+      resolveDeviceAlertSettings({ enabled: 'no' }, CHANNELS).enabled,
+    ).toBe(true)
   })
 
   it('cleans the plan list', () => {
     expect(
-      resolveDeviceAlertSettings({ plans: [' pro ', 'pro', '', 3, 'free'] }, CHANNELS)
-        .plans,
+      resolveDeviceAlertSettings(
+        { plans: [' pro ', 'pro', '', 3, 'free'] },
+        CHANNELS,
+      ).plans,
     ).toEqual(['pro', 'free'])
-    expect(resolveDeviceAlertSettings({ plans: 'pro' }, CHANNELS).plans).toEqual([])
+    expect(
+      resolveDeviceAlertSettings({ plans: 'pro' }, CHANNELS).plans,
+    ).toEqual([])
   })
 
   it('reads each channel switch and keeps the default for a missing one', () => {

@@ -194,7 +194,10 @@ export class DeviceAlertsService {
    * and only for a device that has one. The back-online messages go out
    * without being awaited; this never throws.
    */
-  async closeEpisode(deviceId: Types.ObjectId | string, now: Date): Promise<void> {
+  async closeEpisode(
+    deviceId: Types.ObjectId | string,
+    now: Date,
+  ): Promise<void> {
     try {
       const previous = (await this.deviceModel
         .findOneAndUpdate(
@@ -202,19 +205,28 @@ export class DeviceAlertsService {
           { $unset: { offlineAlert: 1 } },
           {
             timestamps: false,
-            projection: { user: 1, name: 1, brand: 1, model: 1, offlineAlert: 1 },
+            projection: {
+              user: 1,
+              name: 1,
+              brand: 1,
+              model: 1,
+              offlineAlert: 1,
+            },
           },
         )
         .lean()) as unknown as
-        | (AlertDevice & { offlineAlert?: Device['offlineAlert'] })
-        | null
+        (AlertDevice & { offlineAlert?: Device['offlineAlert'] }) | null
       const alert = previous?.offlineAlert
       if (!alert?.notifiedAt || !alert.channels?.length) return
-      void this.sendBackOnline(previous, alert.since, alert.channels, now).catch(
-        (error) =>
-          this.logger.error(
-            `Back-online alert for device ${deviceId} failed: ${error?.message ?? error}`,
-          ),
+      void this.sendBackOnline(
+        previous,
+        alert.since,
+        alert.channels,
+        now,
+      ).catch((error) =>
+        this.logger.error(
+          `Back-online alert for device ${deviceId} failed: ${error?.message ?? error}`,
+        ),
       )
     } catch (error) {
       this.logger.error(

@@ -6662,7 +6662,10 @@ describe('GatewayService', () => {
     })
 
     it('does nothing more for a device without an episode', async () => {
-      mockDeviceModel.findById.mockResolvedValue({ _id: deviceId, user: 'user_1' })
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+      })
 
       await service.heartbeat(deviceId, {} as any)
 
@@ -6676,7 +6679,9 @@ describe('GatewayService', () => {
         offlineAlert: { since: new Date() },
       })
 
-      await service.updateDevice(deviceId, { name: 'Office' } as any).catch(() => undefined)
+      await service
+        .updateDevice(deviceId, { name: 'Office' } as any)
+        .catch(() => undefined)
 
       expect(mockDeviceAlerts.closeEpisode).not.toHaveBeenCalled()
     })
@@ -6706,7 +6711,9 @@ describe('GatewayService', () => {
     })
 
     it('rejects a value that is not true or false', async () => {
-      await expect(service.setOfflineAlerts(deviceId, 'no')).rejects.toMatchObject({
+      await expect(
+        service.setOfflineAlerts(deviceId, 'no'),
+      ).rejects.toMatchObject({
         status: HttpStatus.BAD_REQUEST,
       })
       expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
@@ -6715,7 +6722,9 @@ describe('GatewayService', () => {
     it('says when the device does not exist', async () => {
       mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 0 })
 
-      await expect(service.setOfflineAlerts(deviceId, true)).rejects.toMatchObject({
+      await expect(
+        service.setOfflineAlerts(deviceId, true),
+      ).rejects.toMatchObject({
         status: HttpStatus.NOT_FOUND,
       })
     })

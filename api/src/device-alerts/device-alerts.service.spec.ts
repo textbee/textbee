@@ -1,5 +1,8 @@
 import { Types } from 'mongoose'
-import { DeviceAlertsService, OFFLINE_CHECK_BATCH } from './device-alerts.service'
+import {
+  DeviceAlertsService,
+  OFFLINE_CHECK_BATCH,
+} from './device-alerts.service'
 import { DeviceAlertChannel } from './channels/device-alert-channel'
 
 const NOW = new Date('2026-12-14T12:00:00Z')
@@ -31,7 +34,10 @@ const device = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-const channel = (key: string, withOnline = true): jest.Mocked<DeviceAlertChannel> => ({
+const channel = (
+  key: string,
+  withOnline = true,
+): jest.Mocked<DeviceAlertChannel> => ({
   key,
   defaults: { enabled: true, backOnline: true },
   offline: jest.fn().mockResolvedValue(undefined),
@@ -58,7 +64,9 @@ describe('DeviceAlertsService', () => {
     }
     userModel = {
       find: jest.fn(() => query([{ _id: userId, email: 'owner@example.com' }])),
-      findById: jest.fn(() => query({ _id: userId, email: 'owner@example.com' })),
+      findById: jest.fn(() =>
+        query({ _id: userId, email: 'owner@example.com' }),
+      ),
     }
     subscriptionModel = { find: jest.fn(() => query([])) }
     settingsModel = { findOne: jest.fn(() => query(settingsDoc)) }
@@ -133,18 +141,22 @@ describe('DeviceAlertsService', () => {
 
       expect(email.offline).not.toHaveBeenCalled()
       expect(webhook.offline).toHaveBeenCalled()
-      expect(deviceModel.updateOne.mock.calls[0][1].$set.offlineAlert.channels).toEqual([
-        'inApp',
-        'webhook',
-      ])
+      expect(
+        deviceModel.updateOne.mock.calls[0][1].$set.offlineAlert.channels,
+      ).toEqual(['inApp', 'webhook'])
     })
 
     it('records a skipped episode for a device that is not watched', async () => {
-      deviceModel.find.mockReturnValue(query([device({ offlineAlertsEnabled: false })]))
+      deviceModel.find.mockReturnValue(
+        query([device({ offlineAlertsEnabled: false })]),
+      )
 
       const summary = await service.checkOffline(NOW)
 
-      expect(summary).toMatchObject({ alerted: 0, skipped: { 'switch-off': 1 } })
+      expect(summary).toMatchObject({
+        alerted: 0,
+        skipped: { 'switch-off': 1 },
+      })
       expect(deviceModel.updateOne).toHaveBeenCalledWith(
         expect.anything(),
         { $set: { offlineAlert: { since: ago(180), skipped: 'switch-off' } } },
@@ -192,7 +204,9 @@ describe('DeviceAlertsService', () => {
     it('keeps sending on the other channels when one fails', async () => {
       email.offline.mockRejectedValue(new Error('mail down'))
 
-      await expect(service.checkOffline(NOW)).resolves.toMatchObject({ alerted: 1 })
+      await expect(service.checkOffline(NOW)).resolves.toMatchObject({
+        alerted: 1,
+      })
       expect(webhook.offline).toHaveBeenCalled()
     })
 
@@ -260,7 +274,10 @@ describe('DeviceAlertsService', () => {
         episode({ notifiedAt: ago(100), channels: ['email', 'webhook'] }),
       )
       settingsDoc = {
-        channels: { email: { backOnline: false }, webhook: { backOnline: false } },
+        channels: {
+          email: { backOnline: false },
+          webhook: { backOnline: false },
+        },
       }
 
       await service.closeEpisode(deviceId, NOW)
@@ -284,7 +301,9 @@ describe('DeviceAlertsService', () => {
     })
 
     it('sends nothing for a skipped episode', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(episode({ skipped: 'repeat' }))
+      deviceModel.findOneAndUpdate.mockReturnValue(
+        episode({ skipped: 'repeat' }),
+      )
 
       await service.closeEpisode(deviceId, NOW)
       await flush()

@@ -54,7 +54,10 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     const { account, device, offlineSince, settings, occurredAt } = event
     const dayStart = utcDayStart(occurredAt)
 
-    if ((await this.sentToday(account, dayStart)) >= settings.maxAlertsPerAccountPerDay) {
+    if (
+      (await this.sentToday(account, dayStart)) >=
+      settings.maxAlertsPerAccountPerDay
+    ) {
       // Above the cap: one summary a day instead of more alerts
       const summarySent = await this.sentEmailModel.exists({
         user: account._id,
@@ -91,7 +94,10 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     if (emailsOff(event.account)) return
     const { account, device, offlineSince, settings, occurredAt } = event
     const dayStart = utcDayStart(occurredAt)
-    if ((await this.sentToday(account, dayStart)) >= settings.maxAlertsPerAccountPerDay) {
+    if (
+      (await this.sentToday(account, dayStart)) >=
+      settings.maxAlertsPerAccountPerDay
+    ) {
       return
     }
     await this.mailService.sendTemplated({

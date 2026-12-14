@@ -516,7 +516,9 @@ describe('UsersService - updateNotificationPreferences', () => {
     stored = { notificationPreferences: { deviceOfflineEmail: false } }
 
     await expect(
-      service.updateNotificationPreferences('user-1', { deviceOfflineEmail: false }),
+      service.updateNotificationPreferences('user-1', {
+        deviceOfflineEmail: false,
+      }),
     ).resolves.toEqual({ deviceOfflineEmail: false, productEmails: true })
     expect(userModel.findOneAndUpdate).toHaveBeenCalledWith(
       { _id: 'user-1' },
@@ -526,14 +528,18 @@ describe('UsersService - updateNotificationPreferences', () => {
   })
 
   it('turns product emails back on the way the unsubscribe page does', async () => {
-    await service.updateNotificationPreferences('user-1', { productEmails: true })
+    await service.updateNotificationPreferences('user-1', {
+      productEmails: true,
+    })
 
     const set = (userModel.findOneAndUpdate.mock.calls[0] as any[])[1].$set
     expect(set.emailPreferences).toEqual({
       productEmails: true,
       changedAt: expect.any(Date),
     })
-    expect(set).not.toHaveProperty(['notificationPreferences.deviceOfflineEmail'])
+    expect(set).not.toHaveProperty([
+      'notificationPreferences.deviceOfflineEmail',
+    ])
   })
 
   it.each([

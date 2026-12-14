@@ -22,7 +22,12 @@ describe('EmailAlertChannel', () => {
 
   const event = (over: Partial<DeviceAlertEvent> = {}): DeviceAlertEvent => ({
     account: { _id: userId },
-    device: { _id: deviceId, user: userId, brand: 'samsung', model: 'SM-A346E' },
+    device: {
+      _id: deviceId,
+      user: userId,
+      brand: 'samsung',
+      model: 'SM-A346E',
+    },
     offlineSince: SINCE,
     occurredAt: NOW,
     settings: resolveDeviceAlertSettings({ maxAlertsPerAccountPerDay: 2 }, {}),
@@ -96,7 +101,10 @@ describe('EmailAlertChannel', () => {
   })
 
   it.each([
-    ['the device offline email', { notificationPreferences: { deviceOfflineEmail: false } }],
+    [
+      'the device offline email',
+      { notificationPreferences: { deviceOfflineEmail: false } },
+    ],
     ['product emails', { emailPreferences: { productEmails: false } }],
   ])('sends nothing when the account turned off %s', async (_, prefs) => {
     await channel.offline(event({ account: { _id: userId, ...prefs } }))

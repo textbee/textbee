@@ -120,7 +120,8 @@ export class WebhookController {
     name: 'deviceId',
     required: false,
     type: String,
-    description: 'Only return deliveries for messages from this device, and its device events.',
+    description:
+      'Only return deliveries for messages from this device, and its device events.',
   })
   @ApiQuery({
     name: 'start',

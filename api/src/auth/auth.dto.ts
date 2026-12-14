@@ -430,6 +430,16 @@ export class UpdateOnboardingDTO {
   complete?: boolean
 }
 
+export class NotificationPreferencesDTO {
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'Email when a device goes offline. Absent means on. Turning off product emails with the link in an email also stops these.',
+  })
+  deviceOfflineEmail?: boolean
+}
+
 export class UserDTO {
   @ApiProperty({ type: String, description: 'Account id.' })
   _id: string
@@ -477,16 +487,6 @@ export class UserDTO {
 
   @ApiProperty({ type: Date, description: 'When the account was created.' })
   createdAt: Date
-}
-
-export class NotificationPreferencesDTO {
-  @ApiProperty({
-    type: Boolean,
-    required: false,
-    description:
-      'Email when a device goes offline. Absent means on. Turning off product emails with the link in an email also stops these.',
-  })
-  deviceOfflineEmail?: boolean
 }
 
 export class NotificationPreferencesInputDTO {
