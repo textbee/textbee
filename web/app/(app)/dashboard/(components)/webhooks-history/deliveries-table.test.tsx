@@ -27,7 +27,8 @@ describe('WebhookDeliveriesTable details', () => {
     const buttons = screen.getAllByRole('button', { name: 'View payload' })
     expect(buttons).toHaveLength(4)
     expect(buttons[0]).toBeEnabled()
-    expect(buttons[1]).toBeDisabled()
+    // A device event has a payload and no SMS
+    expect(buttons[1]).toBeEnabled()
     expect(buttons[2]).toBeDisabled()
     expect(buttons[3]).toBeDisabled()
   })

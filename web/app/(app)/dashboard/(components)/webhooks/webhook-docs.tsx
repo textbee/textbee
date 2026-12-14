@@ -50,6 +50,25 @@ const sms_sent_failed = {
   webhookEvent: 'MESSAGE_FAILED',
 }
 
+const device_offline_payload = {
+  webhookEvent: 'DEVICE_OFFLINE',
+  event: 'DEVICE_OFFLINE',
+  deviceId: 'deviceId',
+  deviceName: 'Office device',
+  lastHeartbeat: '2025-10-05T11:00:00.000Z',
+  offlineSince: '2025-10-05T11:00:00.000Z',
+  occurredAt: '2025-10-05T13:05:00.000Z',
+  webhookSubscriptionId: 'webhookSubscriptionId',
+}
+
+const device_online_payload = {
+  ...device_offline_payload,
+  webhookEvent: 'DEVICE_ONLINE',
+  event: 'DEVICE_ONLINE',
+  lastHeartbeat: '2025-10-05T14:10:00.000Z',
+  occurredAt: '2025-10-05T14:10:00.000Z',
+}
+
 const VERIFICATION_CODE = `
 // Node.js (Express). Verify against the raw request body, not re-serialized JSON.
 const crypto = require('crypto');
@@ -190,11 +209,13 @@ export function WebhookDocs() {
                 <h4 className='text-sm font-medium'>Sample Payload</h4>
                 <Tabs defaultValue='message_received'>
 
-                <TabsList>
+                <TabsList className='h-auto flex-wrap'>
                   <TabsTrigger value='message_received'>Message Received</TabsTrigger>
                   <TabsTrigger value='message_sent'>Message Sent</TabsTrigger>
                   <TabsTrigger value='message_delivered'>Message Delivered</TabsTrigger>
                   <TabsTrigger value='message_failed'>Message Failed</TabsTrigger>
+                  <TabsTrigger value='device_offline'>Device Offline</TabsTrigger>
+                  <TabsTrigger value='device_online'>Device Online</TabsTrigger>
                 </TabsList>
                 <TabsContent value='message_received'>
                   <Code>{JSON.stringify(message_received_payload, null, 2)}</Code>
@@ -207,6 +228,12 @@ export function WebhookDocs() {
                 </TabsContent>
                 <TabsContent value='message_failed'>
                   <Code>{JSON.stringify(sms_sent_failed, null, 2)}</Code>
+                </TabsContent>
+                <TabsContent value='device_offline'>
+                  <Code>{JSON.stringify(device_offline_payload, null, 2)}</Code>
+                </TabsContent>
+                <TabsContent value='device_online'>
+                  <Code>{JSON.stringify(device_online_payload, null, 2)}</Code>
                 </TabsContent>
                 </Tabs>
                 <p className='text-xs text-muted-foreground'>

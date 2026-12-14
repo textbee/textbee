@@ -24,6 +24,7 @@ import type {
   GatewayStats,
   NotificationEvent,
   NotificationFeed,
+  NotificationPreferencesUpdate,
   Plan,
   ServedNotification,
   SimNumber,
@@ -208,6 +209,19 @@ export function useSetDefaultDevice() {
   })
 }
 
+export function useSetOfflineAlerts() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      httpBrowserClient.patch(ApiEndpoints.gateway.setOfflineAlerts(id), {
+        enabled,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
+    },
+  })
+}
+
 // An empty phoneNumber removes that slot's label.
 export function useUpdateSimNumbers() {
   const queryClient = useQueryClient()
@@ -356,6 +370,17 @@ export function useUpdateProfile(
     onSuccess: (...args) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
       options?.onSuccess?.(...args)
+    },
+  })
+}
+
+export function useUpdateNotificationPreferences() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (data: NotificationPreferencesUpdate) =>
+      httpBrowserClient.patch(ApiEndpoints.auth.notificationPreferences(), data),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
     },
   })
 }
