@@ -383,9 +383,10 @@ export function useUpdateNotificationPreferences() {
   return useMutation({
     mutationFn: (data: NotificationPreferencesUpdate) =>
       httpBrowserClient.patch(ApiEndpoints.auth.notificationPreferences(), data),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
-    },
+    // Returned, so the save stays pending until the account is read again
+    // and the switch shows the saved value
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.currentUser }),
   })
 }
 

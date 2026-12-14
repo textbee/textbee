@@ -1,13 +1,10 @@
 import { Injectable } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model } from 'mongoose'
-import { MailService } from '../../mail/mail.service'
-import {
-  SentEmail,
-  SentEmailDocument,
-} from '../../mail/schemas/sent-email.schema'
+import { MailService, TemplatedEmail } from '../../mail/mail.service'
 import { appPublicUrl } from '../../mail/email-links'
 import { deviceName } from '../../notifications/rules/notice-values'
+import { User, UserDocument } from '../../users/schemas/user.schema'
 import {
   AlertAccount,
   DeviceAlertChannel,
@@ -27,9 +24,8 @@ const utcDateTime = new Intl.DateTimeFormat('en-GB', {
 export const formatUtc = (date: Date): string =>
   `${utcDateTime.format(date)} UTC`
 
-/** Start of the UTC day; the daily cap counts from here. */
-export const utcDayStart = (now: Date): Date =>
-  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+/** The UTC day of `now`, as 2026-12-14; the daily cap counts per day. */
+export const utcDay = (now: Date): string => now.toISOString().slice(0, 10)
 
 export const devicesUrl = (): string => `${appPublicUrl()}/dashboard`
 
@@ -45,32 +41,21 @@ export class EmailAlertChannel implements DeviceAlertChannel {
 
   constructor(
     private readonly mailService: MailService,
-    @InjectModel(SentEmail.name)
-    private readonly sentEmailModel: Model<SentEmailDocument>,
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
   ) {}
 
   async offline(event: DeviceAlertEvent): Promise<void> {
     if (emailsOff(event.account)) return
     const { account, device, offlineSince, settings, occurredAt } = event
-    const dayStart = utcDayStart(occurredAt)
+    const day = utcDay(occurredAt)
 
-    if (
-      (await this.sentToday(account, dayStart)) >=
-      settings.maxAlertsPerAccountPerDay
-    ) {
-      // Above the cap: one summary a day instead of more alerts
-      const summarySent = await this.sentEmailModel.exists({
-        user: account._id,
-        type: SUMMARY_EMAIL,
-        status: 'sent',
-        sentAt: { $gte: dayStart },
-      })
-      if (summarySent) return
-      await this.mailService.sendTemplated({
-        key: SUMMARY_EMAIL,
+    if (await this.reserve(account, day, settings.maxAlertsPerAccountPerDay)) {
+      await this.send({
+        key: OFFLINE_EMAIL,
         userId: account._id,
         vars: {
-          alertCount: String(settings.maxAlertsPerAccountPerDay),
+          deviceName: deviceName(device),
+          lastSeenAt: formatUtc(offlineSince),
           devicesUrl: devicesUrl(),
         },
         meta: { deviceId: String(device._id) },
@@ -78,12 +63,13 @@ export class EmailAlertChannel implements DeviceAlertChannel {
       return
     }
 
-    await this.mailService.sendTemplated({
-      key: OFFLINE_EMAIL,
+    // Above the cap: one summary a day instead of more alerts
+    if (!(await this.reserveSummary(account, day))) return
+    await this.send({
+      key: SUMMARY_EMAIL,
       userId: account._id,
       vars: {
-        deviceName: deviceName(device),
-        lastSeenAt: formatUtc(offlineSince),
+        alertCount: String(settings.maxAlertsPerAccountPerDay),
         devicesUrl: devicesUrl(),
       },
       meta: { deviceId: String(device._id) },
@@ -93,14 +79,13 @@ export class EmailAlertChannel implements DeviceAlertChannel {
   async online(event: DeviceAlertEvent): Promise<void> {
     if (emailsOff(event.account)) return
     const { account, device, offlineSince, settings, occurredAt } = event
-    const dayStart = utcDayStart(occurredAt)
+    const day = utcDay(occurredAt)
     if (
-      (await this.sentToday(account, dayStart)) >=
-      settings.maxAlertsPerAccountPerDay
+      !(await this.reserve(account, day, settings.maxAlertsPerAccountPerDay))
     ) {
       return
     }
-    await this.mailService.sendTemplated({
+    await this.send({
       key: ONLINE_EMAIL,
       userId: account._id,
       vars: {
@@ -113,13 +98,69 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     })
   }
 
-  // Served by the { user, sentAt } index
-  private sentToday(account: AlertAccount, dayStart: Date): Promise<number> {
-    return this.sentEmailModel.countDocuments({
-      user: account._id,
-      sentAt: { $gte: dayStart },
-      type: { $in: [OFFLINE_EMAIL, ONLINE_EMAIL] },
-      status: 'sent',
+  // The preferences are read again at send time; a failed send throws, so the
+  // offline check can try again
+  private async send(email: TemplatedEmail): Promise<void> {
+    const result = await this.mailService.sendTemplated({
+      ...email,
+      wanted: (user) => !emailsOff(user),
     })
+    if (result === 'failed') throw new Error(`${email.key} email failed`)
+  }
+
+  /**
+   * Takes one of the account's device emails for `day` in one atomic write,
+   * so concurrent sends cannot pass the cap. False when the cap is reached.
+   */
+  private async reserve(
+    account: AlertAccount,
+    day: string,
+    cap: number,
+  ): Promise<boolean> {
+    const result = await this.userModel.updateOne(
+      {
+        _id: account._id,
+        $or: [
+          { 'deviceAlertEmails.day': { $ne: day } },
+          { 'deviceAlertEmails.count': { $lt: cap } },
+        ],
+      },
+      [
+        {
+          $set: {
+            deviceAlertEmails: {
+              $cond: {
+                if: { $eq: ['$deviceAlertEmails.day', day] },
+                then: {
+                  day: '$deviceAlertEmails.day',
+                  count: { $add: ['$deviceAlertEmails.count', 1] },
+                  summary: '$deviceAlertEmails.summary',
+                },
+                else: { day: { $literal: day }, count: 1 },
+              },
+            },
+          },
+        },
+      ],
+      { updatePipeline: true, timestamps: false },
+    )
+    return result.modifiedCount > 0
+  }
+
+  // The one summary of the day, also taken atomically
+  private async reserveSummary(
+    account: AlertAccount,
+    day: string,
+  ): Promise<boolean> {
+    const result = await this.userModel.updateOne(
+      {
+        _id: account._id,
+        'deviceAlertEmails.day': day,
+        'deviceAlertEmails.summary': { $ne: true },
+      },
+      { $set: { 'deviceAlertEmails.summary': true } },
+      { timestamps: false },
+    )
+    return result.modifiedCount > 0
   }
 }

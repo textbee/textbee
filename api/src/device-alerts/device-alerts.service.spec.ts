@@ -2,6 +2,7 @@ import { Types } from 'mongoose'
 import {
   DeviceAlertsService,
   OFFLINE_CHECK_BATCH,
+  OFFLINE_CHECK_PAGES,
 } from './device-alerts.service'
 import { PERIODIC_JOB_MIN_VERSION_CODE } from '../gateway/tasks/heartbeat-check.task'
 import { DeviceAlertChannel } from './channels/device-alert-channel'
@@ -271,7 +272,13 @@ describe('DeviceAlertsService', () => {
 
       expect(summary).toMatchObject({ candidates: 1, alerted: 1, raced: 0 })
       expect(deviceModel.updateOne).toHaveBeenCalledWith(
-        { _id: deviceId, 'offlineAlert.since': null, lastHeartbeat: ago(180) },
+        {
+          _id: deviceId,
+          'offlineAlert.since': null,
+          lastHeartbeat: ago(180),
+          enabled: true,
+          offlineAlertsEnabled: { $ne: false },
+        },
         {
           $set: {
             offlineAlert: {
@@ -374,6 +381,8 @@ describe('DeviceAlertsService', () => {
           _id: deviceId,
           'offlineAlert.retryAt': ago(-60),
           lastHeartbeat: ago(130),
+          enabled: true,
+          offlineAlertsEnabled: { $ne: false },
         },
         {
           $set: {
@@ -416,39 +425,167 @@ describe('DeviceAlertsService', () => {
       )
     })
 
-    it('warns when a full batch only holds devices that wait', async () => {
-      const warn = jest
-        .spyOn((service as any).logger, 'warn')
-        .mockImplementation(() => undefined)
-      fresh = Array.from({ length: OFFLINE_CHECK_BATCH }, () =>
+    describe('pages past devices that wait for their own job period', () => {
+      const waiting = (minutesAgo: number) =>
         device({
           _id: new Types.ObjectId(),
           appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
           configOverrides: { periodicJobMinutes: 180 },
-          lastHeartbeat: ago(150),
-        }),
-      )
+          lastHeartbeat: ago(minutesAgo),
+        })
+      const fullPage = (minutesAgo: number) =>
+        Array.from({ length: OFFLINE_CHECK_BATCH }, () => waiting(minutesAgo))
+      // The fresh query answers by its lower bound, as the index would
+      const pages = (answer: (from: Date) => unknown[]) =>
+        deviceModel.find.mockImplementation((filter: any) =>
+          query(
+            filter['offlineAlert.retryAt']
+              ? []
+              : answer(filter.lastHeartbeat.$gte),
+          ),
+        )
+      const freshReads = () =>
+        deviceModel.find.mock.calls.filter(
+          ([f]: any[]) => !f['offlineAlert.retryAt'],
+        )
 
-      const summary = await service.checkOffline(NOW)
+      it('alerts a device behind a full page of waiting devices', async () => {
+        const first = fullPage(150)
+        const offline = device({
+          _id: new Types.ObjectId(),
+          lastHeartbeat: ago(125),
+        })
+        pages((from) =>
+          from.getTime() < ago(150).getTime() ? first : [first.at(-1), offline],
+        )
 
-      expect(summary.waiting).toBe(OFFLINE_CHECK_BATCH)
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(warn.mock.calls[0][0]).toContain(`all ${OFFLINE_CHECK_BATCH}`)
+        const summary = await service.checkOffline(NOW)
+
+        expect(summary).toMatchObject({
+          waiting: OFFLINE_CHECK_BATCH,
+          alerted: 1,
+        })
+        expect(freshReads()[1][0].lastHeartbeat.$gte).toEqual(ago(150))
+      })
+
+      it('reads one page when it holds a device that is not waiting', async () => {
+        const page = [
+          ...fullPage(150).slice(1),
+          device({ lastHeartbeat: ago(140) }),
+        ]
+        pages(() => page)
+
+        await service.checkOffline(NOW)
+
+        expect(freshReads()).toHaveLength(1)
+      })
+
+      it(`stops after ${OFFLINE_CHECK_PAGES} pages and warns`, async () => {
+        const warn = jest
+          .spyOn((service as any).logger, 'warn')
+          .mockImplementation(() => undefined)
+        let minutes = 190
+        pages(() => fullPage((minutes -= 1)))
+
+        const summary = await service.checkOffline(NOW)
+
+        expect(freshReads()).toHaveLength(OFFLINE_CHECK_PAGES)
+        expect(summary.waiting).toBe(OFFLINE_CHECK_PAGES * OFFLINE_CHECK_BATCH)
+        expect(warn).toHaveBeenCalledTimes(1)
+      })
+
+      it('does not warn for a page that is not full', async () => {
+        const warn = jest.spyOn((service as any).logger, 'warn')
+        fresh = [waiting(150)]
+
+        await service.checkOffline(NOW)
+
+        expect(warn).not.toHaveBeenCalled()
+        expect(freshReads()).toHaveLength(1)
+      })
     })
 
-    it('does not warn for a batch that is not full', async () => {
-      const warn = jest.spyOn((service as any).logger, 'warn')
-      fresh = [
-        device({
-          appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
-          configOverrides: { periodicJobMinutes: 180 },
-          lastHeartbeat: ago(150),
-        }),
-      ]
+    it('sends no alert to a device whose alerts went off after the read', async () => {
+      await service.checkOffline(NOW)
+
+      // The write is conditional on the device still being on and watched
+      expect(deviceModel.updateOne.mock.calls[0][0]).toMatchObject({
+        enabled: true,
+        offlineAlertsEnabled: { $ne: false },
+      })
+    })
+
+    it('records no eligibility condition on a skipped episode', async () => {
+      fresh = [device({ offlineAlertsEnabled: false })]
 
       await service.checkOffline(NOW)
 
-      expect(warn).not.toHaveBeenCalled()
+      expect(deviceModel.updateOne.mock.calls[0][0]).not.toHaveProperty(
+        'enabled',
+      )
+    })
+
+    describe('a channel that failed', () => {
+      const alerted = {
+        since: ago(180),
+        notifiedAt: ago(20),
+        channels: ['email', 'inApp', 'webhook'],
+        retryAt: ago(5),
+        retryChannels: ['email'],
+      }
+
+      it('gets one more try later, and the others are not sent again', async () => {
+        email.offline.mockRejectedValueOnce(new Error('smtp down'))
+
+        await service.checkOffline(NOW)
+
+        expect(deviceModel.updateOne).toHaveBeenLastCalledWith(
+          { _id: deviceId, 'offlineAlert.notifiedAt': NOW },
+          {
+            $set: {
+              'offlineAlert.retryAt': ago(-15),
+              'offlineAlert.retryChannels': ['email'],
+            },
+          },
+          { timestamps: false },
+        )
+      })
+
+      it('sends again on that channel only, once', async () => {
+        fresh = []
+        due = [device({ offlineAlert: alerted })]
+        email.offline.mockRejectedValueOnce(new Error('smtp down again'))
+
+        const summary = await service.checkOffline(NOW)
+
+        expect(summary.retried).toBe(1)
+        expect(deviceModel.updateOne).toHaveBeenCalledTimes(1)
+        expect(deviceModel.updateOne).toHaveBeenCalledWith(
+          { _id: deviceId, 'offlineAlert.retryAt': ago(5) },
+          {
+            $unset: {
+              'offlineAlert.retryAt': 1,
+              'offlineAlert.retryChannels': 1,
+            },
+          },
+          { timestamps: false },
+        )
+        expect(email.offline).toHaveBeenCalledWith(
+          expect.objectContaining({ offlineSince: ago(180) }),
+        )
+        expect(webhook.offline).not.toHaveBeenCalled()
+        expect(inApp.offline).not.toHaveBeenCalled()
+      })
+
+      it('does not send again once the owner turned alerts off', async () => {
+        fresh = []
+        due = [device({ offlineAlertsEnabled: false, offlineAlert: alerted })]
+
+        const summary = await service.checkOffline(NOW)
+
+        expect(summary.skipped).toEqual({ 'switch-off': 1 })
+        expect(email.offline).not.toHaveBeenCalled()
+      })
     })
 
     it('skips a device whose account is gone', async () => {

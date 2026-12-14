@@ -610,6 +610,43 @@ describe('offline devices are read live', () => {
     })
   })
 
+  it('keeps the outdated-app facts when only the alert settings fail', async () => {
+    const t = build({
+      devices: [
+        {
+          name: 'Office',
+          enabled: true,
+          offlineAlert: alert,
+          appVersionCode: 1,
+        },
+      ],
+    })
+    t.deviceAlertSettingModel.findOne.mockImplementation(() => {
+      throw new Error('down')
+    })
+
+    const { context, failed } = await t.loader.build({
+      ...input,
+      referenced: ['devices.offlineCount', 'stats.hasOutdatedApp'],
+    })
+
+    expect(failed).toEqual(['deviceAlerts'])
+    expect(context['devices.offlineCount']).toBe(UNKNOWN_FACT)
+    expect(context['stats.hasOutdatedApp']).toBe(true)
+  })
+
+  it('reads no alert settings when no notice asks about offline devices', async () => {
+    const t = build({ devices })
+
+    await t.loader.build({
+      ...input,
+      referenced: ['stats.hasOutdatedApp'],
+      values: [],
+    })
+
+    expect(t.deviceAlertSettingModel.findOne).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['alerts are off', { enabled: false }],
     [

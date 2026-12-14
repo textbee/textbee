@@ -616,7 +616,8 @@ export class GatewayService {
 
   /**
    * The owner's switch for offline alerts on one device. Off also closes the
-   * open alert, so its dashboard notice goes away.
+   * open alert, so its dashboard notice goes away. On drops an episode the
+   * switch kept silent, so the next check can alert; a sent alert stays.
    */
   async setOfflineAlerts(
     deviceId: string,
@@ -628,13 +629,32 @@ export class GatewayService {
         HttpStatus.BAD_REQUEST,
       )
     }
-    const result = await this.deviceModel.updateOne(
-      { _id: deviceId },
-      {
-        $set: { offlineAlertsEnabled: enabled },
-        ...(!enabled && { $unset: { offlineAlert: 1 } }),
-      },
-    )
+    const result = enabled
+      ? await this.deviceModel.updateOne(
+          { _id: deviceId },
+          [
+            {
+              $set: {
+                offlineAlertsEnabled: true,
+                offlineAlert: {
+                  $cond: [
+                    { $eq: ['$offlineAlert.skipped', 'switch-off'] },
+                    '$$REMOVE',
+                    '$offlineAlert',
+                  ],
+                },
+              },
+            },
+          ],
+          { updatePipeline: true },
+        )
+      : await this.deviceModel.updateOne(
+          { _id: deviceId },
+          {
+            $set: { offlineAlertsEnabled: false },
+            $unset: { offlineAlert: 1 },
+          },
+        )
     if (!result.matchedCount) {
       throw new HttpException(
         { error: 'Device not found' },

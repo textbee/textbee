@@ -7,7 +7,7 @@ import {
   OFFLINE_EMAIL,
   ONLINE_EMAIL,
   SUMMARY_EMAIL,
-  utcDayStart,
+  utcDay,
 } from './email.channel'
 
 const NOW = new Date('2026-12-14T12:00:00Z')
@@ -15,7 +15,10 @@ const SINCE = new Date('2026-12-14T09:30:00Z')
 
 describe('EmailAlertChannel', () => {
   let mailService: { sendTemplated: jest.Mock }
-  let sentEmailModel: { countDocuments: jest.Mock; exists: jest.Mock }
+  let userModel: { updateOne: jest.Mock }
+  // What the two atomic writes answer
+  let reserved: boolean
+  let summaryReserved: boolean
   let channel: EmailAlertChannel
   const userId = new Types.ObjectId()
   const deviceId = new Types.ObjectId()
@@ -35,12 +38,17 @@ describe('EmailAlertChannel', () => {
   })
 
   beforeEach(() => {
+    reserved = true
+    summaryReserved = true
     mailService = { sendTemplated: jest.fn().mockResolvedValue('sent') }
-    sentEmailModel = {
-      countDocuments: jest.fn().mockResolvedValue(0),
-      exists: jest.fn().mockResolvedValue(null),
+    userModel = {
+      updateOne: jest.fn(async (_filter, update) => ({
+        modifiedCount: (Array.isArray(update) ? reserved : summaryReserved)
+          ? 1
+          : 0,
+      })),
     }
-    channel = new EmailAlertChannel(mailService as any, sentEmailModel as any)
+    channel = new EmailAlertChannel(mailService as any, userModel as any)
   })
 
   it('sends the offline email with the device and its last heartbeat', async () => {
@@ -55,24 +63,46 @@ describe('EmailAlertChannel', () => {
         devicesUrl: expect.stringMatching(/\/dashboard$/),
       },
       meta: { deviceId: String(deviceId) },
+      wanted: expect.any(Function),
     })
     expect(formatUtc(SINCE)).toBe('14 Dec 2026, 09:30 UTC')
   })
 
-  it('counts only sent device emails of the current UTC day', async () => {
+  it('takes one email of the UTC day in one atomic write under the cap', async () => {
     await channel.offline(event())
 
-    expect(sentEmailModel.countDocuments).toHaveBeenCalledWith({
-      user: userId,
-      sentAt: { $gte: utcDayStart(NOW) },
-      type: { $in: [OFFLINE_EMAIL, ONLINE_EMAIL] },
-      status: 'sent',
+    const [filter, update, options] = userModel.updateOne.mock.calls[0]
+    expect(filter).toEqual({
+      _id: userId,
+      $or: [
+        { 'deviceAlertEmails.day': { $ne: '2026-12-14' } },
+        { 'deviceAlertEmails.count': { $lt: 2 } },
+      ],
     })
-    expect(utcDayStart(NOW)).toEqual(new Date('2026-12-14T00:00:00Z'))
+    expect(Array.isArray(update)).toBe(true)
+    expect(options).toEqual({ updatePipeline: true, timestamps: false })
+    expect(utcDay(NOW)).toBe('2026-12-14')
+  })
+
+  it('checks the preferences again at send time', async () => {
+    await channel.offline(event())
+
+    const { wanted } = mailService.sendTemplated.mock.calls[0][0]
+    expect(wanted({ emailPreferences: { productEmails: false } })).toBe(false)
+    expect(
+      wanted({ notificationPreferences: { deviceOfflineEmail: false } }),
+    ).toBe(false)
+    expect(wanted({})).toBe(true)
+  })
+
+  it('throws when the email fails, so the check can try again', async () => {
+    mailService.sendTemplated.mockResolvedValue('failed')
+
+    await expect(channel.offline(event())).rejects.toThrow('O1 email failed')
   })
 
   it('sends one summary in place of alerts above the daily cap', async () => {
-    sentEmailModel.countDocuments.mockResolvedValue(2)
+    reserved = false
 
     await channel.offline(event())
 
@@ -83,20 +113,23 @@ describe('EmailAlertChannel', () => {
         vars: expect.objectContaining({ alertCount: '2' }),
       }),
     )
+    expect(userModel.updateOne).toHaveBeenLastCalledWith(
+      {
+        _id: userId,
+        'deviceAlertEmails.day': '2026-12-14',
+        'deviceAlertEmails.summary': { $ne: true },
+      },
+      { $set: { 'deviceAlertEmails.summary': true } },
+      { timestamps: false },
+    )
   })
 
   it('sends no second summary on the same day', async () => {
-    sentEmailModel.countDocuments.mockResolvedValue(3)
-    sentEmailModel.exists.mockResolvedValue({ _id: 'x' })
+    reserved = false
+    summaryReserved = false
 
     await channel.offline(event())
 
-    expect(sentEmailModel.exists).toHaveBeenCalledWith({
-      user: userId,
-      type: SUMMARY_EMAIL,
-      status: 'sent',
-      sentAt: { $gte: utcDayStart(NOW) },
-    })
     expect(mailService.sendTemplated).not.toHaveBeenCalled()
   })
 
@@ -111,6 +144,7 @@ describe('EmailAlertChannel', () => {
     await channel.online(event({ account: { _id: userId, ...prefs } }))
 
     expect(mailService.sendTemplated).not.toHaveBeenCalled()
+    expect(userModel.updateOne).not.toHaveBeenCalled()
   })
 
   it('sends the back-online email', async () => {
@@ -130,7 +164,7 @@ describe('EmailAlertChannel', () => {
   })
 
   it('sends no back-online email above the daily cap', async () => {
-    sentEmailModel.countDocuments.mockResolvedValue(2)
+    reserved = false
 
     await channel.online(event())
 

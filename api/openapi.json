@@ -1156,7 +1156,14 @@
           "retryAt": {
             "format": "date-time",
             "type": "string",
-            "description": "Only when skipped is repeat: the time after which the alert goes out if the device is still offline."
+            "description": "When skipped is repeat: the time after which the alert goes out if the device is still offline. On a sent alert: when the channels in retryChannels get one more try."
+          },
+          "retryChannels": {
+            "description": "Channels whose alert failed and that get one more try at retryAt.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -2647,6 +2654,71 @@
           "data"
         ]
       },
+      "DeviceEventPayloadDTO": {
+        "type": "object",
+        "properties": {
+          "webhookEvent": {
+            "type": "string",
+            "enum": [
+              "DEVICE_OFFLINE",
+              "DEVICE_ONLINE"
+            ],
+            "description": "The event, as in every other webhook body."
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "DEVICE_OFFLINE",
+              "DEVICE_ONLINE"
+            ],
+            "description": "The same value as webhookEvent."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Id of the device."
+          },
+          "deviceName": {
+            "type": "string",
+            "description": "Name of the device as the dashboard shows it: your name for it, then brand and model in brackets.",
+            "example": "Office device (samsung SM-A346E)"
+          },
+          "lastHeartbeat": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Last heartbeat of the device. For DEVICE_ONLINE this is the heartbeat that ended the offline time."
+          },
+          "offlineSince": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last heartbeat before the device went offline."
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When textbee found the device offline (DEVICE_OFFLINE), or when its heartbeat came back (DEVICE_ONLINE)."
+          },
+          "webhookSubscriptionId": {
+            "type": "string",
+            "description": "Subscription this delivery is for."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Unique per delivery. A retry of the same delivery keeps it."
+          }
+        },
+        "required": [
+          "webhookEvent",
+          "event",
+          "deviceId",
+          "deviceName",
+          "lastHeartbeat",
+          "offlineSince",
+          "occurredAt",
+          "webhookSubscriptionId",
+          "idempotencyKey"
+        ]
+      },
       "WebhookCreatorDTO": {
         "type": "object",
         "properties": {
@@ -2854,7 +2926,15 @@
             "description": "Event that was delivered."
           },
           "payload": {
-            "type": "object",
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "$ref": "#/components/schemas/DeviceEventPayloadDTO"
+              }
+            ],
             "description": "Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO."
           },
           "computedStatus": {

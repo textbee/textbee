@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger'
+import { ApiProperty, getSchemaPath } from '@nestjs/swagger'
 import { PaginationMetaDTO } from '../gateway/gateway.dto'
 import { WebhookEvent } from './webhook-event.enum'
 
@@ -293,7 +293,11 @@ export class WebhookNotificationDTO {
   event: string
 
   @ApiProperty({
-    type: Object,
+    // By name: the class is declared further down
+    anyOf: [
+      { type: 'object', additionalProperties: true },
+      { $ref: getSchemaPath('DeviceEventPayloadDTO') },
+    ],
     description:
       'Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO.',
   })

@@ -334,6 +334,14 @@ export class User {
   @Prop({ type: NotificationPreferencesSchema })
   notificationPreferences?: NotificationPreferences
 
+  // Device alert emails of one UTC day. Each send takes one first, in one
+  // atomic write, so the daily cap holds when sends run at the same time.
+  @Prop({
+    type: { day: String, count: Number, summary: Boolean, _id: false },
+    default: undefined,
+  })
+  deviceAlertEmails?: { day: string; count: number; summary?: boolean }
+
   @Prop({ type: UserMilestonesSchema, default: () => ({}) })
   milestones?: UserMilestones
 

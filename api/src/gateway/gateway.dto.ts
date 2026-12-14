@@ -904,9 +904,17 @@ export class DeviceOfflineAlertDTO {
     type: Date,
     required: false,
     description:
-      'Only when skipped is repeat: the time after which the alert goes out if the device is still offline.',
+      'When skipped is repeat: the time after which the alert goes out if the device is still offline. On a sent alert: when the channels in retryChannels get one more try.',
   })
   retryAt?: Date
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    description:
+      'Channels whose alert failed and that get one more try at retryAt.',
+  })
+  retryChannels?: string[]
 }
 
 export class OfflineAlertsInputDTO {

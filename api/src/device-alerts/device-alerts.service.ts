@@ -39,6 +39,11 @@ export const OFFLINE_CHECK_BATCH = 1000
 // A longer gap between two runs means the API or the check was down, and
 // heartbeats could not land meanwhile
 export const RUN_GAP_MS = 15 * 60 * 1000
+// Pages of devices that all wait for their own job period that one run reads
+// past, so they cannot hide devices that went offline after them
+export const OFFLINE_CHECK_PAGES = 5
+// A channel that failed gets one more try after this
+export const CHANNEL_RETRY_MS = 15 * 60 * 1000
 
 const ACCOUNT_FIELDS =
   '_id email isBanned accountDeletionRequestedAt emailPreferences notificationPreferences'
@@ -79,6 +84,8 @@ export interface OfflineCheckSummary {
   raced: number
   /** Devices that threw; the run went on without them. */
   failed: number
+  /** Alerts sent again on the channels that failed the first time. */
+  retried: number
 }
 
 @Injectable()
@@ -128,6 +135,7 @@ export class DeviceAlertsService {
       waiting: 0,
       raced: 0,
       failed: 0,
+      retried: 0,
     }
     if (!settings.enabled) return summary
 
@@ -146,35 +154,65 @@ export class DeviceAlertsService {
       return summary
     }
 
-    const [due, fresh] = await Promise.all([
-      // Served by { 'offlineAlert.retryAt': 1 }
-      this.deviceModel
-        .find({
-          'offlineAlert.retryAt': { $lte: now },
-          user: { $ne: null },
-        })
-        .sort({ 'offlineAlert.retryAt': 1 })
-        .limit(OFFLINE_CHECK_BATCH)
-        .select(DEVICE_FIELDS)
-        .lean(),
+    // Served by { 'offlineAlert.retryAt': 1 }
+    const due = await this.deviceModel
+      .find({
+        'offlineAlert.retryAt': { $lte: now },
+        user: { $ne: null },
+      })
+      .sort({ 'offlineAlert.retryAt': 1 })
+      .limit(OFFLINE_CHECK_BATCH)
+      .select(DEVICE_FIELDS)
+      .lean()
+    await this.checkDevices(
+      due as unknown as CandidateDevice[],
+      settings,
+      now,
+      summary,
+    )
+
+    // Devices within their own limit stay in the query. A full page of only
+    // those: read on past them.
+    const seen = new Set<string>()
+    let after = watchWindowStart(settings, now)
+    for (let page = 1; page <= OFFLINE_CHECK_PAGES; page++) {
       // Served by { 'offlineAlert.since': 1, lastHeartbeat: 1 }
-      this.deviceModel
+      const read = (await this.deviceModel
         .find({
           'offlineAlert.since': null,
-          lastHeartbeat: {
-            $gte: watchWindowStart(settings, now),
-            $lt: offlineBefore(settings, now),
-          },
+          lastHeartbeat: { $gte: after, $lt: offlineBefore(settings, now) },
           user: { $ne: null },
         })
         .sort({ lastHeartbeat: 1 })
         .limit(OFFLINE_CHECK_BATCH)
         .select(DEVICE_FIELDS)
-        .lean(),
-    ])
-    const devices = [...due, ...fresh] as unknown as CandidateDevice[]
-    summary.candidates = devices.length
-    if (!devices.length) return summary
+        .lean()) as unknown as CandidateDevice[]
+      const fresh = read.filter((device) => !seen.has(String(device._id)))
+      const waitingBefore = summary.waiting
+      await this.checkDevices(fresh, settings, now, summary)
+      const allWaiting =
+        fresh.length > 0 && summary.waiting - waitingBefore === fresh.length
+      if (read.length < OFFLINE_CHECK_BATCH || !allWaiting) break
+      if (page === OFFLINE_CHECK_PAGES) {
+        this.logger.warn(
+          `Offline check: ${OFFLINE_CHECK_PAGES} full pages of devices wait for their own job period; devices past them were not checked`,
+        )
+        break
+      }
+      for (const device of fresh) seen.add(String(device._id))
+      after = fresh[fresh.length - 1].lastHeartbeat as Date
+    }
+    return summary
+  }
+
+  private async checkDevices(
+    devices: CandidateDevice[],
+    settings: DeviceAlertSettings,
+    now: Date,
+    summary: OfflineCheckSummary,
+  ): Promise<void> {
+    summary.candidates += devices.length
+    if (!devices.length) return
 
     const userIds = [...new Set(devices.map((d) => String(d.user)))]
       .filter((id) => Types.ObjectId.isValid(id))
@@ -208,16 +246,6 @@ export class DeviceAlertsService {
         )
       }
     }
-    // Waiting devices stay in the query; a full batch of them hides newer ones
-    if (
-      fresh.length === OFFLINE_CHECK_BATCH &&
-      summary.waiting === fresh.length
-    ) {
-      this.logger.warn(
-        `Offline check: all ${summary.waiting} devices of the batch wait for their own job period; devices past them were not checked`,
-      )
-    }
-    return summary
   }
 
   // A device without an episode, or one whose 'repeat' episode is due
@@ -230,6 +258,18 @@ export class DeviceAlertsService {
     summary: OfflineCheckSummary,
   ): Promise<void> {
     const episode = device.offlineAlert?.since ? device.offlineAlert : null
+    if (episode?.notifiedAt) {
+      await this.retryChannels(
+        device,
+        episode,
+        account,
+        planName,
+        settings,
+        now,
+        summary,
+      )
+      return
+    }
     let reason = watchSkipReason(device, account, planName, settings, now)
     if (reason === 'not-offline') {
       // An open episode already found the device offline
@@ -271,10 +311,64 @@ export class DeviceAlertsService {
       return
     }
     summary.alerted += 1
-    await this.send(channels, 'offline', {
+    const failed = await this.send(channels, 'offline', {
       account: account as Account,
       device,
       offlineSince: since,
+      occurredAt: now,
+      settings,
+    })
+    if (!failed.length) return
+    // One more try for the channels that failed, while the episode is open
+    await this.deviceModel.updateOne(
+      { _id: device._id, 'offlineAlert.notifiedAt': now },
+      {
+        $set: {
+          'offlineAlert.retryAt': new Date(now.getTime() + CHANNEL_RETRY_MS),
+          'offlineAlert.retryChannels': failed,
+        },
+      },
+      { timestamps: false },
+    )
+  }
+
+  // An alert whose channels partly failed: those channels once more
+  private async retryChannels(
+    device: CandidateDevice,
+    episode: NonNullable<Device['offlineAlert']>,
+    account: Account | null,
+    planName: string,
+    settings: DeviceAlertSettings,
+    now: Date,
+    summary: OfflineCheckSummary,
+  ): Promise<void> {
+    const claimed = await this.deviceModel.updateOne(
+      { _id: device._id, 'offlineAlert.retryAt': episode.retryAt },
+      {
+        $unset: { 'offlineAlert.retryAt': 1, 'offlineAlert.retryChannels': 1 },
+      },
+      { timestamps: false },
+    )
+    if (!claimed.modifiedCount) {
+      summary.raced += 1
+      return
+    }
+    const reason = watchSkipReason(device, account, planName, settings, now)
+    if (reason && reason !== 'not-offline') {
+      summary.skipped[reason] = (summary.skipped[reason] ?? 0) + 1
+      return
+    }
+    const channels = this.channels.filter(
+      (channel) =>
+        episode.retryChannels?.includes(channel.key) &&
+        settings.channels[channel.key]?.enabled,
+    )
+    if (!channels.length) return
+    summary.retried += 1
+    await this.send(channels, 'offline', {
+      account: account as Account,
+      device,
+      offlineSince: episode.since,
       occurredAt: now,
       settings,
     })
@@ -341,23 +435,26 @@ export class DeviceAlertsService {
     })
   }
 
-  // Each channel fails alone
+  // Each channel fails alone. Answers the keys of the channels that failed.
   private async send(
     channels: DeviceAlertChannel[],
     kind: 'offline' | 'online',
     event: DeviceAlertEvent,
-  ): Promise<void> {
+  ): Promise<string[]> {
+    const failed: string[] = []
     for (const channel of channels) {
       try {
         await (kind === 'offline'
           ? channel.offline(event)
           : channel.online?.(event))
       } catch (error) {
+        failed.push(channel.key)
         this.logger.error(
           `Device ${kind} alert on ${channel.key} failed for device ${event.device._id}: ${error?.message ?? error}`,
         )
       }
     }
+    return failed
   }
 
   // Only when no heartbeat came in since the read and the episode is as read:
@@ -375,6 +472,11 @@ export class DeviceAlertsService {
           ? { 'offlineAlert.retryAt': episode.retryAt }
           : { 'offlineAlert.since': null }),
         lastHeartbeat: device.lastHeartbeat,
+        // An alert only while the device is still on and watched
+        ...(notifiedAt && {
+          enabled: true,
+          offlineAlertsEnabled: { $ne: false },
+        }),
       },
       {
         $set: {

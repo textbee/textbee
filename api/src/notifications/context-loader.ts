@@ -123,6 +123,8 @@ export class NotificationContextLoader {
     const needsSending = groups.has('sending') || names.has('device.onName')
     const needsDevices =
       groups.has('devices') || referenced.has('stats.hasOutdatedApp')
+    const isOffline = (key: string) => key.startsWith('devices.offline')
+    const needsOffline = [...referenced, ...names].some(isOffline)
 
     // Each lookup fails alone: the notifications that need its facts do not
     // show, and all others do.
@@ -182,32 +184,43 @@ export class NotificationContextLoader {
       return { found, usage, promotion }
     }
 
-    const [waived, sending, devices, { found, usage, promotion }] =
-      await Promise.all([
-        referenced.has('user.verificationWaived')
-          ? lookup(
-              'verification',
-              () => this.verificationWaived(user._id),
-              (key) => key === 'user.verificationWaived',
-            )
-          : undefined,
-        needsSending
-          ? lookup(
-              'sending',
-              () => this.smsPermission(user._id, now),
-              (key) => groupOf(key) === 'sending',
-            )
-          : undefined,
-        needsDevices
-          ? lookup(
-              'devices',
-              () => this.devices(user._id),
-              (key) =>
-                key === 'stats.hasOutdatedApp' || groupOf(key) === 'devices',
-            )
-          : undefined,
-        needsSubscription ? billing() : ({} as Awaited<ReturnType<typeof billing>>),
-      ])
+    const [
+      waived,
+      sending,
+      devices,
+      { found, usage, promotion },
+      offlineShown,
+    ] = await Promise.all([
+      referenced.has('user.verificationWaived')
+        ? lookup(
+            'verification',
+            () => this.verificationWaived(user._id),
+            (key) => key === 'user.verificationWaived',
+          )
+        : undefined,
+      needsSending
+        ? lookup(
+            'sending',
+            () => this.smsPermission(user._id, now),
+            (key) => groupOf(key) === 'sending',
+          )
+        : undefined,
+      needsDevices
+        ? lookup(
+            'devices',
+            () => this.devices(user._id),
+            (key) =>
+              key === 'stats.hasOutdatedApp' || groupOf(key) === 'devices',
+          )
+        : undefined,
+      needsSubscription
+        ? billing()
+        : ({} as Awaited<ReturnType<typeof billing>>),
+      // Its own lookup: a failure makes only the offline facts unknown
+      needsOffline
+        ? lookup('deviceAlerts', () => this.offlineNoticeShown(), isOffline)
+        : undefined,
+    ])
 
     const context: EvaluationContext = {
       ...this.userContext(user, now),
@@ -222,7 +235,12 @@ export class NotificationContextLoader {
     const outdated = devices
       ? outdatedDevices(devices, settings.latestAppVersionCode)
       : undefined
-    const offline = devices ? offlineDevices(devices) : undefined
+    const offline =
+      devices && offlineShown !== undefined
+        ? offlineShown
+          ? offlineDevices(devices)
+          : []
+        : undefined
     if (outdated) context['stats.hasOutdatedApp'] = outdated.length > 0
     if (offline) context['devices.offlineCount'] = offline.length
     if (needsPromotion) context['promo.proActive'] = Boolean(promotion)
@@ -391,23 +409,23 @@ export class NotificationContextLoader {
 
   // Read live, so a notice goes away as soon as the phone is updated or back.
   private async devices(userId: Types.ObjectId): Promise<any[]> {
-    const [devices, alertSettings] = await Promise.all([
-      this.deviceModel
-        .find({ user: userId })
-        .select(
-          'name brand model enabled appVersionCode appVersionInfo.versionCode offlineAlert',
-        )
-        .lean(),
-      this.deviceAlertSettingModel
-        .findOne({ key: DEVICE_ALERT_SETTINGS_KEY })
-        .lean(),
-    ])
-    // Alerts off, or off for the dashboard: alerts already open show no banner
-    const settings = resolveDeviceAlertSettings(alertSettings, {
+    return this.deviceModel
+      .find({ user: userId })
+      .select(
+        'name brand model enabled appVersionCode appVersionInfo.versionCode offlineAlert',
+      )
+      .lean()
+  }
+
+  // Alerts off, or off for the dashboard: alerts already open show no notice
+  private async offlineNoticeShown(): Promise<boolean> {
+    const doc = await this.deviceAlertSettingModel
+      .findOne({ key: DEVICE_ALERT_SETTINGS_KEY })
+      .lean()
+    const settings = resolveDeviceAlertSettings(doc, {
       inApp: IN_APP_ALERT_DEFAULTS,
     })
-    if (settings.enabled && settings.channels.inApp.enabled) return devices
-    return devices.map((device) => ({ ...device, offlineAlert: undefined }))
+    return settings.enabled && settings.channels.inApp.enabled
   }
 
   private async subscription(user: UserDocument) {

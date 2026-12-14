@@ -6758,14 +6758,28 @@ describe('GatewayService', () => {
       )
     })
 
-    it('keeps the open alert when the switch goes on', async () => {
+    it('on drops only an episode the switch kept silent', async () => {
       mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 1 })
 
       await service.setOfflineAlerts(deviceId, true)
 
       expect(mockDeviceModel.updateOne).toHaveBeenCalledWith(
         { _id: deviceId },
-        { $set: { offlineAlertsEnabled: true } },
+        [
+          {
+            $set: {
+              offlineAlertsEnabled: true,
+              offlineAlert: {
+                $cond: [
+                  { $eq: ['$offlineAlert.skipped', 'switch-off'] },
+                  '$$REMOVE',
+                  '$offlineAlert',
+                ],
+              },
+            },
+          },
+        ],
+        { updatePipeline: true },
       )
     })
 

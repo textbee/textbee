@@ -434,6 +434,38 @@ describe('MailService.sendTemplated', () => {
     })
   })
 
+  it('skips an email the account no longer wants, read at send time', async () => {
+    const { service, mailerService, sentEmailModel } = setup({
+      user: {
+        _id: userId,
+        email: 'a@example.com',
+        emailPreferences: { productEmails: false },
+      },
+    })
+    const wanted = jest.fn(
+      (user: any) => user.emailPreferences?.productEmails !== false,
+    )
+
+    await expect(
+      service.sendTemplated({
+        key: 'V2',
+        userId,
+        vars: { verificationUrl: 'https://app.test/v', linkTtl: '24 hours' },
+        wanted,
+      }),
+    ).resolves.toBe('skipped')
+
+    expect(wanted).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'a@example.com' }),
+    )
+    expect(mailerService.sendMail).not.toHaveBeenCalled()
+    expect(sentEmailModel.create.mock.calls[0][0]).toMatchObject({
+      status: 'skipped',
+      error: 'unsubscribed',
+      type: 'V2',
+    })
+  })
+
   it('skips a disabled template and logs why', async () => {
     const { service, mailerService, sentEmailModel } = setup({
       overrides: [{ key: 'V2', enabled: false, version: 2 }],

@@ -15,7 +15,12 @@ import { TestProviders } from '@/test/render'
 import { API_BASE_URL, mockUser } from '@/test/fixtures'
 import { ApiEndpoints } from '@/config/api'
 import { queryKeys } from './query-keys'
-import { useSendSms, useSetOfflineAlerts } from './hooks'
+import {
+  useCurrentUser,
+  useSendSms,
+  useSetOfflineAlerts,
+  useUpdateNotificationPreferences,
+} from './hooks'
 import VerifyEmailAlert from '@/app/(app)/dashboard/(components)/alerts/verify-email-alert'
 import GenerateApiKey from '@/app/(app)/dashboard/(components)/api-keys/generate-api-key'
 import { useBulkSend } from '@/app/(app)/dashboard/(components)/bulk-send/use-bulk-send'
@@ -263,5 +268,43 @@ describe('cache invalidation', () => {
         true
       )
     })
+  })
+
+  // A switch that is enabled again before the account is read again shows the
+  // old value, and a second click sends that value once more
+  it('keeps a preference save pending until the account is read again', async () => {
+    let reads = 0
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.patch(url(ApiEndpoints.auth.notificationPreferences()), () =>
+        HttpResponse.json({ data: { deviceOfflineEmail: false } })
+      ),
+      http.get(url(ApiEndpoints.auth.whoAmI()), async () => {
+        reads += 1
+        if (reads > 1) await gate
+        return HttpResponse.json({ data: mockUser })
+      })
+    )
+
+    const { result } = renderHook(
+      () => ({
+        user: useCurrentUser(),
+        save: useUpdateNotificationPreferences(),
+      }),
+      {
+        wrapper: ({ children }) => (
+          <TestProviders queryClient={queryClient}>{children}</TestProviders>
+        ),
+      }
+    )
+    await waitFor(() => expect(result.current.user.isSuccess).toBe(true))
+
+    act(() => result.current.save.mutate({ deviceOfflineEmail: false }))
+
+    await waitFor(() => expect(reads).toBe(2))
+    expect(result.current.save.isPending).toBe(true)
+    release()
+    await waitFor(() => expect(result.current.save.isPending).toBe(false))
   })
 })

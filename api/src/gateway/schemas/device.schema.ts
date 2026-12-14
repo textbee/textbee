@@ -324,6 +324,7 @@ export class Device {
       channels: [String],
       skipped: String,
       retryAt: Date,
+      retryChannels: [String],
       _id: false,
     },
     default: undefined,
@@ -333,8 +334,10 @@ export class Device {
     notifiedAt?: Date
     channels?: string[]
     skipped?: string
-    // Only on a 'repeat' episode: the check alerts once this time is past
+    // A 'repeat' episode alerts once this time is past; an alert whose
+    // retryChannels failed sends on them once more
     retryAt?: Date
+    retryChannels?: string[]
   }
 
   // Last time an offline alert went out; kept after the episode ends, for the repeat window

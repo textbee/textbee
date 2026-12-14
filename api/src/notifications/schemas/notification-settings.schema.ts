@@ -76,6 +76,14 @@ export class NotificationSettings {
   @Prop({ type: Date })
   defaultNoticesAt?: Date
 
+  /**
+   * The version of the default notices this install has seen. Notices added in
+   * a later version are stored once, and only on an install that stored the
+   * defaults. Absent on an install from before versions: 1.
+   */
+  @Prop({ type: Number })
+  defaultNoticesVersion?: number
+
   /** Shown with the code, as "2.9.0 (build 20)". */
   @Prop({ type: String })
   latestAppVersionName?: string

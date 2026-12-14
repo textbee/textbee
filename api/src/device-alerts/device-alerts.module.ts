@@ -7,7 +7,6 @@ import {
   SubscriptionSchema,
 } from '../billing/schemas/subscription.schema'
 import { Plan, PlanSchema } from '../billing/schemas/plan.schema'
-import { SentEmail, SentEmailSchema } from '../mail/schemas/sent-email.schema'
 import { MailModule } from '../mail/mail.module'
 import { WebhookModule } from '../webhook/webhook.module'
 import {
@@ -31,7 +30,6 @@ const CHANNELS = [EmailAlertChannel, InAppAlertChannel, WebhookAlertChannel]
       { name: User.name, schema: UserSchema },
       { name: Subscription.name, schema: SubscriptionSchema },
       { name: Plan.name, schema: PlanSchema },
-      { name: SentEmail.name, schema: SentEmailSchema },
       { name: DeviceAlertSetting.name, schema: DeviceAlertSettingSchema },
     ]),
     MailModule,
