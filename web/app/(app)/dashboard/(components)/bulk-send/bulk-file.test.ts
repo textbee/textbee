@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   FILE_MESSAGES,
+  MAX_FILE_ROWS,
   cellText,
   detectDelimiter,
   fileKind,
@@ -154,6 +155,15 @@ describe('mayHaveLostPrefix', () => {
     expect(mayHaveLostPrefix(sheet(['5550100123', '5550100124']), 'phone')).toBe(false)
     expect(FILE_MESSAGES.lostPrefix).toBe(
       'Some numbers may have lost a leading 0 or +. Check the preview before you send.',
+    )
+  })
+})
+
+describe('row cap', () => {
+  it('refuses a file with more rows than one bulk send holds', async () => {
+    const lines = ['phone', ...Array.from({ length: MAX_FILE_ROWS + 1 }, () => '+15550100123')]
+    await expect(parseFile({ name: 'big.csv', buffer: encode(lines.join('\n')) })).rejects.toThrow(
+      FILE_MESSAGES.tooManyRows
     )
   })
 })

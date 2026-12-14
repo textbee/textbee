@@ -32,7 +32,7 @@ import {
   type ParsedFile,
   type ParsedSheet,
 } from './bulk-file'
-import { readBulkFile } from './read-file'
+import { fileDigest, readBulkFile } from './read-file'
 import { buildJobRows, chunkRows, type JobRow } from './bulk-upload'
 import { clearDraft, loadDraft, saveDraft, type BulkDraft } from './bulk-draft'
 
@@ -49,6 +49,50 @@ type Upload = {
 
 export type StartedJob = { id: string; smsBatchId?: string; accepted: number }
 
+// Sends the rows still to send, then starts the job. A failed call stops
+// here, and the next try resumes at the same call. Returns the batch id.
+async function uploadAndStart(
+  upload: Upload,
+  onProgress: (sent: number, total: number) => void
+): Promise<string | undefined> {
+  while (upload.done < upload.chunks.length) {
+    const chunk = upload.chunks[upload.done]
+    const added = await httpBrowserClient.post(
+      ApiEndpoints.gateway.bulkJobAction(upload.jobId, 'rows'),
+      { rows: chunk }
+    )
+    upload.done += 1
+    upload.sentRows += chunk.length
+    upload.accepted += added.data?.accepted ?? 0
+    onProgress(upload.sentRows, upload.totalRows)
+  }
+  const started = await httpBrowserClient.post(
+    ApiEndpoints.gateway.bulkJobAction(upload.jobId, 'start')
+  )
+  return started.data?.smsBatchId
+}
+
+/**
+ * After a 409 or 404 on an upload call, reads the job. A job past draft
+ * started, so its progress shows. 'gone' means the job no longer exists, so
+ * the next try makes a new one. null means try the same job again.
+ */
+async function jobAfterError(
+  jobId: string,
+  error: unknown
+): Promise<{ smsBatchId?: string } | 'gone' | null> {
+  const status = (error as any)?.response?.status
+  if (status !== 409 && status !== 404) return null
+  try {
+    const res = await httpBrowserClient.get(ApiEndpoints.gateway.bulkJob(jobId))
+    const job = res.data?.data
+    if (!job || job.status === 'draft') return null
+    return { smsBatchId: job.smsBatchId ?? undefined }
+  } catch (readError) {
+    return (readError as any)?.response?.status === 404 ? 'gone' : null
+  }
+}
+
 const ACCEPT = {
   'text/csv': ['.csv'],
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
@@ -62,6 +106,8 @@ export function useBulkSend() {
   const [rows, setRows] = useState<CsvRow[]>([])
   const [columns, setColumns] = useState<string[]>([])
   const [fileName, setFileName] = useState<string | null>(null)
+  // SHA-256 of the file's content: with the sheet, it names one upload
+  const [fileHash, setFileHash] = useState<string | null>(null)
   const [recipientColumn, setRecipientColumn] = useState('')
   const [template, setTemplate] = useState('')
   const [chosenDeviceId, setDeviceId] = useState<string | null>(null)
@@ -134,6 +180,8 @@ export function useBulkSend() {
     setFileWarning(null)
     setParsedFile(null)
     setSheetName('')
+    setFileHash(null)
+    uploadRef.current = null
   }
 
   const showSheet = (sheet: ParsedSheet, name: string, restoreColumn = '') => {
@@ -163,7 +211,10 @@ export function useBulkSend() {
 
   const selectSheet = (name: string) => {
     const sheet = parsedFile?.sheets.find((s) => s.name === name)
-    if (sheet && fileName) showSheet(sheet, fileName)
+    if (!sheet || !fileName) return
+    // Another sheet is another upload
+    uploadRef.current = null
+    showSheet(sheet, fileName)
   }
 
   const rowCapUnknown = rows.length > 0 && maxRows === undefined
@@ -213,9 +264,11 @@ export function useBulkSend() {
       return
     }
 
+    // A new file is a new upload, even if a try of the old one stopped
+    uploadRef.current = null
     setIsReading(true)
-    readBulkFile(file)
-      .then((parsed) => {
+    Promise.all([readBulkFile(file), fileDigest(file)])
+      .then(([parsed, hash]) => {
         const sheets = parsed.sheets.filter((sheet) => sheet.rows.length > 0)
         if (sheets.length === 0) {
           setFileError('That file has no rows. Check it has a header row.')
@@ -228,6 +281,7 @@ export function useBulkSend() {
           return
         }
         setParsedFile({ ...parsed, sheets })
+        setFileHash(hash)
         showSheet(sheets[0], file.name, draftColumn.current)
       })
       .catch((error) => {
@@ -323,9 +377,8 @@ export function useBulkSend() {
 
   // Choices that make up one job. A change after a failed try starts a new one.
   const uploadKey = JSON.stringify([
-    fileName,
+    fileHash,
     sheetName,
-    rows.length,
     recipientColumn,
     template,
     deviceId,
@@ -369,27 +422,19 @@ export function useBulkSend() {
       }
       setUploadProgress({ sent: upload.sentRows, total: upload.totalRows })
 
-      // A failed call stops here; the next try resumes at the same call
-      while (upload.done < upload.chunks.length) {
-        const chunk = upload.chunks[upload.done]
-        const added = await httpBrowserClient.post(
-          ApiEndpoints.gateway.bulkJobAction(upload.jobId, 'rows'),
-          { rows: chunk }
+      try {
+        const smsBatchId = await uploadAndStart(upload, (sent, total) =>
+          setUploadProgress({ sent, total })
         )
-        upload.done += 1
-        upload.sentRows += chunk.length
-        upload.accepted += added.data?.accepted ?? 0
-        setUploadProgress({ sent: upload.sentRows, total: upload.totalRows })
-      }
-
-      const started = await httpBrowserClient.post(
-        ApiEndpoints.gateway.bulkJobAction(upload.jobId, 'start')
-      )
-      uploadRef.current = null
-      return {
-        id: upload.jobId,
-        smsBatchId: started.data?.smsBatchId,
-        accepted: upload.accepted,
+        uploadRef.current = null
+        return { id: upload.jobId, smsBatchId, accepted: upload.accepted }
+      } catch (error) {
+        // A start whose answer was lost: the job may already run
+        const found = await jobAfterError(upload.jobId, error)
+        if (found === 'gone') uploadRef.current = null
+        if (!found || found === 'gone') throw error
+        uploadRef.current = null
+        return { id: upload.jobId, smsBatchId: found.smsBatchId, accepted: upload.accepted }
       }
     },
     onSuccess: () => {

@@ -110,6 +110,84 @@ describe('useBulkSend', () => {
     expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull()
   })
 
+  describe('when the start answer is lost', () => {
+    const setUp = (jobAfter: { status: number; body?: unknown }) => {
+      const calls: string[] = []
+      let jobs = 0
+      server.use(
+        http.post(url(ApiEndpoints.gateway.bulkJobs()), () => {
+          jobs += 1
+          calls.push('create')
+          return HttpResponse.json({ id: `job-${jobs}`, status: 'draft' }, { status: 201 })
+        }),
+        http.post(`${API_BASE_URL}/gateway/bulk-jobs/:id/rows`, async ({ request }) => {
+          calls.push('rows')
+          const body = (await request.json()) as { rows: unknown[] }
+          return HttpResponse.json({ accepted: body.rows.length, duplicates: 0, invalid: [] })
+        }),
+        http.post(`${API_BASE_URL}/gateway/bulk-jobs/:id/start`, ({ params }) => {
+          calls.push(`start ${params.id}`)
+          // The first start went through, but its answer never arrived
+          return params.id === 'job-1'
+            ? HttpResponse.json({ message: 'Job is not a draft' }, { status: 409 })
+            : HttpResponse.json({ id: params.id, status: 'queued', smsBatchId: 'b2' }, { status: 202 })
+        }),
+        http.get(`${API_BASE_URL}/gateway/bulk-jobs/:id`, () => {
+          calls.push('read')
+          return HttpResponse.json(jobAfter.body ?? { message: 'Not found' }, {
+            status: jobAfter.status,
+          })
+        })
+      )
+      return calls
+    }
+
+    const sendList = async () => {
+      const { result } = renderHook(() => useBulkSend(), { wrapper: wrapper(queryClient) })
+      await dropFile(
+        result,
+        new File(['name,phone\nAda,+15550100123'], 'list.csv', { type: 'text/csv' })
+      )
+      await waitFor(() => expect(result.current.recipientCount).toBe(1))
+      act(() => {
+        result.current.setDeviceId('device_1')
+        result.current.setTemplate('Hi {{ name }}')
+      })
+      act(() => result.current.sendBulk())
+      return result
+    }
+
+    it('shows the progress of the job that started', async () => {
+      const calls = setUp({
+        status: 200,
+        body: { data: { id: 'job-1', status: 'running', smsBatchId: 'b1' } },
+      })
+      const result = await sendList()
+
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      expect(result.current.startedJob).toEqual({ id: 'job-1', smsBatchId: 'b1', accepted: 1 })
+      expect(calls).toEqual(['create', 'rows', 'start job-1', 'read'])
+    })
+
+    it('drops the upload when the job is gone, so the next try makes a new one', async () => {
+      const calls = setUp({ status: 404 })
+      const result = await sendList()
+
+      await waitFor(() => expect(result.current.sendError).toBeTruthy())
+      act(() => result.current.sendBulk())
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      expect(calls).toEqual([
+        'create',
+        'rows',
+        'start job-1',
+        'read',
+        'create',
+        'rows',
+        'start job-2',
+      ])
+    })
+  })
+
   it('keeps the choices and restores the column when the file comes back', async () => {
     const first = renderHook(() => useBulkSend(), { wrapper: wrapper(queryClient) })
     const csv = () =>

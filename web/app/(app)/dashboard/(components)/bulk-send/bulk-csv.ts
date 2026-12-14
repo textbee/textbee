@@ -173,7 +173,9 @@ export function findUnknownVariables(
  */
 export function renderTemplate(template: string, row: CsvRow): string {
   return template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, key) => {
-    return row[String(key).trim()] ?? ''
+    const name = String(key).trim()
+    // Own keys only, so {{ constructor }} renders empty
+    return (Object.hasOwn(row, name) ? row[name] : undefined) ?? ''
   })
 }
 

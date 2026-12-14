@@ -162,6 +162,7 @@ describe('templates', () => {
 
   it('renders unknown or missing placeholders as empty', () => {
     expect(renderTemplate('Hi {{ nickname }}!', { name: 'Alice' })).toBe('Hi !')
+    expect(renderTemplate('Hi {{ constructor }}{{ toString }}!', {})).toBe('Hi !')
   })
 })
 

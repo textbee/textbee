@@ -6,6 +6,9 @@ import type { CsvRow } from './bulk-csv'
 
 export type FileKind = 'csv' | 'xlsx' | 'xls'
 
+// The most rows one sheet may hold; a bulk send holds at most 100,000
+export const MAX_FILE_ROWS = 100_000
+
 export type ParsedSheet = {
   name: string
   columns: string[]
@@ -32,6 +35,11 @@ export const FILE_MESSAGES = {
   unreadableCsv: 'That file could not be read as CSV.',
   unreadableXlsx:
     'That file could not be read as an Excel workbook. Save it again as .xlsx or .csv and upload it again.',
+  tooManyRows: `This file has more than ${MAX_FILE_ROWS.toLocaleString('en-US')} rows. Split it into smaller files and upload them one at a time.`,
+  tooSlow:
+    'Reading the file took too long. Split it into smaller files and upload them one at a time.',
+  readerStopped:
+    'The file reader stopped. Reload the page and upload the file again, or save it as .csv first.',
 }
 
 export class FileReadError extends Error {}
@@ -164,6 +172,17 @@ export async function parseXlsx(buffer: ArrayBuffer): Promise<ParsedSheet[]> {
 }
 
 export async function parseFile(input: {
+  name: string
+  buffer: ArrayBuffer
+}): Promise<ParsedFile> {
+  const file = await parseAnyFile(input)
+  if (file.sheets.some((sheet) => sheet.rows.length > MAX_FILE_ROWS)) {
+    throw new FileReadError(FILE_MESSAGES.tooManyRows)
+  }
+  return file
+}
+
+async function parseAnyFile(input: {
   name: string
   buffer: ArrayBuffer
 }): Promise<ParsedFile> {
