@@ -23,7 +23,9 @@ import { SelectionInput } from './rules/notification-ranker'
 import {
   appVersionLabel,
   deletionIn,
+  deviceName,
   deviceNames,
+  offlineDevices,
   outdatedDevices,
   promotionTexts,
   PromotionTexts,
@@ -190,7 +192,7 @@ export class NotificationContextLoader {
         needsDevices
           ? lookup(
               'devices',
-              () => this.outdatedDevices(user._id, settings),
+              () => this.devices(user._id),
               (key) =>
                 key === 'stats.hasOutdatedApp' || groupOf(key) === 'devices',
             )
@@ -208,7 +210,12 @@ export class NotificationContextLoader {
       ...(usage && this.usageContext(found, usage)),
     }
     if (waived !== undefined) context['user.verificationWaived'] = waived
-    if (devices) context['stats.hasOutdatedApp'] = devices.length > 0
+    const outdated = devices
+      ? outdatedDevices(devices, settings.latestAppVersionCode)
+      : undefined
+    const offline = devices ? offlineDevices(devices) : undefined
+    if (outdated) context['stats.hasOutdatedApp'] = outdated.length > 0
+    if (offline) context['devices.offlineCount'] = offline.length
     if (needsPromotion) context['promo.proActive'] = Boolean(promotion)
     if (needsSending) {
       context['sending.needsSmsPermission'] =
@@ -231,13 +238,19 @@ export class NotificationContextLoader {
         ...this.usageValues(usage),
         ...this.promotionValues(promotion),
         'device.onName': deviceOnName ? ` on ${deviceOnName}` : '',
-        'devices.outdatedNames': devices?.length
-          ? deviceNames(devices)
+        'devices.outdatedNames': outdated?.length
+          ? deviceNames(outdated)
           : undefined,
-        'devices.outdatedVerb': devices?.length
-          ? devices.length > 1
+        'devices.outdatedVerb': outdated?.length
+          ? outdated.length > 1
             ? 'are'
             : 'is'
+          : undefined,
+        'devices.offlineName': offline?.length
+          ? deviceName(offline[0])
+          : undefined,
+        'devices.offlineSince': offline?.length
+          ? new Date(offline[0].offlineAlert.since).toISOString()
           : undefined,
       },
       checkoutIntervals: promotion ? { pro: promotion.interval } : undefined,
@@ -367,16 +380,14 @@ export class NotificationContextLoader {
     }
   }
 
-  // Read live, so the notice goes away as soon as the phone is updated.
-  private async outdatedDevices(
-    userId: Types.ObjectId,
-    settings: AppVersionSettings,
-  ) {
-    const devices = await this.deviceModel
+  // Read live, so a notice goes away as soon as the phone is updated or back.
+  private async devices(userId: Types.ObjectId): Promise<any[]> {
+    return this.deviceModel
       .find({ user: userId })
-      .select('name brand model appVersionCode appVersionInfo.versionCode')
+      .select(
+        'name brand model appVersionCode appVersionInfo.versionCode offlineAlert',
+      )
       .lean()
-    return outdatedDevices(devices as any[], settings.latestAppVersionCode)
   }
 
   private async subscription(user: UserDocument) {

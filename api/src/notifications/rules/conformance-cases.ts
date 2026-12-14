@@ -147,6 +147,25 @@ export const CONDITION_CASES: ConditionCase[] = [
     expected: 'true',
   },
 
+  {
+    name: 'an offline device count of 1 meets gte 1',
+    condition: { attr: 'devices.offlineCount', op: 'gte', value: 1 },
+    context: { 'devices.offlineCount': 1 },
+    expected: 'true',
+  },
+  {
+    name: 'no offline device does not meet gte 1',
+    condition: { attr: 'devices.offlineCount', op: 'gte', value: 1 },
+    context: { 'devices.offlineCount': 0 },
+    expected: 'false',
+  },
+  {
+    name: 'an offline device count that could not be read is unknown',
+    condition: { attr: 'devices.offlineCount', op: 'gte', value: 1 },
+    context: {},
+    expected: 'unknown',
+  },
+
   // ---------- booleans, and the absent-vs-null trap ----------
   {
     name: 'boolean eq false matches an explicit false',

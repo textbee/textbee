@@ -59,6 +59,15 @@
     { "name": "the last reported build wins, and an unknown build is not old", "latest": 23, "devices": [{ "name": "A", "appVersionCode": 20, "appVersionInfo": { "versionCode": 23 } }, { "name": "B" }, { "name": "C", "appVersionCode": 23, "appVersionInfo": { "versionCode": 22 } }], "expected": "C" }
   ],
 
+  "offlineDevices": [
+    { "name": "an alert shown in the dashboard counts", "devices": [{ "name": "A", "offlineAlert": { "since": "2030-04-10T08:00:00.000Z", "channels": ["email", "inApp"] } }], "expected": ["A"] },
+    { "name": "an alert not sent to the dashboard does not count", "devices": [{ "name": "A", "offlineAlert": { "since": "2030-04-10T08:00:00.000Z", "channels": ["email"] } }], "expected": [] },
+    { "name": "an episode that sent nothing does not count", "devices": [{ "name": "A", "offlineAlert": { "since": "2030-04-10T08:00:00.000Z", "skipped": "repeat" } }], "expected": [] },
+    { "name": "a device without an alert does not count", "devices": [{ "name": "A" }, { "name": "B", "offlineAlert": null }], "expected": [] },
+    { "name": "an alert without a valid time does not count", "devices": [{ "name": "A", "offlineAlert": { "since": "not a date", "channels": ["inApp"] } }], "expected": [] },
+    { "name": "the device offline longest comes first", "devices": [{ "name": "A", "offlineAlert": { "since": "2030-04-10T09:00:00.000Z", "channels": ["inApp"] } }, { "name": "B", "offlineAlert": { "since": "2030-04-10T07:00:00.000Z", "channels": ["inApp"] } }], "expected": ["B", "A"] }
+  ],
+
   "appVersions": [
     { "versionName": "2.11.0", "versionCode": 23, "expected": "2.11.0 (build 23)" },
     { "versionName": " ", "versionCode": 23, "expected": "build 23" },

@@ -182,6 +182,29 @@ export const DEFAULT_NOTICES: DefaultNotice[] = [
   },
   {
     ...BAR,
+    key: 'device-offline',
+    priority: 93,
+    tone: 'warning',
+    icon: 'wifi-off',
+    audience: is('devices.offlineCount', 1, 'gte'),
+    variants: [
+      {
+        id: 'v1',
+        title: '{{devices.offlineName}} is offline.',
+        body: 'It last connected on {{devices.offlineSince}}. Messages wait until it reconnects.',
+        actions: [
+          {
+            label: 'Show devices',
+            href: '/dashboard',
+            target: 'self',
+            style: 'primary',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    ...BAR,
     key: 'sms-permission-missing',
     priority: 92,
     tone: 'critical',
