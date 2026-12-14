@@ -53,6 +53,10 @@ export class SMSBatch {
   @Prop({ type: Number })
   unknownCount: number
 
+  // Messages of a cancelled bulk job that never went to the phone
+  @Prop({ type: Number })
+  cancelledCount: number
+
   @Prop({ type: String, default: 'pending' })
   status:
     | 'pending'
@@ -61,6 +65,7 @@ export class SMSBatch {
     | 'partial_success'
     | 'failed'
     | 'unknown'
+    | 'cancelled'
 
   @Prop({ type: String })
   error: string

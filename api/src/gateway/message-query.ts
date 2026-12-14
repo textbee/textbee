@@ -14,6 +14,7 @@ export const MESSAGE_STATUSES = [
   'failed',
   'unknown',
   'received',
+  'cancelled',
 ] as const
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number]
 

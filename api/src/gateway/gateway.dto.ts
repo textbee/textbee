@@ -1228,9 +1228,10 @@ export class RetrieveSMSDTO {
       'failed',
       'unknown',
       'received',
+      'cancelled',
     ],
     description:
-      'Delivery state, lowercase. Incoming messages are always received. Outgoing messages move from pending to sent, then to delivered when the carrier confirms. Absent on messages stored before status tracking, so treat a missing value as unknown.',
+      'Delivery state, lowercase. Incoming messages are always received. Outgoing messages move from pending to sent, then to delivered when the carrier confirms. cancelled: a cancelled bulk job stopped the message before it went to the phone. It was not sent and does not count against your plan. Absent on messages stored before status tracking, so treat a missing value as unknown.',
   })
   status?: string
 
@@ -2450,6 +2451,15 @@ export class SMSBatchDTO {
   unknownCount?: number
 
   @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Messages of a cancelled bulk job that never went to the phone. They do not count against your plan.',
+    example: 0,
+  })
+  cancelledCount?: number
+
+  @ApiProperty({
     type: String,
     required: false,
     nullable: true,
@@ -2460,11 +2470,12 @@ export class SMSBatchDTO {
       'partial_success',
       'failed',
       'unknown',
+      'cancelled',
       'sent',
       'delivered',
     ],
     description:
-      'Outcome of the batch, calculated from its messages. processing: at least one message is pending or dispatched. completed: every message was sent or delivered. failed: every message failed. partial_success: some were sent or delivered, the rest failed or are unknown. unknown: none was sent and at least one is unknown, or the batch has no messages. pending: the batch was created and no message was queued yet. sent and delivered appear only on old batches that have no messages.',
+      'Outcome of the batch, calculated from its messages. Cancelled messages do not decide the outcome. processing: at least one message is pending or dispatched. completed: every message was sent or delivered. failed: every message failed. partial_success: some were sent or delivered, the rest failed or are unknown. unknown: none was sent and at least one is unknown, or the batch has no messages. cancelled: every message was cancelled before it went to the phone. pending: the batch was created and no message was queued yet. sent and delivered appear only on old batches that have no messages.',
     example: 'partial_success',
   })
   status?: string

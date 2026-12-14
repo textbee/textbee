@@ -403,6 +403,51 @@ describe('BillingService - canPerformAction account checks', () => {
     })
   })
 
+  describe('messages a cancelled bulk job stopped', () => {
+    afterEach(() => {
+      delete (mockSmsModel as any).aggregate
+    })
+
+    it('leaves them out of the monthly and daily counts', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      // 300 rows this period, 40 of them cancelled; 50 today, 10 cancelled
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      const aggregate = jest.fn().mockResolvedValue([{ today: 10, period: 40 }])
+      ;(mockSmsModel as any).aggregate = aggregate
+
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', 10),
+      ).resolves.toEqual({
+        overLimit: false,
+      })
+      const [[match]] = aggregate.mock.calls[0]
+      expect(match.$match).toEqual(
+        expect.objectContaining({
+          status: 'cancelled',
+          createdAt: { $gte: expect.any(Date) },
+        }),
+      )
+    })
+
+    it('counts every row when the cancelled count cannot be read', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest
+        .fn()
+        .mockRejectedValue(new Error('down'))
+
+      await expect(
+        service.canPerformAction(userId, 'send_sms', 1),
+      ).rejects.toMatchObject({
+        status: 429,
+      })
+    })
+  })
+
   describe('LIMIT_EXEMPT_USER_IDS', () => {
     const originalExempt = process.env.LIMIT_EXEMPT_USER_IDS
 

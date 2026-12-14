@@ -92,6 +92,10 @@ export class SMS {
 
   @Prop({ type: Date })
   failedAt: Date
+
+  // Set when a cancelled bulk job stopped the message before it went to the phone
+  @Prop({ type: Date })
+  cancelledAt?: Date
   
   @Prop({ type: String, required: false })
   errorCode: string
@@ -115,6 +119,7 @@ export class SMS {
     | 'failed'
     | 'unknown'
     | 'received'
+    | 'cancelled'
 
   // The SIM requested by the caller, not necessarily the one used
   @Prop({ type: Number, required: false })
@@ -177,6 +182,12 @@ SMSSchema.index(
 )
 // Serves the contact filter on the account message list. Only rows that
 // carry contactNumber are in it. Build on Atlas before deploying.
+// Serves the count of cancelled messages that the plan quota leaves out.
+// Only cancelled rows are in it. Build on Atlas before deploying.
+SMSSchema.index(
+  { user: 1, createdAt: -1 },
+  { partialFilterExpression: { status: 'cancelled' } },
+)
 SMSSchema.index(
   { user: 1, contactNumber: 1, createdAt: -1 },
   { partialFilterExpression: { contactNumber: { $exists: true } } },
