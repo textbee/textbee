@@ -54,6 +54,7 @@ describe('bulk template', () => {
     it.each([
       ['open braces', '{{'.repeat(4500)],
       ['spaces after braces', '{{' + ' '.repeat(8998)],
+      ['spaces after four braces', '{{{{' + ' '.repeat(8996)],
       ['braces and spaces', '{{ '.repeat(3000)],
       ['single closing braces', '{{ a }'.repeat(1500)],
     ])('scans 9,000 bytes of %s quickly', (_, template) => {
