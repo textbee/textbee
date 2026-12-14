@@ -81,6 +81,10 @@ export function conversationChanges(
   return [...byContact.values()]
 }
 
+// Every summary write moves rev on, so the device repair can tell that a
+// row changed after it read it
+const nextRev = { $add: [{ $ifNull: ['$rev', 0] }, 1] }
+
 /**
  * Upsert for one change, safe in any order and when repeated: the last
  * message fields move only to a newer message (time, then id), and
@@ -133,6 +137,7 @@ export function conversationUpsert(
         : { $ifNull: ['$unread', false] },
     createdAt: { $ifNull: ['$createdAt', '$$NOW'] },
     updatedAt: '$$NOW',
+    rev: nextRev,
   }
   if (received) set.lastReceivedAt = { $max: ['$lastReceivedAt', received] }
 
@@ -163,6 +168,7 @@ export function markReadUpdate(readAt: Date) {
           ],
         },
         updatedAt: '$$NOW',
+        rev: nextRev,
       },
     },
   ]

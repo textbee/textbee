@@ -52,6 +52,8 @@ const evaluate = (expr: any, doc: any): any => {
       return cmp(v(0), v(1)) === 0
     case '$ifNull':
       return v(0) ?? v(1)
+    case '$add':
+      return v(0) + v(1)
     case '$setUnion': {
       // MongoDB leaves the order open; sorted here so rows compare equal
       const all = args.flatMap((a: any) => evaluate(a, doc) ?? [])
@@ -180,6 +182,7 @@ describe('conversation summary', () => {
         unread: true,
         createdAt: NOW,
         updatedAt: NOW,
+        rev: 1,
       })
     })
 
@@ -238,7 +241,8 @@ describe('conversation summary', () => {
       apply([received])
       const before = { ...row() }
       apply([received])
-      expect(row()).toEqual(before)
+      // Only the write count moves
+      expect(row()).toEqual({ ...before, rev: before.rev + 1 })
     })
 
     it('never moves lastReceivedAt back', () => {
@@ -298,6 +302,17 @@ describe('conversation summary', () => {
       ).updateOne
       expect(filter).toEqual({ user, contactNumber: '+15555550123' })
       expect(upsert).toBe(true)
+    })
+
+    it('moves rev on with every write, a backfill and a read included', () => {
+      apply([message(1, SMSType.SENT)])
+      expect(row().rev).toBe(1)
+      // An older message leaves the fields but still counts as a write
+      apply([message(10, SMSType.RECEIVED)])
+      apply([message(5, SMSType.RECEIVED)], { backfill: true })
+      expect(row()).toMatchObject({ rev: 3, lastMessageAt: at(10) })
+      markRead(20)
+      expect(row().rev).toBe(4)
     })
   })
 })

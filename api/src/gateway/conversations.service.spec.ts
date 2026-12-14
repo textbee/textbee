@@ -330,16 +330,14 @@ describe('ConversationsService', () => {
         type,
         device,
       })
-    const pipelineSet = (stage: any, doc: any) => {
-      const out = { ...doc }
-      for (const [field, expr] of Object.entries<any>(stage.$set)) {
-        if (expr === '$$REMOVE') delete out[field]
-        else if (expr?.$gt) {
-          const [left, right] = expr.$gt
-          const read = doc[right.$ifNull[0].slice(1)] ?? right.$ifNull[1]
-          out[field] = left.getTime() > read.getTime()
-        } else out[field] = expr
-      }
+    const applyUpdate = (doc: any, update: any) => {
+      const out = { ...doc, ...update.$set }
+      for (const field of Object.keys(update.$unset ?? {})) delete out[field]
+      if (update.$pull)
+        out.deviceIds = out.deviceIds.filter(
+          (id: any) => !id.equals(update.$pull.deviceIds),
+        )
+      if (update.$inc) out.rev = (out.rev ?? 0) + update.$inc.rev
       return out
     }
     let queue: { add: jest.Mock; getJob: jest.Mock }
@@ -400,22 +398,15 @@ describe('ConversationsService', () => {
           const { filter, update } = op.updateOne
           const target = rows.find((r) => matches(r, filter))
           if (!target) continue
-          const next = Array.isArray(update)
-            ? pipelineSet(update[0], target)
-            : { ...target, ...update.$set }
-          rows[rows.indexOf(target)] = next
+          rows[rows.indexOf(target)] = applyUpdate(target, update)
         }
         return {}
       })
       conversationModel.collection.updateMany.mockImplementation(
         async (filter, update) => {
-          const ids = new Set(filter._id.$in.map(String))
-          for (const r of rows) {
-            if (!ids.has(String(r._id))) continue
-            r.deviceIds = r.deviceIds.filter(
-              (id: any) => !id.equals(update.$pull.deviceIds),
-            )
-          }
+          rows = rows.map((r) =>
+            matches(r, filter) ? applyUpdate(r, update) : r,
+          )
           return {}
         },
       )
@@ -592,50 +583,43 @@ describe('ConversationsService', () => {
     it('deletes a conversation with no message left on a live device', async () => {
       row('+15555550101', 10, { lastDeviceId: deletedDevice })
       sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
-      // One more batch confirms nothing was left behind
-      expect(
-        (await service.repairDeviceBatch(userId, deletedDevice)).more,
-      ).toBe(true)
-      expect(rows).toEqual([])
       expect(
         (await service.repairDeviceBatch(userId, deletedDevice)).more,
       ).toBe(false)
+      expect(rows).toEqual([])
     })
+
+    // After the repair read the sms, a live device uploads an older
+    // message. Its summary write moves rev on and keeps the newer fields.
+    const lateLiveSms = (minutes: number, type: SMSType) => {
+      const aggregate = smsModel.aggregate.getMockImplementation()!
+      smsModel.aggregate.mockImplementationOnce((pipeline: any[]) => {
+        const result = aggregate(pipeline)
+        sms('+15555550101', minutes, type, deviceA)
+        const [current] = rows
+        rows[0] = {
+          ...current,
+          deviceIds: current.deviceIds.some((id: any) => id.equals(deviceA))
+            ? current.deviceIds
+            : [...current.deviceIds, deviceA],
+          rev: (current.rev ?? 0) + 1,
+        }
+        return result
+      })
+    }
 
     it('keeps a row that a late SMS from a live device joined during the batch', async () => {
       // Only the deleted device has messages with this contact
       row('+15555550101', 10, { lastDeviceId: deletedDevice })
       sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
-      // The batch reads a snapshot of the rows
-      const read = conversationModel.find.getMockImplementation()!
-      conversationModel.find.mockImplementationOnce((...args: any[]) => {
-        const chain = read(...args)
-        const exec = chain.exec
-        chain.exec = async () =>
-          (await exec()).map((r: any) => ({
-            ...r,
-            deviceIds: [...r.deviceIds],
-          }))
-        return chain
-      })
-      const aggregate = smsModel.aggregate.getMockImplementation()!
-      smsModel.aggregate.mockImplementationOnce((pipeline: any[]) => {
-        const result = aggregate(pipeline)
-        // After the repair read the sms: a live device reports an older SMS.
-        // Recording it adds the device, but the deleted device keeps the
-        // newest pointer.
-        sms('+15555550101', 3, SMSType.RECEIVED, deviceA)
-        rows[0].deviceIds = [...rows[0].deviceIds, deviceA]
-        return result
-      })
+      lateLiveSms(3, SMSType.RECEIVED)
 
-      expect(
-        (await service.repairDeviceBatch(userId, deletedDevice)).more,
-      ).toBe(true)
+      const first = await service.repairDeviceBatch(userId, deletedDevice)
+      expect(first.more).toBe(true)
       expect(rows).toHaveLength(1)
       // The skipped row keeps the device, so the next batch reads it again
       expect(rows[0].deviceIds.map(String)).toContain(String(deletedDevice))
-      await service.repairDeviceBatch(userId, deletedDevice)
+      await service.repairDeviceBatch(userId, deletedDevice, first.kept)
       expect(rows[0]).toMatchObject({
         lastMessageAt: at(3),
         lastDeviceId: deviceA,
@@ -643,14 +627,63 @@ describe('ConversationsService', () => {
       })
     })
 
-    it('takes only the device out of a row whose delete was skipped twice', async () => {
+    it('keeps the preview of a late live SMS older than the deleted one', async () => {
+      row('+15555550101', 10, {
+        lastDeviceId: deletedDevice,
+        deviceIds: [deviceA, deletedDevice],
+      })
+      sms('+15555550101', 3, SMSType.RECEIVED, deviceA)
+      sms('+15555550101', 9, SMSType.RECEIVED, deletedDevice)
+      sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
+      // Arrives between the repair read and its write
+      lateLiveSms(7, SMSType.RECEIVED)
+
+      const first = await service.repairDeviceBatch(userId, deletedDevice)
+      // The stale 3 minute result is not written
+      expect(first.more).toBe(true)
+      expect(rows[0]).toMatchObject({
+        lastMessageAt: at(10),
+        lastDeviceId: deletedDevice,
+      })
+      await service.repairDeviceBatch(userId, deletedDevice, first.kept)
+      expect(rows[0]).toMatchObject({
+        lastMessageAt: at(7),
+        lastDeviceId: deviceA,
+        deviceIds: [deviceA],
+      })
+    })
+
+    it('keeps unread for a late live SMS received after the read', async () => {
+      row('+15555550101', 10, {
+        unread: true,
+        lastReceivedAt: at(9),
+        lastReadAt: at(5),
+        deviceIds: [deviceA, deletedDevice],
+      })
+      sms('+15555550101', 3, SMSType.RECEIVED, deviceA)
+      sms('+15555550101', 9, SMSType.RECEIVED, deletedDevice)
+      sms('+15555550101', 10, SMSType.SENT, deviceA)
+      // Arrives between the repair read and its write
+      lateLiveSms(7, SMSType.RECEIVED)
+
+      const first = await service.repairDeviceBatch(userId, deletedDevice)
+      // The stale 3 minute result does not clear unread
+      expect(first.more).toBe(true)
+      expect(rows[0]).toMatchObject({ unread: true, lastReceivedAt: at(9) })
+      await service.repairDeviceBatch(userId, deletedDevice, first.kept)
+      expect(rows[0]).toMatchObject({
+        unread: true,
+        lastReceivedAt: at(7),
+        deviceIds: [deviceA],
+      })
+    })
+
+    it('takes only the device out of a row skipped twice', async () => {
       row('+15555550101', 10, { lastDeviceId: deletedDevice })
       sms('+15555550101', 10, SMSType.RECEIVED, deletedDevice)
-      // Each delete is skipped: a write moved the row on without a live
-      // device, so the next batch reads it again
-      const bulkWrite = conversationModel.collection.bulkWrite
-      bulkWrite.mockImplementation(async () => {
-        rows[0].lastMessageId = new Types.ObjectId()
+      // Each write is skipped: another write moves rev on every time
+      conversationModel.collection.bulkWrite.mockImplementation(async () => {
+        rows[0] = { ...rows[0], rev: (rows[0].rev ?? 0) + 1 }
         return {}
       })
 
@@ -715,12 +748,16 @@ describe('ConversationsService', () => {
           const found = (await exec()).map((r: any) => ({ ...r }))
           // A live message arrives after the read
           rows[0].lastReceivedAt = at(20)
+          rows[0].rev = 1
           return found
         }
         return chain
       })
-      await service.repairDeviceBatch(userId, deletedDevice)
+      expect(
+        (await service.repairDeviceBatch(userId, deletedDevice)).more,
+      ).toBe(true)
       expect(rows[0]).toMatchObject({ unread: true, lastReceivedAt: at(20) })
+      expect(rows[0].deviceIds.map(String)).toContain(String(deletedDevice))
     })
 
     it('covers every row over several batches and resumes after a restart', async () => {

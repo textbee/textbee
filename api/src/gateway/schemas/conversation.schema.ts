@@ -48,6 +48,10 @@ export class Conversation {
   @Prop({ type: Boolean, default: false })
   unread: boolean
 
+  // Moves on with every write; the device repair writes only when unchanged
+  @Prop({ type: Number })
+  rev?: number
+
   createdAt?: Date
   updatedAt?: Date
 }
