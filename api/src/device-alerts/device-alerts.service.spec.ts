@@ -135,6 +135,30 @@ describe('DeviceAlertsService', () => {
       expect(settingsModel.updateOne).not.toHaveBeenCalled()
     })
 
+    it('never alerts a device offline since before alertsSince', async () => {
+      settingsDoc = { alertsSince: ago(600) }
+      deviceModel.find.mockReturnValue(
+        query([device({ lastHeartbeat: ago(601) })]),
+      )
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary.alerted).toBe(0)
+      expect(email.offline).not.toHaveBeenCalled()
+    })
+
+    it('alerts a device that went offline after alertsSince', async () => {
+      settingsDoc = { alertsSince: ago(600) }
+      deviceModel.find.mockReturnValue(
+        query([device({ lastHeartbeat: ago(599) })]),
+      )
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary.alerted).toBe(1)
+      expect(email.offline).toHaveBeenCalled()
+    })
+
     it('reads only devices without an episode, silent inside the window', async () => {
       await service.checkOffline(NOW)
 
