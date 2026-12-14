@@ -147,6 +147,31 @@ describe('BulkJobsProcessor', () => {
     )
   })
 
+  it('hands the chain on when a resume came during the chunk', async () => {
+    seedRows(3)
+    // Resume raises the chain while this chunk queues its messages. It read
+    // the old cursor, so its own chunk is dropped.
+    gateway.queueBulkJobMessages.mockImplementationOnce(
+      async ({ messages }) => {
+        models.jobs.rows[0].chain = 1
+        return messages.length
+      },
+    )
+
+    await processor.processChunk(String(job._id), 0, 'first')
+    expect(await processor.processChunk(String(job._id), 1, 'first')).toEqual({
+      queued: 0,
+      done: true,
+    })
+
+    expect(bulkJobs.enqueueChunk).toHaveBeenCalledTimes(1)
+    expect(bulkJobs.enqueueChunk).toHaveBeenCalledWith(
+      String(job._id),
+      1,
+      String(models.rows.rows[2]._id),
+    )
+  })
+
   it('stops the chunk chain while paused, with no new queue jobs', async () => {
     seedRows(2)
     models.jobs.rows[0].status = 'paused'

@@ -21,6 +21,9 @@ import { BulkJobRow } from './schemas/bulk-job-row.schema'
 
 // The bulk job routes through the real Nest pipeline, so the status codes
 // and bodies a client sees are the ones checked.
+// Boots Nest and makes about 12 requests
+jest.setTimeout(20_000)
+
 describe('bulk job routes', () => {
   const user = { _id: new Types.ObjectId() }
   let app: INestApplication

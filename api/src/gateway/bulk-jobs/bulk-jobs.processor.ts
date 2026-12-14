@@ -149,14 +149,20 @@ export class BulkJobsProcessor {
     })
 
     const last = rows[rows.length - 1]._id
-    await this.bulkJobModel.updateOne(
-      { _id: job._id, cursor: job.cursor ?? { $exists: false } },
-      { $set: { cursor: last }, $inc: { queuedRows: rows.length } },
-    )
+    // The chain read with the cursor move: a resume during this chunk saw
+    // the old cursor and its chunk is dropped, so this one carries on under
+    // the new chain
+    const moved: any = await this.bulkJobModel
+      .findOneAndUpdate(
+        { _id: job._id, cursor: job.cursor ?? { $exists: false } },
+        { $set: { cursor: last }, $inc: { queuedRows: rows.length } },
+        { returnDocument: 'after' },
+      )
+      .lean()
     await this.markRunning(job._id)
     await this.bulkJobs.enqueueChunk(
       String(job._id),
-      job.chain ?? 0,
+      (moved ?? job).chain ?? 0,
       String(last),
     )
     return { queued, done: false }
