@@ -1,4 +1,5 @@
 import { deviceFacts } from '../gateway/device-config'
+import { staleAfterMs } from '../gateway/tasks/heartbeat-check.task'
 import { DeviceAlertSettings } from './device-alert-settings'
 
 // Which offline devices get an alert. Pure, so each rule is tested alone.
@@ -7,12 +8,14 @@ const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
 
 export interface WatchedDevice {
+  _id?: unknown
   enabled?: boolean
   offlineAlertsEnabled?: boolean
   lastHeartbeat?: Date | null
   appVersionCode?: number
   appVersionInfo?: { versionCode?: number } | null
   offlineAlertNotifiedAt?: Date | null
+  configOverrides?: Record<string, unknown> | null
 }
 
 export interface WatchedAccount {
@@ -31,9 +34,25 @@ export type SkipReason =
   | 'plan'
   | 'repeat'
 
-/** The first offline time the check acts on. */
+/**
+ * The newest last heartbeat the check reads. A device with a longer job
+ * period can still be online here: offlineAfterMs decides per device.
+ */
 export const offlineBefore = (settings: DeviceAlertSettings, now: Date): Date =>
   new Date(now.getTime() - settings.offlineAfterMinutes * MINUTE_MS)
+
+/**
+ * How long this device may stay silent: the setting, or the limit of its own
+ * job period when that is longer, as the heartbeat check uses.
+ */
+export const offlineAfterMs = (
+  device: WatchedDevice,
+  settings: DeviceAlertSettings,
+): number =>
+  Math.max(
+    settings.offlineAfterMinutes * MINUTE_MS,
+    staleAfterMs(device as Parameters<typeof staleAfterMs>[0]),
+  )
 
 /**
  * The oldest last heartbeat that can get an alert: a device silent for
@@ -76,7 +95,9 @@ export function watchSkipReason(
     ? new Date(device.lastHeartbeat).getTime()
     : NaN
   if (!Number.isFinite(last)) return 'silent-too-long'
-  if (last >= offlineBefore(settings, now).getTime()) return 'not-offline'
+  if (now.getTime() - last <= offlineAfterMs(device, settings)) {
+    return 'not-offline'
+  }
   if (last < watchWindowStart(settings, now).getTime()) return 'silent-too-long'
 
   if (device.offlineAlertsEnabled === false) return 'switch-off'
@@ -88,6 +109,16 @@ export function watchSkipReason(
   }
   return null
 }
+
+/** When the repeat window of the last alert of this device ends. */
+export const repeatEndsAt = (
+  device: WatchedDevice,
+  settings: DeviceAlertSettings,
+): Date =>
+  new Date(
+    new Date(device.offlineAlertNotifiedAt as Date).getTime() +
+      settings.repeatAfterMinutes * MINUTE_MS,
+  )
 
 /** The last alert of this device is too recent for a new one. */
 export function withinRepeatWindow(

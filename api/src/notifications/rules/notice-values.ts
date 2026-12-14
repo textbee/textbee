@@ -59,6 +59,7 @@ export function deviceNames(devices: VersionedDevice[]): string {
 }
 
 export interface OfflineDevice extends VersionedDevice {
+  enabled?: boolean | null
   offlineAlert?: {
     since?: Date | string | null
     channels?: string[] | null
@@ -72,12 +73,14 @@ const offlineSinceOf = (device: OfflineDevice): number =>
 
 /**
  * Devices with an open offline alert that was sent to the dashboard, the one
- * offline longest first. An episode that sent nothing does not count.
+ * offline longest first. An episode that sent nothing does not count, and
+ * neither does a device that is turned off.
  */
 export function offlineDevices<T extends OfflineDevice>(devices: T[]): T[] {
   return devices
     .filter(
       (device) =>
+        device.enabled === true &&
         Number.isFinite(offlineSinceOf(device)) &&
         (device.offlineAlert?.channels ?? []).includes('inApp'),
     )

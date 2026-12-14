@@ -15,7 +15,7 @@ import { TestProviders } from '@/test/render'
 import { API_BASE_URL, mockUser } from '@/test/fixtures'
 import { ApiEndpoints } from '@/config/api'
 import { queryKeys } from './query-keys'
-import { useSendSms } from './hooks'
+import { useSendSms, useSetOfflineAlerts } from './hooks'
 import VerifyEmailAlert from '@/app/(app)/dashboard/(components)/alerts/verify-email-alert'
 import GenerateApiKey from '@/app/(app)/dashboard/(components)/api-keys/generate-api-key'
 import { useBulkSend } from '@/app/(app)/dashboard/(components)/bulk-send/use-bulk-send'
@@ -234,5 +234,34 @@ describe('cache invalidation', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     await expectSendKeysInvalidated(invalidatedKeys)
+  })
+
+  // The offline notice of a device reads its open alert, and turning the
+  // alerts of the device off removes that alert
+  it('turning off the alerts of a device refreshes the notification feed', async () => {
+    server.use(
+      http.patch(url(ApiEndpoints.gateway.setOfflineAlerts('d1')), () =>
+        HttpResponse.json({ data: { offlineAlertsEnabled: false } })
+      )
+    )
+    queryClient.setQueryData(queryKeys.notificationFeed(mockUser.id), { data: [] })
+    queryClient.setQueryData(queryKeys.devices, { data: [] })
+
+    const { result } = renderHook(() => useSetOfflineAlerts(), {
+      wrapper: ({ children }) => (
+        <TestProviders queryClient={queryClient}>{children}</TestProviders>
+      ),
+    })
+    await act(() => result.current.mutateAsync({ id: 'd1', enabled: false }))
+
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryState(queryKeys.notificationFeed(mockUser.id))
+          ?.isInvalidated
+      ).toBe(true)
+      expect(queryClient.getQueryState(queryKeys.devices)?.isInvalidated).toBe(
+        true
+      )
+    })
   })
 })

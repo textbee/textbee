@@ -1152,6 +1152,11 @@
           "skipped": {
             "type": "string",
             "description": "Why no alert went out: turned-off, old-build, switch-off, account, plan or repeat (an alert for this device went out a short time ago)."
+          },
+          "retryAt": {
+            "format": "date-time",
+            "type": "string",
+            "description": "Only when skipped is repeat: the time after which the alert goes out if the device is still offline."
           }
         },
         "required": [
@@ -3001,7 +3006,7 @@
           },
           "events": {
             "type": "array",
-            "description": "Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO.",
+            "description": "Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.",
             "example": [
               "MESSAGE_RECEIVED"
             ],

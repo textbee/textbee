@@ -24,6 +24,8 @@ export interface DeviceAlertSettings {
    * Null until the first run of the check sets it.
    */
   alertsSince: Date | null
+  /** Start of the last run of the check. Null before the first run. */
+  lastRunAt: Date | null
 }
 
 type NumberKey =
@@ -109,5 +111,6 @@ export function resolveDeviceAlertSettings(
       : [],
     channels,
     alertsSince: dateOrNull(raw.alertsSince),
+    lastRunAt: dateOrNull(raw.lastRunAt),
   }
 }

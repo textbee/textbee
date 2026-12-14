@@ -50,6 +50,7 @@ import { AuthService } from './auth.service'
 import { resolveRequestContext } from '../common/request-context'
 import { UsersService } from '../users/users.service'
 import { CanModifyApiKey } from './guards/can-modify-api-key.guard'
+import { LoginSessionGuard } from './guards/login-session.guard'
 import { EmailCorrectionService } from './email-correction.service'
 import { DEVICE_LINK_KEY_SOURCE } from './schemas/api-key.schema'
 import { ModuleRef } from '@nestjs/core'
@@ -398,7 +399,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Change your notification preferences',
     description:
-      'Turns the email for a device that goes offline on or off, and product emails. Both are on until you turn them off.',
+      'Turns the email for a device that goes offline on or off, and product emails. Both are on until you turn them off. Dashboard login only: a request with an API key is refused.',
   })
   @ApiResponse({
     status: 200,
@@ -409,10 +410,12 @@ export class AuthController {
     status: 400,
     description: 'Neither field was sent, or a field is not true or false.',
   })
-  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 401,
+    description: 'No dashboard login, or an API key was sent.',
+  })
   @ApiBearerAuth()
-  @ApiSecurity('x-api-key')
-  @UseGuards(AuthGuard)
+  @UseGuards(LoginSessionGuard, AuthGuard)
   @Patch('/notification-preferences')
   async updateNotificationPreferences(
     @Body() input: NotificationPreferencesInputDTO,

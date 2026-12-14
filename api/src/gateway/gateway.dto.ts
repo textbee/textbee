@@ -899,6 +899,14 @@ export class DeviceOfflineAlertDTO {
       'Why no alert went out: turned-off, old-build, switch-off, account, plan or repeat (an alert for this device went out a short time ago).',
   })
   skipped?: string
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'Only when skipped is repeat: the time after which the alert goes out if the device is still offline.',
+  })
+  retryAt?: Date
 }
 
 export class OfflineAlertsInputDTO {

@@ -33,7 +33,7 @@ export class CreateWebhookDto {
     isArray: true,
     enum: WebhookEvent,
     description:
-      'Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO.',
+      'Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.',
     example: [WebhookEvent.MESSAGE_RECEIVED],
   })
   events: WebhookEvent[]

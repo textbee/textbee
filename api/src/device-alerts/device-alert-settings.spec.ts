@@ -20,21 +20,24 @@ describe('resolveDeviceAlertSettings', () => {
       plans: [],
       channels: CHANNELS,
       alertsSince: null,
+      lastRunAt: null,
     })
   })
 
-  it('reads alertsSince only as a valid date', () => {
-    const since = new Date('2026-12-14T00:00:00Z')
-    expect(
-      resolveDeviceAlertSettings({ alertsSince: since }, CHANNELS).alertsSince,
-    ).toEqual(since)
-    for (const wrong of ['2026-12-14', new Date('nope'), 0]) {
+  it.each(['alertsSince', 'lastRunAt'] as const)(
+    'reads %s only as a valid date',
+    (key) => {
+      const since = new Date('2026-12-14T00:00:00Z')
       expect(
-        resolveDeviceAlertSettings({ alertsSince: wrong }, CHANNELS)
-          .alertsSince,
-      ).toBeNull()
-    }
-  })
+        resolveDeviceAlertSettings({ [key]: since }, CHANNELS)[key],
+      ).toEqual(since)
+      for (const wrong of ['2026-12-14', new Date('nope'), 0]) {
+        expect(
+          resolveDeviceAlertSettings({ [key]: wrong }, CHANNELS)[key],
+        ).toBeNull()
+      }
+    },
+  )
 
   it('keeps stored values inside their ranges', () => {
     const settings = resolveDeviceAlertSettings(

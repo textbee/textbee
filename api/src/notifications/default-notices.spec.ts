@@ -503,10 +503,14 @@ describe('account notices', () => {
       title: 'Office (samsung SM-A346E) is offline.',
       body: 'It last connected on {{devices.offlineSince}}. Messages wait until it reconnects.',
       actions: [{ label: 'Show devices', href: '/dashboard', target: 'self' }],
+      dismissible: true,
     })
     expect(notice.values).toEqual({
       'devices.offlineSince': '2030-04-10T09:30:00.000Z',
     })
+    expect(
+      DEFAULT_NOTICES.find((n) => n.key === 'device-offline')?.dismiss,
+    ).toEqual({ enabled: true, mode: 'snooze', snoozeHours: 24 })
   })
 
   it('shows no offline notice without an open alert', () => {

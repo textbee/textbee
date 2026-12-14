@@ -63,6 +63,8 @@ const build = (
     /** Every device of the account. */
     devices?: any[]
     promotion?: any
+    /** The device alert settings document. */
+    alertSettings?: any
   } = {},
 ) => {
   const subscriptionModel: any = {
@@ -118,6 +120,12 @@ const build = (
     getLivePromotionWithin: jest.fn().mockResolvedValue(over.promotion ?? null),
   }
 
+  const deviceAlertSettingModel: any = {
+    findOne: jest
+      .fn()
+      .mockImplementation(() => chain(over.alertSettings ?? null)),
+  }
+
   const loader = new NotificationContextLoader(
     subscriptionModel,
     planModel,
@@ -126,9 +134,11 @@ const build = (
     deviceModel,
     billingService,
     checkoutPromotion,
+    deviceAlertSettingModel,
   )
   return {
     loader,
+    deviceAlertSettingModel,
     subscriptionModel,
     planModel,
     userModel,
@@ -565,6 +575,54 @@ describe('sending attributes', () => {
     })
 
     expect(context['sending.needsSmsPermission']).toBeUndefined()
+  })
+})
+
+describe('offline devices are read live', () => {
+  const input = {
+    user: account(),
+    settings,
+    now: NOW,
+    referenced: ['devices.offlineCount'],
+    values: ['devices.offlineName'],
+  }
+  const alert = {
+    since: new Date('2026-09-27T08:00:00.000Z'),
+    channels: ['email', 'inApp'],
+  }
+  const devices = [
+    { name: 'Office', enabled: true, offlineAlert: alert },
+    { name: 'Shop', enabled: false, offlineAlert: alert },
+  ]
+
+  it('counts devices that are on and whose alert went to the dashboard', async () => {
+    const t = build({ devices })
+
+    const { context, values } = await t.loader.build(input)
+
+    expect(context['devices.offlineCount']).toBe(1)
+    expect(values['devices.offlineName']).toBe('Office')
+    expect(
+      t.deviceModel.find.mock.results[0].value.select,
+    ).toHaveBeenCalledWith(expect.stringContaining('enabled'))
+    expect(t.deviceAlertSettingModel.findOne).toHaveBeenCalledWith({
+      key: 'default',
+    })
+  })
+
+  it.each([
+    ['alerts are off', { enabled: false }],
+    [
+      'the dashboard channel is off',
+      { channels: { inApp: { enabled: false } } },
+    ],
+  ])('counts none when %s', async (_name, alertSettings) => {
+    const t = build({ devices, alertSettings })
+
+    const { context, values } = await t.loader.build(input)
+
+    expect(context['devices.offlineCount']).toBe(0)
+    expect(values['devices.offlineName']).toBeUndefined()
   })
 })
 

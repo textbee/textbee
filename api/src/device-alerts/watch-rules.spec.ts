@@ -1,7 +1,10 @@
 import { resolveDeviceAlertSettings } from './device-alert-settings'
+import { PERIODIC_JOB_MIN_VERSION_CODE } from '../gateway/tasks/heartbeat-check.task'
 import {
   alertVersionCode,
+  offlineAfterMs,
   offlineBefore,
+  repeatEndsAt,
   watchSkipReason,
   watchWindowStart,
   withinRepeatWindow,
@@ -144,6 +147,43 @@ describe('watchSkipReason', () => {
       const freeOnly = resolveDeviceAlertSettings({ plans: ['free'] }, {})
       expect(reason(device(), account, null, freeOnly)).toBeNull()
     })
+  })
+})
+
+describe('offlineAfterMs', () => {
+  const slow = (periodicJobMinutes: number) =>
+    device({
+      appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
+      configOverrides: { periodicJobMinutes },
+    })
+
+  it('is the setting for a device that reports often', () => {
+    expect(offlineAfterMs(device(), settings)).toBe(120 * MINUTE_MS)
+    expect(offlineAfterMs(slow(15), settings)).toBe(120 * MINUTE_MS)
+  })
+
+  it('is the job period plus grace when that is longer', () => {
+    expect(offlineAfterMs(slow(180), settings)).toBe(195 * MINUTE_MS)
+  })
+
+  it('keeps a device with a 180 minute period online until its own limit', () => {
+    expect(reason({ ...slow(180), lastHeartbeat: ago(195) })).toBe(
+      'not-offline',
+    )
+    expect(reason({ ...slow(180), lastHeartbeat: ago(196) })).toBeNull()
+  })
+
+  it('ignores the period on a build without the periodic job', () => {
+    const old = device({ configOverrides: { periodicJobMinutes: 180 } })
+    expect(reason({ ...old, lastHeartbeat: ago(150) })).toBeNull()
+  })
+})
+
+describe('repeatEndsAt', () => {
+  it('is the last alert plus repeatAfterMinutes', () => {
+    expect(
+      repeatEndsAt(device({ offlineAlertNotifiedAt: ago(200) }), settings),
+    ).toEqual(ago(200 - 360))
   })
 })
 

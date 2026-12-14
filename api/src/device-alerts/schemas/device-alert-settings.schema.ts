@@ -43,6 +43,11 @@ export class DeviceAlertSetting {
   @Prop({ type: Date })
   alertsSince?: Date
 
+  // Start of the last run of the check. Written by this API. A longer gap than
+  // RUN_GAP_MS moves alertsSince to the next run.
+  @Prop({ type: Date })
+  lastRunAt?: Date
+
   @Prop({ type: Date })
   updatedAt?: Date
 

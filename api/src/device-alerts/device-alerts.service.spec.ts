@@ -3,11 +3,17 @@ import {
   DeviceAlertsService,
   OFFLINE_CHECK_BATCH,
 } from './device-alerts.service'
+import { PERIODIC_JOB_MIN_VERSION_CODE } from '../gateway/tasks/heartbeat-check.task'
 import { DeviceAlertChannel } from './channels/device-alert-channel'
 
 const NOW = new Date('2026-12-14T12:00:00Z')
 const MINUTE_MS = 60 * 1000
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * MINUTE_MS)
+const FRESH_QUERY = (since: Date) => ({
+  'offlineAlert.since': null,
+  lastHeartbeat: { $gte: since, $lt: ago(120) },
+  user: { $ne: null },
+})
 
 // A mongoose query: every builder returns itself, lean() gives the result
 const query = (result: unknown) => {
@@ -54,11 +60,18 @@ describe('DeviceAlertsService', () => {
   let webhook: jest.Mocked<DeviceAlertChannel>
   let service: DeviceAlertsService
   let settingsDoc: Record<string, unknown> | null
+  // What the two device queries return
+  let fresh: Record<string, unknown>[]
+  let due: Record<string, unknown>[]
 
   beforeEach(() => {
     settingsDoc = {}
+    fresh = [device()]
+    due = []
     deviceModel = {
-      find: jest.fn(() => query([device()])),
+      find: jest.fn((filter: Record<string, unknown>) =>
+        query(filter['offlineAlert.retryAt'] ? due : fresh),
+      ),
       updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
       findOneAndUpdate: jest.fn(() => query(null)),
     }
@@ -69,11 +82,16 @@ describe('DeviceAlertsService', () => {
       ),
     }
     subscriptionModel = { find: jest.fn(() => query([])) }
-    // Alerts started a month ago unless a test says otherwise
+    // Alerts started a month ago and the last run was 5 minutes ago, unless
+    // a test says otherwise
     settingsModel = {
       findOne: jest.fn(() =>
         query(
-          settingsDoc && { alertsSince: ago(30 * 24 * 60), ...settingsDoc },
+          settingsDoc && {
+            alertsSince: ago(30 * 24 * 60),
+            lastRunAt: ago(5),
+            ...settingsDoc,
+          },
         ),
       ),
       updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
@@ -108,10 +126,64 @@ describe('DeviceAlertsService', () => {
       expect(summary).toMatchObject({ started: true, candidates: 0 })
       expect(settingsModel.updateOne).toHaveBeenCalledWith(
         { key: 'default' },
-        { $set: { alertsSince: NOW } },
+        { $set: { lastRunAt: NOW, alertsSince: NOW } },
         { upsert: true },
       )
       expect(deviceModel.find).not.toHaveBeenCalled()
+    })
+
+    it('starts alerts again after a gap between runs, and checks nothing then', async () => {
+      // The API was down for 2.5 hours: no heartbeat could land
+      settingsDoc = { alertsSince: ago(30 * 24 * 60), lastRunAt: ago(150) }
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary).toMatchObject({ started: true, alerted: 0 })
+      expect(settingsModel.updateOne).toHaveBeenCalledWith(
+        { key: 'default' },
+        { $set: { lastRunAt: NOW, alertsSince: NOW } },
+        { upsert: true },
+      )
+      expect(deviceModel.find).not.toHaveBeenCalled()
+      expect(email.offline).not.toHaveBeenCalled()
+    })
+
+    it('treats a missing last run as a gap', async () => {
+      settingsDoc = { alertsSince: ago(600), lastRunAt: undefined }
+
+      await expect(service.checkOffline(NOW)).resolves.toMatchObject({
+        started: true,
+      })
+      expect(deviceModel.find).not.toHaveBeenCalled()
+    })
+
+    it('alerts only devices that reported after a restart', async () => {
+      // Restarted 130 minutes ago
+      settingsDoc = { alertsSince: ago(130) }
+      fresh = [device({ lastHeartbeat: ago(131) })]
+
+      expect(await service.checkOffline(NOW)).toMatchObject({
+        alerted: 0,
+        skipped: { 'silent-too-long': 1 },
+      })
+      expect(deviceModel.find).toHaveBeenCalledWith(FRESH_QUERY(ago(130)))
+
+      // Beat once after the restart, then quiet for more than 120 minutes
+      fresh = [device({ lastHeartbeat: ago(125) })]
+      expect((await service.checkOffline(NOW)).alerted).toBe(1)
+    })
+
+    it('records the run and goes on after a short gap', async () => {
+      settingsDoc = { lastRunAt: ago(14) }
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary).toMatchObject({ started: false, alerted: 1 })
+      expect(settingsModel.updateOne).toHaveBeenCalledWith(
+        { key: 'default' },
+        { $set: { lastRunAt: NOW } },
+        { upsert: true },
+      )
     })
 
     it('does not start alerts while they are off', async () => {
@@ -128,18 +200,12 @@ describe('DeviceAlertsService', () => {
 
       await service.checkOffline(NOW)
 
-      expect(deviceModel.find).toHaveBeenCalledWith({
-        'offlineAlert.since': null,
-        lastHeartbeat: { $gte: ago(600), $lt: ago(120) },
-      })
-      expect(settingsModel.updateOne).not.toHaveBeenCalled()
+      expect(deviceModel.find).toHaveBeenCalledWith(FRESH_QUERY(ago(600)))
     })
 
     it('never alerts a device offline since before alertsSince', async () => {
       settingsDoc = { alertsSince: ago(600) }
-      deviceModel.find.mockReturnValue(
-        query([device({ lastHeartbeat: ago(601) })]),
-      )
+      fresh = [device({ lastHeartbeat: ago(601) })]
 
       const summary = await service.checkOffline(NOW)
 
@@ -149,9 +215,7 @@ describe('DeviceAlertsService', () => {
 
     it('alerts a device that went offline after alertsSince', async () => {
       settingsDoc = { alertsSince: ago(600) }
-      deviceModel.find.mockReturnValue(
-        query([device({ lastHeartbeat: ago(599) })]),
-      )
+      fresh = [device({ lastHeartbeat: ago(599) })]
 
       const summary = await service.checkOffline(NOW)
 
@@ -162,13 +226,44 @@ describe('DeviceAlertsService', () => {
     it('reads only devices without an episode, silent inside the window', async () => {
       await service.checkOffline(NOW)
 
-      expect(deviceModel.find).toHaveBeenCalledWith({
-        'offlineAlert.since': null,
-        lastHeartbeat: { $gte: ago(7 * 24 * 60), $lt: ago(120) },
-      })
-      const q = deviceModel.find.mock.results[0].value
+      expect(deviceModel.find).toHaveBeenCalledWith(
+        FRESH_QUERY(ago(7 * 24 * 60)),
+      )
+      const q = deviceModel.find.mock.results[1].value
       expect(q.sort).toHaveBeenCalledWith({ lastHeartbeat: 1 })
       expect(q.limit).toHaveBeenCalledWith(OFFLINE_CHECK_BATCH)
+    })
+
+    it('reads repeat episodes whose wait is over', async () => {
+      await service.checkOffline(NOW)
+
+      expect(deviceModel.find).toHaveBeenCalledWith({
+        'offlineAlert.retryAt': { $lte: NOW },
+        user: { $ne: null },
+      })
+      const q = deviceModel.find.mock.results[0].value
+      expect(q.sort).toHaveBeenCalledWith({ 'offlineAlert.retryAt': 1 })
+      expect(q.limit).toHaveBeenCalledWith(OFFLINE_CHECK_BATCH)
+    })
+
+    it('waits for the job period of a device that reports less often', async () => {
+      const slow = {
+        appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
+        configOverrides: { periodicJobMinutes: 180 },
+      }
+      // Its limit is 180 + 15 minutes, past the 120 of the setting
+      fresh = [device({ ...slow, lastHeartbeat: ago(150) })]
+
+      let summary = await service.checkOffline(NOW)
+
+      expect(summary).toMatchObject({ alerted: 0, waiting: 1, skipped: {} })
+      expect(deviceModel.updateOne).not.toHaveBeenCalled()
+
+      fresh = [device({ ...slow, lastHeartbeat: ago(200) })]
+      summary = await service.checkOffline(NOW)
+
+      expect(summary.alerted).toBe(1)
+      expect(email.offline).toHaveBeenCalledTimes(1)
     })
 
     it('opens one episode and alerts every channel that is on', async () => {
@@ -214,9 +309,7 @@ describe('DeviceAlertsService', () => {
     })
 
     it('records a skipped episode for a device that is not watched', async () => {
-      deviceModel.find.mockReturnValue(
-        query([device({ offlineAlertsEnabled: false })]),
-      )
+      fresh = [device({ offlineAlertsEnabled: false })]
 
       const summary = await service.checkOffline(NOW)
 
@@ -232,26 +325,121 @@ describe('DeviceAlertsService', () => {
       expect(email.offline).not.toHaveBeenCalled()
     })
 
-    it('sends no new alert inside the repeat window', async () => {
-      deviceModel.find.mockReturnValue(
-        query([device({ offlineAlertNotifiedAt: ago(200) })]),
-      )
+    it('sends no new alert inside the repeat window, and holds when to retry', async () => {
+      fresh = [device({ offlineAlertNotifiedAt: ago(200) })]
 
       const summary = await service.checkOffline(NOW)
 
       expect(summary.skipped).toEqual({ repeat: 1 })
       expect(email.offline).not.toHaveBeenCalled()
       // The episode opens, so the device leaves the query until it is back
+      // or the window of the last alert ends (200 minutes ago + 360)
       expect(deviceModel.updateOne.mock.calls[0][1].$set.offlineAlert).toEqual({
         since: ago(180),
         skipped: 'repeat',
+        retryAt: ago(-160),
       })
     })
 
-    it('alerts again once the repeat window has passed', async () => {
-      deviceModel.find.mockReturnValue(
-        query([device({ offlineAlertNotifiedAt: ago(400) })]),
+    it('alerts a device that died again soon after a short reconnect', async () => {
+      // Alerted 300 minutes ago, back for a short time, quiet for 130 minutes
+      const quiet = device({
+        lastHeartbeat: ago(130),
+        offlineAlertNotifiedAt: ago(300),
+      })
+      fresh = [quiet]
+
+      await service.checkOffline(NOW)
+
+      const episode = deviceModel.updateOne.mock.calls[0][1].$set.offlineAlert
+      expect(episode).toEqual({
+        since: ago(130),
+        skipped: 'repeat',
+        retryAt: ago(-60),
+      })
+      expect(email.offline).not.toHaveBeenCalled()
+
+      // The next run after the window: the retry query finds it
+      const later = new Date(ago(-61))
+      settingsDoc = { lastRunAt: ago(-56) }
+      fresh = []
+      due = [{ ...quiet, offlineAlert: episode }]
+      deviceModel.updateOne.mockClear()
+
+      const summary = await service.checkOffline(later)
+
+      expect(summary.alerted).toBe(1)
+      expect(deviceModel.updateOne).toHaveBeenCalledWith(
+        {
+          _id: deviceId,
+          'offlineAlert.retryAt': ago(-60),
+          lastHeartbeat: ago(130),
+        },
+        {
+          $set: {
+            offlineAlert: {
+              since: ago(130),
+              notifiedAt: later,
+              channels: ['email', 'inApp', 'webhook'],
+            },
+            offlineAlertNotifiedAt: later,
+          },
+        },
+        { timestamps: false },
       )
+      expect(email.offline).toHaveBeenCalledWith(
+        expect.objectContaining({ offlineSince: ago(130), occurredAt: later }),
+      )
+    })
+
+    it('records why a due repeat episode still sends nothing', async () => {
+      due = [
+        device({
+          offlineAlertsEnabled: false,
+          offlineAlertNotifiedAt: ago(400),
+          offlineAlert: {
+            since: ago(180),
+            skipped: 'repeat',
+            retryAt: ago(40),
+          },
+        }),
+      ]
+      fresh = []
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary.skipped).toEqual({ 'switch-off': 1 })
+      expect(deviceModel.updateOne).toHaveBeenCalledWith(
+        expect.objectContaining({ 'offlineAlert.retryAt': ago(40) }),
+        { $set: { offlineAlert: { since: ago(180), skipped: 'switch-off' } } },
+        { timestamps: false },
+      )
+    })
+
+    it('skips a device whose account is gone', async () => {
+      userModel.find.mockReturnValue(query([]))
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary).toMatchObject({ alerted: 0, skipped: { account: 1 } })
+      expect(email.offline).not.toHaveBeenCalled()
+    })
+
+    it('goes on with the other devices when one fails', async () => {
+      const otherId = new Types.ObjectId()
+      fresh = [device({ user: 'not-an-id' }), device({ _id: otherId })]
+      deviceModel.updateOne
+        .mockRejectedValueOnce(new Error('bad doc'))
+        .mockResolvedValue({ modifiedCount: 1 })
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary).toMatchObject({ candidates: 2, failed: 1, alerted: 1 })
+      expect(userModel.find).toHaveBeenCalledWith({ _id: { $in: [userId] } })
+    })
+
+    it('alerts again once the repeat window has passed', async () => {
+      fresh = [device({ offlineAlertNotifiedAt: ago(400) })]
 
       const summary = await service.checkOffline(NOW)
 
@@ -302,27 +490,40 @@ describe('DeviceAlertsService', () => {
     })
   })
 
-  describe('closeEpisode', () => {
-    const episode = (alert: Record<string, unknown>) =>
-      query({ ...device(), offlineAlert: { since: ago(180), ...alert } })
+  describe('episodeClosed', () => {
+    // The device as the heartbeat write found it
+    let previous: any
+    const episode = (alert: Record<string, unknown>) => {
+      previous = { ...device(), offlineAlert: { since: ago(180), ...alert } }
+    }
 
-    it('clears the episode with one conditional update', async () => {
-      await service.closeEpisode(deviceId, NOW)
+    it('writes nothing itself: the heartbeat write closed the episode', async () => {
+      episode({ notifiedAt: ago(100), channels: ['webhook'] })
 
-      expect(deviceModel.findOneAndUpdate).toHaveBeenCalledWith(
-        { _id: deviceId, offlineAlert: { $exists: true } },
-        { $unset: { offlineAlert: 1 } },
-        expect.objectContaining({ timestamps: false }),
+      service.episodeClosed(previous, NOW)
+      await flush()
+
+      expect(deviceModel.updateOne).not.toHaveBeenCalled()
+      expect(deviceModel.findOneAndUpdate).not.toHaveBeenCalled()
+      expect(webhook.online).toHaveBeenCalledWith(
+        expect.objectContaining({
+          device: {
+            _id: deviceId,
+            user: userId,
+            name: 'Office',
+            brand: undefined,
+            model: undefined,
+            lastHeartbeat: NOW,
+          },
+        }),
       )
     })
 
     it('sends back online on the channels that sent the alert', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ notifiedAt: ago(100), channels: ['email', 'webhook'] }),
-      )
+      episode({ notifiedAt: ago(100), channels: ['email', 'webhook'] })
       settingsDoc = { channels: { email: { backOnline: true } } }
 
-      await service.closeEpisode(deviceId, NOW)
+      service.episodeClosed(previous, NOW)
       await flush()
 
       for (const c of [email, webhook]) {
@@ -337,9 +538,7 @@ describe('DeviceAlertsService', () => {
     })
 
     it('skips a channel whose back-online switch is off', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ notifiedAt: ago(100), channels: ['email', 'webhook'] }),
-      )
+      episode({ notifiedAt: ago(100), channels: ['email', 'webhook'] })
       settingsDoc = {
         channels: {
           email: { backOnline: false },
@@ -347,7 +546,7 @@ describe('DeviceAlertsService', () => {
         },
       }
 
-      await service.closeEpisode(deviceId, NOW)
+      service.episodeClosed(previous, NOW)
       await flush()
 
       expect(email.online).not.toHaveBeenCalled()
@@ -355,12 +554,10 @@ describe('DeviceAlertsService', () => {
     })
 
     it('skips a channel that did not send the alert', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ notifiedAt: ago(100), channels: ['email'] }),
-      )
+      episode({ notifiedAt: ago(100), channels: ['email'] })
       settingsDoc = { channels: { email: { backOnline: true } } }
 
-      await service.closeEpisode(deviceId, NOW)
+      service.episodeClosed(previous, NOW)
       await flush()
 
       expect(email.online).toHaveBeenCalled()
@@ -368,11 +565,9 @@ describe('DeviceAlertsService', () => {
     })
 
     it('sends nothing for a skipped episode', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ skipped: 'repeat' }),
-      )
+      episode({ skipped: 'repeat' })
 
-      await service.closeEpisode(deviceId, NOW)
+      service.episodeClosed(previous, NOW)
       await flush()
 
       expect(settingsModel.findOne).not.toHaveBeenCalled()
@@ -380,53 +575,49 @@ describe('DeviceAlertsService', () => {
     })
 
     it('sends nothing when alerts are off', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ notifiedAt: ago(100), channels: ['webhook'] }),
-      )
+      episode({ notifiedAt: ago(100), channels: ['webhook'] })
       settingsDoc = { enabled: false }
 
-      await service.closeEpisode(deviceId, NOW)
+      service.episodeClosed(previous, NOW)
       await flush()
 
       expect(webhook.online).not.toHaveBeenCalled()
     })
 
     it('sends nothing to a banned account', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ notifiedAt: ago(100), channels: ['webhook'] }),
-      )
+      episode({ notifiedAt: ago(100), channels: ['webhook'] })
       userModel.findById.mockReturnValue(query({ _id: userId, isBanned: true }))
 
-      await service.closeEpisode(deviceId, NOW)
+      service.episodeClosed(previous, NOW)
       await flush()
 
       expect(webhook.online).not.toHaveBeenCalled()
     })
 
     it('never throws into the heartbeat', async () => {
-      deviceModel.findOneAndUpdate.mockImplementation(() => {
+      expect(() => service.episodeClosed(null, NOW)).not.toThrow()
+
+      episode({ notifiedAt: ago(100), channels: ['webhook'] })
+      webhook.online.mockRejectedValue(new Error('queue down'))
+      expect(() => service.episodeClosed(previous, NOW)).not.toThrow()
+      await flush()
+      await flush()
+
+      settingsModel.findOne.mockImplementation(() => {
         throw new Error('db down')
       })
-      await expect(service.closeEpisode(deviceId, NOW)).resolves.toBeUndefined()
-
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ notifiedAt: ago(100), channels: ['webhook'] }),
-      )
-      webhook.online.mockRejectedValue(new Error('queue down'))
-      await expect(service.closeEpisode(deviceId, NOW)).resolves.toBeUndefined()
+      expect(() => service.episodeClosed(previous, NOW)).not.toThrow()
       await flush()
     })
 
     it('does not wait for the back-online messages', async () => {
-      deviceModel.findOneAndUpdate.mockReturnValue(
-        episode({ notifiedAt: ago(100), channels: ['webhook'] }),
-      )
+      episode({ notifiedAt: ago(100), channels: ['webhook'] })
       let release: () => void = () => undefined
       settingsModel.findOne.mockReturnValue({
         lean: () => new Promise((resolve) => (release = () => resolve(null))),
       })
 
-      await service.closeEpisode(deviceId, NOW)
+      service.episodeClosed(previous, NOW)
 
       expect(webhook.online).not.toHaveBeenCalled()
       release()

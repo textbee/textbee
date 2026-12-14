@@ -873,6 +873,10 @@ export class GatewayService {
     if ((updateData.enabled !== undefined && !stillOff) || apiKeyId) {
       update.$unset = { ...(update.$unset as object), ...DISCONNECT_RECORD_UNSET }
     }
+    // A device turned off has no offline alert, so its banner goes too
+    if (updateData.enabled === false) {
+      update.$unset = { ...(update.$unset as object), offlineAlert: 1 }
+    }
 
     // A call of the revoked key that passed auth just before the disconnect
     // changes nothing: a real reconnect always comes with a new key. Such a
@@ -3484,8 +3488,16 @@ export class GatewayService {
       updateData.appVersionLastSeenAt = now
     }
 
-    const update = () =>
-      this.withFlapCount(this.tokenUpdate(device, pushToken, updateData), versionChange)
+    // The device is back: the same write closes its offline episode, so the
+    // offline check cannot open one in between
+    const update = () => {
+      const next = this.withFlapCount(
+        this.tokenUpdate(device, pushToken, updateData),
+        versionChange,
+      )
+      next.$unset = { ...(next.$unset as object), offlineAlert: 1 }
+      return next
+    }
     // A dashboard disconnect between the read and the write: the filter
     // holds the same rules, and on no match the write runs again without
     // those fields
@@ -3501,7 +3513,7 @@ export class GatewayService {
           ],
         }
     const guarded = !!ownerGuard && PUSH_OWNER_FIELDS.some((field) => field in updateData)
-    const written = guarded
+    let written = guarded
       ? await this.deviceModel.findOneAndUpdate(
           { _id: deviceId, ...ownerGuard } as Record<string, unknown>,
           update(),
@@ -3509,16 +3521,17 @@ export class GatewayService {
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())
     if (guarded && !written) {
       dropPushOwner()
-      await this.deviceModel.findByIdAndUpdate(deviceId, update())
+      written = await this.deviceModel.findByIdAndUpdate(deviceId, update())
     }
 
     if (appVersionChanged) {
       this.userRollup.refreshQuietly(device.user as any)
     }
 
-    // The device is back: close its offline episode. Never throws.
-    if (device.offlineAlert) {
-      await this.deviceAlerts?.closeEpisode(device._id, now)
+    // The write returns the device before it: an episode there just closed.
+    // Never throws.
+    if (written?.offlineAlert) {
+      this.deviceAlerts?.episodeClosed(written as any, now)
     }
 
     // The first phone id a device hears stays until a sign-in connect replaces it
@@ -3903,6 +3916,7 @@ export class GatewayService {
           ownerInstallId: 1,
           dispatchBusyUntil: 1,
           dispatchPriorityBusyUntil: 1,
+          offlineAlert: 1,
           ...(!record && DISCONNECT_RECORD_UNSET),
         },
       },

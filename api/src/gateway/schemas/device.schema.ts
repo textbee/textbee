@@ -323,6 +323,7 @@ export class Device {
       notifiedAt: Date,
       channels: [String],
       skipped: String,
+      retryAt: Date,
       _id: false,
     },
     default: undefined,
@@ -332,6 +333,8 @@ export class Device {
     notifiedAt?: Date
     channels?: string[]
     skipped?: string
+    // Only on a 'repeat' episode: the check alerts once this time is past
+    retryAt?: Date
   }
 
   // Last time an offline alert went out; kept after the episode ends, for the repeat window
@@ -543,3 +546,4 @@ DeviceSchema.index({ user: 1 })
 // Serves the offline check: devices without an open episode whose last
 // heartbeat is in the watch range. Build on Atlas before deploying.
 DeviceSchema.index({ 'offlineAlert.since': 1, lastHeartbeat: 1 })
+DeviceSchema.index({ 'offlineAlert.retryAt': 1 }, { sparse: true })

@@ -57,7 +57,7 @@ export class DeviceOfflineCheckTask implements OnModuleDestroy {
       const summary = await this.deviceAlerts.checkOffline(new Date())
       if (summary.started) {
         this.logger.log(
-          'Device offline check: alerts start now (alertsSince set)',
+          'Device offline check: alerts start now (first run or first after a gap, alertsSince set)',
         )
       }
       if (summary.candidates) {
@@ -65,7 +65,7 @@ export class DeviceOfflineCheckTask implements OnModuleDestroy {
           .map(([reason, count]) => `${reason}=${count}`)
           .join(' ')
         this.logger.log(
-          `Device offline check: ${summary.candidates} candidate(s), ${summary.alerted} alerted, ${summary.raced} raced, skipped ${skipped || 'none'}`,
+          `Device offline check: ${summary.candidates} candidate(s), ${summary.alerted} alerted, ${summary.waiting} waiting, ${summary.raced} raced, ${summary.failed} failed, skipped ${skipped || 'none'}`,
         )
       }
       pingJob(MonitoredJob.deviceOfflineCheck)

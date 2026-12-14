@@ -187,6 +187,8 @@ export const DEFAULT_NOTICES: DefaultNotice[] = [
     tone: 'warning',
     icon: 'wifi-off',
     audience: is('devices.offlineCount', 1, 'gte'),
+    // Comes back after a day while the device is still offline
+    dismiss: { enabled: true, mode: 'snooze', snoozeHours: 24 },
     variants: [
       {
         id: 'v1',

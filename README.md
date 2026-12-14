@@ -283,6 +283,8 @@ Get events on your server the moment they happen. Create a subscription in the d
 | `DEVICE_OFFLINE` | A device stopped reporting and its offline alert went out |
 | `DEVICE_ONLINE` | That device reported again |
 
+`DEVICE_ONLINE` does not follow every `DEVICE_OFFLINE`. It does not come when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read `lastHeartbeat` in the device list to see whether a device reports again.
+
 Every delivery carries an `X-Signature` header: the HMAC-SHA256 of the raw body, keyed with the subscription's signing secret. Verify it before you trust the payload.
 
 ```js

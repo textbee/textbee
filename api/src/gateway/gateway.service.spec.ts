@@ -142,7 +142,7 @@ describe('GatewayService', () => {
   }
 
   const mockDeviceAlerts = {
-    closeEpisode: jest.fn().mockResolvedValue(undefined),
+    episodeClosed: jest.fn(),
   }
 
   beforeEach(async () => {
@@ -6247,6 +6247,7 @@ describe('GatewayService', () => {
       expect(update.$unset).toEqual({
         fcmTokenInvalidatedAt: 1,
         fcmTokenInvalidReason: 1,
+        offlineAlert: 1,
       })
       expect(update.$set).not.toHaveProperty('fcmToken')
     })
@@ -6644,19 +6645,50 @@ describe('GatewayService', () => {
       mockDeviceModel.findOneAndUpdate.mockResolvedValue({ _id: deviceId })
     })
 
-    it('closes the open episode when the device sends a heartbeat', async () => {
+    const heartbeatWrite = () =>
+      mockDeviceModel.findByIdAndUpdate.mock.calls[0][1]
+
+    it('closes the open episode in the heartbeat write itself', async () => {
       const since = new Date('2026-12-14T08:00:00Z')
-      mockDeviceModel.findById.mockResolvedValue({
+      const before = {
         _id: deviceId,
         user: 'user_1',
         offlineAlert: { since, notifiedAt: new Date(), channels: ['email'] },
-      })
+      }
+      mockDeviceModel.findById.mockResolvedValue(before)
+      mockDeviceModel.findByIdAndUpdate.mockResolvedValue(before)
 
       await service.heartbeat(deviceId, {} as any)
 
-      expect(mockDeviceAlerts.closeEpisode).toHaveBeenCalledTimes(1)
-      expect(mockDeviceAlerts.closeEpisode).toHaveBeenCalledWith(
-        deviceId,
+      expect(heartbeatWrite().$unset).toMatchObject({ offlineAlert: 1 })
+      expect(mockDeviceAlerts.episodeClosed).toHaveBeenCalledTimes(1)
+      expect(mockDeviceAlerts.episodeClosed).toHaveBeenCalledWith(
+        before,
+        expect.any(Date),
+      )
+    })
+
+    it('closes an episode the check opened after the heartbeat read the device', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+      })
+      const written = {
+        _id: deviceId,
+        user: 'user_1',
+        offlineAlert: {
+          since: new Date(),
+          notifiedAt: new Date(),
+          channels: ['inApp'],
+        },
+      }
+      mockDeviceModel.findByIdAndUpdate.mockResolvedValue(written)
+
+      await service.heartbeat(deviceId, {} as any)
+
+      expect(heartbeatWrite().$unset).toMatchObject({ offlineAlert: 1 })
+      expect(mockDeviceAlerts.episodeClosed).toHaveBeenCalledWith(
+        written,
         expect.any(Date),
       )
     })
@@ -6669,7 +6701,7 @@ describe('GatewayService', () => {
 
       await service.heartbeat(deviceId, {} as any)
 
-      expect(mockDeviceAlerts.closeEpisode).not.toHaveBeenCalled()
+      expect(mockDeviceAlerts.episodeClosed).not.toHaveBeenCalled()
     })
 
     it('does not close an episode on a dashboard device update', async () => {
@@ -6683,7 +6715,34 @@ describe('GatewayService', () => {
         .updateDevice(deviceId, { name: 'Office' } as any)
         .catch(() => undefined)
 
-      expect(mockDeviceAlerts.closeEpisode).not.toHaveBeenCalled()
+      expect(mockDeviceAlerts.episodeClosed).not.toHaveBeenCalled()
+      expect(
+        mockDeviceModel.findByIdAndUpdate.mock.calls[0]?.[1]?.$unset
+          ?.offlineAlert,
+      ).toBeUndefined()
+    })
+
+    it('removes the open episode when the owner turns the device off', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+        enabled: true,
+        offlineAlert: {
+          since: new Date(),
+          notifiedAt: new Date(),
+          channels: ['inApp'],
+        },
+      })
+
+      await service
+        .updateDevice(deviceId, { enabled: false } as any)
+        .catch(() => undefined)
+
+      expect(
+        mockDeviceModel.findByIdAndUpdate.mock.calls[0][1].$unset,
+      ).toMatchObject({
+        offlineAlert: 1,
+      })
     })
 
     it('stores the switch of a device', async () => {

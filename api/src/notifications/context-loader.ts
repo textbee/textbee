@@ -15,6 +15,13 @@ import {
   Subscription,
   SubscriptionDocument,
 } from '../billing/schemas/subscription.schema'
+import { IN_APP_ALERT_DEFAULTS } from '../device-alerts/channels/in-app.channel'
+import { resolveDeviceAlertSettings } from '../device-alerts/device-alert-settings'
+import {
+  DEVICE_ALERT_SETTINGS_KEY,
+  DeviceAlertSetting,
+  DeviceAlertSettingDocument,
+} from '../device-alerts/schemas/device-alert-settings.schema'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { SMS, SMSDocument } from '../gateway/schemas/sms.schema'
 import { loadSmsPermissionStatus } from '../gateway/sms-permission-status'
@@ -97,6 +104,8 @@ export class NotificationContextLoader {
     private readonly deviceModel: Model<DeviceDocument>,
     private readonly billingService: BillingService,
     private readonly checkoutPromotion: CheckoutPromotionService,
+    @InjectModel(DeviceAlertSetting.name)
+    private readonly deviceAlertSettingModel: Model<DeviceAlertSettingDocument>,
   ) {}
 
   async build(input: BuildContextInput): Promise<AccountFacts> {
@@ -382,12 +391,23 @@ export class NotificationContextLoader {
 
   // Read live, so a notice goes away as soon as the phone is updated or back.
   private async devices(userId: Types.ObjectId): Promise<any[]> {
-    return this.deviceModel
-      .find({ user: userId })
-      .select(
-        'name brand model appVersionCode appVersionInfo.versionCode offlineAlert',
-      )
-      .lean()
+    const [devices, alertSettings] = await Promise.all([
+      this.deviceModel
+        .find({ user: userId })
+        .select(
+          'name brand model enabled appVersionCode appVersionInfo.versionCode offlineAlert',
+        )
+        .lean(),
+      this.deviceAlertSettingModel
+        .findOne({ key: DEVICE_ALERT_SETTINGS_KEY })
+        .lean(),
+    ])
+    // Alerts off, or off for the dashboard: alerts already open show no banner
+    const settings = resolveDeviceAlertSettings(alertSettings, {
+      inApp: IN_APP_ALERT_DEFAULTS,
+    })
+    if (settings.enabled && settings.channels.inApp.enabled) return devices
+    return devices.map((device) => ({ ...device, offlineAlert: undefined }))
   }
 
   private async subscription(user: UserDocument) {

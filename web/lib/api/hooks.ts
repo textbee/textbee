@@ -218,6 +218,10 @@ export function useSetOfflineAlerts() {
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
+      // Turning alerts off removes the offline notice of the device
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.notificationFeedAll,
+      })
     },
   })
 }

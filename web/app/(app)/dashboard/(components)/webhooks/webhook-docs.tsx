@@ -237,6 +237,14 @@ export function WebhookDocs() {
                 </TabsContent>
                 </Tabs>
                 <p className='text-xs text-muted-foreground'>
+                  <code>DEVICE_ONLINE</code> does not follow every{' '}
+                  <code>DEVICE_OFFLINE</code>. It does not come when the
+                  offline alerts of the device are turned off, when the device
+                  is turned off or deleted, or when device alerts or their
+                  back-online message are off. Read <code>lastHeartbeat</code>{' '}
+                  in the device list to see whether a device reports again.
+                </p>
+                <p className='text-xs text-muted-foreground'>
                   Any event can also include <code>simUsed</code>, the SIM
                   that sent or received the message, for example{' '}
                   <code>
