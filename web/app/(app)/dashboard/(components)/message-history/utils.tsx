@@ -47,6 +47,12 @@ export function getStatusBadge(status: string | undefined): StatusBadge {
         icon: <X className='h-3 w-3' />,
         label: 'Failed',
       }
+    case 'cancelled':
+      return {
+        color: 'border bg-muted/70 text-muted-foreground',
+        icon: <X className='h-3 w-3' />,
+        label: 'Cancelled',
+      }
     default:
       return {
         color: 'border bg-muted/70 text-muted-foreground',
