@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
   MessageSquare,
+  Send,
   Share2,
   LinkIcon,
 } from 'lucide-react'
@@ -125,13 +126,7 @@ export default function CommunityLinks() {
                 target='_blank'
                 rel='noopener noreferrer'
               >
-                <Image
-                  src='/images/telegram.svg'
-                  alt=''
-                  width={16}
-                  height={16}
-                  className='mr-2 h-4 w-4'
-                />
+                <Send className='mr-2 h-4 w-4' />
                 Join Telegram
               </Link>
             </Button>
