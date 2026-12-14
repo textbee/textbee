@@ -416,6 +416,41 @@ describe('DeviceAlertsService', () => {
       )
     })
 
+    it('warns when a full batch only holds devices that wait', async () => {
+      const warn = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined)
+      fresh = Array.from({ length: OFFLINE_CHECK_BATCH }, () =>
+        device({
+          _id: new Types.ObjectId(),
+          appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
+          configOverrides: { periodicJobMinutes: 180 },
+          lastHeartbeat: ago(150),
+        }),
+      )
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary.waiting).toBe(OFFLINE_CHECK_BATCH)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0][0]).toContain(`all ${OFFLINE_CHECK_BATCH}`)
+    })
+
+    it('does not warn for a batch that is not full', async () => {
+      const warn = jest.spyOn((service as any).logger, 'warn')
+      fresh = [
+        device({
+          appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
+          configOverrides: { periodicJobMinutes: 180 },
+          lastHeartbeat: ago(150),
+        }),
+      ]
+
+      await service.checkOffline(NOW)
+
+      expect(warn).not.toHaveBeenCalled()
+    })
+
     it('skips a device whose account is gone', async () => {
       userModel.find.mockReturnValue(query([]))
 

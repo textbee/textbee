@@ -132,7 +132,8 @@ export class DeviceAlertsService {
     if (!settings.enabled) return summary
 
     // First run, or the first after a gap (API down, alerts off): alerts start
-    // now, so devices that could not report meanwhile do not alert
+    // now, so devices that could not report meanwhile do not alert. Repeat
+    // episodes due later become silent-too-long on purpose: fail safe.
     const sinceLastRun = now.getTime() - (settings.lastRunAt?.getTime() ?? NaN)
     const restart = !settings.alertsSince || !(sinceLastRun <= RUN_GAP_MS)
     await this.settingsModel.updateOne(
@@ -206,6 +207,15 @@ export class DeviceAlertsService {
           `Offline check of device ${device._id} failed: ${error?.message ?? error}`,
         )
       }
+    }
+    // Waiting devices stay in the query; a full batch of them hides newer ones
+    if (
+      fresh.length === OFFLINE_CHECK_BATCH &&
+      summary.waiting === fresh.length
+    ) {
+      this.logger.warn(
+        `Offline check: all ${summary.waiting} devices of the batch wait for their own job period; devices past them were not checked`,
+      )
     }
     return summary
   }
