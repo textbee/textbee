@@ -217,8 +217,14 @@ describe('cache invalidation', () => {
 
   it('a bulk send refreshes the same caches as a single send', async () => {
     server.use(
-      http.post(url(ApiEndpoints.gateway.sendBulkSMS()), () =>
-        HttpResponse.json({ data: { success: true } })
+      http.post(url(ApiEndpoints.gateway.bulkJobs()), () =>
+        HttpResponse.json({ id: 'job-1', status: 'draft' }, { status: 201 })
+      ),
+      http.post(url(ApiEndpoints.gateway.bulkJobAction('job-1', 'start')), () =>
+        HttpResponse.json(
+          { id: 'job-1', status: 'queued', smsBatchId: 'batch-1' },
+          { status: 202 }
+        )
       )
     )
 

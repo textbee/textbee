@@ -82,7 +82,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 
 **Send**
 - Send SMS from a REST API, the web dashboard, or the official [JavaScript](https://github.com/textbee/textbee-js) and [Python](https://github.com/textbee/textbee-python) SDKs
-- Bulk SMS with a CSV upload, paced to stay within carrier limits
+- Bulk SMS from a CSV or Excel upload, paced to stay within carrier limits, with pause and cancel
 - Scheduled messages up to 72 hours ahead
 - Multi-device and multi-SIM: pick the phone and the SIM per message
 - Delivery status for every message: `pending`, `dispatched`, `sent`, `delivered`, `failed`
@@ -409,7 +409,7 @@ Step-by-step guides for no-code and automation tools:
 - **Alerts and monitoring**: server, cron, uptime, and home automation alerts that reach you even when push notifications do not
 - **Two-way SMS**: reply handling, keyword opt-ins, and support conversations through webhooks
 - **Lead follow-up and form-to-SMS**: text back a lead the moment a form is submitted
-- **Bulk announcements**: CSV upload to a contact list, paced to respect carrier limits
+- **Bulk announcements**: CSV or Excel upload to a contact list, paced to respect carrier limits
 - **AI agents**: let an agent send a text and read the reply
 
 ## Screenshots

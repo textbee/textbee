@@ -84,7 +84,7 @@ export const searchEntries: SearchEntry[] = [
     label: 'Bulk send',
     group: 'Messaging',
     icon: Upload,
-    description: 'Upload a CSV and send from a template',
+    description: 'Upload a CSV or Excel file and send from a template',
     keywords: [
       'bulk',
       'csv',
