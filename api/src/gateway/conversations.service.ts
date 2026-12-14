@@ -1,4 +1,12 @@
-import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common'
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common'
+import { InjectQueue } from '@nestjs/bull'
+import { Queue } from 'bull'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model, Types } from 'mongoose'
 import { User } from '../users/schemas/user.schema'
@@ -27,9 +35,15 @@ import { SMSType } from './sms-type.enum'
 // Bounds each list or count query, so one large account cannot hold a
 // connection for long
 export const CONVERSATIONS_MAX_TIME_MS = 5_000
-// Rows per query of a device repair, and the most one repair touches
-const REPAIR_BATCH = 200
-const REPAIR_MAX_ROWS = 20_000
+
+// The queue of device repairs; each job is one batch of rows
+export const CONVERSATION_REPAIR_QUEUE = 'conversation-repair'
+export const REMOVE_DEVICE_JOB = 'remove-device'
+export const REPAIR_BATCH = 200
+// A background job may read longer than a request
+const REPAIR_MAX_TIME_MS = 30_000
+
+export type DeviceRepairJob = { userId: string; deviceId: string; step: number }
 
 type RepairRow = {
   _id: Types.ObjectId
@@ -38,6 +52,14 @@ type RepairRow = {
   lastDeviceId?: Types.ObjectId
   lastReceivedAt?: Date
   unread?: boolean
+}
+
+type NewestLive = {
+  messageId: Types.ObjectId
+  createdAt: Date
+  type: string
+  device: Types.ObjectId
+  receivedAt?: Date | null
 }
 
 type ConversationRow = {
@@ -59,6 +81,9 @@ export class ConversationsService {
     @InjectModel(Device.name) private deviceModel: Model<DeviceDocument>,
     @InjectModel(Conversation.name)
     private conversationModel: Model<ConversationDocument>,
+    @Optional()
+    @InjectQueue(CONVERSATION_REPAIR_QUEUE)
+    private readonly repairQueue?: Queue<DeviceRepairJob>,
   ) {}
 
   /**
@@ -187,134 +212,166 @@ export class ConversationsService {
   }
 
   /**
-   * Takes a deleted device out of the account's conversations. A row whose
-   * newest message came from it gets the newest message on a live device,
-   * or is deleted when there is none. Call it after the device is deleted;
-   * it never throws, so callers need not await it.
+   * Takes a deleted device out of the account's conversations, in the
+   * background. Call it after the device is deleted. It queues the first
+   * batch of a repair that resumes after a restart; a second call for the
+   * same device adds nothing. It never throws.
    */
   async removeDevice(
     userId: Types.ObjectId,
     deviceId: Types.ObjectId,
   ): Promise<void> {
     try {
-      const live = await this.liveDeviceIds(userId)
-      let repaired = 0
-      // Each repaired row loses the device, so the same query moves on
-      for (;;) {
-        const rows = await this.conversationModel
-          .find(
-            { user: userId, deviceIds: deviceId },
-            'contactNumber lastMessageId lastDeviceId lastReceivedAt unread',
-            { limit: REPAIR_BATCH },
-          )
-          .maxTimeMS(CONVERSATIONS_MAX_TIME_MS)
-          .lean<RepairRow[]>()
-          .exec()
-        for (const row of rows) {
-          await this.repairRow(row, userId, deviceId, live)
-        }
-        repaired += rows.length
-        if (rows.length < REPAIR_BATCH) return
-        if (repaired >= REPAIR_MAX_ROWS) {
-          this.logger.warn(
-            `stopped the conversation repair of device ${deviceId} after ${repaired} rows`,
-          )
-          return
-        }
-      }
+      await this.enqueueDeviceRepair(
+        { userId: String(userId), deviceId: String(deviceId) },
+        0,
+      )
     } catch (error) {
       this.logger.error(
-        `failed to repair conversations of deleted device ${deviceId}`,
+        `failed to queue the conversation repair of device ${deviceId}`,
         error instanceof Error ? error.stack : String(error),
       )
     }
   }
 
-  private async repairRow(
-    row: RepairRow,
+  async enqueueDeviceRepair(
+    job: Omit<DeviceRepairJob, 'step'>,
+    step: number,
+  ): Promise<void> {
+    if (!this.repairQueue) return
+    // One job id per device and step: a repeat add of a step is ignored
+    await this.repairQueue.add(
+      REMOVE_DEVICE_JOB,
+      { ...job, step },
+      { jobId: `${job.deviceId}:${step}` },
+    )
+  }
+
+  /**
+   * One batch of a device repair. Each row that still lists the device:
+   * - newest message from the device: moves to the newest message on a
+   *   live device, or the row is deleted when there is none;
+   * - unread: unread again only when a live device received a message after
+   *   the last read, so a mark only the device made clears;
+   * - then the device leaves deviceIds, so the next batch moves on.
+   * Safe to run again after a crash. Returns true while rows are left.
+   */
+  async repairDeviceBatch(
     userId: Types.ObjectId,
     deviceId: Types.ObjectId,
-    live: Types.ObjectId[],
-  ): Promise<void> {
-    const conversations = this.conversationModel.collection
-    // Served by the { user, contactNumber, createdAt } index of sms
-    const onLive = {
-      user: userId,
-      contactNumber: row.contactNumber,
-      device: { $in: live },
-    }
-    const newest = (filter: Record<string, unknown>) =>
-      this.smsModel
-        .findOne(filter, '_id createdAt type device', {
-          sort: { createdAt: -1 },
-        })
-        .maxTimeMS(CONVERSATIONS_MAX_TIME_MS)
-        .lean<{
-          _id: Types.ObjectId
-          createdAt: Date
-          type: string
-          device: Types.ObjectId
-        }>()
-        .exec()
+  ): Promise<boolean> {
+    const rows = await this.conversationModel
+      .find(
+        { user: userId, deviceIds: deviceId },
+        'contactNumber lastMessageId lastDeviceId lastReceivedAt unread',
+        { limit: REPAIR_BATCH },
+      )
+      .maxTimeMS(REPAIR_MAX_TIME_MS)
+      .lean<RepairRow[]>()
+      .exec()
+    if (rows.length === 0) return false
 
-    try {
-      if (row.lastDeviceId && deviceId.equals(row.lastDeviceId)) {
-        const message = await newest(onLive)
-        // Both writes only apply while no live write moved the row on
-        const unchanged = { _id: row._id, lastMessageId: row.lastMessageId }
-        if (!message) {
-          const res = await conversations.deleteOne(unchanged)
-          if (res.deletedCount) return
-        } else {
-          await conversations.updateOne(unchanged, {
-            $set: {
-              lastMessageId: message._id,
-              lastMessageAt: message.createdAt,
-              lastDirection:
-                message.type === SMSType.RECEIVED ? 'received' : 'sent',
-              lastDeviceId: message.device,
+    const isLast = (row: RepairRow) =>
+      Boolean(row.lastDeviceId && deviceId.equals(row.lastDeviceId))
+    const needed = rows.filter((row) => isLast(row) || row.unread)
+    const live = needed.length ? await this.liveDeviceIds(userId) : []
+    // Newest live message and newest live received time per contact, in
+    // one read over the { user, contactNumber, createdAt } index of sms
+    const newest = new Map<string, NewestLive>()
+    if (needed.length && live.length) {
+      const groups = await this.smsModel
+        .aggregate<NewestLive & { _id: string }>([
+          {
+            $match: {
+              user: userId,
+              contactNumber: { $in: needed.map((row) => row.contactNumber) },
+              device: { $in: live },
             },
-          })
-        }
-      }
-
-      // An unread mark from the deleted device would never clear, since the
-      // thread no longer shows that message
-      if (row.unread && row.lastReceivedAt) {
-        const received = await newest({ ...onLive, type: SMSType.RECEIVED })
-        const at = received?.createdAt
-        await conversations.updateOne(
-          { _id: row._id, lastReceivedAt: row.lastReceivedAt },
-          [
-            {
-              $set: {
-                lastReceivedAt: at ?? '$$REMOVE',
-                unread: at
-                  ? {
-                      $and: [
-                        { $eq: ['$unread', true] },
-                        {
-                          $gt: [at, { $ifNull: ['$lastReadAt', new Date(0)] }],
-                        },
-                      ],
-                    }
-                  : false,
+          },
+          { $sort: { contactNumber: 1, createdAt: -1 } },
+          {
+            $group: {
+              _id: '$contactNumber',
+              messageId: { $first: '$_id' },
+              createdAt: { $first: '$createdAt' },
+              type: { $first: '$type' },
+              device: { $first: '$device' },
+              receivedAt: {
+                $max: {
+                  $cond: [
+                    { $eq: ['$type', SMSType.RECEIVED] },
+                    '$createdAt',
+                    null,
+                  ],
+                },
               },
             },
-          ],
-        )
-      }
-    } catch (error) {
-      // The row keeps its last message; the device still leaves it below
-      this.logger.error(
-        `failed to recompute conversation ${row._id} after a device delete`,
-        error instanceof Error ? error.stack : String(error),
-      )
+          },
+        ])
+        .option({ maxTimeMS: REPAIR_MAX_TIME_MS, allowDiskUse: true })
+      for (const group of groups) newest.set(group._id, group)
     }
 
-    await conversations.updateOne({ _id: row._id }, {
-      $pull: { deviceIds: deviceId },
-    } as any)
+    const ops: any[] = []
+    for (const row of needed) {
+      const found = newest.get(row.contactNumber)
+      if (isLast(row)) {
+        // Applies only while no live write moved the row on
+        const unchanged = {
+          _id: row._id,
+          lastMessageId: row.lastMessageId,
+          lastDeviceId: deviceId,
+        }
+        if (!found) {
+          ops.push({ deleteOne: { filter: unchanged } })
+          continue
+        }
+        ops.push({
+          updateOne: {
+            filter: unchanged,
+            update: {
+              $set: {
+                lastMessageId: found.messageId,
+                lastMessageAt: found.createdAt,
+                lastDirection:
+                  found.type === SMSType.RECEIVED ? 'received' : 'sent',
+                lastDeviceId: found.device,
+              },
+            },
+          },
+        })
+      }
+      if (row.unread) {
+        const at = found?.receivedAt
+        ops.push({
+          updateOne: {
+            // Skipped when a live message came in since the read above
+            filter: {
+              _id: row._id,
+              unread: true,
+              lastReceivedAt: row.lastReceivedAt ?? null,
+            },
+            update: [
+              {
+                $set: {
+                  lastReceivedAt: at ?? '$$REMOVE',
+                  unread: at
+                    ? { $gt: [at, { $ifNull: ['$lastReadAt', new Date(0)] }] }
+                    : false,
+                },
+              },
+            ],
+          },
+        })
+      }
+    }
+    const conversations = this.conversationModel.collection
+    if (ops.length) await conversations.bulkWrite(ops, { ordered: false })
+    await conversations.updateMany(
+      { _id: { $in: rows.map((row) => row._id) } },
+      { $pull: { deviceIds: deviceId } } as any,
+    )
+    return rows.length === REPAIR_BATCH
   }
 
   // Messages of deleted devices keep a dangling ref and never show

@@ -5,11 +5,12 @@ import { DeviceTombstone, DeviceTombstoneSchema } from './schemas/device-tombsto
 import { GatewayController } from './gateway.controller'
 import { GatewayService } from './gateway.service'
 import { ConversationsController } from './conversations.controller'
-import { ConversationsService } from './conversations.service'
 import {
-  Conversation,
-  ConversationSchema,
-} from './schemas/conversation.schema'
+  CONVERSATION_REPAIR_QUEUE,
+  ConversationsService,
+} from './conversations.service'
+import { ConversationRepairProcessor } from './queue/conversation-repair.processor'
+import { Conversation, ConversationSchema } from './schemas/conversation.schema'
 import { AuthModule } from '../auth/auth.module'
 import { UsersModule } from '../users/users.module'
 import { SMS, SMSSchema } from './schemas/sms.schema'
@@ -86,6 +87,16 @@ import {
         },
       }),
     }),
+    BullModule.registerQueue({
+      name: CONVERSATION_REPAIR_QUEUE,
+      defaultJobOptions: {
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 10_000 },
+        // A finished job id blocks a repeat repair of the same device
+        removeOnComplete: { age: 24 * 3600 },
+        removeOnFail: { age: 7 * 24 * 3600 },
+      },
+    }),
     AuthModule,
     UsersModule,
     forwardRef(() => WebhookModule),
@@ -96,6 +107,7 @@ import {
   providers: [
     GatewayService,
     ConversationsService,
+    ConversationRepairProcessor,
     SmsQueueService,
     SmsQueueProcessor,
     SmsStatusUpdateTask,
@@ -104,6 +116,11 @@ import {
     appConfigProviderFactory,
     IdempotencyInterceptor,
   ],
-  exports: [MongooseModule, GatewayService, SmsQueueService, ConversationsService],
+  exports: [
+    MongooseModule,
+    GatewayService,
+    SmsQueueService,
+    ConversationsService,
+  ],
 })
 export class GatewayModule {}
