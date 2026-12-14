@@ -6,6 +6,7 @@ import {
 } from './schemas/webhook-subscription.schema'
 import { InjectModel } from '@nestjs/mongoose'
 import { WebhookEvent } from './webhook-event.enum'
+import { deviceEventPayload } from './device-event-payload'
 import {
   WebhookNotification,
   WebhookNotificationDocument,
@@ -44,6 +45,7 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i
 // expose. Drop them from the response.
 export const NOTIFICATION_SECRET_FIELDS = {
   'webhookSubscriptionData.signingSecret': 0,
+  deviceRef: 0,
 } as const
 
 // The only device fields delivery history shows; nothing else of the device is joined
@@ -351,10 +353,16 @@ export class WebhookService {
           },
         },
         { $unwind: { path: '$smsData', preserveNullAndEmptyArrays: true } },
+        // A device event has no message, only the device in its payload
+        {
+          $addFields: {
+            deviceRef: { $ifNull: ['$smsData.device', '$payload.deviceId'] },
+          },
+        },
         {
           $lookup: {
             from: 'devices',
-            localField: 'smsData.device',
+            localField: 'deviceRef',
             foreignField: '_id',
             pipeline: [{ $project: NOTIFICATION_DEVICE_FIELDS }],
             as: 'deviceData',
@@ -845,13 +853,103 @@ export class WebhookService {
       payload.simUsed = simUsed
     }
 
-    const webhookNotification = await this.webhookNotificationModel.create({
-      webhookSubscription: subscription._id,
+    await this.storeAndEnqueue({
+      subscription,
       event,
       payload,
       sms,
       idempotencyKey,
       deliveryUrl: deliveryUrlSnapshot,
+    })
+  }
+
+  /**
+   * DEVICE_OFFLINE or DEVICE_ONLINE to every active subscription of the
+   * account that asked for it. A subscription limited to devices gets the
+   * events of those devices only.
+   */
+  async deliverDeviceEvent({
+    userId,
+    event,
+    deviceId,
+    deviceName,
+    lastHeartbeat,
+    offlineSince,
+    occurredAt,
+  }: {
+    userId: Types.ObjectId
+    event: WebhookEvent.DEVICE_OFFLINE | WebhookEvent.DEVICE_ONLINE
+    deviceId: Types.ObjectId
+    deviceName: string
+    lastHeartbeat: Date | null
+    offlineSince: Date
+    occurredAt: Date
+  }): Promise<void> {
+    const subscriptions = await this.webhookSubscriptionModel.find({
+      user: userId,
+      events: { $in: [event] },
+      isActive: true,
+      deletedAt: null,
+      $or: [
+        { deviceIds: { $exists: false } },
+        { deviceIds: { $size: 0 } },
+        { deviceIds: deviceId },
+      ],
+    })
+
+    const results = await Promise.allSettled(
+      subscriptions.map((subscription) => {
+        const idempotencyKey = crypto.randomUUID()
+        return this.storeAndEnqueue({
+          subscription,
+          event,
+          payload: deviceEventPayload({
+            event,
+            deviceId,
+            deviceName,
+            lastHeartbeat,
+            offlineSince,
+            occurredAt,
+            webhookSubscriptionId: subscription._id,
+            idempotencyKey,
+          }),
+          idempotencyKey,
+          deliveryUrl: subscription.deliveryUrl,
+        })
+      }),
+    )
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.log(
+          `Failed to fan-out webhook notification for user ${userId}, event ${event}:`,
+          result.reason,
+        )
+      }
+    }
+  }
+
+  private async storeAndEnqueue({
+    subscription,
+    event,
+    payload,
+    sms,
+    idempotencyKey,
+    deliveryUrl,
+  }: {
+    subscription: WebhookSubscriptionDocument
+    event: WebhookEvent
+    payload: Record<string, any>
+    sms?: SMS
+    idempotencyKey: string
+    deliveryUrl: string
+  }) {
+    const webhookNotification = await this.webhookNotificationModel.create({
+      webhookSubscription: subscription._id,
+      event,
+      payload,
+      ...(sms && { sms }),
+      idempotencyKey,
+      deliveryUrl,
     })
 
     try {

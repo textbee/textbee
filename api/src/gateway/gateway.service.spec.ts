@@ -39,6 +39,7 @@ import { BatchResponse } from 'firebase-admin/messaging'
 import { planDispatchWaves } from './queue/dispatch-pacing'
 import { findSmsError, smsErrorFields } from './sms-errors'
 import { SEND_INTERRUPTED_MESSAGE } from './error-history'
+import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
 
 // Mock firebase-admin
 jest.mock('firebase-admin', () => ({
@@ -140,6 +141,10 @@ describe('GatewayService', () => {
     markMilestone: jest.fn().mockResolvedValue(false),
   }
 
+  const mockDeviceAlerts = {
+    closeEpisode: jest.fn().mockResolvedValue(undefined),
+  }
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -195,6 +200,10 @@ describe('GatewayService', () => {
         {
           provide: getModelToken(DeviceLink.name),
           useValue: { findOne: jest.fn(), updateOne: jest.fn() },
+        },
+        {
+          provide: DeviceAlertsService,
+          useValue: mockDeviceAlerts,
         },
       ],
       imports: [ConfigModule],
@@ -6623,6 +6632,91 @@ describe('GatewayService', () => {
         expect(Object.keys(result).sort()).toEqual(
           ['config', 'fcmTokenUpdated', 'lastHeartbeat', 'name', 'pendingCount', 'success'],
         )
+      })
+    })
+  })
+
+  describe('offline alerts', () => {
+    const deviceId = 'device_hb'
+
+    beforeEach(() => {
+      mockDeviceModel.findByIdAndUpdate.mockResolvedValue({ _id: deviceId })
+      mockDeviceModel.findOneAndUpdate.mockResolvedValue({ _id: deviceId })
+    })
+
+    it('closes the open episode when the device sends a heartbeat', async () => {
+      const since = new Date('2026-12-14T08:00:00Z')
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+        offlineAlert: { since, notifiedAt: new Date(), channels: ['email'] },
+      })
+
+      await service.heartbeat(deviceId, {} as any)
+
+      expect(mockDeviceAlerts.closeEpisode).toHaveBeenCalledTimes(1)
+      expect(mockDeviceAlerts.closeEpisode).toHaveBeenCalledWith(
+        deviceId,
+        expect.any(Date),
+      )
+    })
+
+    it('does nothing more for a device without an episode', async () => {
+      mockDeviceModel.findById.mockResolvedValue({ _id: deviceId, user: 'user_1' })
+
+      await service.heartbeat(deviceId, {} as any)
+
+      expect(mockDeviceAlerts.closeEpisode).not.toHaveBeenCalled()
+    })
+
+    it('does not close an episode on a dashboard device update', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+        offlineAlert: { since: new Date() },
+      })
+
+      await service.updateDevice(deviceId, { name: 'Office' } as any).catch(() => undefined)
+
+      expect(mockDeviceAlerts.closeEpisode).not.toHaveBeenCalled()
+    })
+
+    it('stores the switch of a device', async () => {
+      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+
+      await expect(service.setOfflineAlerts(deviceId, false)).resolves.toEqual({
+        offlineAlertsEnabled: false,
+      })
+      // Off closes the open alert, so the dashboard notice goes away
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledWith(
+        { _id: deviceId },
+        { $set: { offlineAlertsEnabled: false }, $unset: { offlineAlert: 1 } },
+      )
+    })
+
+    it('keeps the open alert when the switch goes on', async () => {
+      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+
+      await service.setOfflineAlerts(deviceId, true)
+
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledWith(
+        { _id: deviceId },
+        { $set: { offlineAlertsEnabled: true } },
+      )
+    })
+
+    it('rejects a value that is not true or false', async () => {
+      await expect(service.setOfflineAlerts(deviceId, 'no')).rejects.toMatchObject({
+        status: HttpStatus.BAD_REQUEST,
+      })
+      expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
+    })
+
+    it('says when the device does not exist', async () => {
+      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 0 })
+
+      await expect(service.setOfflineAlerts(deviceId, true)).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
       })
     })
   })

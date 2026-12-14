@@ -12,6 +12,7 @@ export const MonitoredJob = {
   userRollup: 'api-user-rollup',
   webhookAutoDisable: 'api-webhook-auto-disable',
   queueWatchdog: 'api-queue-watchdog',
+  deviceOfflineCheck: 'api-device-offline-check',
 } as const
 
 export type MonitoredJobSlug = (typeof MonitoredJob)[keyof typeof MonitoredJob]

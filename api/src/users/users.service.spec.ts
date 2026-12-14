@@ -489,3 +489,62 @@ describe('UsersService - updateOnboarding', () => {
     ).rejects.toThrow()
   })
 })
+
+describe('UsersService - updateNotificationPreferences', () => {
+  let service: UsersService
+  let stored: any
+  const userModel = {
+    findOneAndUpdate: jest.fn(() => ({
+      select: () => ({ lean: () => Promise.resolve(stored) }),
+    })),
+  }
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getModelToken(User.name), useValue: userModel },
+      ],
+    }).compile()
+
+    service = module.get<UsersService>(UsersService)
+    jest.clearAllMocks()
+    stored = {}
+  })
+
+  it('stores the device offline email switch', async () => {
+    stored = { notificationPreferences: { deviceOfflineEmail: false } }
+
+    await expect(
+      service.updateNotificationPreferences('user-1', { deviceOfflineEmail: false }),
+    ).resolves.toEqual({ deviceOfflineEmail: false, productEmails: true })
+    expect(userModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'user-1' },
+      { $set: { 'notificationPreferences.deviceOfflineEmail': false } },
+      { new: true },
+    )
+  })
+
+  it('turns product emails back on the way the unsubscribe page does', async () => {
+    await service.updateNotificationPreferences('user-1', { productEmails: true })
+
+    const set = (userModel.findOneAndUpdate.mock.calls[0] as any[])[1].$set
+    expect(set.emailPreferences).toEqual({
+      productEmails: true,
+      changedAt: expect.any(Date),
+    })
+    expect(set).not.toHaveProperty(['notificationPreferences.deviceOfflineEmail'])
+  })
+
+  it.each([
+    [{}],
+    [{ deviceOfflineEmail: 'no' }],
+    [{ productEmails: 1 }],
+    [{ deviceOfflineEmail: true, productEmails: null }],
+  ])('rejects %j', async (input) => {
+    await expect(
+      service.updateNotificationPreferences('user-1', input as any),
+    ).rejects.toMatchObject({ status: 400 })
+    expect(userModel.findOneAndUpdate).not.toHaveBeenCalled()
+  })
+})

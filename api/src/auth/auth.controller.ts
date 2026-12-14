@@ -33,6 +33,8 @@ import {
   GoogleLoginInputDTO,
   LoginInputDTO,
   MessageResponseDTO,
+  NotificationPreferencesInputDTO,
+  NotificationPreferencesResponseDTO,
   RegisterInputDTO,
   RenameApiKeyInputDTO,
   RequestResetPasswordInputDTO,
@@ -391,6 +393,37 @@ export class AuthController {
   ) {
     const user = await this.usersService.updateOnboarding(input, req.user)
     return { data: user }
+  }
+
+  @ApiOperation({
+    summary: 'Change your notification preferences',
+    description:
+      'Turns the email for a device that goes offline on or off, and product emails. Both are on until you turn them off.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The preferences as stored.',
+    type: NotificationPreferencesResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Neither field was sent, or a field is not true or false.',
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiBearerAuth()
+  @ApiSecurity('x-api-key')
+  @UseGuards(AuthGuard)
+  @Patch('/notification-preferences')
+  async updateNotificationPreferences(
+    @Body() input: NotificationPreferencesInputDTO,
+    @Request() req,
+  ) {
+    const data = await this.usersService.updateNotificationPreferences(
+      req.user._id,
+      input,
+    )
+    return { data }
   }
 
   @ApiOperation({

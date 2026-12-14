@@ -280,6 +280,8 @@ Get events on your server the moment they happen. Create a subscription in the d
 | `MESSAGE_DELIVERED` | The recipient's handset confirmed delivery |
 | `MESSAGE_FAILED` | The message could not be sent |
 | `SMS_STATUS_UPDATED` | Any status change on an outgoing message |
+| `DEVICE_OFFLINE` | A device stopped reporting and its offline alert went out |
+| `DEVICE_ONLINE` | That device reported again |
 
 Every delivery carries an `X-Signature` header: the HMAC-SHA256 of the raw body, keyed with the subscription's signing secret. Verify it before you trust the payload.
 

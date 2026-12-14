@@ -10,6 +10,7 @@ import { SMS, SMSSchema } from './schemas/sms.schema'
 import { SMSBatch, SMSBatchSchema } from './schemas/sms-batch.schema'
 import { SMSPartReport, SMSPartReportSchema } from './schemas/sms-part-report.schema'
 import { WebhookModule } from '../webhook/webhook.module'
+import { DeviceAlertsModule } from '../device-alerts/device-alerts.module'
 import { BillingModule } from '../billing/billing.module'
 import { BullModule } from '@nestjs/bull'
 import { ConfigModule, ConfigService } from '@nestjs/config'
@@ -83,6 +84,7 @@ import {
     UsersModule,
     forwardRef(() => WebhookModule),
     forwardRef(() => BillingModule),
+    forwardRef(() => DeviceAlertsModule),
     ConfigModule,
   ],
   controllers: [GatewayController],

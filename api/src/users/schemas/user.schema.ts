@@ -234,6 +234,18 @@ export class EmailPreferences {
 
 const EmailPreferencesSchema = SchemaFactory.createForClass(EmailPreferences)
 
+// Kept apart from emailPreferences, which the unsubscribe link replaces whole
+@Schema({ _id: false })
+export class NotificationPreferences {
+  // Absent means on
+  @Prop({ type: Boolean })
+  deviceOfflineEmail?: boolean
+}
+
+const NotificationPreferencesSchema = SchemaFactory.createForClass(
+  NotificationPreferences,
+)
+
 @Schema({ timestamps: true })
 export class User {
   _id?: Types.ObjectId
@@ -318,6 +330,9 @@ export class User {
   // Absent means product emails are on. Account notices ignore it.
   @Prop({ type: EmailPreferencesSchema })
   emailPreferences?: EmailPreferences
+
+  @Prop({ type: NotificationPreferencesSchema })
+  notificationPreferences?: NotificationPreferences
 
   @Prop({ type: UserMilestonesSchema, default: () => ({}) })
   milestones?: UserMilestones

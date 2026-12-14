@@ -310,6 +310,34 @@ export class Device {
   @Prop({ type: SchemaTypes.Mixed })
   configOverrides?: Record<string, unknown>
 
+  // Owner switch for offline alerts; absent means on
+  @Prop({ type: Boolean })
+  offlineAlertsEnabled?: boolean
+
+  // The open offline episode: set by the offline check, cleared by the next
+  // heartbeat. channels lists the channels that were sent; none when the
+  // episode was not announced (repeat window, plan, switch off).
+  @Prop({
+    type: {
+      since: Date,
+      notifiedAt: Date,
+      channels: [String],
+      skipped: String,
+      _id: false,
+    },
+    default: undefined,
+  })
+  offlineAlert?: {
+    since: Date
+    notifiedAt?: Date
+    channels?: string[]
+    skipped?: string
+  }
+
+  // Last time an offline alert went out; kept after the episode ends, for the repeat window
+  @Prop({ type: Date })
+  offlineAlertNotifiedAt?: Date
+
   // Last time the app asked for messages its push may have missed
   @Prop({ type: Date })
   lastPendingPollAt?: Date
@@ -511,3 +539,7 @@ DeviceSchema.set('toJSON', {
 })
 
 DeviceSchema.index({ user: 1 })
+
+// Serves the offline check: devices without an open episode whose last
+// heartbeat is in the watch range. Build on Atlas before deploying.
+DeviceSchema.index({ 'offlineAlert.since': 1, lastHeartbeat: 1 })

@@ -1,4 +1,11 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
+import {
+  forwardRef,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import {
   DISCONNECT_RECORD_UNSET,
@@ -151,6 +158,7 @@ import {
   DeviceLinkDocument,
 } from '../device-links/schemas/device-link.schema'
 import { makeDefaultDevice } from './default-device'
+import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
 import {
   REPLACED_INSTALL_PROJECTION,
   callerInstallId,
@@ -288,6 +296,10 @@ export class GatewayService {
     private readonly batchStatus: SmsBatchStatusService,
     @InjectModel(DeviceLink.name)
     private deviceLinkModel: Model<DeviceLinkDocument>,
+    // Optional, so a test module without it still builds the service
+    @Optional()
+    @Inject(forwardRef(() => DeviceAlertsService))
+    private readonly deviceAlerts?: DeviceAlertsService,
   ) {}
 
   // Blocks creating or re-enabling a device when the user's plan device limit
@@ -600,6 +612,36 @@ export class GatewayService {
       },
       HttpStatus.BAD_REQUEST,
     )
+  }
+
+  /**
+   * The owner's switch for offline alerts on one device. Off also closes the
+   * open alert, so its dashboard notice goes away.
+   */
+  async setOfflineAlerts(
+    deviceId: string,
+    enabled: unknown,
+  ): Promise<{ offlineAlertsEnabled: boolean }> {
+    if (typeof enabled !== 'boolean') {
+      throw new HttpException(
+        { error: 'enabled must be true or false' },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+    const result = await this.deviceModel.updateOne(
+      { _id: deviceId },
+      {
+        $set: { offlineAlertsEnabled: enabled },
+        ...(!enabled && { $unset: { offlineAlert: 1 } }),
+      },
+    )
+    if (!result.matchedCount) {
+      throw new HttpException(
+        { error: 'Device not found' },
+        HttpStatus.NOT_FOUND,
+      )
+    }
+    return { offlineAlertsEnabled: enabled }
   }
 
   async setDefaultDevice(deviceId: string): Promise<any> {
@@ -3472,6 +3514,11 @@ export class GatewayService {
 
     if (appVersionChanged) {
       this.userRollup.refreshQuietly(device.user as any)
+    }
+
+    // The device is back: close its offline episode. Never throws.
+    if (device.offlineAlert) {
+      await this.deviceAlerts?.closeEpisode(device._id, now)
     }
 
     // The first phone id a device hears stays until a sign-in connect replaces it

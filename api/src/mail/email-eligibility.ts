@@ -1,5 +1,6 @@
-// Categories this service sends; both ignore the product email preference.
-export type EmailCategory = 'account' | 'usage'
+// Categories this service sends. account and usage ignore the product email
+// preference; the device alert sender checks it before it sends devices.
+export type EmailCategory = 'account' | 'usage' | 'devices'
 
 export type SkipReason = 'suppressed' | 'disabled' | 'not_eligible'
 

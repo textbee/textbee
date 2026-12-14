@@ -32,7 +32,8 @@ export class CreateWebhookDto {
     required: true,
     isArray: true,
     enum: WebhookEvent,
-    description: 'Events to deliver. At least one is required.',
+    description:
+      'Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO.',
     example: [WebhookEvent.MESSAGE_RECEIVED],
   })
   events: WebhookEvent[]
@@ -85,7 +86,8 @@ export class UpdateWebhookDto {
     required: false,
     isArray: true,
     enum: WebhookEvent,
-    description: 'Replacement event list. Cannot be empty.',
+    description:
+      'Replacement event list. Cannot be empty. See CreateWebhookDto for the device events.',
     example: [WebhookEvent.MESSAGE_RECEIVED, WebhookEvent.MESSAGE_DELIVERED],
   })
   events: WebhookEvent[]
@@ -292,7 +294,8 @@ export class WebhookNotificationDTO {
 
   @ApiProperty({
     type: Object,
-    description: 'Exact JSON body textbee POSTed to your endpoint.',
+    description:
+      'Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO.',
   })
   payload: object
 
@@ -395,4 +398,62 @@ export class WebhookNotificationListResponseDTO {
     description: 'Delivery records with pagination.',
   })
   data: WebhookNotificationPageDTO
+}
+
+export class DeviceEventPayloadDTO {
+  @ApiProperty({
+    enum: ['DEVICE_OFFLINE', 'DEVICE_ONLINE'],
+    description: 'The event, as in every other webhook body.',
+  })
+  webhookEvent: string
+
+  @ApiProperty({
+    enum: ['DEVICE_OFFLINE', 'DEVICE_ONLINE'],
+    description: 'The same value as webhookEvent.',
+  })
+  event: string
+
+  @ApiProperty({ type: String, description: 'Id of the device.' })
+  deviceId: string
+
+  @ApiProperty({
+    type: String,
+    description:
+      'Name of the device as the dashboard shows it: your name for it, then brand and model in brackets.',
+    example: 'Office device (samsung SM-A346E)',
+  })
+  deviceName: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Last heartbeat of the device. For DEVICE_ONLINE this is the heartbeat that ended the offline time.',
+  })
+  lastHeartbeat: string | null
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    description: 'Last heartbeat before the device went offline.',
+  })
+  offlineSince: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    description:
+      'When textbee found the device offline (DEVICE_OFFLINE), or when its heartbeat came back (DEVICE_ONLINE).',
+  })
+  occurredAt: string
+
+  @ApiProperty({ type: String, description: 'Subscription this delivery is for.' })
+  webhookSubscriptionId: string
+
+  @ApiProperty({
+    type: String,
+    description: 'Unique per delivery. A retry of the same delivery keeps it.',
+  })
+  idempotencyKey: string
 }

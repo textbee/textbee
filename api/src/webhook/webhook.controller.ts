@@ -13,6 +13,7 @@ import {
 import { WebhookService } from './webhook.service'
 import {
   ApiBearerAuth,
+  ApiExtraModels,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -22,6 +23,7 @@ import {
 } from '@nestjs/swagger'
 import {
   CreateWebhookDto,
+  DeviceEventPayloadDTO,
   UpdateWebhookDto,
   WebhookDeletedResponseDTO,
   WebhookListResponseDTO,
@@ -53,6 +55,7 @@ const WEBHOOK_NOT_FOUND_RESPONSE = {
 } as const
 
 @ApiTags('webhooks')
+@ApiExtraModels(DeviceEventPayloadDTO)
 @ApiBearerAuth()
 @ApiSecurity('x-api-key')
 @Controller('webhooks')
@@ -117,7 +120,7 @@ export class WebhookController {
     name: 'deviceId',
     required: false,
     type: String,
-    description: 'Only return deliveries for messages from this device.',
+    description: 'Only return deliveries for messages from this device, and its device events.',
   })
   @ApiQuery({
     name: 'start',
