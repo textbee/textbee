@@ -1,0 +1,546 @@
+import { HttpException } from '@nestjs/common'
+import { Types } from 'mongoose'
+import { bulkJobModels } from '../../../test/bulk-job-fakes'
+import {
+  BulkJobsService,
+  DRAFT_TTL_MS,
+  ROWS_KEPT_AFTER_END_MS,
+  presentBulkJob,
+} from './bulk-jobs.service'
+import { BulkWaveControl } from './bulk-wave-control'
+
+async function failure(promise: Promise<unknown>) {
+  try {
+    await promise
+  } catch (error) {
+    expect(error).toBeInstanceOf(HttpException)
+    return {
+      status: (error as HttpException).getStatus(),
+      body: (error as HttpException).getResponse(),
+    }
+  }
+  throw new Error('expected the call to fail')
+}
+
+describe('BulkJobsService', () => {
+  const user = { _id: new Types.ObjectId() }
+  const otherUser = { _id: new Types.ObjectId() }
+  let models: ReturnType<typeof bulkJobModels>
+  let queue: { add: jest.Mock }
+  let gateway: {
+    resolveSenderDevice: jest.Mock
+    getRecipientsPreview: jest.Mock
+  }
+  let billing: { canPerformAction: jest.Mock }
+  let batchStatus: { refresh: jest.Mock; recompute: jest.Mock }
+  let service: BulkJobsService
+  let device: Record<string, any>
+
+  beforeEach(() => {
+    models = bulkJobModels()
+    device = models.devices.seed({
+      user: user._id,
+      enabled: true,
+      appVersionCode: 22,
+      simInfo: {
+        sims: [{ simSlotIndex: 0, subscriptionId: 1, countryIso: 'us' }],
+      },
+    })
+    queue = { add: jest.fn().mockResolvedValue({}) }
+    gateway = {
+      resolveSenderDevice: jest.fn(async () => ({ ...device })),
+      getRecipientsPreview: jest.fn(() => 'preview'),
+    }
+    billing = {
+      canPerformAction: jest.fn().mockResolvedValue({ overLimit: false }),
+    }
+    batchStatus = {
+      refresh: jest.fn().mockResolvedValue(undefined),
+      recompute: jest.fn().mockResolvedValue(undefined),
+    }
+    const waves = new BulkWaveControl(
+      models.jobs as any,
+      models.sms as any,
+      {} as any,
+      batchStatus as any,
+    )
+    service = new BulkJobsService(
+      models.jobs as any,
+      models.rows as any,
+      models.devices as any,
+      models.batches as any,
+      queue as any,
+      gateway as any,
+      billing as any,
+      batchStatus as any,
+      waves,
+    )
+  })
+
+  const createJob = async (input: Record<string, unknown> = {}) =>
+    service.create(
+      user,
+      { messageTemplate: 'Hi {{ name }}', ...input },
+      { source: 'dashboard' },
+    )
+
+  const jobRow = (id: string) =>
+    models.jobs.rows.find((row) => String(row._id) === id)
+
+  describe('create', () => {
+    it('makes a draft that expires in 24 hours', async () => {
+      const before = Date.now()
+      const created = await createJob({ simSlotIndex: 0 })
+
+      expect(created).toEqual({ id: expect.any(String), status: 'draft' })
+      const job = jobRow(created.id)
+      expect(job).toEqual(
+        expect.objectContaining({
+          user: user._id,
+          device: device._id,
+          simSlotIndex: 0,
+          source: 'dashboard',
+        }),
+      )
+      expect(job.expireAt.getTime()).toBeGreaterThanOrEqual(
+        before + DRAFT_TTL_MS,
+      )
+    })
+
+    it.each([
+      [{ messageTemplate: '' }, 'messageTemplate is required'],
+      [
+        { messageTemplate: 'x'.repeat(9001) },
+        expect.stringContaining('messageTemplate is 9001 bytes'),
+      ],
+      [
+        { scheduledAt: 'soon' },
+        'Invalid scheduledAt format. Must be a valid ISO 8601 date string.',
+      ],
+      [
+        { scheduledAt: '2020-01-01T00:00:00Z' },
+        'scheduledAt must be a future date',
+      ],
+    ])('refuses %j', async (input, message) => {
+      expect(await failure(createJob(input))).toEqual({
+        status: 400,
+        body: { message },
+      })
+    })
+
+    it('refuses a disabled device', async () => {
+      device.enabled = false
+      expect(await failure(createJob())).toEqual({
+        status: 400,
+        body: { message: 'Device does not exist or is not enabled' },
+      })
+    })
+  })
+
+  describe('addRows', () => {
+    it('stores valid rows and reports duplicates and invalid rows', async () => {
+      const { id } = await createJob()
+
+      const first = await service.addRows(user, id, [
+        { phone: '+1 555 010 0123', vars: { name: 'Ada' } },
+        { phone: 'nope' },
+        { phone: '+15550100123', vars: { name: 'Ada again' } },
+      ])
+      expect(first).toEqual({
+        accepted: 1,
+        duplicates: 1,
+        invalid: [{ index: 1, reason: 'Not a phone number' }],
+        totalRows: 3,
+      })
+
+      // A number from an earlier call is a duplicate too
+      const second = await service.addRows(user, id, [
+        { phone: '+1 (555) 010-0123', vars: { name: 'Ada' } },
+        { phone: '+15550100124', vars: { name: 'Bo' } },
+      ])
+      expect(second).toEqual({
+        accepted: 1,
+        duplicates: 1,
+        invalid: [],
+        totalRows: 5,
+      })
+
+      expect(jobRow(id)).toEqual(
+        expect.objectContaining({
+          totalRows: 5,
+          validRows: 2,
+          duplicateRows: 2,
+          invalidRows: 1,
+          variables: ['name'],
+        }),
+      )
+      expect(models.rows.rows.map((row) => row.phone)).toEqual([
+        '+15550100123',
+        '+15550100124',
+      ])
+    })
+
+    it('takes 1 to 5,000 rows a call', async () => {
+      const { id } = await createJob()
+      expect(await failure(service.addRows(user, id, []))).toEqual({
+        status: 400,
+        body: { message: 'rows must hold 1 to 5000 rows' },
+      })
+      expect(
+        (
+          await failure(
+            service.addRows(user, id, new Array(5001).fill({ phone: '1' })),
+          )
+        ).status,
+      ).toBe(400)
+    })
+
+    it('answers 404 for a job of another account', async () => {
+      const { id } = await createJob()
+      expect(
+        await failure(
+          service.addRows(otherUser, id, [{ phone: '+15550100123' }]),
+        ),
+      ).toEqual({
+        status: 404,
+        body: { message: 'Job not found' },
+      })
+    })
+
+    it('answers 409 once the job started', async () => {
+      const { id } = await createJob()
+      jobRow(id).status = 'queued'
+      expect(
+        await failure(service.addRows(user, id, [{ phone: '+15550100123' }])),
+      ).toEqual({
+        status: 409,
+        body: { message: 'Job is not a draft' },
+      })
+    })
+  })
+
+  describe('start', () => {
+    const draftWithRows = async (count = 2) => {
+      const { id } = await createJob()
+      await service.addRows(
+        user,
+        id,
+        Array.from({ length: count }, (_, i) => ({
+          phone: `+1555010${1000 + i}`,
+          vars: { name: `n${i}` },
+        })),
+      )
+      return id
+    }
+
+    it('checks the plan against the valid rows, makes the batch and queues the job', async () => {
+      const id = await draftWithRows(3)
+
+      const started = await service.start(user, id)
+
+      expect(billing.canPerformAction).toHaveBeenCalledWith(
+        String(user._id),
+        'bulk_send_sms',
+        3,
+      )
+      const job = jobRow(id)
+      expect(started).toEqual({
+        id,
+        status: 'queued',
+        smsBatchId: String(job.smsBatch),
+      })
+      expect(job.status).toBe('queued')
+      expect(job.expireAt).toBeUndefined()
+      const [batch] = models.batches.rows
+      expect(batch).toEqual(
+        expect.objectContaining({
+          user: user._id,
+          recipientCount: 3,
+          status: 'processing',
+          message: 'Hi {{ name }}',
+          source: 'dashboard',
+        }),
+      )
+      expect(queue.add).toHaveBeenCalledWith(
+        'materialize',
+        { jobId: id },
+        expect.objectContaining({ jobId: `${id}:first` }),
+      )
+      // Rows outlive the draft window while the job runs
+      for (const row of models.rows.rows) {
+        expect(row.expireAt.getTime()).toBeGreaterThan(
+          Date.now() + DRAFT_TTL_MS,
+        )
+      }
+    })
+
+    it('refuses a job with no valid rows', async () => {
+      const { id } = await createJob()
+      expect(await failure(service.start(user, id))).toEqual({
+        status: 400,
+        body: { message: 'Job has no valid rows' },
+      })
+    })
+
+    it('keeps the draft when the plan limit refuses it', async () => {
+      const id = await draftWithRows()
+      billing.canPerformAction.mockRejectedValue(
+        new HttpException({ message: 'over', hasReachedLimit: true }, 429),
+      )
+
+      expect((await failure(service.start(user, id))).status).toBe(429)
+      expect(jobRow(id).status).toBe('draft')
+      expect(models.batches.rows).toHaveLength(0)
+      expect(queue.add).not.toHaveBeenCalled()
+    })
+
+    it('starts a job once', async () => {
+      const id = await draftWithRows()
+      await service.start(user, id)
+      expect(await failure(service.start(user, id))).toEqual({
+        status: 409,
+        body: { message: 'Job is not a draft' },
+      })
+    })
+
+    it('marks the job failed when the queue refuses it', async () => {
+      const id = await draftWithRows()
+      queue.add.mockRejectedValue(new Error('redis down'))
+
+      expect((await failure(service.start(user, id))).status).toBe(500)
+      expect(jobRow(id)).toEqual(
+        expect.objectContaining({
+          status: 'failed',
+          error: 'Failed to queue the job: redis down',
+        }),
+      )
+    })
+  })
+
+  describe('pause, resume and cancel', () => {
+    const runningJob = (fields: Record<string, unknown> = {}) =>
+      models.jobs.seed({
+        user: user._id,
+        status: 'running',
+        validRows: 4,
+        queuedRows: 4,
+        pausedTotalMs: 0,
+        messageTemplate: 'Hi',
+        ...fields,
+      })
+
+    it('pauses a running job and resumes it with the pause time added', async () => {
+      const job = runningJob()
+      const id = String(job._id)
+
+      const paused = await service.pause(user, id)
+      expect(paused.data.status).toBe('paused')
+      expect(jobRow(id).statusBeforePause).toBe('running')
+
+      // Pausing again changes nothing
+      const pausedAt = jobRow(id).pausedAt
+      await service.pause(user, id)
+      expect(jobRow(id).pausedAt).toBe(pausedAt)
+
+      jobRow(id).pausedAt = new Date(Date.now() - 90_000)
+      const resumed = await service.resume(user, id)
+      expect(resumed.data.status).toBe('running')
+      expect(jobRow(id).pausedTotalMs).toBeGreaterThanOrEqual(90_000)
+      expect(jobRow(id).pausedAt).toBeUndefined()
+    })
+
+    it.each([
+      ['pause', 'draft', 'Job has not started'],
+      ['pause', 'completed', 'Job is already finished'],
+      ['resume', 'running', 'Job is not paused'],
+      ['resume', 'failed', 'Job is already finished'],
+      ['cancel', 'cancelled', 'Job is already finished'],
+    ] as const)(
+      '%s on a %s job answers 409',
+      async (action, status, message) => {
+        const job = runningJob({ status })
+        expect(await failure(service[action](user, String(job._id)))).toEqual({
+          status: 409,
+          body: { message },
+        })
+      },
+    )
+
+    it('answers 404 for a job of another account', async () => {
+      const job = runningJob()
+      expect(
+        (await failure(service.cancel(otherUser, String(job._id)))).status,
+      ).toBe(404)
+      expect((await failure(service.get(user, 'not-an-id'))).status).toBe(404)
+    })
+
+    it('cancels the messages no push took and leaves the rest', async () => {
+      const batchId = new Types.ObjectId()
+      const job = runningJob({ smsBatch: batchId })
+      models.sms.seed(
+        { smsBatch: batchId, status: 'pending' },
+        { smsBatch: batchId, status: 'pending', 'metadata.pushJob': 'run' },
+        { smsBatch: batchId, status: 'dispatched' },
+        { smsBatch: new Types.ObjectId(), status: 'pending' },
+      )
+      models.rows.seed({ job: job._id, phone: '1' })
+
+      const result = await service.cancel(user, String(job._id))
+
+      expect(result.data.status).toBe('cancelled')
+      expect(models.sms.rows.map((row) => row.status)).toEqual([
+        'cancelled',
+        'pending',
+        'dispatched',
+        'pending',
+      ])
+      expect(batchStatus.recompute).toHaveBeenCalledWith([batchId])
+      const keptUntil = models.rows.rows[0].expireAt.getTime()
+      expect(keptUntil).toBeGreaterThan(
+        Date.now() + ROWS_KEPT_AFTER_END_MS - 60_000,
+      )
+    })
+  })
+
+  describe('reading jobs', () => {
+    it('lists started jobs newest first, without drafts', async () => {
+      const old = models.jobs.seed({
+        user: user._id,
+        status: 'completed',
+        createdAt: new Date(1000),
+      })
+      const recent = models.jobs.seed({
+        user: user._id,
+        status: 'running',
+        createdAt: new Date(2000),
+      })
+      models.jobs.seed({
+        user: user._id,
+        status: 'draft',
+        createdAt: new Date(3000),
+      })
+      models.jobs.seed({
+        user: otherUser._id,
+        status: 'running',
+        createdAt: new Date(4000),
+      })
+
+      const { data } = await service.list(user, '10')
+
+      expect(data.map((job) => job.id)).toEqual([
+        String(recent._id),
+        String(old._id),
+      ])
+    })
+
+    it('completes a job once every message has a result', async () => {
+      const batch = models.batches.seed({
+        status: 'partial_success',
+        pendingCount: 0,
+        dispatchedCount: 0,
+        sentCount: 2,
+        failureCount: 1,
+        completedAt: new Date(5000),
+      })
+      const job = models.jobs.seed({
+        user: user._id,
+        status: 'running',
+        validRows: 3,
+        queuedRows: 3,
+        smsBatch: batch._id,
+        materializedAt: new Date(),
+        messageTemplate: 'Hi {{ name }} {{ nickname }}',
+        variables: ['name'],
+      })
+
+      const { data } = await service.get(user, String(job._id))
+
+      expect(data).toEqual(
+        expect.objectContaining({
+          status: 'completed',
+          sentCount: 2,
+          failedCount: 1,
+          queuedCount: 0,
+          completedAt: new Date(5000),
+          unknownVariables: ['nickname'],
+        }),
+      )
+    })
+
+    it('keeps a job running while its rows are still being queued', async () => {
+      const batch = models.batches.seed({
+        status: 'completed',
+        pendingCount: 0,
+      })
+      const job = models.jobs.seed({
+        user: user._id,
+        status: 'running',
+        validRows: 1000,
+        queuedRows: 500,
+        smsBatch: batch._id,
+        messageTemplate: 'Hi',
+      })
+
+      const { data } = await service.get(user, String(job._id))
+
+      expect(data.status).toBe('running')
+      expect(data.queuedCount).toBe(500)
+    })
+
+    it('settles finished jobs from the sweep', async () => {
+      const batch = models.batches.seed({
+        status: 'completed',
+        pendingCount: 0,
+        dispatchedCount: 0,
+      })
+      models.jobs.seed({
+        user: user._id,
+        status: 'running',
+        smsBatch: batch._id,
+        materializedAt: new Date(),
+        messageTemplate: 'Hi',
+      })
+      expect(await service.settleRunning()).toBe(1)
+      expect(models.jobs.rows[0].status).toBe('completed')
+    })
+  })
+})
+
+describe('presentBulkJob', () => {
+  const base = {
+    _id: new Types.ObjectId(),
+    validRows: 10,
+    queuedRows: 6,
+    messageTemplate: 'x',
+  }
+
+  it('counts rows not yet queued as cancelled on a cancelled job', () => {
+    const job = presentBulkJob(
+      { ...base, status: 'cancelled' },
+      { cancelledCount: 2, sentCount: 4 },
+    )
+    expect(job).toEqual(
+      expect.objectContaining({
+        cancelledCount: 6,
+        queuedCount: 0,
+        sentCount: 4,
+      }),
+    )
+  })
+
+  it('counts rows not yet queued as failed on a failed job', () => {
+    expect(
+      presentBulkJob({ ...base, status: 'failed' }, { failureCount: 1 })
+        .failedCount,
+    ).toBe(5)
+  })
+
+  it('counts waiting messages and rows not yet queued as queued on an active job', () => {
+    expect(
+      presentBulkJob(
+        { ...base, status: 'paused' },
+        { pendingCount: 2, dispatchedCount: 1 },
+      ).queuedCount,
+    ).toBe(7)
+  })
+})

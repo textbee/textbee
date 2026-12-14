@@ -1,0 +1,270 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Request,
+  UseGuards,
+} from '@nestjs/common'
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiSecurity,
+  ApiTags,
+} from '@nestjs/swagger'
+import { AuthGuard } from '../../auth/guards/auth.guard'
+import { batchRequestDetails } from '../batch-request'
+import { BulkJobsService, MAX_LIST_LIMIT } from './bulk-jobs.service'
+import {
+  AddBulkJobRowsInputDTO,
+  AddBulkJobRowsResponseDTO,
+  BulkJobListResponseDTO,
+  BulkJobResponseDTO,
+  CreateBulkJobInputDTO,
+  CreateBulkJobResponseDTO,
+  StartBulkJobResponseDTO,
+} from './bulk-job.dto'
+
+const JOB_ID_PARAM = {
+  name: 'id',
+  description: 'Bulk job id, from POST /gateway/bulk-jobs.',
+} as const
+
+const UNAUTHORIZED_RESPONSE = {
+  status: 401,
+  description: 'Missing, invalid, or revoked API key.',
+} as const
+const NOT_FOUND_RESPONSE = {
+  status: 404,
+  description:
+    'No bulk job with that id on your account: {"message":"Job not found"}.',
+} as const
+const FINISHED_RESPONSE = {
+  status: 409,
+  description:
+    'The job is completed, cancelled or failed: {"message":"Job is already finished"}.',
+} as const
+
+@ApiTags('gateway')
+@ApiBearerAuth()
+@ApiSecurity('x-api-key')
+@Controller('gateway/bulk-jobs')
+@UseGuards(AuthGuard)
+export class BulkJobsController {
+  constructor(private readonly bulkJobs: BulkJobsService) {}
+
+  @ApiOperation({
+    summary: 'Create a bulk job',
+    description:
+      'Creates a draft bulk send with one message template. Add the recipients with POST /gateway/bulk-jobs/{id}/rows, then start it with POST /gateway/bulk-jobs/{id}/start. Nothing is sent or counted against your plan before the start. A draft not started in 24 hours is deleted with its rows.',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'The draft was created.',
+    type: CreateBulkJobResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'messageTemplate is missing or too long, scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device.',
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 404,
+    description: 'deviceId is not a device on your account.',
+  })
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  async create(@Request() req, @Body() body: CreateBulkJobInputDTO) {
+    return this.bulkJobs.create(
+      req.user,
+      body ?? ({} as any),
+      batchRequestDetails(req),
+    )
+  }
+
+  @ApiOperation({
+    summary: 'Add recipients to a bulk job',
+    description:
+      'Adds 1 to 5,000 rows to a draft job. Call it as many times as the list needs. Each phone number is checked and stored in standard form. A number the job already has is counted in duplicates and not stored again.',
+  })
+  @ApiParam(JOB_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The rows were checked.',
+    type: AddBulkJobRowsResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'rows is not a list of 1 to 5,000 rows.',
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @ApiResponse({
+    status: 409,
+    description:
+      'The job was already started or cancelled: {"message":"Job is not a draft"}.',
+  })
+  @Post(':id/rows')
+  @HttpCode(HttpStatus.OK)
+  async addRows(
+    @Request() req,
+    @Param('id') id: string,
+    @Body() body: AddBulkJobRowsInputDTO,
+  ) {
+    return this.bulkJobs.addRows(req.user, id, body?.rows)
+  }
+
+  @ApiOperation({
+    summary: 'Start a bulk job',
+    description:
+      'Checks your plan limits against the valid rows, then queues the job. The messages are prepared on the server and go to the phone in paced waves, or at scheduledAt. Every valid row counts as one message against your plan, except messages a cancel stops.',
+  })
+  @ApiParam(JOB_ID_PARAM)
+  @ApiResponse({
+    status: 202,
+    description: 'The job is queued.',
+    type: StartBulkJobResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'The job has no valid rows ({"message":"Job has no valid rows"}), scheduledAt has passed, the device is disabled, the SIM choice no longer works on the device, or your email is not verified.',
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description: 'This account cannot send messages.',
+  })
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @ApiResponse({
+    status: 409,
+    description:
+      'The job was already started or cancelled: {"message":"Job is not a draft"}.',
+  })
+  @ApiResponse({
+    status: 429,
+    description:
+      'Your daily, monthly, or per-batch plan limit does not fit the valid rows. The body says which one. Nothing was sent.',
+  })
+  @Post(':id/start')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async start(@Request() req, @Param('id') id: string) {
+    return this.bulkJobs.start(req.user, id)
+  }
+
+  @ApiOperation({
+    summary: 'List bulk jobs',
+    description:
+      'Your started bulk jobs with live counts, newest first. Drafts are not listed.',
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    type: Number,
+    description: `How many jobs to return, 1 to ${MAX_LIST_LIMIT}. Default 10.`,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The jobs.',
+    type: BulkJobListResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @Get()
+  async list(@Request() req, @Query('limit') limit?: string) {
+    return this.bulkJobs.list(req.user, limit)
+  }
+
+  @ApiOperation({
+    summary: 'Get a bulk job',
+    description:
+      'One bulk job with live counts, its template and the template variables no row provides.',
+  })
+  @ApiParam(JOB_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The job.',
+    type: BulkJobResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @Get(':id')
+  async get(@Request() req, @Param('id') id: string) {
+    return this.bulkJobs.get(req.user, id)
+  }
+
+  @ApiOperation({
+    summary: 'Pause a bulk job',
+    description:
+      'Stops new waves from going to the phone. Messages already handed to the phone still send. Pausing a paused job changes nothing.',
+  })
+  @ApiParam(JOB_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The job is paused.',
+    type: BulkJobResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @ApiResponse({
+    status: 409,
+    description:
+      'The job is finished ({"message":"Job is already finished"}) or still a draft ({"message":"Job has not started"}).',
+  })
+  @Post(':id/pause')
+  @HttpCode(HttpStatus.OK)
+  async pause(@Request() req, @Param('id') id: string) {
+    return this.bulkJobs.pause(req.user, id)
+  }
+
+  @ApiOperation({
+    summary: 'Resume a bulk job',
+    description:
+      'Sends the waves of a paused job again. Waves keep their spacing: each one moves back by the time the job was paused.',
+  })
+  @ApiParam(JOB_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The job is running again.',
+    type: BulkJobResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @ApiResponse({
+    status: 409,
+    description:
+      'The job is finished ({"message":"Job is already finished"}) or not paused ({"message":"Job is not paused"}).',
+  })
+  @Post(':id/resume')
+  @HttpCode(HttpStatus.OK)
+  async resume(@Request() req, @Param('id') id: string) {
+    return this.bulkJobs.resume(req.user, id)
+  }
+
+  @ApiOperation({
+    summary: 'Cancel a bulk job',
+    description:
+      'Marks every message not yet handed to the phone as cancelled. Cancelled messages are not sent and do not count against your plan, and they send no webhook. Messages already handed to the phone are not changed. A draft can be cancelled too.',
+  })
+  @ApiParam(JOB_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The job is cancelled.',
+    type: BulkJobResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @ApiResponse(FINISHED_RESPONSE)
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  async cancel(@Request() req, @Param('id') id: string) {
+    return this.bulkJobs.cancel(req.user, id)
+  }
+}

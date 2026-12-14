@@ -103,6 +103,68 @@ describe('SmsQueueProcessor.handleSendSms', () => {
     ])
   })
 
+  describe('a wave of a bulk job', () => {
+    const bulkJob = {
+      id: 2,
+      data: {
+        deviceId,
+        fcmMessages,
+        smsBatchId,
+        bulkJobId: 'job-1',
+        inDeviceBacklog: true,
+        backlogDelayMs: 5000,
+      },
+    } as any
+    const withControl = (outcome: string) => {
+      const bulkWaves = { apply: jest.fn().mockResolvedValue(outcome) }
+      processor = new SmsQueueProcessor(
+        mockDeviceModel as any,
+        mockSmsModel as any,
+        mockWebhookService as any,
+        mockUsersService as any,
+        mockBatchStatus as any,
+        bulkWaves as any,
+      )
+      return bulkWaves
+    }
+
+    it('pushes nothing while the job is paused', async () => {
+      const bulkWaves = withControl('defer')
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+      await processor.handleSendSms(bulkJob)
+
+      expect(bulkWaves.apply).toHaveBeenCalledWith(bulkJob.data)
+      expect(sendEach).not.toHaveBeenCalled()
+      expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
+    })
+
+    it('pushes nothing for a cancelled job and gives back the device time', async () => {
+      withControl('cancel')
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+      await processor.handleSendSms(bulkJob)
+
+      expect(sendEach).not.toHaveBeenCalled()
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+    })
+
+    it('pushes as usual while the job runs', async () => {
+      withControl('send')
+      const sendEach = jest
+        .spyOn(firebaseAdmin.messaging(), 'sendEach')
+        .mockResolvedValue({
+          successCount: 1,
+          failureCount: 0,
+          responses: [{ success: true, messageId: 'fcm-1' }],
+        } as any)
+
+      await processor.handleSendSms(bulkJob)
+
+      expect(sendEach).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('a job that was queued before the account turned the device off', () => {
     const turnedOff = (device: Record<string, unknown>) =>
       mockDeviceModel.findById.mockReturnValue({

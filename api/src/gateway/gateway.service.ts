@@ -143,6 +143,7 @@ import {
   resolvePartReport,
 } from './part-report'
 import { presentSmsBatch } from './sms-batch-response'
+import { insertSkippingDuplicates } from './bulk-jobs/insert-new'
 import { BatchRequestDetails } from './batch-request'
 import { apiKeyUsageUpdate } from './api-key-usage'
 import { LinkHeaders, storedPhoneId } from '../device-links/device-link-input'
@@ -253,6 +254,18 @@ const NO_RESERVATION: DispatchReservation = {
   pacingDelayMs: 0,
   reservedMs: 0,
   delayMs: 0,
+}
+
+// What a queue hand-off did, so a failed one can be undone
+type QueueRun = {
+  reservation: DispatchReservation
+  addedJobs: Job[]
+  // Jobs a failed enqueue could not roll back
+  keptJobs: Job[]
+}
+
+function newQueueRun(): QueueRun {
+  return { reservation: NO_RESERVATION, addedJobs: [], keptJobs: [] }
 }
 
 // Messages in jobs that count toward the device backlog
@@ -1197,6 +1210,246 @@ export class GatewayService {
     return sim
   }
 
+  // One queued outgoing message, as every bulk path stores it
+  private queuedSmsDocument(
+    device: any,
+    smsBatchId: Types.ObjectId,
+    sim: { stored: Record<string, any>; metadata: Record<string, any> },
+    queuedAppVersion: Record<string, any>,
+    input: {
+      recipient: string
+      message: string
+      contactNumber?: string
+      _id?: Types.ObjectId
+    },
+  ): Record<string, any> {
+    return {
+      ...(input._id && { _id: input._id }),
+      user: device.user,
+      device: device._id,
+      smsBatch: smsBatchId,
+      message: input.message,
+      type: SMSType.SENT,
+      recipient: input.recipient,
+      ...(input.contactNumber && { contactNumber: input.contactNumber }),
+      requestedAt: new Date(),
+      status: 'pending',
+      ...sim.stored,
+      metadata: { ...queuedAppVersion, ...sim.metadata },
+    }
+  }
+
+  // The push that carries one message to the phone
+  private smsPushMessage(
+    device: any,
+    smsId: Types.ObjectId,
+    smsBatchId: Types.ObjectId,
+    input: {
+      recipient: string
+      message: string
+      sim: SimPayload
+      scheduledAt?: string
+    },
+  ): Message {
+    const smsData = {
+      smsId,
+      smsBatchId,
+      message: input.message,
+      recipients: [input.recipient],
+      ...input.sim,
+
+      // Legacy fields to be removed in the future
+      smsBody: input.message,
+      receivers: [input.recipient],
+    }
+    return {
+      data: pushData(device, { smsData: JSON.stringify(smsData) }),
+      token: device.fcmToken,
+      android: smsAndroidConfig(input.scheduledAt),
+    }
+  }
+
+  /**
+   * Queues pushes grouped by scheduled time (undefined is now). Plans and
+   * stamps every group first, then enqueues, so a failure before the queue
+   * step leaves no live jobs and one during it rolls back the jobs already
+   * added. run collects what the caller must undo on failure.
+   */
+  private async queueMessageGroups(
+    device: any,
+    deviceId: string,
+    smsBatchId: string,
+    entries: Array<{
+      message: Message
+      scheduledTime?: number
+      smsId: Types.ObjectId
+    }>,
+    run: QueueRun,
+    jobData?: Record<string, unknown>,
+  ): Promise<{
+    queuedAt: number
+    multiWave: boolean
+    projectedCompletionMs: number
+  }> {
+    const messagesBySchedule = new Map<
+      number | undefined,
+      { messages: Message[]; smsIds: Types.ObjectId[] }
+    >()
+    for (const { message, scheduledTime, smsId } of entries) {
+      if (!messagesBySchedule.has(scheduledTime)) {
+        messagesBySchedule.set(scheduledTime, { messages: [], smsIds: [] })
+      }
+      const group = messagesBySchedule.get(scheduledTime)!
+      group.messages.push(message)
+      group.smsIds.push(smsId)
+    }
+
+    // Only the immediate group counts in the device backlog
+    run.reservation = await this.reserveDeviceDispatch(
+      device,
+      messagesBySchedule.get(undefined)?.messages.length ?? 0,
+    )
+
+    const queuedAt = Date.now()
+    let multiWave = run.reservation.pacingDelayMs > 0
+    let projectedCompletionMs = 0
+    const plannedGroups: Array<{
+      messages: Message[]
+      delayMs?: number
+      plan: DispatchPlan
+    }> = []
+    for (const [scheduledTime, group] of messagesBySchedule.entries()) {
+      const delayMs =
+        scheduledTime === undefined
+          ? undefined
+          : Math.max(0, scheduledTime - queuedAt)
+      const plan = this.smsQueueService.planSendSmsJob(
+        group.messages.length,
+        delayMs,
+        device.smsSendDelaySeconds,
+        delayMs === undefined ? run.reservation.pacingDelayMs : 0,
+      )
+      await this.stampDispatchDueAt(group.smsIds, plan, queuedAt)
+      plannedGroups.push({ messages: group.messages, delayMs, plan })
+      multiWave = multiWave || plan.waves.length > 1
+      projectedCompletionMs = Math.max(
+        projectedCompletionMs,
+        plan.projectedCompletionMs,
+      )
+    }
+
+    for (const { messages: groupMessages, delayMs, plan } of plannedGroups) {
+      try {
+        run.addedJobs.push(
+          ...(await this.smsQueueService.addSendSmsJob(
+            deviceId,
+            groupMessages,
+            smsBatchId,
+            delayMs,
+            device.smsSendDelaySeconds,
+            plan,
+            delayMs === undefined ? run.reservation.delayMs : 0,
+            jobData,
+          )),
+        )
+      } catch (e) {
+        const removed = await this.smsQueueService.removeJobs(run.addedJobs)
+        run.keptJobs.push(
+          ...run.addedJobs.filter((job) => !removed.includes(job)),
+          ...jobsKeptAfter(e),
+        )
+        throw e
+      }
+    }
+
+    return { queuedAt, multiWave, projectedCompletionMs }
+  }
+
+  /**
+   * Stores one chunk of a bulk job's messages and hands them to the wave
+   * queue. A message whose id is already stored was handled by an earlier
+   * run and is skipped, so a repeated run never sends twice. Returns how
+   * many messages were queued.
+   */
+  async queueBulkJobMessages(input: {
+    device: any
+    smsBatchId: Types.ObjectId
+    bulkJobId: string
+    sim: {
+      stored: Record<string, any>
+      payload: SimPayload
+      metadata: Record<string, any>
+    }
+    scheduledAt?: Date
+    messages: Array<{
+      smsId: Types.ObjectId
+      recipient: string
+      contactNumber?: string
+      message: string
+    }>
+  }): Promise<number> {
+    const { device, smsBatchId, sim } = input
+    const queuedAppVersion = appVersionMetadata(device)
+    const documents = input.messages.map((entry) =>
+      this.queuedSmsDocument(device, smsBatchId, sim, queuedAppVersion, {
+        _id: entry.smsId,
+        recipient: entry.recipient,
+        message: entry.message,
+        contactNumber: entry.contactNumber,
+      }),
+    )
+    // An id already stored was handled by an earlier run
+    const skipped = await insertSkippingDuplicates(this.smsModel, documents)
+    const fresh = input.messages.filter(
+      (entry) => !skipped.has(String(entry.smsId)),
+    )
+    if (fresh.length === 0) return 0
+
+    const scheduledTime =
+      input.scheduledAt && input.scheduledAt.getTime() > Date.now()
+        ? input.scheduledAt.getTime()
+        : undefined
+    const scheduledAt =
+      scheduledTime === undefined ? undefined : input.scheduledAt.toISOString()
+    const entries = fresh.map((entry) => ({
+      smsId: entry.smsId,
+      scheduledTime,
+      message: this.smsPushMessage(device, entry.smsId, smsBatchId, {
+        recipient: entry.recipient,
+        message: entry.message,
+        sim: sim.payload,
+        scheduledAt,
+      }),
+    }))
+
+    const run = newQueueRun()
+    try {
+      await this.queueMessageGroups(
+        device,
+        String(device._id),
+        smsBatchId.toString(),
+        entries,
+        run,
+        { bulkJobId: input.bulkJobId },
+      )
+      return fresh.length
+    } catch (e) {
+      await this.quietly('release the device backlog', () =>
+        this.releaseDeviceDispatch(device._id, run.reservation, run.keptJobs),
+      )
+      await this.quietly('fail unsent messages', () =>
+        this.failUnsentMessages(
+          { _id: { $in: fresh.map((entry) => entry.smsId) } },
+          e.message,
+        ),
+      )
+      await this.quietly('refresh the sms batch', () =>
+        this.batchStatus.refresh([smsBatchId]),
+      )
+      throw e
+    }
+  }
+
   async sendSMS(
     deviceId: string,
     smsData: SendSMSInputDTO,
@@ -1619,20 +1872,13 @@ export class GatewayService {
       const contactCountry = simCountryIso(device, sim.stored)
       for (let recipient of recipients) {
         recipient = recipient.replace(/\s+/g, "")
-        const contactNumber = toContactNumber(recipient, contactCountry)
-        smsDocumentsToInsert.push({
-          user: device.user,
-          device: device._id,
-          smsBatch: smsBatch._id,
-          message: message,
-          type: SMSType.SENT,
-          recipient,
-          ...(contactNumber && { contactNumber }),
-          requestedAt: new Date(),
-          status: 'pending',
-          ...sim.stored,
-          metadata: { ...queuedAppVersion, ...sim.metadata },
-        })
+        smsDocumentsToInsert.push(
+          this.queuedSmsDocument(device, smsBatch._id, sim, queuedAppVersion, {
+            recipient,
+            message,
+            contactNumber: toContactNumber(recipient, contactCountry),
+          }),
+        )
         smsToFcmMetadata.push({
           recipient,
           message,
@@ -1674,26 +1920,8 @@ export class GatewayService {
     for (let i = 0; i < insertedSmsDocs.length; i++) {
       const sms = insertedSmsDocs[i]
       const metadata = smsToFcmMetadata[i]
-      const updatedSMSData = {
-        smsId: sms._id,
-        smsBatchId: smsBatch._id,
-        message: metadata.message,
-        recipients: [metadata.recipient],
-        ...metadata.sim,
-
-        // Legacy fields to be removed in the future
-        smsBody: metadata.message,
-        receivers: [metadata.recipient],
-      }
-      const stringifiedSMSData = JSON.stringify(updatedSMSData)
-
-      const fcmMessage: Message = {
-        data: pushData(device, { smsData: stringifiedSMSData }),
-        token: device.fcmToken,
-        android: smsAndroidConfig(metadata.scheduledAt),
-      }
       fcmMessagesWithDelays.push({
-        message: fcmMessage,
+        message: this.smsPushMessage(device, sms._id, smsBatch._id, metadata),
         scheduledTime: metadata.scheduledTime,
         smsId: sms._id,
       })
@@ -1701,88 +1929,20 @@ export class GatewayService {
 
     // Check if we should use the queue
     if (this.smsQueueService.isQueueEnabled()) {
-      const addedJobs: Job[] = []
-      // Jobs a failed enqueue could not roll back
-      const keptJobs: Job[] = []
-      let reservation = NO_RESERVATION
+      const run = newQueueRun()
       try {
         await this.smsBatchModel.findByIdAndUpdate(smsBatch._id, {
           $set: { status: 'processing' },
         })
 
-        // Group messages by scheduled time (undefined means immediate, group together)
-        const messagesBySchedule = new Map<
-          number | undefined,
-          { messages: Message[]; smsIds: Types.ObjectId[] }
-        >()
-        for (const { message, scheduledTime, smsId } of fcmMessagesWithDelays) {
-          if (!messagesBySchedule.has(scheduledTime)) {
-            messagesBySchedule.set(scheduledTime, { messages: [], smsIds: [] })
-          }
-          const group = messagesBySchedule.get(scheduledTime)!
-          group.messages.push(message)
-          group.smsIds.push(smsId)
-        }
-
-        // Only the immediate group counts in the device backlog
-        reservation = await this.reserveDeviceDispatch(
-          device,
-          messagesBySchedule.get(undefined)?.messages.length ?? 0,
-        )
-
-        // Plan and persist every group first, then enqueue, so a failure
-        // before the queue step leaves no live jobs and one during it can
-        // roll back the jobs already added.
-        const queuedAt = Date.now()
-        let multiWave = reservation.pacingDelayMs > 0
-        let projectedCompletionMs = 0
-        const plannedGroups: Array<{
-          messages: Message[]
-          delayMs?: number
-          plan: DispatchPlan
-        }> = []
-        for (const [scheduledTime, group] of messagesBySchedule.entries()) {
-          const delayMs =
-            scheduledTime === undefined
-              ? undefined
-              : Math.max(0, scheduledTime - queuedAt)
-          const plan = this.smsQueueService.planSendSmsJob(
-            group.messages.length,
-            delayMs,
-            device.smsSendDelaySeconds,
-            delayMs === undefined ? reservation.pacingDelayMs : 0,
+        const { queuedAt, multiWave, projectedCompletionMs } =
+          await this.queueMessageGroups(
+            device,
+            deviceId,
+            smsBatch._id.toString(),
+            fcmMessagesWithDelays,
+            run,
           )
-          await this.stampDispatchDueAt(group.smsIds, plan, queuedAt)
-          plannedGroups.push({ messages: group.messages, delayMs, plan })
-          multiWave = multiWave || plan.waves.length > 1
-          projectedCompletionMs = Math.max(
-            projectedCompletionMs,
-            plan.projectedCompletionMs,
-          )
-        }
-
-        for (const { messages: groupMessages, delayMs, plan } of plannedGroups) {
-          try {
-            addedJobs.push(
-              ...(await this.smsQueueService.addSendSmsJob(
-                deviceId,
-                groupMessages,
-                smsBatch._id.toString(),
-                delayMs,
-                device.smsSendDelaySeconds,
-                plan,
-                delayMs === undefined ? reservation.delayMs : 0,
-              )),
-            )
-          } catch (e) {
-            const removed = await this.smsQueueService.removeJobs(addedJobs)
-            keptJobs.push(
-              ...addedJobs.filter((job) => !removed.includes(job)),
-              ...jobsKeptAfter(e),
-            )
-            throw e
-          }
-        }
 
         return {
           success: true,
@@ -1792,16 +1952,17 @@ export class GatewayService {
           ...(multiWave && {
             estimatedCompletionAt: estimateCompletion(
               queuedAt + projectedCompletionMs,
-              reservation,
+              run.reservation,
             ),
           }),
         }
       } catch (e) {
         // Jobs that could not be rolled back still send. Decided before the
         // cleanup, so a cleanup failure cannot change the answer.
-        const Failure = keptJobs.length > 0 ? PartiallySentError : HttpException
+        const Failure =
+          run.keptJobs.length > 0 ? PartiallySentError : HttpException
         await this.quietly('release the device backlog', () =>
-          this.releaseDeviceDispatch(device._id, reservation, keptJobs),
+          this.releaseDeviceDispatch(device._id, run.reservation, run.keptJobs),
         )
         await this.quietly('record the sms batch error', () =>
           this.smsBatchModel.findByIdAndUpdate(smsBatch._id, {
@@ -2810,19 +2971,21 @@ export class GatewayService {
     return { success: true }
   }
 
-  private getRecipientsPreview(recipients: string[]): string {
-    if (recipients.length === 0) {
+  // total is the full recipient count when recipients holds only the first few
+  getRecipientsPreview(
+    recipients: string[],
+    total = recipients.length,
+  ): string {
+    if (total === 0) {
       return null
-    } else if (recipients.length === 1) {
+    } else if (total === 1) {
       return recipients[0]
-    } else if (recipients.length === 2) {
+    } else if (total === 2) {
       return `${recipients[0]} and ${recipients[1]}`
-    } else if (recipients.length === 3) {
+    } else if (total === 3) {
       return `${recipients[0]}, ${recipients[1]}, and ${recipients[2]}`
     } else {
-      return `${recipients[0]}, ${recipients[1]}, and ${
-        recipients.length - 2
-      } others`
+      return `${recipients[0]}, ${recipients[1]}, and ${total - 2} others`
     }
   }
 

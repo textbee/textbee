@@ -8,7 +8,7 @@ import { SMS } from '../schemas/sms.schema'
 import { UsersService } from '../../users/users.service'
 import { WebhookService } from '../../webhook/webhook.service'
 import { WebhookEvent } from '../../webhook/webhook-event.enum'
-import { Logger } from '@nestjs/common'
+import { Logger, Optional } from '@nestjs/common'
 import {
   FCM_SEND_SKIPPED_ERROR_CODE,
   shouldSkipFcmSend,
@@ -43,6 +43,7 @@ import {
   releaseDispatchUpdate,
   resolveSendDelaySeconds,
 } from './dispatch-pacing'
+import { BulkWaveControl } from '../bulk-jobs/bulk-wave-control'
 
 function getFcmErrorCode(error: { code?: string; message?: string } | null): string {
   if (!error?.code) return 'FCM_DELIVERY_FAILED'
@@ -139,6 +140,7 @@ export class SmsQueueProcessor {
     private webhookService: WebhookService,
     private usersService: UsersService,
     private batchStatus: SmsBatchStatusService,
+    @Optional() private bulkWaves?: BulkWaveControl,
   ) {}
 
   @Process({
@@ -149,6 +151,21 @@ export class SmsQueueProcessor {
     // this.logger.debug(`Processing send-sms job ${job.id}`)
     const { deviceId, smsBatchId } = job.data
     let pushHandedOff = false
+
+    // A bulk job wave obeys the job's pause and cancel first
+    if (job.data?.bulkJobId && this.bulkWaves) {
+      const outcome = await this.bulkWaves.apply(job.data)
+      if (outcome !== 'send') {
+        if (outcome === 'cancel') {
+          await this.releaseDeviceBacklog(
+            job,
+            null,
+            job.data.fcmMessages?.length ?? 0,
+          )
+        }
+        return { successCount: 0, failureCount: 0, responses: [] }
+      }
+    }
 
     const device = await this.deviceModel
       .findById(deviceId)
