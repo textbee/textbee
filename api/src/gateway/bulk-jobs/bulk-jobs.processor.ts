@@ -8,6 +8,7 @@ import { SMS } from '../schemas/sms.schema'
 import { GatewayService } from '../gateway.service'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
 import { resolveSimRequest } from '../sim-request'
+import { resolveSendDelaySeconds } from '../queue/dispatch-pacing'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { BulkJobRow } from './schemas/bulk-job-row.schema'
 import { renderTemplate } from './bulk-template'
@@ -48,8 +49,10 @@ export class BulkJobsProcessor {
   @Process({ name: MATERIALIZE_JOB, concurrency: 2 })
   async handleChunk(queueJob: Job<ChunkData>) {
     const { jobId, chain, after } = queueJob.data
-    return this.failOnLastAttempt(queueJob, () =>
-      this.processChunk(jobId, chain, after),
+    return this.failOnLastAttempt(
+      queueJob,
+      () => this.processChunk(jobId, chain, after),
+      { chain, after },
     )
   }
 
@@ -61,9 +64,11 @@ export class BulkJobsProcessor {
     )
   }
 
+  // only names the chunk that must still be current for the failure to count
   private async failOnLastAttempt<T>(
     queueJob: Job<{ jobId: string }>,
     work: () => Promise<T>,
+    only?: { chain?: number; after?: string },
   ): Promise<T> {
     try {
       return await work()
@@ -74,6 +79,7 @@ export class BulkJobsProcessor {
           .fail(
             queueJob.data.jobId,
             `Failed to queue messages: ${error?.message}`,
+            only,
           )
           .catch((e) =>
             this.logger.error(
@@ -135,18 +141,32 @@ export class BulkJobsProcessor {
     }
 
     const smsIds = await this.assignSmsIds(rows)
-    const queued = await this.gatewayService.queueBulkJobMessages({
-      ...sender,
-      smsBatchId: job.smsBatch,
-      bulkJobId: String(job._id),
-      scheduledAt: job.scheduledAt,
-      messages: rows.map((row) => ({
-        smsId: smsIds.get(String(row._id)),
-        recipient: row.phone,
-        contactNumber: row.contactNumber,
-        message: renderTemplate(job.messageTemplate, row.vars),
-      })),
-    })
+    let queued: number
+    try {
+      queued = await this.gatewayService.queueBulkJobMessages({
+        ...sender,
+        smsBatchId: job.smsBatch,
+        bulkJobId: String(job._id),
+        scheduledAt: job.scheduledAt,
+        // A scheduled chunk starts after the chunks before it
+        scheduledOffsetMs:
+          (job.queuedRows ?? 0) *
+          resolveSendDelaySeconds(sender.device.smsSendDelaySeconds) *
+          1000,
+        messages: rows.map((row) => ({
+          smsId: smsIds.get(String(row._id)),
+          recipient: row.phone,
+          contactNumber: row.contactNumber,
+          message: renderTemplate(job.messageTemplate, row.vars),
+        })),
+      })
+    } catch (error) {
+      await this.endIfStopped(job._id).catch(() => undefined)
+      throw error
+    }
+    // A cancel or a failure during the insert swept before these rows
+    // existed: end them here, so they never count or go out
+    if (await this.endIfStopped(job._id)) return { queued: 0, done: true }
 
     const last = rows[rows.length - 1]._id
     // The chain read with the cursor move: a resume during this chunk saw
@@ -229,8 +249,10 @@ export class BulkJobsProcessor {
         })),
       })
     } catch (error) {
-      // Free for the retry at once
+      // Free for the retry at once, and held again: the queue step may have
+      // set a near due time
       await this.smsModel.updateMany({ [UNPARK_RUN]: run } as any, {
+        $set: { dispatchDueAt: new Date(Date.now() + PARKED_DUE_MS) },
         $unset: { [UNPARK_RUN]: 1 },
       })
       throw error
@@ -253,6 +275,13 @@ export class BulkJobsProcessor {
       String(ids[ids.length - 1]),
     )
     return { queued: taken.length, done: false }
+  }
+
+  private async endIfStopped(jobId: Types.ObjectId): Promise<boolean> {
+    const job: any = await this.bulkJobModel
+      .findById(jobId, { status: 1, smsBatch: 1, error: 1, cancelledAt: 1 })
+      .lean()
+    return this.bulkJobs.endUnsent(job)
   }
 
   // Parked rows of the job that no unpark run holds, or whose run is stale

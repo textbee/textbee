@@ -156,6 +156,8 @@ export type BulkJobQueueInput = {
     metadata: Record<string, any>
   }
   scheduledAt?: Date
+  // Pacing time of the job's messages queued before these, for a schedule
+  scheduledOffsetMs?: number
   messages: Array<{
     smsId: Types.ObjectId
     recipient: string
@@ -1305,6 +1307,7 @@ export class GatewayService {
     }>,
     run: QueueRun,
     jobData?: Record<string, unknown>,
+    scheduledOffsetMs = 0,
   ): Promise<{
     queuedAt: number
     multiWave: boolean
@@ -1346,7 +1349,9 @@ export class GatewayService {
         group.messages.length,
         delayMs,
         device.smsSendDelaySeconds,
-        delayMs === undefined ? run.reservation.pacingDelayMs : 0,
+        delayMs === undefined
+          ? run.reservation.pacingDelayMs
+          : scheduledOffsetMs,
       )
       await this.stampDispatchDueAt(group.smsIds, plan, queuedAt)
       plannedGroups.push({ messages: group.messages, delayMs, plan })
@@ -1473,6 +1478,7 @@ export class GatewayService {
         entries,
         run,
         { bulkJobId: input.bulkJobId },
+        input.scheduledOffsetMs,
       )
     } catch (e) {
       // The rows stay pending for the next try of the chunk

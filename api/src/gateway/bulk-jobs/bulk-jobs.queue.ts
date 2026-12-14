@@ -28,10 +28,12 @@ export async function enqueueChunk(
 ) {
   const after = afterRow ?? 'first'
   const data: ChunkData = { jobId, chain, after }
-  await queue.add(MATERIALIZE_JOB, data, {
-    jobId: `${jobId}:${chain}:${after}`,
-    ...RETRIES,
-  })
+  const id = `${jobId}:${chain}:${after}`
+  // A failed record keeps its id for days, and an add under that id is
+  // ignored: drop it, so the stall sweep can queue the chunk again
+  const old = await queue.getJob(id)
+  if (old && (await old.isFailed())) await old.remove()
+  await queue.add(MATERIALIZE_JOB, data, { jobId: id, ...RETRIES })
 }
 
 export async function enqueueUnpark(queue: Queue, jobId: string, key: string) {

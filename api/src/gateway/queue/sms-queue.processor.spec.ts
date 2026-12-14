@@ -116,7 +116,10 @@ describe('SmsQueueProcessor.handleSendSms', () => {
       },
     } as any
     const withControl = (outcome: string) => {
-      const bulkWaves = { apply: jest.fn().mockResolvedValue(outcome) }
+      const bulkWaves = {
+        apply: jest.fn().mockResolvedValue(outcome),
+        returnRows: jest.fn().mockResolvedValue(undefined),
+      }
       processor = new SmsQueueProcessor(
         mockDeviceModel as any,
         mockSmsModel as any,
@@ -208,6 +211,19 @@ describe('SmsQueueProcessor.handleSendSms', () => {
           },
         },
       )
+    })
+    it('parks the rows it took when the take fails before the push', async () => {
+      const bulkWaves = withControl('send')
+      mockSmsModel.find.mockReturnValue({
+        select: () => ({ lean: () => Promise.reject(new Error('down')) }),
+      })
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+      await expect(processor.handleSendSms(bulkJob)).rejects.toThrow('down')
+
+      expect(sendEach).not.toHaveBeenCalled()
+      const token = mockSmsModel.updateMany.mock.calls[0][1].$set['metadata.bulkWaveRun']
+      expect(bulkWaves.returnRows).toHaveBeenCalledWith('job-1', ['sms-1'], token)
     })
   })
 

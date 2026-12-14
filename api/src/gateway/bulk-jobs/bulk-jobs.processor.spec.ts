@@ -13,6 +13,7 @@ describe('BulkJobsProcessor', () => {
     enqueueChunk: jest.Mock
     enqueueUnpark: jest.Mock
     fail: jest.Mock
+    endUnsent: jest.Mock
   }
   let batchStatus: { refresh: jest.Mock }
   let processor: BulkJobsProcessor
@@ -31,6 +32,7 @@ describe('BulkJobsProcessor', () => {
       enqueueChunk: jest.fn().mockResolvedValue(undefined),
       enqueueUnpark: jest.fn().mockResolvedValue(undefined),
       fail: jest.fn().mockResolvedValue(undefined),
+      endUnsent: jest.fn().mockResolvedValue(false),
     }
     batchStatus = { refresh: jest.fn().mockResolvedValue(undefined) }
     processor = new BulkJobsProcessor(
@@ -283,9 +285,11 @@ describe('BulkJobsProcessor', () => {
 
     it('keeps the messages parked and free when the queue refuses them', async () => {
       parked(1)
-      gateway.requeueBulkJobMessages.mockRejectedValueOnce(
-        new Error('redis down'),
-      )
+      // The queue step set a near due time before it failed
+      gateway.requeueBulkJobMessages.mockImplementationOnce(async () => {
+        models.sms.rows[0].dispatchDueAt = new Date()
+        throw new Error('redis down')
+      })
 
       await expect(processor.unparkChunk(String(job._id))).rejects.toThrow(
         'redis down',
@@ -293,7 +297,7 @@ describe('BulkJobsProcessor', () => {
       expect(models.sms.rows[0][PARKED]).toBe(true)
       expect(models.sms.rows[0][UNPARK_RUN]).toBeUndefined()
       expect(models.sms.rows[0].dispatchDueAt.getTime()).toBeGreaterThan(
-        Date.now(),
+        Date.now() + PARKED_DUE_MS / 2,
       )
 
       // The retry queues them
@@ -395,6 +399,76 @@ describe('BulkJobsProcessor', () => {
     expect(bulkJobs.fail).toHaveBeenCalledWith(
       String(job._id),
       'Failed to queue messages: queue down',
+      { chain: undefined, after: undefined },
     )
+  })
+
+  it('fails only the chunk it names on the last attempt', async () => {
+    gateway.queueBulkJobMessages.mockRejectedValue(new Error('queue down'))
+    seedRows(1)
+
+    await expect(
+      processor.handleChunk({
+        data: { jobId: String(job._id), chain: 0, after: 'first' },
+        opts: { attempts: 3 },
+        attemptsMade: 2,
+      } as any),
+    ).rejects.toThrow('queue down')
+
+    expect(bulkJobs.fail).toHaveBeenCalledWith(
+      String(job._id),
+      'Failed to queue messages: queue down',
+      { chain: 0, after: 'first' },
+    )
+  })
+
+  it('ends the messages it stored when the job was cancelled during the insert', async () => {
+    seedRows(2)
+    gateway.queueBulkJobMessages.mockImplementationOnce(
+      async ({ messages }) => {
+        models.jobs.rows[0].status = 'cancelled'
+        return messages.length
+      },
+    )
+    bulkJobs.endUnsent.mockImplementation(
+      async (read: any) => read?.status === 'cancelled',
+    )
+
+    expect(await processor.processChunk(String(job._id))).toEqual({
+      queued: 0,
+      done: true,
+    })
+    expect(bulkJobs.endUnsent).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'cancelled', smsBatch: batchId }),
+    )
+    expect(bulkJobs.enqueueChunk).not.toHaveBeenCalled()
+  })
+
+  it('ends what it stored when the insert fails after a cancel', async () => {
+    seedRows(2)
+    gateway.queueBulkJobMessages.mockImplementationOnce(async () => {
+      models.jobs.rows[0].status = 'cancelled'
+      throw new Error('queue down')
+    })
+
+    await expect(processor.processChunk(String(job._id))).rejects.toThrow(
+      'queue down',
+    )
+    expect(bulkJobs.endUnsent).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'cancelled' }),
+    )
+  })
+
+  it('starts a scheduled chunk after the rows queued before it', async () => {
+    seedRows(2)
+    models.devices.rows[0].smsSendDelaySeconds = 4
+    models.jobs.rows[0].queuedRows = 500
+    models.jobs.rows[0].validRows = 502
+
+    await processor.processChunk(String(job._id))
+
+    expect(
+      gateway.queueBulkJobMessages.mock.calls[0][0].scheduledOffsetMs,
+    ).toBe(2_000_000)
   })
 })

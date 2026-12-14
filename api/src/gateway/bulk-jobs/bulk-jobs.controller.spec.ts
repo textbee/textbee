@@ -29,7 +29,10 @@ describe('bulk job routes', () => {
   let app: INestApplication
   let models: ReturnType<typeof bulkJobModels>
   let device: Record<string, any>
-  const queue = { add: jest.fn().mockResolvedValue({}) }
+  const queue = {
+    add: jest.fn().mockResolvedValue({}),
+    getJob: jest.fn().mockResolvedValue(null),
+  }
 
   beforeEach(async () => {
     models = bulkJobModels()

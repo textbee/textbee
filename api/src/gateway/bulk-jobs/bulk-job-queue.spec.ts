@@ -132,6 +132,20 @@ describe('GatewayService.queueBulkJobMessages', () => {
     expect(delayMs).toBeGreaterThan(3_500_000)
   })
 
+  it('starts a scheduled chunk after the chunks queued before it', async () => {
+    const scheduledAt = new Date(Date.now() + 3_600_000)
+    await gateway.queueBulkJobMessages({
+      device,
+      smsBatchId: batchId,
+      bulkJobId: 'job-1',
+      sim,
+      scheduledAt,
+      scheduledOffsetMs: 2_500_000,
+      messages: [message(1)],
+    })
+    expect(queue.planSendSmsJob.mock.calls[0][3]).toBe(2_500_000)
+  })
+
   const queueChunk = (messages: any[]) =>
     gateway.queueBulkJobMessages({
       device,

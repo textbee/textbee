@@ -447,6 +447,20 @@ describe('BillingService - canPerformAction account checks', () => {
       else await expect(verdict).resolves.toEqual({ overLimit: false })
     })
 
+    it('counts messages reserved for started bulk jobs as used', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest
+        .fn()
+        .mockResolvedValue([{ today: 10, period: 40 }])
+
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', 10, 40),
+      ).rejects.toMatchObject({ status: 429 })
+    })
+
     it('counts every row when the cancelled count cannot be read', async () => {
       givenUser({ emailVerifiedAt: new Date() })
       mockSmsModel.countDocuments

@@ -1,7 +1,7 @@
 import { Types } from 'mongoose'
 import { BulkFakeModel } from '../../../test/bulk-job-fakes'
 import { BulkWaveControl, decideWave } from './bulk-wave-control'
-import { PARKED, WAVE_RUN } from './bulk-sms-state'
+import { PARKED, UNPARK_RUN, WAVE_RUN } from './bulk-sms-state'
 
 const wave = (
   smsIds: Types.ObjectId[],
@@ -23,6 +23,7 @@ describe('decideWave', () => {
     [{ status: 'queued' }, 'send'],
     [{ status: 'paused' }, 'park'],
     [{ status: 'cancelled' }, 'cancel'],
+    [{ status: 'failed' }, 'cancel'],
   ] as const)('%j: %s', (job, decision) => {
     expect(decideWave(job)).toBe(decision)
   })
@@ -127,18 +128,78 @@ describe('BulkWaveControl', () => {
     )
   })
 
-  it('sends as planned when the job cannot be read', async () => {
+  it('parks, and does not send, a wave whose job cannot be read', async () => {
+    const row = sms.seed({ status: 'pending' })
     jest.spyOn(jobs, 'findOne').mockImplementation(() => {
       throw new Error('down')
     })
-    expect(await control.apply(wave([]))).toBe('send')
+    expect(await control.apply(wave([row._id]))).toBe('park')
+    expect(sms.rows[0][PARKED]).toBe(true)
+    expect(sms.rows[0].status).toBe('pending')
   })
 
-  it('sends rather than loses a wave it cannot park', async () => {
+  it('holds back a paused wave whose park write fails', async () => {
     const job = jobs.seed({ status: 'paused' })
     jest.spyOn(sms, 'updateMany').mockRejectedValue(new Error('down'))
     expect(await control.apply(wave([], { bulkJobId: String(job._id) }))).toBe(
-      'send',
+      'park',
     )
+  })
+
+  it('holds back a paused wave whose parked flag write fails', async () => {
+    const job = jobs.seed({ status: 'paused' })
+    const row = sms.seed({ status: 'pending' })
+    jest.spyOn(jobs, 'updateOne').mockRejectedValue(new Error('down'))
+    expect(
+      await control.apply(wave([row._id], { bulkJobId: String(job._id) })),
+    ).toBe('park')
+  })
+
+  it('cancels rows it parked when the job was cancelled meanwhile', async () => {
+    const job = jobs.seed({ status: 'paused' })
+    const row = sms.seed({ status: 'pending' })
+    const findOne = jobs.findOne.bind(jobs)
+    let reads = 0
+    jest.spyOn(jobs, 'findOne').mockImplementation((filter: any) => {
+      reads++
+      if (reads === 2) job.status = 'cancelled'
+      return findOne(filter)
+    })
+
+    await control.apply(wave([row._id], { bulkJobId: String(job._id) }))
+
+    expect(sms.rows[0].status).toBe('cancelled')
+  })
+
+  it('ends an earlier resume claim when it parks a row again', async () => {
+    const job = jobs.seed({ status: 'paused' })
+    const row = sms.seed({
+      status: 'pending',
+      [PARKED]: true,
+      [UNPARK_RUN]: new Types.ObjectId(),
+    })
+
+    await control.apply(wave([row._id], { bulkJobId: String(job._id) }))
+
+    expect(sms.rows[0][PARKED]).toBe(true)
+    expect(sms.rows[0][UNPARK_RUN]).toBeUndefined()
+  })
+
+  it('parks rows a wave took but never pushed', async () => {
+    const job = jobs.seed({ status: 'running' })
+    const mine = sms.seed({ status: 'pending', [WAVE_RUN]: 'w1' })
+    const other = sms.seed({ status: 'pending', [WAVE_RUN]: 'w2' })
+
+    await control.returnRows(
+      job._id,
+      [String(mine._id), String(other._id)],
+      'w1',
+    )
+
+    expect(sms.rows[0][WAVE_RUN]).toBeUndefined()
+    expect(sms.rows[0][PARKED]).toBe(true)
+    expect(sms.rows[1][WAVE_RUN]).toBe('w2')
+    expect(sms.rows[1][PARKED]).toBeUndefined()
+    expect(jobs.rows[0].hasParked).toBe(true)
   })
 })

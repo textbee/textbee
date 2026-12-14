@@ -62,6 +62,10 @@ export class BulkJob {
   @Prop({ type: [SchemaTypes.ObjectId], default: [] })
   rowCalls: Types.ObjectId[]
 
+  // The rows call that runs now; its id holds its start time
+  @Prop({ type: SchemaTypes.ObjectId })
+  rowsLock?: Types.ObjectId
+
   @Prop({ type: SchemaTypes.ObjectId, ref: SMSBatch.name })
   smsBatch?: Types.ObjectId
 

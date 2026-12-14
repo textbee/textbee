@@ -7,17 +7,23 @@ import { SMS } from '../schemas/sms.schema'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { BULK_JOBS_QUEUE, enqueueUnpark } from './bulk-jobs.queue'
-import { PARKED, PARKED_DUE_MS, UNSENT } from './bulk-sms-state'
+import {
+  PARKED,
+  PARKED_DUE_MS,
+  UNPARK_RUN,
+  UNSENT,
+  WAVE_RUN,
+} from './bulk-sms-state'
 
 export type WaveDecision = 'send' | 'cancel' | 'park'
 
 /**
- * What a bulk job wave does when it comes up. A cancelled job drops it, a
- * paused job parks its messages in the database until a resume queues them
- * again, and any other job sends it.
+ * What a bulk job wave does when it comes up. A cancelled or failed job
+ * drops it, a paused job parks its messages in the database until a resume
+ * queues them again, and any other job sends it.
  */
 export function decideWave(job: { status?: string } | null): WaveDecision {
-  if (job?.status === 'cancelled') return 'cancel'
+  if (job?.status === 'cancelled' || job?.status === 'failed') return 'cancel'
   if (job?.status === 'paused') return 'park'
   return 'send'
 }
@@ -48,8 +54,9 @@ export class BulkWaveControl {
 
   /**
    * Applies the job's state to a wave before it is pushed. A parked or
-   * cancelled wave ends here and adds no queue job. On an error the wave goes
-   * out as planned.
+   * cancelled wave ends here and adds no queue job. An unread state parks
+   * the wave, and a failed park still holds it back: the stall sweep queues
+   * parked rows again, and the status sweep ends rows it never reaches.
    */
   async apply(
     data: Record<string, any>,
@@ -62,7 +69,7 @@ export class BulkWaveControl {
       this.logger.warn(
         `Bulk job ${data.bulkJobId} state read failed: ${error?.message}`,
       )
-      return 'send'
+      decision = 'park'
     }
     if (decision === 'send') return 'send'
 
@@ -71,16 +78,13 @@ export class BulkWaveControl {
       if (decision === 'cancel') {
         await this.cancelRows(ids, new Date(now))
       } else {
-        const parked = await this.parkRows(ids, now)
-        if ((parked?.modifiedCount ?? 0) > 0) {
-          await this.bulkJobModel.updateOne(
-            { _id: data.bulkJobId },
-            { $set: { hasParked: true } },
-          )
-        }
-        // A resume between the read and the park would miss these rows
+        await this.parkRows(data.bulkJobId, ids, now)
+        // A resume or a cancel between the read and the park would miss
+        // these rows
         const after = await this.readJob(data.bulkJobId)
-        if (after?.status === 'queued' || after?.status === 'running') {
+        if (decideWave(after) === 'cancel') {
+          await this.cancelRows(ids, new Date(now))
+        } else if (after?.status === 'queued' || after?.status === 'running') {
           await enqueueUnpark(
             this.bulkJobsQueue,
             String(data.bulkJobId),
@@ -93,11 +97,27 @@ export class BulkWaveControl {
       this.logger.warn(
         `Bulk job ${data.bulkJobId} wave ${decision} failed: ${error?.message}`,
       )
-      // A wave that cannot park goes out rather than being lost. A cancelled
-      // job's wave never goes out; its rows end as unknown.
-      return decision === 'park' ? 'send' : 'cancel'
+      return decision
     }
     return decision
+  }
+
+  /**
+   * Parks rows a wave took but never pushed, so the stall sweep queues them
+   * again. Only rows still held by that wave's run token.
+   */
+  async returnRows(bulkJobId: unknown, ids: string[], token: string) {
+    const result = await this.smsModel.updateMany(
+      { _id: { $in: ids }, [WAVE_RUN]: token, status: 'pending' } as any,
+      {
+        $set: {
+          [PARKED]: true,
+          dispatchDueAt: new Date(Date.now() + PARKED_DUE_MS),
+        },
+        $unset: { [WAVE_RUN]: 1 },
+      },
+    )
+    if ((result?.modifiedCount ?? 0) > 0) await this.markParked(bulkJobId)
   }
 
   // Cancels messages no wave pushed. Returns how many changed.
@@ -115,10 +135,24 @@ export class BulkWaveControl {
     return result?.modifiedCount ?? 0
   }
 
-  private parkRows(ids: string[], now: number) {
-    return this.smsModel.updateMany({ _id: { $in: ids }, ...UNSENT } as any, {
-      $set: { [PARKED]: true, dispatchDueAt: new Date(now + PARKED_DUE_MS) },
-    })
+  // A new park also ends an earlier resume's claim, so that resume cannot
+  // clear it
+  private async parkRows(bulkJobId: unknown, ids: string[], now: number) {
+    const result = await this.smsModel.updateMany(
+      { _id: { $in: ids }, ...UNSENT } as any,
+      {
+        $set: { [PARKED]: true, dispatchDueAt: new Date(now + PARKED_DUE_MS) },
+        $unset: { [UNPARK_RUN]: 1 },
+      },
+    )
+    if ((result?.modifiedCount ?? 0) > 0) await this.markParked(bulkJobId)
+  }
+
+  private markParked(bulkJobId: unknown) {
+    return this.bulkJobModel.updateOne(
+      { _id: bulkJobId },
+      { $set: { hasParked: true } },
+    )
   }
 
   private readJob(id: unknown) {

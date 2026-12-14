@@ -185,7 +185,7 @@ export class SmsQueueProcessor {
     // or one a repeated wave carries is never pushed.
     if (job.data?.bulkJobId && !ownership) {
       const queuedCount = fcmMessages.length
-      fcmMessages = await this.takeBulkRows(fcmMessages)
+      fcmMessages = await this.takeBulkRows(job.data.bulkJobId, fcmMessages)
       await this.releaseDeviceBacklog(job, device, queuedCount - fcmMessages.length)
       if (fcmMessages.length === 0) {
         await this.batchStatus.refresh([smsBatchId])
@@ -205,12 +205,12 @@ export class SmsQueueProcessor {
         const taken = await this.takeRows(fcmMessages, device)
         rowsTaken = true
         fcmMessages = taken.fcmMessages
-        if (job.data?.bulkJobId) await this.clearParked(fcmMessages)
         leasedSmsIds = taken.leasedSmsIds
         heldByRun = {
           'metadata.pushJob': taken.token,
           status: { $in: ['pending', 'unknown'] },
         }
+        if (job.data?.bulkJobId) await this.clearParked(fcmMessages)
         // Rows another run or a claim already has are not pushed here
         await this.releaseDeviceBacklog(job, device, queuedCount - fcmMessages.length)
         if (fcmMessages.length === 0) {
@@ -573,21 +573,30 @@ export class SmsQueueProcessor {
   // Marks the rows this run will push. A run that repeats finds them marked
   // and pushes nothing. Rows for a claiming build get a short-lived push and,
   // in the same write, the time from which the phone may claim them.
-  private async takeBulkRows(fcmMessages: any[]): Promise<any[]> {
+  // A failure before the push parks the rows this run took, so a later
+  // wave can still send them.
+  private async takeBulkRows(bulkJobId: string, fcmMessages: any[]): Promise<any[]> {
     const ids = fcmMessages.map(smsIdOf).filter(Boolean) as string[]
     const token = newRunToken()
-    await this.smsModel.updateMany(
-      { _id: { $in: ids } as any, ...UNSENT } as any,
-      { $set: { [WAVE_RUN]: token } },
-    )
-    const won = await this.smsModel
-      .find({ _id: { $in: ids } as any, [WAVE_RUN]: token } as any)
-      .select('_id')
-      .lean()
-    const wonIds = new Set(won.map((row) => String(row._id)))
-    const taken = fcmMessages.filter((message) => wonIds.has(smsIdOf(message) ?? ''))
-    await this.clearParked(taken)
-    return taken
+    try {
+      await this.smsModel.updateMany(
+        { _id: { $in: ids } as any, ...UNSENT } as any,
+        { $set: { [WAVE_RUN]: token } },
+      )
+      const won = await this.smsModel
+        .find({ _id: { $in: ids } as any, [WAVE_RUN]: token } as any)
+        .select('_id')
+        .lean()
+      const wonIds = new Set(won.map((row) => String(row._id)))
+      const taken = fcmMessages.filter((message) => wonIds.has(smsIdOf(message) ?? ''))
+      await this.clearParked(taken)
+      return taken
+    } catch (error) {
+      await this.bulkWaves
+        ?.returnRows(bulkJobId, ids, token)
+        .catch((e) => this.logger.warn(`Bulk wave rows not returned: ${e?.message}`))
+      throw error
+    }
   }
 
   // A parked row this wave pushes is parked no longer, and its far due time

@@ -1790,6 +1790,8 @@ export class BillingService {
     userId: string,
     action: 'send_sms' | 'receive_sms' | 'bulk_send_sms',
     value: number,
+    // Messages already promised but not stored yet, counted as used
+    reserved = 0,
   ): Promise<{ overLimit: boolean }> {
     try {
       const user = await this.userModel
@@ -1864,12 +1866,16 @@ export class BillingService {
         (await this.smsModel.countDocuments({
           user: user._id,
           createdAt: { $gte: dayStart },
-        })) - cancelled.today
+        })) -
+        cancelled.today +
+        reserved
       const processedSmsLastMonth =
         (await this.smsModel.countDocuments({
           user: user._id,
           createdAt: { $gte: period.start },
-        })) - cancelled.period
+        })) -
+        cancelled.period +
+        reserved
 
       const { dailyLimit, monthlyLimit, bulkSendLimit } = effectiveLimits
       const dailyFinite = dailyLimit !== -1

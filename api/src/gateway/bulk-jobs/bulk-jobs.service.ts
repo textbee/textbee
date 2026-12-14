@@ -40,6 +40,8 @@ export const MAX_JOB_ROWS = 100_000
 export const MAX_ROW_CALLS = 1000
 // A started job with no chunk progress this long gets its chunk queued again
 export const STALLED_AFTER_MS = 10 * 60 * 1000
+// A rows call lock this old is from a call that stopped
+export const ROWS_LOCK_STALE_MS = 60 * 1000
 
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000
 // Rows are kept this long after the job ends
@@ -170,10 +172,10 @@ export class BulkJobsService {
     input: CreateBulkJobInput,
     details: BatchRequestDetails,
   ) {
-    const template = input?.messageTemplate
-    if (typeof template !== 'string' || !template.trim()) {
-      badRequest('messageTemplate is required')
-    }
+    // Only text: an object with a length of its own never reaches a loop
+    const template =
+      typeof input?.messageTemplate === 'string' ? input.messageTemplate : ''
+    if (!template.trim()) badRequest('messageTemplate is required')
     const templateBytes = messageByteLength(template)
     if (templateBytes > MAX_MESSAGE_BYTES) {
       badRequest(messageTooLongError(templateBytes, 'messageTemplate'))
@@ -231,6 +233,58 @@ export class BulkJobsService {
     }
     const cap = await this.rowCap(user)
 
+    // One rows call at a time per job, so a call never counts rows another
+    // call has stored but not counted yet. A call that stopped holds the
+    // lock until it is stale.
+    const call = new Types.ObjectId()
+    const locked: any = await this.bulkJobModel
+      .findOneAndUpdate(
+        {
+          _id: job._id,
+          status: 'draft',
+          $or: [
+            { rowsLock: { $exists: false } },
+            {
+              rowsLock: {
+                $lt: Types.ObjectId.createFromTime(
+                  Math.floor((Date.now() - ROWS_LOCK_STALE_MS) / 1000),
+                ),
+              },
+            },
+          ],
+        },
+        { $set: { rowsLock: call } },
+        { returnDocument: 'after' },
+      )
+      .lean()
+    if (!locked) {
+      const current: any = await this.bulkJobModel
+        .findOne({ _id: job._id }, { status: 1 })
+        .lean()
+      conflict(
+        current?.status === 'draft'
+          ? BULK_JOB_ERRORS.rowsBusy
+          : BULK_JOB_ERRORS.notDraft,
+      )
+    }
+    try {
+      return await this.addLockedRows(locked, rows, call, cap)
+    } finally {
+      await this.bulkJobModel
+        .updateOne(
+          { _id: job._id, rowsLock: call },
+          { $unset: { rowsLock: 1 } },
+        )
+        .catch(() => undefined)
+    }
+  }
+
+  private async addLockedRows(
+    job: any,
+    rows: unknown[],
+    call: Types.ObjectId,
+    cap: number,
+  ) {
     const device = await this.deviceModel
       .findOne({ _id: job.device }, { simInfo: 1 })
       .lean()
@@ -242,14 +296,43 @@ export class BulkJobsService {
       }),
     })
 
-    if ((job.validRows ?? 0) + prepared.rows.length > cap)
-      badRequest(capMessage(cap))
+    // Numbers the job already holds. A stored row of a call that was never
+    // counted is left from a call that failed: it goes, so this call can
+    // store that recipient.
+    const counted = new Set((job.rowCalls ?? []).map(String))
+    const stored: any[] =
+      prepared.rows.length === 0
+        ? []
+        : await this.bulkJobRowModel
+            .find(
+              {
+                job: job._id,
+                contactNumber: {
+                  $in: prepared.rows.map((row) => row.contactNumber),
+                },
+              },
+              { contactNumber: 1, call: 1 },
+            )
+            .lean()
+    const leftOver = stored.filter((row) => !counted.has(String(row.call)))
+    if (leftOver.length > 0) {
+      await this.bulkJobRowModel.deleteMany({
+        _id: { $in: leftOver.map((row) => row._id) },
+      })
+    }
+    const held = new Set(
+      stored
+        .filter((row) => counted.has(String(row.call)))
+        .map((row) => row.contactNumber),
+    )
+    const fresh = prepared.rows.filter((row) => !held.has(row.contactNumber))
+    // Only new recipients count against the cap, so a repeated call passes
+    if ((job.validRows ?? 0) + fresh.length > cap) badRequest(capMessage(cap))
 
-    const call = new Types.ObjectId()
     const insertedIds: Types.ObjectId[] = []
-    let duplicates = prepared.duplicates
-    if (prepared.rows.length > 0) {
-      const documents = prepared.rows.map((row) => ({
+    let duplicates = prepared.duplicates + prepared.rows.length - fresh.length
+    if (fresh.length > 0) {
+      const documents = fresh.map((row) => ({
         _id: new Types.ObjectId(),
         job: job._id,
         call,
@@ -268,12 +351,14 @@ export class BulkJobsService {
       }
     }
 
-    // Counted only while the job is a draft with room for the rows. The
-    // call id makes these rows sendable; rows of a call not counted never are.
+    // Counted only while the job is a draft with room for the rows and this
+    // call holds the lock. The call id makes these rows sendable; rows of a
+    // call not counted never are.
     const updated: any = await this.bulkJobModel.findOneAndUpdate(
       {
         _id: job._id,
         status: 'draft',
+        rowsLock: call,
         validRows: { $lte: cap - insertedIds.length },
       },
       {
@@ -294,11 +379,16 @@ export class BulkJobsService {
     if (!updated) {
       await this.bulkJobRowModel.deleteMany({ call })
       const current: any = await this.bulkJobModel
-        .findOne({ _id: job._id }, { status: 1 })
+        .findOne({ _id: job._id }, { status: 1, rowsLock: 1 })
         .lean()
-      if (current?.status === 'draft') badRequest(capMessage(cap))
-      // Started or cancelled meanwhile: these rows are not part of it
-      conflict(BULK_JOB_ERRORS.notDraft)
+      if (current?.status !== 'draft') {
+        // Started or cancelled meanwhile: these rows are not part of it
+        conflict(BULK_JOB_ERRORS.notDraft)
+      }
+      if (String(current.rowsLock) !== String(call)) {
+        conflict(BULK_JOB_ERRORS.rowsBusy)
+      }
+      badRequest(capMessage(cap))
     }
 
     return {
@@ -342,10 +432,29 @@ export class BulkJobsService {
     )
     if (sim.ok === false) badRequest(sim.error)
 
+    // Rows other started jobs have yet to turn into messages are not
+    // counted as usage yet, so they are reserved here
+    const others: any[] = await this.bulkJobModel
+      .find(
+        {
+          user: job.user,
+          _id: { $ne: job._id },
+          status: { $in: ['queued', 'running', 'paused'] },
+          materializedAt: { $exists: false },
+        },
+        { validRows: 1, queuedRows: 1 },
+      )
+      .lean()
+    const reserved = others.reduce(
+      (sum, other) =>
+        sum + Math.max(0, (other.validRows ?? 0) - (other.queuedRows ?? 0)),
+      0,
+    )
     await this.billingService.canPerformAction(
       String(user._id),
       'bulk_send_sms',
       job.validRows,
+      reserved,
     )
 
     const firstRows = await this.bulkJobRowModel
@@ -550,6 +659,27 @@ export class BulkJobsService {
         recovered++
       },
     )
+    // A cancel or failure whose sweep failed left parked rows with no wave.
+    // Each run ends one page; the flag goes once the rows are ended.
+    const ended: any[] = await this.bulkJobModel
+      .find(
+        {
+          status: { $in: ['cancelled', 'failed'] },
+          hasParked: true,
+          updatedAt: { $lt: idleSince },
+        },
+        { status: 1, smsBatch: 1, error: 1, cancelledAt: 1 },
+        { sort: { updatedAt: 1 }, limit: pageSize },
+      )
+      .lean()
+    for (const job of ended) {
+      await this.endUnsent(job)
+      await this.bulkJobModel.updateOne(
+        { _id: job._id },
+        { $unset: { hasParked: 1 } },
+      )
+      recovered++
+    }
     return recovered
   }
 
@@ -575,10 +705,35 @@ export class BulkJobsService {
     }
   }
 
-  async fail(jobId: Types.ObjectId | string, error: string) {
+  /**
+   * Fails an active job. only names the chunk that failed: once a resume
+   * started a new chain, or the cursor moved on, an old chunk fails nothing.
+   */
+  async fail(
+    jobId: Types.ObjectId | string,
+    error: string,
+    only?: { chain?: number; after?: string },
+  ) {
     const now = new Date()
+    const current: Record<string, unknown> = {}
+    if (only?.chain !== undefined) {
+      current.$or = [
+        { chain: only.chain },
+        ...(only.chain === 0 ? [{ chain: { $exists: false } }] : []),
+      ]
+    }
+    if (only?.after !== undefined) {
+      current.cursor =
+        only.after === 'first'
+          ? { $exists: false }
+          : new Types.ObjectId(only.after)
+    }
     const job: any = await this.bulkJobModel.findOneAndUpdate(
-      { _id: jobId, status: { $in: allowedFrom('cancel') } } as any,
+      {
+        _id: jobId,
+        status: { $in: allowedFrom('cancel') },
+        ...current,
+      } as any,
       { $set: { status: 'failed', error, completedAt: now } },
       { returnDocument: 'after' },
     )
@@ -593,6 +748,26 @@ export class BulkJobsService {
       await this.batchStatus.refresh([job.smsBatch])
     }
     await this.keepRowsUntil(job._id, now)
+  }
+
+  /**
+   * Ends the messages no wave pushed of a cancelled or failed job, as cancel
+   * and fail do. Returns false, and changes nothing, for any other job.
+   */
+  async endUnsent(job: any): Promise<boolean> {
+    if (!job?.smsBatch) return false
+    if (job.status === 'cancelled') {
+      await this.bulkWaves.cancelRows(
+        { smsBatch: job.smsBatch },
+        job.cancelledAt ?? new Date(),
+      )
+    } else if (job.status === 'failed') {
+      await this.gatewayService.failBulkJobMessages(job.smsBatch, job.error)
+    } else {
+      return false
+    }
+    await this.batchStatus.refresh([job.smsBatch])
+    return true
   }
 
   async keepRowsUntil(jobId: Types.ObjectId | string, endedAt: Date) {
@@ -694,16 +869,21 @@ export class BulkJobsService {
   private async settle(jobs: any[], batches: Map<string, BatchCounts>) {
     return Promise.all(
       jobs.map(async (job) => {
-        const batch = batches.get(String(job.smsBatch))
-        const done =
-          ['queued', 'running'].includes(job.status) &&
-          job.materializedAt &&
+        const finished = (batch?: BatchCounts) =>
           batch &&
           batch.status !== 'processing' &&
           (batch.pendingCount ?? 0) + (batch.dispatchedCount ?? 0) === 0
+        const done =
+          ['queued', 'running'].includes(job.status) &&
+          job.materializedAt &&
+          finished(batches.get(String(job.smsBatch)))
         if (!done) return job
-        const completedAt = batch.completedAt ?? new Date()
         try {
+          // The rollup may predate the last chunk's messages: count again
+          await this.batchStatus.recompute([job.smsBatch])
+          const batch = (await this.batchesOf([job])).get(String(job.smsBatch))
+          if (!finished(batch)) return job
+          const completedAt = batch.completedAt ?? new Date()
           const updated = await this.bulkJobModel
             .findOneAndUpdate(
               { _id: job._id, status: { $in: ['queued', 'running'] } },

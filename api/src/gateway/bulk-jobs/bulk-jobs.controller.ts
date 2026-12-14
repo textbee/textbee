@@ -111,7 +111,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 409,
     description:
-      'The job was already started or cancelled: {"message":"Job is not a draft"}.',
+      'The job was already started or cancelled: {"message":"Job is not a draft"}. Or another rows call for the job is still running: send the rows again when it ends.',
   })
   @Post(':id/rows')
   @HttpCode(HttpStatus.OK)
