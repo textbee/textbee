@@ -180,6 +180,15 @@ SMSSchema.index(
   { status: 1, 'metadata.claimableAt': 1 },
   { partialFilterExpression: { 'metadata.claimableAt': { $exists: true } } },
 )
+// Serves the resume of a paused bulk job: its parked messages in id order.
+// Only parked rows are in it. Build on Atlas before deploying.
+SMSSchema.index(
+  { smsBatch: 1, _id: 1 },
+  {
+    name: 'smsBatch_1__id_1_bulkParked',
+    partialFilterExpression: { 'metadata.bulkParked': true },
+  },
+)
 // Serves the count of cancelled messages that the plan quota leaves out.
 // Only cancelled rows are in it. Build on Atlas before deploying.
 SMSSchema.index(
