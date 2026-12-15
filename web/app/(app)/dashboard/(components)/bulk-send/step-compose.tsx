@@ -82,7 +82,7 @@ export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
             </span>
             {segments.segments > 1 && (
               <span className='text-warning'>
-                Over {segments.perSegment} characters takes more than 1 SMS part
+                A message over {segments.perSegment} characters takes more than 1 SMS part
               </span>
             )}
           </div>
