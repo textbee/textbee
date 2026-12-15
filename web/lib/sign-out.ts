@@ -8,6 +8,7 @@ import { Routes } from '@/config/routes'
 import { safeRedirect } from '@/lib/auth-redirect'
 import { loadPage } from '@/lib/device-link'
 import { forgetFeedCopies } from '@/lib/notices/feed-copy'
+import { forgetDrafts } from '@/app/(app)/dashboard/(components)/bulk-send/bulk-draft'
 
 export const SIGN_OUT_FAILED_TEXT =
   'Could not log out. Check your connection and try again.'
@@ -48,6 +49,7 @@ export async function signOutTo(
   }
   if (signedOut || loadOnFailure) {
     forgetFeedCopies()
+    forgetDrafts()
     loadPage(safeRedirect(path, window.location.origin) ?? Routes.login)
   }
   return signedOut

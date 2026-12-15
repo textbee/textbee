@@ -53,6 +53,26 @@ describe('SmsQueueService', () => {
     expect(service.isQueueEnabled()).toBe(false)
   })
 
+  it('adds job data to every wave of a bulk job', async () => {
+    const plan = service.planSendSmsJob(120, undefined, 1)
+
+    await service.addSendSmsJob(
+      'device-1',
+      buildMessages(120),
+      'batch-1',
+      undefined,
+      1,
+      plan,
+      0,
+      { bulkJobId: 'job-1' },
+    )
+
+    expect(queueAdd).toHaveBeenCalledTimes(plan.waves.length)
+    for (const [, data] of queueAdd.mock.calls) {
+      expect(data.bulkJobId).toBe('job-1')
+    }
+  })
+
   it('enqueues a small batch as one immediate job, unchanged from before', async () => {
     const messages = buildMessages(10)
 

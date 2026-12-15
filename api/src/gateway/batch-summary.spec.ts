@@ -15,6 +15,7 @@ describe('countMessageStatuses', () => {
         { _id: 'delivered', n: 4 },
         { _id: 'failed', n: 5 },
         { _id: 'unknown', n: 6 },
+        { _id: 'cancelled', n: 7 },
       ]),
     ).toEqual({
       pendingCount: 1,
@@ -23,6 +24,7 @@ describe('countMessageStatuses', () => {
       deliveredCount: 4,
       failureCount: 5,
       unknownCount: 6,
+      cancelledCount: 7,
     })
   })
 
@@ -59,6 +61,12 @@ describe('summarizeBatch', () => {
     [{ delivered: 1, unknown: 1 }, 'partial_success'],
     [{ unknown: 3 }, 'unknown'],
     [{ failed: 1, unknown: 1 }, 'unknown'],
+    // Cancelled messages never went out, so they do not decide the outcome
+    [{ pending: 1, cancelled: 3 }, 'processing'],
+    [{ cancelled: 3 }, 'cancelled'],
+    [{ sent: 2, cancelled: 3 }, 'completed'],
+    [{ failed: 2, cancelled: 3 }, 'failed'],
+    [{ delivered: 1, failed: 1, cancelled: 1 }, 'partial_success'],
   ])('%j is %s', (rows, status) => {
     expect(counts(rows).status).toBe(status)
   })
@@ -74,6 +82,12 @@ describe('summarizeBatch', () => {
         unknownCount: 4,
         total: 10,
       }),
+    )
+  })
+
+  it('counts cancelled messages in the total', () => {
+    expect(counts({ sent: 1, cancelled: 2 })).toEqual(
+      expect.objectContaining({ cancelledCount: 2, total: 3 }),
     )
   })
 })

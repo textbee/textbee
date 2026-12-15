@@ -44,6 +44,16 @@ import {
   DeviceLink,
   DeviceLinkSchema,
 } from '../device-links/schemas/device-link.schema'
+import { BulkJob, BulkJobSchema } from './bulk-jobs/schemas/bulk-job.schema'
+import {
+  BulkJobRow,
+  BulkJobRowSchema,
+} from './bulk-jobs/schemas/bulk-job-row.schema'
+import { BulkJobsController } from './bulk-jobs/bulk-jobs.controller'
+import { BULK_JOBS_QUEUE, BulkJobsService } from './bulk-jobs/bulk-jobs.service'
+import { BulkJobsProcessor } from './bulk-jobs/bulk-jobs.processor'
+import { BulkJobsTask } from './bulk-jobs/bulk-jobs.task'
+import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
 
 @Module({
   imports: [
@@ -75,9 +85,12 @@ import {
       // Read and updated when a phone sign-in completes
       { name: DeviceLink.name, schema: DeviceLinkSchema },
       { name: IdempotencyKey.name, schema: IdempotencyKeySchema },
+      { name: BulkJob.name, schema: BulkJobSchema },
+      { name: BulkJobRow.name, schema: BulkJobRowSchema },
       { name: Conversation.name, schema: ConversationSchema },
       { name: ConversationRepair.name, schema: ConversationRepairSchema },
     ]),
+    BullModule.registerQueue({ name: BULK_JOBS_QUEUE }),
     BullModule.registerQueueAsync({
       name: 'sms',
       imports: [ConfigModule],
@@ -111,7 +124,7 @@ import {
     forwardRef(() => DeviceAlertsModule),
     ConfigModule,
   ],
-  controllers: [GatewayController, ConversationsController],
+  controllers: [GatewayController, BulkJobsController, ConversationsController],
   providers: [
     GatewayService,
     ConversationsService,
@@ -124,6 +137,10 @@ import {
     SmsBatchStatusService,
     appConfigProviderFactory,
     IdempotencyInterceptor,
+    BulkJobsService,
+    BulkJobsProcessor,
+    BulkJobsTask,
+    BulkWaveControl,
   ],
   exports: [
     MongooseModule,

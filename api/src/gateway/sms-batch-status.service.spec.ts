@@ -63,6 +63,7 @@ describe('SmsBatchStatusService', () => {
       deliveredCount: 2,
       failureCount: 1,
       unknownCount: 0,
+      cancelledCount: 0,
       pendingCount: 0,
       dispatchedCount: 0,
       statusCheckedAt: expect.any(Date),
