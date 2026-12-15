@@ -1,5 +1,6 @@
 import {
   ROW_ERRORS,
+  missingValuesReason,
   normalizeRecipient,
   prepareRows,
   rowVarsError,
@@ -95,6 +96,28 @@ describe('normalizeRecipient', () => {
 })
 
 describe('prepareRows', () => {
+  it('marks a row with a missing value invalid with strict on', () => {
+    const template = 'Hi {{ name }}, {{ order }} {{ city | here }}'
+    const rows = [
+      { phone: '+15550100001', vars: { name: 'Ada', order: 'A1' } },
+      { phone: '+15550100002', vars: { name: ' ', order: 'A2' } },
+      { phone: '+15550100003', vars: { name: 'Bo' } },
+      { phone: '+15550100004' },
+    ]
+    const strict = prepareRows(rows, { template, strict: true })
+    expect(strict.rows.map((row) => row.index)).toEqual([0])
+    expect(strict.invalid).toEqual([
+      { index: 1, reason: 'No value for name' },
+      { index: 2, reason: 'No value for order' },
+      { index: 3, reason: missingValuesReason(['name', 'order']) },
+    ])
+    expect(missingValuesReason(['name', 'order'])).toBe(
+      'No value for name, order',
+    )
+    // Off by default: the same rows are sent with empty text
+    expect(prepareRows(rows, { template }).rows).toHaveLength(4)
+  })
+
   const template = 'Hi {{ name }}'
 
   it('keeps valid rows with only the template variables', () => {

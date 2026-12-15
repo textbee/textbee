@@ -57,6 +57,10 @@ export class BulkJob {
   @Prop({ type: [String], default: [] })
   unknownVariables: string[]
 
+  // A row with no value for a variable without a default is invalid
+  @Prop({ type: Boolean })
+  strictVariables?: boolean
+
   // One id per rows call that was counted. Rows of any other call (one that
   // lost a race with start) are never sent.
   @Prop({ type: [SchemaTypes.ObjectId], default: [] })

@@ -1,13 +1,17 @@
 // Same {{ column }} rules as the dashboard: an unknown or empty variable
-// becomes an empty string.
+// becomes an empty string. {{ name | text }} uses text in its place.
+
+// [start, end, name, default]. default is undefined when there is no |.
+type Variable = [number, number, string, string | undefined]
 
 /**
- * Each {{ name }} in a template, in order, as [start, end, name]. A linear
- * scan: a regex for this can backtrack for a long time on runs of braces or
- * spaces. Matches what /\{\{\s*([^}]+?)\s*\}\}/g matched.
+ * Each {{ name }} in a template, in order. A linear scan: a regex for this
+ * can backtrack for a long time on runs of braces or spaces. Matches what
+ * /\{\{\s*([^}]+?)\s*\}\}/g matched. In {{ name | text }}, the name ends
+ * at the first |, and the default is the rest, both trimmed.
  */
-function findVariables(template: string): Array<[number, number, string]> {
-  const found: Array<[number, number, string]> = []
+function findVariables(template: string): Variable[] {
+  const found: Variable[] = []
   let from = 0
   for (;;) {
     const open = template.indexOf('{{', from)
@@ -20,7 +24,18 @@ function findVariables(template: string): Array<[number, number, string]> {
     } else if (close === open + 2) {
       from = open + 1
     } else {
-      found.push([open, close + 2, template.slice(open + 2, close).trim()])
+      const inner = template.slice(open + 2, close)
+      const bar = inner.indexOf('|')
+      found.push(
+        bar === -1
+          ? [open, close + 2, inner.trim(), undefined]
+          : [
+              open,
+              close + 2,
+              inner.slice(0, bar).trim(),
+              inner.slice(bar + 1).trim(),
+            ],
+      )
       from = close + 2
     }
   }
@@ -34,13 +49,13 @@ function findVariables(template: string): Array<[number, number, string]> {
  */
 function fillVariables(
   template: string,
-  fill: (name: string) => string,
+  fill: (name: string, fallback: string | undefined) => string,
   maxLength = Infinity,
 ) {
   let out = ''
   let at = 0
-  for (const [start, end, name] of findVariables(template)) {
-    out += template.slice(at, start) + fill(name)
+  for (const [start, end, name, fallback] of findVariables(template)) {
+    out += template.slice(at, start) + fill(name, fallback)
     at = end
     if (out.length > maxLength) return out.slice(0, maxLength + 1)
   }
@@ -49,6 +64,20 @@ function fillVariables(
 }
 
 export type TemplateVars = Record<string, string>
+
+/**
+ * The text for one variable. Own keys only: {{ constructor }} is not a
+ * column. A default takes the place of a missing, empty or blank value.
+ */
+function valueOf(
+  vars: TemplateVars | null | undefined,
+  name: string,
+  fallback: string | undefined,
+): string {
+  const value = vars && Object.hasOwn(vars, name) ? vars[name] : undefined
+  const text = value == null ? '' : String(value)
+  return fallback !== undefined && !text.trim() ? fallback : text
+}
 
 // Bounds the work of rendering a template for every row
 export const MAX_TEMPLATE_VARIABLES = 100
@@ -63,9 +92,8 @@ export function renderedLength(
 ): number {
   const text = String(template ?? '')
   let length = text.length
-  for (const [start, end, name] of findVariables(text)) {
-    const value = vars && Object.hasOwn(vars, name) ? vars[name] : undefined
-    length += (value == null ? 0 : String(value).length) - (end - start)
+  for (const [start, end, name, fallback] of findVariables(text)) {
+    length += valueOf(vars, name, fallback).length - (end - start)
   }
   return length
 }
@@ -91,20 +119,36 @@ export function renderTemplate(
 ): string {
   return fillVariables(
     String(template ?? ''),
-    (name) => {
-      // Own keys only: {{ constructor }} is not a column
-      const value = vars && Object.hasOwn(vars, name) ? vars[name] : undefined
-      return value == null ? '' : String(value)
-    },
+    (name, fallback) => valueOf(vars, name, fallback),
     maxLength,
   )
 }
 
-/** Template variables that no stored row provides. */
+/**
+ * Variable names with no default in at least one use, in order of first
+ * use, each once. Only these can render as empty text.
+ */
+export function requiredVariables(template: string): string[] {
+  const found = new Set<string>()
+  for (const [, , name, fallback] of findVariables(String(template ?? ''))) {
+    if (fallback === undefined) found.add(name)
+  }
+  return [...found]
+}
+
+/** The names in required with no value, or an empty or blank one. */
+export function missingVariables(
+  required: string[],
+  vars: TemplateVars | null | undefined,
+): string[] {
+  return required.filter((name) => !valueOf(vars, name, undefined).trim())
+}
+
+/** Template variables without a default that no stored row provides. */
 export function unknownVariables(
   template: string,
   seen: string[] | null | undefined,
 ): string[] {
   const known = new Set(seen ?? [])
-  return templateVariables(template).filter((name) => !known.has(name))
+  return requiredVariables(template).filter((name) => !known.has(name))
 }

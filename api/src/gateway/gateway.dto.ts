@@ -512,10 +512,19 @@ export class SendSMSRequestDTO extends OmitType(SendSMSInputDTO, [
       nullable: true,
     },
     description:
-      'Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty or null value, becomes empty text. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.',
+      'Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty, blank or null value, gets its default from {{ name | default }}. A variable with no default becomes empty text, or gets a 400 with strictVariables. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.',
     example: { name: 'Alice', order_id: 'A-1042' },
   })
   variables?: Record<string, string | number | boolean | null>
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    default: false,
+    description:
+      'Used only with templateId. When true, a template variable without a default that has no value in variables, or an empty or blank value, gets a 400 that names the variables, and nothing is sent. When false or omitted, such a variable becomes empty text.',
+    example: true,
+  })
+  strictVariables?: boolean
 }
 
 export class SendBulkSMSRequestDTO extends SendBulkSMSInputDTO {

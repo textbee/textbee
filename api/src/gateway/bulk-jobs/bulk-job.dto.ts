@@ -35,7 +35,7 @@ export class CreateBulkJobInputDTO {
     type: String,
     required: false,
     description:
-      'Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. A variable a row does not have, or has empty, becomes empty text. The text outside the variables must fit in 9000 bytes, and each filled-in message too.',
+      'Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. {{ name | text }} uses text when the row has no value for name, or an empty or blank one. A variable with no value and no default becomes empty text, or makes the row invalid with strictVariables. The text outside the variables must fit in 9000 bytes, and each filled-in message too.',
     example: 'Hi {{ name }}, your order {{ order_id }} is ready.',
   })
   messageTemplate?: string
@@ -57,6 +57,15 @@ export class CreateBulkJobInputDTO {
     example: '2026-12-24T09:00:00Z',
   })
   scheduledAt?: string
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    default: false,
+    description:
+      'When true, a row with no value for a template variable without a default, or an empty or blank value, is invalid: it is not stored, sent or billed, and the rows call returns it in invalid with the reason "No value for" and the variable names. When false or omitted, such a variable becomes empty text.',
+    example: true,
+  })
+  strictVariables?: boolean
 }
 
 export class CreateBulkJobResponseDTO {
@@ -111,13 +120,8 @@ export class BulkJobInvalidRowDTO {
 
   @ApiProperty({
     type: String,
-    enum: [
-      'Phone number is empty',
-      'Not a phone number',
-      'Message is empty',
-      'Message is longer than 9000 bytes',
-    ],
-    description: 'Why the row was left out.',
+    description:
+      'Why the row was left out: "Phone number is empty", "Not a phone number", "Message is empty", "Message is longer than 9000 bytes", or, with strictVariables, "No value for" and the variable names, such as "No value for name, order_id".',
     example: 'Not a phone number',
   })
   reason: string
@@ -307,10 +311,17 @@ export class BulkJobDetailDTO extends BulkJobDTO {
   @ApiProperty({
     type: [String],
     description:
-      'Template variables that no stored row provides. They become empty text.',
+      'Template variables without a default that no stored row provides. They become empty text.',
     example: ['nickname'],
   })
   unknownVariables: string[]
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'True when the job was created with strictVariables: rows that miss a value are invalid.',
+  })
+  strictVariables: boolean
 }
 
 export class BulkJobListResponseDTO {
