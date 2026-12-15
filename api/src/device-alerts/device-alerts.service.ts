@@ -16,15 +16,17 @@ import {
   ChannelSwitch,
   DeviceAlertSettings,
   resolveDeviceAlertSettings,
-} from './device-alert-settings'
+} from './rules/device-alert-settings'
 import {
   offlineBefore,
-  repeatEndsAt,
+  offlineDecision,
+  planNamesByUser,
+  runRestarts,
   SkipReason,
   watchSkipReason,
   watchWindowStart,
-  withinRepeatWindow,
-} from './watch-rules'
+} from './rules/watch-rules'
+import { jobMinutes } from '../gateway/tasks/heartbeat-check.task'
 import {
   AlertAccount,
   AlertDevice,
@@ -36,9 +38,6 @@ import {
 // Devices handled per run and query; the rest wait for the next run five
 // minutes later
 export const OFFLINE_CHECK_BATCH = 1000
-// A longer gap between two runs means the API or the check was down, and
-// heartbeats could not land meanwhile
-export const RUN_GAP_MS = 15 * 60 * 1000
 // Pages of devices that all wait for their own job period that one run reads
 // past, so they cannot hide devices that went offline after them
 export const OFFLINE_CHECK_PAGES = 5
@@ -142,8 +141,7 @@ export class DeviceAlertsService {
     // First run, or the first after a gap (API down, alerts off): alerts start
     // now, so devices that could not report meanwhile do not alert. Repeat
     // episodes due later become silent-too-long on purpose: fail safe.
-    const sinceLastRun = now.getTime() - (settings.lastRunAt?.getTime() ?? NaN)
-    const restart = !settings.alertsSince || !(sinceLastRun <= RUN_GAP_MS)
+    const restart = runRestarts(settings, now)
     await this.settingsModel.updateOne(
       { key: DEVICE_ALERT_SETTINGS_KEY },
       { $set: { lastRunAt: now, ...(restart && { alertsSince: now }) } },
@@ -276,23 +274,26 @@ export class DeviceAlertsService {
       )
       return
     }
-    let reason = watchSkipReason(device, account, planName, settings, now)
-    if (reason === 'not-offline') {
-      // An open episode already found the device offline
-      if (!episode) {
-        summary.waiting += 1
-        return
-      }
-      reason = null
+    const decision = offlineDecision(
+      device,
+      account,
+      planName,
+      settings,
+      now,
+      jobMinutes(device),
+    )
+    if (decision.action === 'wait') {
+      summary.waiting += 1
+      return
     }
-    reason ??= withinRepeatWindow(device, settings, now) ? 'repeat' : null
     const since = episode?.since ?? (device.lastHeartbeat as Date)
 
-    if (reason) {
+    if (decision.action === 'skip') {
+      const { reason, retryAt } = decision
       const opened = await this.openEpisode(device, episode, {
         since,
         skipped: reason,
-        ...(reason === 'repeat' && { retryAt: repeatEndsAt(device, settings) }),
+        ...(retryAt && { retryAt }),
       })
       if (opened) summary.skipped[reason] = (summary.skipped[reason] ?? 0) + 1
       else summary.raced += 1
@@ -359,7 +360,14 @@ export class DeviceAlertsService {
       summary.raced += 1
       return
     }
-    const reason = watchSkipReason(device, account, planName, settings, now)
+    const reason = watchSkipReason(
+      device,
+      account,
+      planName,
+      settings,
+      now,
+      jobMinutes(device),
+    )
     if (reason && reason !== 'not-offline') {
       summary.skipped[reason] = (summary.skipped[reason] ?? 0) + 1
       return
@@ -514,11 +522,6 @@ export class DeviceAlertsService {
       .select('user plan')
       .populate('plan', 'name')
       .lean()
-    const names = new Map<string, string>()
-    for (const subscription of subscriptions as any[]) {
-      const name = subscription.plan?.name
-      if (typeof name === 'string') names.set(String(subscription.user), name)
-    }
-    return names
+    return planNamesByUser(subscriptions as any[])
   }
 }

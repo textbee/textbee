@@ -1,5 +1,8 @@
 import { Types } from 'mongoose'
-import { ChannelSwitch, DeviceAlertSettings } from '../device-alert-settings'
+import {
+  ChannelSwitch,
+  DeviceAlertSettings,
+} from '../rules/device-alert-settings'
 
 // One way to tell an owner about a device. A new channel is one class with
 // this shape, listed in DeviceAlertsModule, plus its switch in textbee-admin.

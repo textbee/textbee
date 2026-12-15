@@ -1,5 +1,5 @@
 import { Types } from 'mongoose'
-import { resolveDeviceAlertSettings } from '../device-alert-settings'
+import { resolveDeviceAlertSettings } from '../rules/device-alert-settings'
 import { DeviceAlertEvent } from './device-alert-channel'
 import {
   EmailAlertChannel,
