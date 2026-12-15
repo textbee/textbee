@@ -50,6 +50,7 @@ import { SimPicker } from '../sim-picker'
 import {
   extractTemplateVariables,
   renderTemplate,
+  variableDefaults,
 } from '../bulk-send/bulk-csv'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
@@ -119,7 +120,10 @@ export default function SendSms() {
 
   // One input per variable, only for text that came from a template
   const variables = picked ? extractTemplateVariables(message) : []
-  const finalMessage = variables.length ? renderTemplate(message, vars) : message
+  const defaults = variables.length ? variableDefaults(message) : {}
+  // Template text is always filled in: {{ }} or {{ | x }} has no input but
+  // still changes the text the server sends
+  const finalMessage = picked ? renderTemplate(message, vars) : message
   const finalTooLong = finalMessage.length > MAX_MESSAGE_LENGTH
   const segments = getSegmentInfo(finalMessage)
 
@@ -310,7 +314,7 @@ export default function SendSms() {
           {variables.length > 0 && (
             <div className='space-y-3 rounded-lg border border-border bg-muted/30 p-3'>
               <p className='text-xs font-medium text-muted-foreground'>
-                Fill in the template. An empty value sends as empty text.
+                Fill in the template. An empty value uses its default, or sends as empty text.
               </p>
               <div className='grid gap-3 sm:grid-cols-2'>
                 {variables.map((name) => (
@@ -321,6 +325,7 @@ export default function SendSms() {
                     <Input
                       id={`sms-var-${name}`}
                       value={Object.hasOwn(vars, name) ? vars[name] : ''}
+                      placeholder={defaults[name]}
                       maxLength={MAX_MESSAGE_LENGTH}
                       onChange={(e) =>
                         setVars((current) => ({ ...current, [name]: e.target.value }))

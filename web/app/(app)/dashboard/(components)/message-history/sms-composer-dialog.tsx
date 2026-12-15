@@ -36,7 +36,11 @@ import {
 import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
-import { templateSendFields, unfilledVariablesText } from '../templates/template-send'
+import {
+  templateSendFields,
+  templateSentText,
+  unfilledVariablesText,
+} from '../templates/template-send'
 
 type SmsComposerDialogProps = {
   open: boolean
@@ -97,11 +101,14 @@ export default function SmsComposerDialog({
   }, [open, deviceId, recipient, reset])
 
   const messageValue = useWatch({ control, name: 'message' }) ?? ''
-  const segments = getSegmentInfo(messageValue)
+  const sentText = templateSentText(picked, messageValue)
+  const segments = getSegmentInfo(sentText)
   const unfilled = unfilledVariablesText(picked, messageValue)
+  // Template text can fill in to nothing, as with only {{ a | " " }}
+  const emptyAfterFill = Boolean(picked) && !sentText.trim()
 
   const onSubmit = ({ message, ...data }: SendSmsFormData) => {
-    if (unfilled) return
+    if (unfilled || emptyAfterFill) return
     sendSms({ ...data, ...templateSendFields(picked, message) }, {
       onSuccess: () => {
         toast({ title: successTitle })
@@ -226,7 +233,7 @@ export default function SmsComposerDialog({
             >
               Cancel
             </Button>
-            <Button type='submit' disabled={isSendingSms || Boolean(unfilled)}>
+            <Button type='submit' disabled={isSendingSms || Boolean(unfilled) || emptyAfterFill}>
               {isSendingSms && (
                 <Spinner size='sm' className='mr-2' color='white' />
               )}

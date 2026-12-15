@@ -23,7 +23,11 @@ import { formatError } from '@/lib/utils/errorHandler'
 import { SimPicker } from '../sim-picker'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
-import { templateSendFields, unfilledVariablesText } from '../templates/template-send'
+import {
+  templateSendFields,
+  templateSentText,
+  unfilledVariablesText,
+} from '../templates/template-send'
 import { MAX_REPLY_LENGTH, type ReplyChoice } from './conversation-view'
 
 type Choice = ReplyChoice & { simSubscriptionId?: number }
@@ -69,13 +73,14 @@ export default function ReplyBox({
 
   const choice: Choice = picked ?? defaults
   const device = devices.find((d) => d._id === choice.deviceId)
-  const segments = getSegmentInfo(text)
+  const sentText = templateSentText(template, text)
+  const segments = getSegmentInfo(sentText)
   const unfilled = unfilledVariablesText(template, text)
   const simInvalid =
     choice.simSubscriptionId !== undefined && Number.isNaN(choice.simSubscriptionId)
   const canSend =
     ready &&
-    Boolean(text.trim()) &&
+    Boolean(sentText.trim()) &&
     Boolean(device?.enabled) &&
     !simInvalid &&
     !unfilled &&

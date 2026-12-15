@@ -4,8 +4,10 @@ import { Model, Types } from 'mongoose'
 import { cellText } from '../bulk-jobs/bulk-job-rows'
 import {
   MAX_TEMPLATE_VARIABLES,
+  missingVariables,
   renderedLength,
   renderTemplate,
+  requiredVariables,
   templateVariables,
   TemplateVars,
 } from '../bulk-jobs/bulk-template'
@@ -38,6 +40,7 @@ export const TEMPLATE_ERRORS = {
   variableLength: `Each value in variables must be at most ${MAX_MESSAGE_BYTES} characters`,
   tooLong: `The message with these variables is longer than ${MAX_MESSAGE_BYTES} bytes`,
   noChange: 'Send name or body',
+  strictVariables: 'strictVariables must be true or false',
   search: `search must be at most ${MAX_NAME_LENGTH} characters`,
 } as const
 
@@ -64,6 +67,12 @@ export function templateListQuery(query: {
         : DEFAULT_PAGE_SIZE,
     search,
   }
+}
+
+/** The 400 message for a strict send with variables that have no value. */
+export function missingVariablesMessage(names: string[]) {
+  const list = names.join(', ')
+  return `strictVariables is on and these template variables have no value: ${list}`
 }
 
 function fail(message: string, status: HttpStatus): never {
@@ -336,8 +345,18 @@ export class MessageTemplatesService {
     if (given(body.message) || given(body.smsBody)) {
       fail(TEMPLATE_ERRORS.both, HttpStatus.BAD_REQUEST)
     }
+    const strict = body.strictVariables
+    if (strict != null && typeof strict !== 'boolean') {
+      fail(TEMPLATE_ERRORS.strictVariables, HttpStatus.BAD_REQUEST)
+    }
     const template = await this.findOwn(user, body.templateId)
     const vars = variableValues(template.body, body.variables)
+    if (strict) {
+      const missing = missingVariables(requiredVariables(template.body), vars)
+      if (missing.length > 0) {
+        fail(missingVariablesMessage(missing), HttpStatus.BAD_REQUEST)
+      }
+    }
     // A character is at least one byte: a longer text can never fit, so
     // it is refused before it is built
     if (renderedLength(template.body, vars) > MAX_MESSAGE_BYTES) {

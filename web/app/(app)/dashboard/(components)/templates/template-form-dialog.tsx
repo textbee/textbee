@@ -148,7 +148,8 @@ function TemplateForm({
           {template ? 'Edit template' : initialBody ? 'Save as template' : 'New template'}
         </DialogTitle>
         <DialogDescription>
-          Use {'{{ name }}'} for a value that changes per message.
+          Use {'{{ name }}'} for a value that changes per message.{' '}
+          {'{{ name | there }}'} uses there when name is empty. Quotes are optional.
         </DialogDescription>
       </DialogHeader>
 

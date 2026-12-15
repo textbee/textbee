@@ -3,7 +3,7 @@ import { MAX_BODY_LENGTH, MAX_NAME_LENGTH } from './message-templates.service'
 import { PaginationMetaDTO } from '../gateway.dto'
 
 const NAME_DESCRIPTION = `Name of the template, 1 to ${MAX_NAME_LENGTH} characters after spaces at the start and end are removed. Each name is used once per account.`
-const BODY_DESCRIPTION = `Text of the template, 1 to ${MAX_BODY_LENGTH.toLocaleString('en-US')} characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. A variable with no value, or an empty value, becomes empty text.`
+const BODY_DESCRIPTION = `Text of the template, 1 to ${MAX_BODY_LENGTH.toLocaleString('en-US')} characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. {{ name | there }} uses there when name is empty. Quotes are optional: {{ name | "there" }} is the same, and quotes keep spaces at the ends. Empty means missing, empty or blank. An empty default, as in {{ name | "" }}, is no default. A variable with no value and no default becomes empty text.`
 
 export class CreateMessageTemplateInputDTO {
   @ApiProperty({
@@ -63,7 +63,7 @@ export class MessageTemplateDTO {
   @ApiProperty({
     type: [String],
     description:
-      'Variable names in the text, in order of first use, each once.',
+      'Variable names in the text, in order of first use, each once. Names only, without defaults.',
     example: ['name', 'order_id'],
   })
   variables: string[]

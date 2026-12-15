@@ -4,6 +4,8 @@ import { InMemoryModel } from '../../../test/in-memory-model'
 import {
   MAX_TEMPLATES,
   MessageTemplatesService,
+  missingVariablesMessage,
+  presentTemplate,
   TEMPLATE_ERRORS,
   templateListQuery,
 } from './message-templates.service'
@@ -600,6 +602,95 @@ describe('MessageTemplatesService', () => {
           }),
         ),
       ).toEqual({ status: 400, body: { message: TEMPLATE_ERRORS.tooLong } })
+    })
+
+    it('uses defaults for missing, empty and blank values', async () => {
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi {{ name | there }}, {{ a | x }}{{ b | y }}{{ c | z }}',
+      })
+      const { body } = await service.resolveSend<Record<string, any>>(user, {
+        templateId: String(row._id),
+        variables: { a: '', b: '  ', c: null },
+      })
+      expect(body.message).toBe('Hi there, xyz')
+    })
+
+    it('sends empty values as before without strictVariables', async () => {
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi {{ name }}',
+      })
+      for (const strictVariables of [undefined, false]) {
+        const { body } = await service.resolveSend<Record<string, any>>(user, {
+          templateId: String(row._id),
+          strictVariables,
+        })
+        expect(body.message).toBe('Hi ')
+      }
+    })
+
+    it('refuses a strict send that misses values without a default', async () => {
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi {{ name }}, {{ order }} {{ city | here }} {{ note }}',
+      })
+      expect(
+        await failure(
+          service.resolveSend(user, {
+            templateId: String(row._id),
+            variables: { order: ' ', note: 'ok' },
+            strictVariables: true,
+          }),
+        ),
+      ).toEqual({
+        status: 400,
+        body: { message: missingVariablesMessage(['name', 'order']) },
+      })
+      expect(missingVariablesMessage(['name', 'order'])).toBe(
+        'strictVariables is on and these template variables have no value: name, order',
+      )
+    })
+
+    it('takes a strict send with every value or default', async () => {
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi {{ name }}, {{ city | here }}',
+      })
+      const { body } = await service.resolveSend<Record<string, any>>(user, {
+        templateId: String(row._id),
+        variables: { name: 'Ada' },
+        strictVariables: true,
+      })
+      expect(body.message).toBe('Hi Ada, here')
+    })
+
+    it('refuses strictVariables that is not true or false', async () => {
+      const row = model.seed({ user: user._id, name: 'A', body: 'Hi' })
+      expect(
+        await failure(
+          service.resolveSend(user, {
+            templateId: String(row._id),
+            strictVariables: 'yes',
+          }),
+        ),
+      ).toEqual({
+        status: 400,
+        body: { message: TEMPLATE_ERRORS.strictVariables },
+      })
+    })
+
+    it('lists variable names without defaults', () => {
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi {{ name | there }} {{ order }}',
+      })
+      expect(presentTemplate(row).variables).toEqual(['name', 'order'])
     })
 
     it('takes a fill that ends exactly at the limit', async () => {

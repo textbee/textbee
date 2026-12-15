@@ -1,8 +1,10 @@
 import { toContactNumber } from '../contact-number'
 import { messageByteLength, MAX_MESSAGE_BYTES } from '../message-size'
 import {
+  missingVariables,
   renderedLength,
   renderTemplate,
+  requiredVariables,
   templateVariables,
   TemplateVars,
 } from './bulk-template'
@@ -20,6 +22,11 @@ export const ROW_ERRORS = {
   emptyMessage: 'Message is empty',
   messageTooLong: `Message is longer than ${MAX_MESSAGE_BYTES} bytes`,
 } as const
+
+/** The reason for a row that misses values with strictVariables on. */
+export function missingValuesReason(names: string[]) {
+  return `No value for ${names.join(', ')}`
+}
 
 export type PreparedRow = {
   index: number
@@ -90,13 +97,15 @@ export function rowVarsError(
 
 /**
  * Checks one call's rows: phone, rendered message size, and repeats inside
- * the call. Only the template's variables are kept from each row.
+ * the call. Only the template's variables are kept from each row. With
+ * strict, a row with no value for a variable without a default is invalid.
  */
 export function prepareRows(
   input: unknown[],
-  options: { template: string; countryIso?: string },
+  options: { template: string; countryIso?: string; strict?: boolean },
 ): PreparedRows {
   const variables = templateVariables(options.template)
+  const required = options.strict ? requiredVariables(options.template) : []
   const seen = new Set<string>()
   const seenVariables = new Set<string>()
   const result: PreparedRows = {
@@ -119,13 +128,22 @@ export function prepareRows(
     }
 
     const vars: TemplateVars = {}
+    const provided: string[] = []
     const source = row?.vars && typeof row.vars === 'object' ? row.vars : {}
     for (const name of variables) {
       if (!Object.hasOwn(source, name)) continue
       const text = cellText(source[name])
       vars[name] = text ?? ''
-      seenVariables.add(name)
+      provided.push(name)
     }
+
+    const missing = missingVariables(required, vars)
+    if (missing.length > 0) {
+      result.invalid.push({ index, reason: missingValuesReason(missing) })
+      return
+    }
+    // Only a row that passed counts its columns as seen
+    for (const name of provided) seenVariables.add(name)
 
     // A character takes at least one byte: a message longer than the limit
     // in characters is refused before it is built
