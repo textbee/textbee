@@ -254,7 +254,7 @@ resp, err := http.DefaultClient.Do(req)
 
 For a large list, use a bulk job: `POST /gateway/bulk-jobs` creates it with one message template and `{{ variable }}` placeholders, `POST /gateway/bulk-jobs/{id}/rows` adds up to 5,000 recipients per call, and `POST /gateway/bulk-jobs/{id}/start` sends it. A running job can be paused, resumed, or cancelled. See the [bulk SMS guide](https://textbee.dev/docs/sending-sms/sending-bulk-sms?ref=gh-readme).
 
-To reuse a text, save it as a template with `POST /gateway/templates`. Then send `templateId` and `variables` on `POST /gateway/send-sms`, or `templateId` on `POST /gateway/bulk-jobs`. See the [message templates guide](https://textbee.dev/docs/sending-sms/message-templates?ref=gh-readme).
+To reuse a text, save it as a template with `POST /gateway/templates`. Then send `templateId` and `variables` on `POST /gateway/send-sms`, or `templateId` on `POST /gateway/bulk-jobs`. A variable can have a default: `{{ name | there }}` uses there when name is empty. Add `"strictVariables": true` to stop a send when a variable has no value and no default. See the [message templates guide](https://textbee.dev/docs/sending-sms/message-templates?ref=gh-readme).
 
 Every endpoint, field, and error code is in the [API reference](https://textbee.dev/docs/api-reference?ref=gh-readme). The API also serves an interactive OpenAPI (Swagger) page at [api.textbee.dev](https://api.textbee.dev).
 
