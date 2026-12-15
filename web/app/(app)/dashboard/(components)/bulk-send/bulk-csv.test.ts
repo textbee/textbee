@@ -10,7 +10,31 @@ import {
   isPlausiblePhone,
   normalizePhone,
   renderTemplate,
+  requiredVariables,
+  variableDefaults,
 } from './bulk-csv'
+
+// Shared with api/src/gateway/bulk-jobs/bulk-template.spec.ts: keep both
+// tables the same.
+// [template, values, rendered, variables, variables without a default]
+const DEFAULT_CASES: Array<
+  [string, Record<string, string>, string, string[], string[]]
+> = [
+  ['Hi {{ name | there }},', {}, 'Hi there,', ['name'], []],
+  ['Hi {{ name | there }},', { name: 'Ada' }, 'Hi Ada,', ['name'], []],
+  ['Hi {{ name | there }},', { name: '' }, 'Hi there,', ['name'], []],
+  ['Hi {{ name | there }},', { name: '  ' }, 'Hi there,', ['name'], []],
+  ['Hi {{name|there}},', {}, 'Hi there,', ['name'], []],
+  ['Hi {{ name | dear friend }}!', {}, 'Hi dear friend!', ['name'], []],
+  ['Hi {{ name }},', { name: '  ' }, 'Hi   ,', ['name'], ['name']],
+  ['{{ a | x | y }}', {}, 'x | y', ['a'], []],
+  ['{{ a | }}', {}, '', ['a'], []],
+  ['{{ a | b } c }}', {}, '{{ a | b } c }}', [], []],
+  ['{{ n | x }} and {{ n }}', {}, 'x and ', ['n'], ['n']],
+  ['{{ a | b }}{{ c }}', { c: 'C' }, 'bC', ['a', 'c'], ['c']],
+  ['{{ | x }}', {}, 'x', [''], []],
+  ['{{ constructor | x }}', {}, 'x', ['constructor'], []],
+]
 
 describe('detectRecipientColumn', () => {
   it('finds the obvious column', () => {
@@ -163,6 +187,29 @@ describe('templates', () => {
   it('renders unknown or missing placeholders as empty', () => {
     expect(renderTemplate('Hi {{ nickname }}!', { name: 'Alice' })).toBe('Hi !')
     expect(renderTemplate('Hi {{ constructor }}{{ toString }}!', {})).toBe('Hi !')
+  })
+})
+
+describe('template default values', () => {
+  it.each(DEFAULT_CASES)(
+    'renders %j with %j',
+    (template, values, rendered, variables, required) => {
+      expect(renderTemplate(template, values)).toBe(rendered)
+      expect(extractTemplateVariables(template)).toEqual(variables)
+      expect(requiredVariables(template)).toEqual(required)
+    }
+  )
+
+  it('never reports a variable with a default as unknown', () => {
+    expect(findUnknownVariables('{{ name | there }} {{ order }}', [])).toEqual([
+      'order',
+    ])
+  })
+
+  it('gives the first default of each variable', () => {
+    expect(
+      variableDefaults('{{ a | x }} {{ a | y }} {{ b }} {{ constructor | z }}')
+    ).toEqual({ a: 'x', constructor: 'z' })
   })
 })
 

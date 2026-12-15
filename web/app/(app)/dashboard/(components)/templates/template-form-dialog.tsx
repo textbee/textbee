@@ -147,7 +147,8 @@ function TemplateForm({
           {template ? 'Edit template' : initialBody ? 'Save as template' : 'New template'}
         </DialogTitle>
         <DialogDescription>
-          Use {'{{ name }}'} for a value that changes per message.
+          Use {'{{ name }}'} for a value that changes per message, and{' '}
+          {'{{ name | there }}'} to set a default.
         </DialogDescription>
       </DialogHeader>
 

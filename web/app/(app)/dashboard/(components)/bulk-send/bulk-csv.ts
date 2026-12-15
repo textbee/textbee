@@ -142,13 +142,18 @@ export function buildRecipientPlan(
   }
 }
 
+// [start, end, name, default]. default is undefined when there is no |.
+type Variable = [number, number, string, string | undefined]
+
 /**
- * Each {{ name }} in a template, in order, as [start, end, name]. A linear
- * scan: a regex for this can backtrack for a long time on runs of braces or
- * spaces. Matches what /\{\{\s*([^}]+?)\s*\}\}/g matched.
+ * Each {{ name }} in a template, in order. A linear scan: a regex for this
+ * can backtrack for a long time on runs of braces or spaces. Matches what
+ * /\{\{\s*([^}]+?)\s*\}\}/g matched. In {{ name | text }}, the name ends
+ * at the first |, and the default is the rest, both trimmed. Same rules as
+ * the API.
  */
-function findVariables(template: string): Array<[number, number, string]> {
-  const found: Array<[number, number, string]> = []
+function findVariables(template: string): Variable[] {
+  const found: Variable[] = []
   let from = 0
   for (;;) {
     const open = template.indexOf('{{', from)
@@ -161,7 +166,13 @@ function findVariables(template: string): Array<[number, number, string]> {
     } else if (close === open + 2) {
       from = open + 1
     } else {
-      found.push([open, close + 2, template.slice(open + 2, close).trim()])
+      const inner = template.slice(open + 2, close)
+      const bar = inner.indexOf('|')
+      found.push(
+        bar === -1
+          ? [open, close + 2, inner.trim(), undefined]
+          : [open, close + 2, inner.slice(0, bar).trim(), inner.slice(bar + 1).trim()]
+      )
       from = close + 2
     }
   }
@@ -177,25 +188,52 @@ export function extractTemplateVariables(template: string): string[] {
   return found
 }
 
-/** Variables the template references that the CSV does not provide. */
+/**
+ * Variables with no default in at least one use, in order of first use.
+ * Only these can render as empty text.
+ */
+export function requiredVariables(template: string): string[] {
+  const found: string[] = []
+  findVariables(template).forEach(([, , name, fallback]) => {
+    if (fallback === undefined && found.indexOf(name) === -1) found.push(name)
+  })
+  return found
+}
+
+/** The first default of each variable that has one, by name. */
+export function variableDefaults(template: string): Record<string, string> {
+  const defaults: Record<string, string> = Object.create(null)
+  findVariables(template).forEach(([, , name, fallback]) => {
+    if (fallback !== undefined && !Object.hasOwn(defaults, name)) {
+      defaults[name] = fallback
+    }
+  })
+  return defaults
+}
+
+/** Variables without a default that the CSV does not provide. */
 export function findUnknownVariables(
   template: string,
   columns: string[]
 ): string[] {
-  return extractTemplateVariables(template).filter((v) => !columns.includes(v))
+  return requiredVariables(template).filter((v) => !columns.includes(v))
 }
 
 /**
- * Fill a template for one row. Unknown or empty placeholders collapse to an
- * empty string, matching the previous behaviour, but callers can surface them
- * up front with findUnknownVariables.
+ * Fill a template for one row. A default takes the place of a missing,
+ * empty or blank value. Other unknown or empty placeholders collapse to an
+ * empty string; callers can surface them up front with findUnknownVariables.
  */
 export function renderTemplate(template: string, row: CsvRow): string {
   let out = ''
   let at = 0
-  findVariables(template).forEach(([start, end, name]) => {
+  findVariables(template).forEach(([start, end, name, fallback]) => {
     // Own keys only, so {{ constructor }} renders empty
-    out += template.slice(at, start) + ((Object.hasOwn(row, name) ? row[name] : undefined) ?? '')
+    const value = (Object.hasOwn(row, name) ? row[name] : undefined) ?? ''
+    const text = String(value)
+    out +=
+      template.slice(at, start) +
+      (fallback !== undefined && !text.trim() ? fallback : text)
     at = end
   })
   return out + template.slice(at)
