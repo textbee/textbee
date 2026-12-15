@@ -121,6 +121,46 @@ describe('EmailAlertChannel', () => {
     )
   })
 
+  it.each([
+    ['offline', OFFLINE_EMAIL],
+    ['online', ONLINE_EMAIL],
+  ] as const)(
+    'gives the slot back without an error when the %s email is skipped',
+    async (kind, key) => {
+      mailService.sendTemplated.mockResolvedValue('skipped')
+
+      await expect(channel[kind](event())).resolves.toBeUndefined()
+
+      expect(mailService.sendTemplated).toHaveBeenCalledWith(
+        expect.objectContaining({ key }),
+      )
+      expect(userModel.updateOne).toHaveBeenLastCalledWith(
+        expect.objectContaining({ 'deviceAlertEmails.count': { $gt: 0 } }),
+        { $inc: { 'deviceAlertEmails.count': -1 } },
+        { timestamps: false },
+      )
+    },
+  )
+
+  it('gives the summary flag back without an error when it is skipped', async () => {
+    reserved = false
+    mailService.sendTemplated.mockResolvedValue('skipped')
+
+    await expect(channel.offline(event())).resolves.toBeUndefined()
+
+    expect(userModel.updateOne).toHaveBeenLastCalledWith(
+      { _id: userId, 'deviceAlertEmails.day': '2026-12-14' },
+      { $unset: { 'deviceAlertEmails.summary': 1 } },
+      { timestamps: false },
+    )
+  })
+
+  it('keeps the slot of a sent email', async () => {
+    await channel.offline(event())
+
+    expect(userModel.updateOne).toHaveBeenCalledTimes(1)
+  })
+
   it('gives the summary of the day back when it fails', async () => {
     reserved = false
     mailService.sendTemplated.mockRejectedValue(new Error('render'))

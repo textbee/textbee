@@ -107,8 +107,8 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     )
   }
 
-  // The preferences are read again at send time. A failed send gives back
-  // what it reserved and throws, so the offline check can try again.
+  // The preferences are read again at send time. Only a sent email keeps what
+  // it reserved. A failed send also throws, so the offline check can try again.
   private async send(
     email: TemplatedEmail,
     release: () => Promise<unknown>,
@@ -123,9 +123,9 @@ export class EmailAlertChannel implements DeviceAlertChannel {
       await release()
       throw error
     }
-    if (result !== 'failed') return
+    if (result === 'sent') return
     await release()
-    throw new Error(`${email.key} email failed`)
+    if (result === 'failed') throw new Error(`${email.key} email failed`)
   }
 
   /**
