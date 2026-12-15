@@ -270,7 +270,7 @@ const messages = await textbee.getMessages({ direction: 'received' })
 messages = textbee.get_messages(direction="received")
 ```
 
-To read the messages with one contact, add `contact=+15555550123` to `GET /gateway/messages`. `GET /gateway/conversations` lists one entry per contact, with the newest message and an unread flag. The dashboard shows the same list under **Messaging** > **Conversations**.
+To read the messages with one contact, add `contact=%2B15555550123` (the encoded `+15555550123`) to `GET /gateway/messages`. `GET /gateway/conversations` lists one entry per contact, with the newest message and an unread flag. `GET /gateway/conversations/unread-count` counts the unread conversations, and `POST /gateway/conversations/read` with a `contact` marks one as read. The dashboard shows the same list under **Messaging** > **Conversations**.
 
 ```bash
 curl "https://api.textbee.dev/api/v1/gateway/conversations" \
