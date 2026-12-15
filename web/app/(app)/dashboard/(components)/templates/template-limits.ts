@@ -34,11 +34,21 @@ export function templateCountLabel(count: number, limit: number | undefined) {
     : `${count} ${templatesWord(count)}`
 }
 
-/** Why a new template cannot be saved, and what to do instead. */
-export function limitReachedText(count: number, limit: number | undefined) {
+/**
+ * Why a new template cannot be saved, and what to do instead. Upgrade
+ * wording only when a bigger self-serve plan exists.
+ */
+export function limitReachedText(
+  count: number,
+  limit: number | undefined,
+  canUpgrade: boolean
+) {
   const { cap, planLimit } = templateCap(limit)
   if (!planLimit) return LIMIT_REACHED_TEXT
-  return `Your plan allows up to ${cap} ${templatesWord(cap)} and you have ${count}. Upgrade your plan to save more, or delete one you no longer need.`
+  const allows = `Your plan allows up to ${cap} ${templatesWord(cap)} and you have ${count}.`
+  return canUpgrade
+    ? `${allows} Upgrade your plan to save more, or delete one you no longer need.`
+    : `${allows} Delete a template or contact support@textbee.dev for a higher limit.`
 }
 
 /** "12 / 60", with a thousands separator for the body limit. */

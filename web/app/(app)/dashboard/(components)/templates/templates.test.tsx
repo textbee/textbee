@@ -40,11 +40,12 @@ const serveList = (list: MessageTemplate[]) =>
 
 const subscriptionUrl = `${API_BASE_URL}${ApiEndpoints.billing.currentSubscription()}`
 
-const onTemplateLimit = (templateLimit: number) =>
+const onTemplateLimit = (templateLimit: number, planName?: string) =>
   server.use(
     http.get(subscriptionUrl, () =>
       HttpResponse.json({
         ...mockSubscription,
+        ...(planName && { plan: { ...mockSubscription.plan, name: planName } }),
         usage: { ...mockSubscription.usage, templateLimit },
       })
     )
@@ -101,6 +102,26 @@ describe('Templates page', () => {
     expect(await screen.findByText(/2 of 5 templates\./)).toBeTruthy()
     expect(screen.queryByText(/Your plan allows/)).toBeNull()
   })
+
+  it.each(['scale', 'custom-acme'])(
+    'on the %s plan at the limit shows the support text, no upgrade',
+    async (planName) => {
+      onTemplateLimit(1, planName)
+      serveList([template()])
+      render(<MessageTemplates />, { wrapper: TestProviders })
+      expect(
+        await screen.findByText(
+          'Your plan allows up to 1 template and you have 1. Delete a template or contact support@textbee.dev for a higher limit.'
+        )
+      ).toBeTruthy()
+      expect(screen.queryByRole('link', { name: 'Upgrade plan' })).toBeNull()
+
+      await userEvent.click(screen.getByRole('button', { name: /New template/ }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(/contact support@textbee\.dev/)).toBeTruthy()
+      expect(within(dialog).queryByRole('link', { name: 'Upgrade plan' })).toBeNull()
+    }
+  )
 
   it('at the plan limit keeps New template on and offers an upgrade', async () => {
     onTemplateLimit(1)

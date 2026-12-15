@@ -23,6 +23,7 @@ import {
   useUpdateMessageTemplate,
   type MessageTemplate,
 } from '@/lib/api'
+import { deriveBillingState } from '@/lib/billing'
 import { formatError } from '@/lib/utils/errorHandler'
 import { cn } from '@/lib/utils'
 import {
@@ -80,6 +81,8 @@ function TemplateForm({
   const count = templates?.length ?? 0
   const limit = subscription?.usage?.templateLimit
   const { cap, planLimit } = templateCap(limit)
+  // No upgrade on the top plan or a custom plan: those get the support text
+  const canUpgrade = Boolean(deriveBillingState(subscription).upgradeTier)
   const atLimit = !template && count >= cap
   const nameTooLong = name.trim().length > MAX_TEMPLATE_NAME
   // A message box can hold more than a template: say so, never cut it
@@ -116,7 +119,7 @@ function TemplateForm({
       <>
         <DialogHeader>
           <DialogTitle>Template limit reached</DialogTitle>
-          <DialogDescription>{limitReachedText(count, limit)}</DialogDescription>
+          <DialogDescription>{limitReachedText(count, limit, canUpgrade)}</DialogDescription>
         </DialogHeader>
         <DialogFooter className='gap-2'>
           <Button type='button' variant='outline' onClick={close}>
@@ -127,7 +130,7 @@ function TemplateForm({
               <Link href={TEMPLATES_PATH}>Manage templates</Link>
             </Button>
           )}
-          {planLimit && (
+          {planLimit && canUpgrade && (
             <Button asChild>
               <Link href={BILLING_PATH}>Upgrade plan</Link>
             </Button>
