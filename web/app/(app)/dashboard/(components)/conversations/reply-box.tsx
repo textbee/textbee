@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Link from 'next/link'
 import { ChevronDown, Send, Smartphone } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -59,6 +59,7 @@ export default function ReplyBox({
   // which arrive after the thread loads
   const [picked, setPicked] = useState<Choice | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const { mutate: sendSms, isPending, error, reset } = useSendSms()
 
   const choice: Choice = picked ?? defaults
@@ -73,6 +74,14 @@ export default function ReplyBox({
     !simInvalid &&
     !isPending
   const formatted = error ? formatError(error) : null
+
+  // Grows with the text from two lines up to max-h-40, then scrolls
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
+  }, [text])
 
   const send = () => {
     if (!canSend || !choice.deviceId) return
@@ -123,6 +132,7 @@ export default function ReplyBox({
         Reply to {address}
       </Label>
       <Textarea
+        ref={textareaRef}
         id='reply-message'
         placeholder='Type a reply'
         rows={2}
@@ -136,15 +146,16 @@ export default function ReplyBox({
         onKeyDown={onKeyDown}
       />
 
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
+      {/* One row: device, SIM and count on the left, Send on the right */}
+      <div className='flex items-center gap-2'>
+        <div className='flex min-w-0 flex-1 items-center gap-2'>
           <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
             <PopoverTrigger asChild>
               <Button
                 type='button'
                 variant='ghost'
                 size='sm'
-                className='h-7 max-w-full gap-1.5 px-2 text-xs text-muted-foreground'
+                className='h-7 min-w-0 shrink gap-1.5 px-2 text-xs text-muted-foreground'
                 aria-label={`Send from ${device ? formatDeviceName(device) : 'no device'}, ${simText(choice)}. Change`}
               >
                 <Smartphone className='h-3.5 w-3.5 shrink-0' aria-hidden />
@@ -192,18 +203,14 @@ export default function ReplyBox({
             </PopoverContent>
           </Popover>
 
-          <span className='text-xs text-muted-foreground'>
+          <span className='shrink-0 whitespace-nowrap text-xs text-muted-foreground'>
             {segments.length} characters, {segments.segments} segment
-            {segments.segments === 1 ? '' : 's'} ({segments.encoding})
+            {segments.segments === 1 ? '' : 's'}
+            <span className='hidden sm:inline'> ({segments.encoding})</span>
           </span>
-          {segments.length >= MAX_REPLY_LENGTH && (
-            <span className='text-xs text-warning'>
-              Maximum {MAX_REPLY_LENGTH} characters.
-            </span>
-          )}
         </div>
 
-        <Button type='submit' size='sm' disabled={!canSend}>
+        <Button type='submit' size='sm' className='shrink-0' disabled={!canSend}>
           {isPending ? (
             <Spinner size='sm' className='mr-1' color='white' />
           ) : (
@@ -213,6 +220,9 @@ export default function ReplyBox({
         </Button>
       </div>
 
+      {segments.length >= MAX_REPLY_LENGTH && (
+        <p className='text-xs text-warning'>Maximum {MAX_REPLY_LENGTH} characters.</p>
+      )}
       {ready && !device?.enabled && (
         <p className='text-xs text-muted-foreground'>
           {device
