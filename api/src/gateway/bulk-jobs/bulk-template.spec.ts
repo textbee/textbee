@@ -5,6 +5,17 @@ import {
 } from './bulk-template'
 
 describe('bulk template', () => {
+  it('stops filling once the text passes maxLength', () => {
+    const template = '{{a}}'.repeat(320)
+    const value = 'x'.repeat(1_600_000)
+
+    const out = renderTemplate(template, { a: value }, 9000)
+
+    expect(out).toHaveLength(9001)
+    expect(renderTemplate('Hi {{ a }}', { a: 'Bo' }, 5)).toBe('Hi Bo')
+    expect(renderTemplate('Hi {{ a }}!', { a: 'Bo' }, 5)).toBe('Hi Bo!')
+  })
+
   it('fills variables with or without spaces inside the braces', () => {
     expect(
       renderTemplate('Hi {{ name }}, order {{order_id}}.', {

@@ -691,7 +691,7 @@
             }
           },
           "400": {
-            "description": "rows is not a list of 1 to 5,000 rows, the job already took 1,000 rows calls, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000)."
+            "description": "rows is not a list of 1 to 5,000 rows, a row's vars break the vars rules (the message names the row and column), the job already took 1,000 rows calls, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000)."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -3117,7 +3117,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Values for the template variables, by variable name. Only the variables the template uses are kept. Numbers and true or false are stored as text.",
+            "description": "Values for the template variables, by variable name. At most 200 names per row. Each value is text, a number, or true or false, and at most 9000 bytes. Only the variables the template uses are kept. Numbers and true or false are stored as text.",
             "example": {
               "name": "Alice",
               "order_id": "A-1042"

@@ -104,7 +104,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 400,
     description:
-      'rows is not a list of 1 to 5,000 rows, the job already took 1,000 rows calls, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000).',
+      'rows is not a list of 1 to 5,000 rows, a row's vars break the vars rules (the message names the row and column), the job already took 1,000 rows calls, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000).',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(NOT_FOUND_RESPONSE)

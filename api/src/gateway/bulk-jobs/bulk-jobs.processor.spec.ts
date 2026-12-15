@@ -107,6 +107,18 @@ describe('BulkJobsProcessor', () => {
     expect(batchStatus.refresh).toHaveBeenCalledWith([batchId])
   })
 
+  it('leaves out a stored row whose message is too long, and goes on', async () => {
+    seedRows(2)
+    models.rows.rows[0].vars = { name: 'x'.repeat(20_000) }
+
+    expect(await processor.processChunk(String(job._id))).toEqual({
+      queued: 1,
+      done: false,
+    })
+    const [call] = gateway.queueBulkJobMessages.mock.calls[0]
+    expect(call.messages.map((m) => m.message)).toEqual(['Hi n1'])
+  })
+
   it('reuses the message ids when a chunk runs again', async () => {
     seedRows(3)
     gateway.queueBulkJobMessages.mockRejectedValueOnce(new Error('queue down'))

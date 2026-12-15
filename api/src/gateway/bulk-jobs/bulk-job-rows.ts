@@ -7,6 +7,9 @@ import {
 } from './bulk-template'
 
 export const MAX_ROWS_PER_CALL = 5000
+// Keys one row's vars may hold. Above the template's 100 variables, so
+// a row can carry a few spare columns.
+export const MAX_ROW_VARS = 200
 const MIN_DIGITS = 3
 const MAX_DIGITS = 15
 // Digits, the separators people type, and a leading plus. The Japanese long
@@ -56,6 +59,42 @@ export function normalizeRecipient(raw: unknown): string | undefined {
 }
 
 /**
+ * The first problem with the rows' vars, or undefined. Each vars is an
+ * object of at most MAX_ROW_VARS keys. Each value is text, a number, true
+ * or false, or empty, and fits in one message.
+ */
+export function rowVarsError(input: unknown[]): string | undefined {
+  for (let index = 0; index < input.length; index++) {
+    const vars = (input[index] as any)?.vars
+    if (vars == null) continue
+    const at = `rows[${index}].vars`
+    if (typeof vars !== 'object' || Array.isArray(vars)) {
+      return `${at} must be an object of column names and values`
+    }
+    const names = Object.keys(vars)
+    if (names.length > MAX_ROW_VARS) {
+      return `${at} has ${names.length} columns. The limit is ${MAX_ROW_VARS}.`
+    }
+    for (const name of names) {
+      const value = vars[name]
+      if (value == null) continue
+      if (!['string', 'number', 'boolean'].includes(typeof value)) {
+        return `${at}.${name} must be text, a number, or true or false`
+      }
+      const text = String(value)
+      // A character takes at least one byte, so a long text is too long
+      if (
+        text.length > MAX_MESSAGE_BYTES ||
+        messageByteLength(text) > MAX_MESSAGE_BYTES
+      ) {
+        return `${at}.${name} is longer than ${MAX_MESSAGE_BYTES} bytes, the limit for one message`
+      }
+    }
+  }
+  return undefined
+}
+
+/**
  * Checks one call's rows: phone, rendered message size, and repeats inside
  * the call. Only the template's variables are kept from each row.
  */
@@ -94,7 +133,8 @@ export function prepareRows(
       seenVariables.add(name)
     }
 
-    const message = renderTemplate(options.template, vars)
+    // Stops early: a character takes at least one byte
+    const message = renderTemplate(options.template, vars, MAX_MESSAGE_BYTES)
     if (!message.trim()) {
       result.invalid.push({ index, reason: ROW_ERRORS.emptyMessage })
       return
