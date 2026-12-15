@@ -57,9 +57,9 @@ export function normalizeRecipient(raw: unknown): string | undefined {
 }
 
 /**
- * The first problem with the values of the template's variables, or
- * undefined. Each is text, a number, true or false, or empty, and fits in
- * one message. Other columns are not read.
+ * The first problem with the rows' vars, or undefined. vars is an object
+ * when given. Each value the template uses is text, a number, true or
+ * false, or empty, and fits in one message. Other columns are not read.
  */
 export function rowVarsError(
   input: unknown[],
@@ -67,7 +67,10 @@ export function rowVarsError(
 ): string | undefined {
   for (let index = 0; index < input.length; index++) {
     const vars = (input[index] as any)?.vars
-    if (!vars || typeof vars !== 'object') continue
+    if (vars == null) continue
+    if (typeof vars !== 'object' || Array.isArray(vars)) {
+      return `rows[${index}].vars must be an object of column names and values`
+    }
     for (const name of variables) {
       if (!Object.hasOwn(vars, name)) continue
       const value = vars[name]

@@ -51,11 +51,18 @@ describe('rowVarsError', () => {
         [
           { vars: { a: 'ok', note: 'x'.repeat(100_000), meta: { deep: 1 } } },
           { vars: wide },
-          { vars: ['a'] },
         ],
         used,
       ),
     ).toBeUndefined()
+  })
+
+  it('refuses vars that are not an object', () => {
+    for (const vars of ['Ada', ['a'], 3]) {
+      expect(rowVarsError([{ vars }], used)).toBe(
+        'rows[0].vars must be an object of column names and values',
+      )
+    }
   })
 })
 
