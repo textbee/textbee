@@ -420,7 +420,7 @@ claude mcp add textbee -s user -e TEXTBEE_API_KEY=YOUR_API_KEY -- npx -y @textbe
 }
 ```
 
-The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, read conversations and mark them read, see, pause and cancel bulk sends, and manage webhooks and message templates. It has 22 of the 26 tools: it cannot create, start or resume a bulk send, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
+The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, read conversations and mark them read, see, pause and cancel bulk sends, add and change webhooks, and manage message templates. It has 22 of the 26 tools: it cannot create, start or resume a bulk send, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
 
 Self-hosted instances use the local server with `TEXTBEE_BASE_URL`. Full setup at [textbee.dev/mcp](https://textbee.dev/mcp?ref=gh-readme) and the [MCP docs](https://textbee.dev/docs/agents/mcp?ref=gh-readme).
 
