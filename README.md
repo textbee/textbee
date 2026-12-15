@@ -83,7 +83,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 
 **Send**
 - Send SMS from a REST API, the web dashboard, or the official [JavaScript](https://github.com/textbee/textbee-js) and [Python](https://github.com/textbee/textbee-python) SDKs
-- Bulk SMS from a CSV or Excel upload, paced to stay within carrier limits, with pause and cancel
+- Bulk SMS from a CSV or Excel upload, the API, the SDKs, the MCP server or n8n, paced to stay within carrier limits, with pause and cancel
 - Saved message templates with `{{ variable }}` placeholders, in the dashboard, the API, the SDKs, the MCP server and n8n
 - Scheduled messages up to 72 hours ahead
 - Multi-device and multi-SIM: pick the phone and the SIM per message
@@ -92,7 +92,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 **Receive**
 - Receive SMS on the phone and read them from the API or dashboard
 - Account-level message history: one call covers every device
-- Conversations: messages grouped by contact, with unread state, search and a reply box in the dashboard, and the same list in the API
+- Conversations: messages grouped by contact, with unread state, search and a reply box in the dashboard, and the same list in the API, the SDKs, the MCP server and n8n
 - SMS filters on the phone: forward only the messages you need, with allow or block rules on sender and text
 
 **Integrate**
@@ -351,7 +351,7 @@ Retries, pauses, and the full payload shape are in the [webhooks docs](https://t
 
 ## Use with AI agents (MCP)
 
-The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. 14 tools. Plan limits apply server-side like any other send.
+The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. 26 tools in the local server, 22 in the hosted connector with sign-in. Plan limits apply server-side like any other send.
 
 | Tool | What it does |
 |---|---|
@@ -360,11 +360,23 @@ The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives 
 | `get_message_status` | Check if a send was delivered, per recipient, with the reason for a failure |
 | `get_messages` | Read sent and received messages across every device |
 | `get_conversation` | Read all messages with one person, oldest first |
+| `list_conversations` | List one conversation per contact, newest first, with unread ones marked |
+| `count_unread_conversations` | Count unread conversations, up to 100 |
+| `mark_conversation_read` | Mark the conversation with one contact as read |
 | `list_devices` | List the devices on the account |
 | `get_plan_and_usage` | See the plan, messages used and left, and the renewal date |
+| `get_account_stats` | See account totals: messages sent and received, devices, API keys |
+| `create_bulk_job` | Make a draft bulk send for up to 5,000 recipients; sends nothing |
+| `start_bulk_job` | Start a draft, only with the recipient count the user agreed to |
+| `list_bulk_jobs` | List started bulk sends, newest first |
+| `get_bulk_job` | See the counts of one bulk send |
+| `pause_bulk_job` | Pause a bulk send |
+| `resume_bulk_job` | Resume a paused bulk send |
+| `cancel_bulk_job` | Cancel every message the phone does not have yet |
 | `list_webhooks` | List webhooks; signing secrets show only their last 4 characters |
 | `create_webhook` | Add a webhook; the signing secret shows once |
 | `update_webhook` | Change a webhook, turn it on or off, or make a new signing secret |
+| `list_webhook_deliveries` | See webhook delivery history and your endpoint's answers |
 | `list_templates` | List saved message templates and their variables, last used first |
 | `create_template` | Save a message template with `{{ name }}` variables |
 | `update_template` | Change the name or the text of a template |
@@ -408,7 +420,7 @@ claude mcp add textbee -s user -e TEXTBEE_API_KEY=YOUR_API_KEY -- npx -y @textbe
 }
 ```
 
-The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and manage webhooks and message templates. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
+The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, read conversations and mark them read, see, pause and cancel bulk sends, and manage webhooks and message templates. It has 22 of the 26 tools: it cannot create, start or resume a bulk send, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
 
 Self-hosted instances use the local server with `TEXTBEE_BASE_URL`. Full setup at [textbee.dev/mcp](https://textbee.dev/mcp?ref=gh-readme) and the [MCP docs](https://textbee.dev/docs/agents/mcp?ref=gh-readme).
 
@@ -416,7 +428,7 @@ Self-hosted instances use the local server with `TEXTBEE_BASE_URL`. Full setup a
 
 | | What it is | Where |
 |---|---|---|
-| **JavaScript SDK** | `@textbee/sdk`: typed client, message iteration, webhook verification, segment counting | [textbee/textbee-js](https://github.com/textbee/textbee-js) · [npm](https://www.npmjs.com/package/@textbee/sdk) |
+| **JavaScript SDK** | `@textbee/sdk`: typed client for sending, bulk jobs, conversations, templates and webhooks, message iteration, webhook verification, segment counting | [textbee/textbee-js](https://github.com/textbee/textbee-js) · [npm](https://www.npmjs.com/package/@textbee/sdk) |
 | **Python SDK** | `textbee`: the same client for Python 3.9+, with zero dependencies | [textbee/textbee-python](https://github.com/textbee/textbee-python) · [PyPI](https://pypi.org/project/textbee/) |
 | **MCP server** | `@textbee/mcp`: send and read SMS from any MCP client, hosted or local | [textbee/textbee-mcp](https://github.com/textbee/textbee-mcp) · [npm](https://www.npmjs.com/package/@textbee/mcp) |
 | **REST API** | Any language with an HTTP client | [API reference](https://textbee.dev/docs/api-reference?ref=gh-readme) |
