@@ -1,6 +1,7 @@
 import { toContactNumber } from '../contact-number'
 import { messageByteLength, MAX_MESSAGE_BYTES } from '../message-size'
 import {
+  renderedLength,
   renderTemplate,
   templateVariables,
   TemplateVars,
@@ -82,11 +83,7 @@ export function rowVarsError(input: unknown[]): string | undefined {
         return `${at}.${name} must be text, a number, or true or false`
       }
       const text = String(value)
-      // A character takes at least one byte, so a long text is too long
-      if (
-        text.length > MAX_MESSAGE_BYTES ||
-        messageByteLength(text) > MAX_MESSAGE_BYTES
-      ) {
+      if (messageByteLength(text, MAX_MESSAGE_BYTES) > MAX_MESSAGE_BYTES) {
         return `${at}.${name} is longer than ${MAX_MESSAGE_BYTES} bytes, the limit for one message`
       }
     }
@@ -133,13 +130,18 @@ export function prepareRows(
       seenVariables.add(name)
     }
 
-    // Stops early: a character takes at least one byte
+    // A character takes at least one byte: a message longer than the limit
+    // in characters is refused before it is built
+    if (renderedLength(options.template, vars) > MAX_MESSAGE_BYTES) {
+      result.invalid.push({ index, reason: ROW_ERRORS.messageTooLong })
+      return
+    }
     const message = renderTemplate(options.template, vars, MAX_MESSAGE_BYTES)
     if (!message.trim()) {
       result.invalid.push({ index, reason: ROW_ERRORS.emptyMessage })
       return
     }
-    if (messageByteLength(message) > MAX_MESSAGE_BYTES) {
+    if (messageByteLength(message, MAX_MESSAGE_BYTES) > MAX_MESSAGE_BYTES) {
       result.invalid.push({ index, reason: ROW_ERRORS.messageTooLong })
       return
     }

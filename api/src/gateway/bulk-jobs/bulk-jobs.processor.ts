@@ -174,7 +174,7 @@ export class BulkJobsProcessor {
         row.vars,
         MAX_MESSAGE_BYTES,
       )
-      if (messageByteLength(message) <= MAX_MESSAGE_BYTES) {
+      if (messageByteLength(message, MAX_MESSAGE_BYTES) <= MAX_MESSAGE_BYTES) {
         return [
           {
             smsId: smsIds.get(String(row._id)),

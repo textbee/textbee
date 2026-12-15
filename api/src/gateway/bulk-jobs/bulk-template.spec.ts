@@ -1,4 +1,5 @@
 import {
+  renderedLength,
   renderTemplate,
   templateVariables,
   unknownVariables,
@@ -14,6 +15,15 @@ describe('bulk template', () => {
     expect(out).toHaveLength(9001)
     expect(renderTemplate('Hi {{ a }}', { a: 'Bo' }, 5)).toBe('Hi Bo')
     expect(renderTemplate('Hi {{ a }}!', { a: 'Bo' }, 5)).toBe('Hi Bo!')
+  })
+
+  it('computes the rendered length without building the text', () => {
+    expect(
+      renderedLength('{{a}}'.repeat(320), { a: 'x'.repeat(1_600_000) }),
+    ).toBe(512_000_000)
+    expect(renderedLength('Hi {{ a }}, {{b}}!', { a: 'Bo' })).toBe(
+      'Hi Bo, !'.length,
+    )
   })
 
   it('fills variables with or without spaces inside the braces', () => {

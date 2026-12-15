@@ -3,10 +3,15 @@ import { HttpException, HttpStatus } from '@nestjs/common'
 // The phone's send job input holds 10,240 bytes; the rest is for the recipient and ids
 export const MAX_MESSAGE_BYTES = 9000
 
-// Bytes as the phone stores the text (modified UTF-8): an emoji takes 6, U+0000 takes 2
-export function messageByteLength(message: string): number {
+// Bytes as the phone stores the text (modified UTF-8): an emoji takes 6, U+0000 takes 2.
+// With stopAfter, the count stops once it passes that number, so a huge
+// text is never scanned in full. The result is then only "more than".
+export function messageByteLength(
+  message: string,
+  stopAfter = Infinity,
+): number {
   let bytes = 0
-  for (let i = 0; i < message.length; i++) {
+  for (let i = 0; i < message.length && bytes <= stopAfter; i++) {
     const code = message.charCodeAt(i)
     if (code >= 0x0001 && code <= 0x007f) bytes += 1
     else if (code <= 0x07ff) bytes += 2

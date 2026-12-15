@@ -53,6 +53,23 @@ export type TemplateVars = Record<string, string>
 // Bounds the work of rendering a template for every row
 export const MAX_TEMPLATE_VARIABLES = 100
 
+/**
+ * The length of the rendered template, in characters, without building it:
+ * the text outside the variables plus each value's length per use.
+ */
+export function renderedLength(
+  template: string,
+  vars: TemplateVars | null | undefined,
+): number {
+  const text = String(template ?? '')
+  let length = text.length
+  for (const [start, end, name] of findVariables(text)) {
+    const value = vars && Object.hasOwn(vars, name) ? vars[name] : undefined
+    length += (value == null ? 0 : String(value).length) - (end - start)
+  }
+  return length
+}
+
 /** Variable names in a template, in order of first use, each once. */
 export function templateVariables(template: string): string[] {
   const found = new Set<string>()
