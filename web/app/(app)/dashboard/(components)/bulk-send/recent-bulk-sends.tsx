@@ -1,15 +1,25 @@
 'use client'
 
+import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
 import { Button } from '@/components/ui/button'
 import JobActions from './job-actions'
-import { STATUS_LABEL, historyLink, useRecentBulkJobs, type BulkJob } from './use-bulk-jobs'
+import {
+  STATUS_LABEL,
+  historyLink,
+  useRecentBulkJobs,
+  type BulkJob,
+} from './use-bulk-jobs'
 
-function progressText(job: BulkJob) {
+export function progressText(job: BulkJob) {
   const parts = [`${job.sentCount.toLocaleString()} sent`]
   if (job.deliveredCount > 0) parts.push(`${job.deliveredCount.toLocaleString()} delivered`)
   if (job.failedCount > 0) parts.push(`${job.failedCount.toLocaleString()} failed`)
   if (job.cancelledCount > 0) parts.push(`${job.cancelledCount.toLocaleString()} cancelled`)
+  if (job.status === 'paused') parts.push(`${job.queuedCount.toLocaleString()} waiting`)
+  if ((job.status === 'cancelled' || job.status === 'failed') && job.queuedCount > 0) {
+    parts.push(`${job.queuedCount.toLocaleString()} with the device`)
+  }
   return `${parts.join(', ')} of ${job.validRows.toLocaleString()}`
 }
 
@@ -56,6 +66,11 @@ export default function RecentBulkSends() {
           </li>
         ))}
       </ul>
+      <div className='border-t border-border px-4 py-2'>
+        <Button asChild variant='link' size='sm' className='h-auto px-0'>
+          <Link href='/dashboard/messaging/bulk/history'>View all</Link>
+        </Button>
+      </div>
     </section>
   )
 }

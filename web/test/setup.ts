@@ -58,3 +58,9 @@ window.ResizeObserver = window.ResizeObserver || (ResizeObserverMock as any)
 if (!window.HTMLElement.prototype.scrollIntoView) {
   window.HTMLElement.prototype.scrollIntoView = vi.fn()
 }
+
+// Radix Select reads these pointer capture methods, which jsdom lacks
+if (!window.HTMLElement.prototype.hasPointerCapture) {
+  window.HTMLElement.prototype.hasPointerCapture = () => false
+  window.HTMLElement.prototype.releasePointerCapture = () => {}
+}

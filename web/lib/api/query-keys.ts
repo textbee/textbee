@@ -39,6 +39,8 @@ export const queryKeys = {
   messagesAll: ['messages'] as const,
   // Prefix covering the recent list and every single job
   bulkJobs: ['bulkJobs'] as const,
+  bulkJobsPage: (page: number, status: string) =>
+    ['bulkJobs', 'page', page, status] as const,
   bulkJob: (id: string) => ['bulkJobs', id] as const,
   // Under the messages prefix, so a send refreshes the open thread too
   conversationThread: (contact: string) =>

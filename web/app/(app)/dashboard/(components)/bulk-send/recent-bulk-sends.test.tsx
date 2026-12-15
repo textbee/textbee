@@ -112,3 +112,20 @@ describe('RecentBulkSends', () => {
     expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
   })
 })
+
+describe('RecentBulkSends view all', () => {
+  it('links to the full list', async () => {
+    server.use(
+      http.get(url(ApiEndpoints.gateway.bulkJobs()), () => HttpResponse.json({ data: [job()] }))
+    )
+    render(
+      <TestProviders>
+        <RecentBulkSends />
+      </TestProviders>
+    )
+    expect(await screen.findByRole('link', { name: 'View all' })).toHaveAttribute(
+      'href',
+      '/dashboard/messaging/bulk/history'
+    )
+  })
+})

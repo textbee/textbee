@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { BULK_JOB_STATUSES } from './bulk-job-state'
+import { PaginationMetaDTO } from '../gateway.dto'
 import { MAX_ROWS_PER_CALL } from './bulk-job-rows'
 
 export class CreateBulkJobInputDTO {
@@ -327,9 +328,12 @@ export class BulkJobDetailDTO extends BulkJobDTO {
 export class BulkJobListResponseDTO {
   @ApiProperty({
     type: [BulkJobDTO],
-    description: 'Started jobs, newest first. Drafts are not listed.',
+    description: 'One page of started jobs, newest first. Drafts are not listed.',
   })
   data: BulkJobDTO[]
+
+  @ApiProperty({ type: PaginationMetaDTO, description: 'Pagination info.' })
+  meta: PaginationMetaDTO
 }
 
 export class BulkJobResponseDTO {
