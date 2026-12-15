@@ -107,16 +107,16 @@ describe('message template routes', () => {
     })
   })
 
-  it('answers 400 at 100 when the plan sets no limit', async () => {
-    for (let i = 0; i < 100; i++) {
+  it('answers 400 at 1,000 with no upgrade wording when the plan sets no limit', async () => {
+    for (let i = 0; i < 1000; i++) {
       model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
     }
     await api().post(base).send({ name: 'More', body: 'Hi' }).expect(400, {
       message:
-        'An account can hold up to 100 templates and you have 100. Delete one to save a new one.',
+        'You have reached the maximum of 1,000 templates. Delete a template or contact support@textbee.dev.',
       hasReachedLimit: true,
-      templateLimit: 100,
-      templateCount: 100,
+      templateLimit: 1000,
+      templateCount: 1000,
     })
   })
 

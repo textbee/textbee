@@ -1,6 +1,6 @@
 // Same limits as the API (POST /gateway/templates). MAX_TEMPLATES applies
 // when the plan sets no template limit.
-export const MAX_TEMPLATES = 100
+export const MAX_TEMPLATES = 1000
 export const MAX_TEMPLATE_NAME = 60
 export const MAX_TEMPLATE_BODY = 1600
 
@@ -9,7 +9,8 @@ export const TEMPLATES_PATH = '/dashboard/messaging/templates'
 export const EMPTY_TEMPLATES_TEXT =
   'No templates yet. Save a message as a template to reuse it.'
 
-export const LIMIT_REACHED_TEXT = `You have ${MAX_TEMPLATES} templates, the most an account can hold. Delete one to save a new one.`
+// No upgrade wording: an account at this cap already has no plan limit
+export const LIMIT_REACHED_TEXT = `You have reached the maximum of ${MAX_TEMPLATES.toLocaleString('en-US')} templates. Delete a template or contact support@textbee.dev.`
 
 export const BILLING_PATH = '/dashboard/account/billing'
 

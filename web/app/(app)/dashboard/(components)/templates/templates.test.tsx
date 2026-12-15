@@ -80,13 +80,19 @@ describe('Templates page', () => {
     expect(await screen.findByText('Order ready')).toBeTruthy()
   })
 
-  it('says why at 100 templates when the plan sets no limit', async () => {
-    serveList(many(100))
+  it('at the 1,000 cap of an unlimited plan says why, with no upgrade', async () => {
+    onTemplateLimit(-1)
+    serveList(many(1000))
     render(<MessageTemplates />, { wrapper: TestProviders })
-    expect(await screen.findByText(/the most an account can hold/)).toBeTruthy()
-    expect(screen.getByText(/100 templates\./)).toBeTruthy()
+    expect(
+      await screen.findByText(
+        'You have reached the maximum of 1,000 templates. Delete a template or contact support@textbee.dev.'
+      )
+    ).toBeTruthy()
+    expect(screen.getByText(/1000 templates\./)).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Upgrade plan' })).toBeNull()
-  })
+    expect(screen.queryByText(/upgrade/i)).toBeNull()
+  }, 20_000)
 
   it('shows the count against the plan limit', async () => {
     onTemplateLimit(5)

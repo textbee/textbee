@@ -118,10 +118,10 @@ describe('MessageTemplatesService', () => {
         status: 400,
         body: {
           message:
-            'An account can hold up to 100 templates and you have 100. Delete one to save a new one.',
+            'You have reached the maximum of 1,000 templates. Delete a template or contact support@textbee.dev.',
           hasReachedLimit: true,
-          templateLimit: 100,
-          templateCount: 100,
+          templateLimit: 1000,
+          templateCount: 1000,
         },
       })
       expect(billing.getUserLimits).toHaveBeenCalledWith(String(user._id))
@@ -155,8 +155,8 @@ describe('MessageTemplatesService', () => {
       expect(model.rows).toHaveLength(1)
     })
 
-    it('allows a plan limit above 100', async () => {
-      planLimit(150)
+    it('uses an explicit plan limit above the cap exactly as set', async () => {
+      planLimit(MAX_TEMPLATES + 500)
       for (let i = 0; i < MAX_TEMPLATES; i++) {
         model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
       }
@@ -214,10 +214,10 @@ describe('MessageTemplatesService', () => {
         status: 400,
         body: {
           message:
-            'An account can hold up to 100 templates and you have 100. Delete one to save a new one.',
+            'You have reached the maximum of 1,000 templates. Delete a template or contact support@textbee.dev.',
           hasReachedLimit: true,
-          templateLimit: 100,
-          templateCount: 100,
+          templateLimit: 1000,
+          templateCount: 1000,
         },
       })
       expect(model.rows).toHaveLength(MAX_TEMPLATES)

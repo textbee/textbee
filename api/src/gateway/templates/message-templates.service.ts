@@ -13,9 +13,9 @@ import { MAX_MESSAGE_BYTES } from '../message-size'
 import { MessageTemplate } from './message-template.schema'
 import { BillingService } from '../../billing/billing.service'
 
-// Most templates one account can hold when its plan sets no limit (-1). A
-// plan or override with a number uses that number instead.
-export const MAX_TEMPLATES = 100
+// Safety cap for an account whose plan sets no limit (-1). A plan or
+// override with a number uses that number exactly, above or below this.
+export const MAX_TEMPLATES = 1000
 export const MAX_NAME_LENGTH = 60
 export const MAX_BODY_LENGTH = 1600
 
@@ -45,7 +45,7 @@ export function limitReachedError(
   const templates = `template${limit === 1 ? '' : 's'}`
   const message = planLimit
     ? `Your plan allows up to ${limit} ${templates} and you have ${count}. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.`
-    : `An account can hold up to ${limit} ${templates} and you have ${count}. Delete one to save a new one.`
+    : `You have reached the maximum of ${limit.toLocaleString('en-US')} ${templates}. Delete a template or contact support@textbee.dev.`
   return new HttpException(
     {
       message,
