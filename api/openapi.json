@@ -1112,12 +1112,43 @@
     },
     "/api/v1/gateway/templates": {
       "get": {
-        "description": "Your saved message templates, the last used first. Send one with templateId on POST /gateway/send-sms or POST /gateway/bulk-jobs.",
+        "description": "Your saved message templates, one page at a time: the last used first, templates never used after, and equal ones by name (case is ignored). A page holds 100 by default. Send a template with templateId on POST /gateway/send-sms or POST /gateway/bulk-jobs.",
         "operationId": "MessageTemplatesController_list_v1",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number, from 1. A missing or invalid value means 1. A page after the last one returns an empty data list.",
+            "schema": {
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Templates per page, 1 to 100. A missing or invalid value means 100; a larger value means 100.",
+            "schema": {
+              "example": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Only templates whose name contains this text, case ignored. Spaces at the start and end are removed. At most 60 characters.",
+            "schema": {
+              "example": "order",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The templates.",
+            "description": "One page of templates, and the paging totals in meta.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1125,6 +1156,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "search is longer than 60 characters: {\"message\":\"search must be at most 60 characters\"}."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -4162,15 +4196,24 @@
         "type": "object",
         "properties": {
           "data": {
-            "description": "All your templates. The last used come first, templates never used come after, and equal ones sort by name.",
+            "description": "One page of your templates. The last used come first, templates never used come after, and equal ones sort by name with case ignored.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MessageTemplateDTO"
             }
+          },
+          "meta": {
+            "description": "Paging totals: page and limit as used, total templates that match (all of them without search), and totalPages.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationMetaDTO"
+              }
+            ]
           }
         },
         "required": [
-          "data"
+          "data",
+          "meta"
         ]
       },
       "CreateMessageTemplateInputDTO": {

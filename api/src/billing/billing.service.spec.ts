@@ -2955,15 +2955,43 @@ describe('BillingService - webhook limit', () => {
     else process.env.MAX_WEBHOOKS_PER_USER = originalEnv
   })
 
-  it.each([
-    ['no subscription', null, true],
-    ['free', { plan: { name: 'free' } }, true],
-    ['Pro', { plan: { name: 'pro' } }, true],
-    ['Scale, the top plan', { plan: { name: 'scale' } }, false],
-    ['a custom plan', { plan: { name: 'custom-acme' } }, false],
-  ])('says whether %s has a bigger self-serve plan', async (_, subscription, expected) => {
-    subscribed(subscription as any)
-    expect(await service.hasSelfServeUpgrade(String(userId))).toBe(expected)
+  describe('a bigger plan with more templates', () => {
+    // Pro and Scale both hold 100, as set in the plan data
+    const onSale = (pro?: number, scale?: number) => {
+      ;(mockPlanModel as any).find = jest.fn(async (filter: any) =>
+        [
+          { name: 'pro', templateLimit: pro },
+          { name: 'scale', templateLimit: scale },
+        ].filter((row) => filter.name.$in.includes(row.name)),
+      )
+    }
+
+    it.each([
+      ['no subscription at 1', null, 1, true],
+      ['free at 1', { plan: { name: 'free' } }, 1, true],
+      ['Pro at 100, Scale also 100', { plan: { name: 'pro' } }, 100, false],
+      ['Scale, the top plan', { plan: { name: 'scale' } }, 100, false],
+      ['a custom plan', { plan: { name: 'custom-acme' } }, 100, false],
+      ['free with an override of 100', { plan: { name: 'free' } }, 100, false],
+    ])('%s', async (_, subscription, limit, expected) => {
+      onSale(100, 100)
+      subscribed(subscription as any)
+      expect(
+        await service.templateUpgradeAvailable(String(userId), limit as number),
+      ).toBe(expected)
+    })
+
+    it('counts a bigger plan without a template limit as more', async () => {
+      onSale(100, undefined)
+      subscribed({ plan: { name: 'pro' } })
+      expect(await service.templateUpgradeAvailable(String(userId), 100)).toBe(true)
+    })
+
+    it('never offers more than no limit', async () => {
+      onSale(undefined, undefined)
+      subscribed({ plan: { name: 'free' } })
+      expect(await service.templateUpgradeAvailable(String(userId), -1)).toBe(false)
+    })
   })
 
   describe('the next plan for more devices', () => {

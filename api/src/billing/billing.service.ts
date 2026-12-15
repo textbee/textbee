@@ -1146,15 +1146,29 @@ export class BillingService {
   }
 
   /**
-   * Whether a bigger self-serve plan exists for this account: free and Pro
-   * can move up, Scale (the top plan) and custom plans cannot.
+   * Whether a bigger self-serve plan allows more templates than this limit.
+   * Free can move to Pro or Scale, Pro to Scale; Scale and custom plans
+   * cannot move up. A plan without templateLimit, or -1, has no limit.
    */
-  async hasSelfServeUpgrade(userId: string): Promise<boolean> {
+  async templateUpgradeAvailable(
+    userId: string,
+    currentLimit: number,
+  ): Promise<boolean> {
+    if (currentLimit === -1) return false
     const subscription = await this.subscriptionModel
       .findOne({ user: new Types.ObjectId(userId), isActive: true })
       .populate('plan')
     const current = (subscription?.plan as Plan | undefined)?.name ?? 'free'
-    return current === 'free' || current === 'pro'
+    const bigger = { free: ['pro', 'scale'], pro: ['scale'] }[current]
+    if (!bigger) return false
+    const plans = await this.planModel.find({
+      name: { $in: bigger },
+      isActive: true,
+    })
+    return plans.some((plan) => {
+      const limit = plan.templateLimit ?? -1
+      return limit === -1 || limit > currentLimit
+    })
   }
 
   /**

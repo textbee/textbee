@@ -26,6 +26,7 @@ import type {
   DeviceLinkSettings,
   GatewayStats,
   MessageTemplate,
+  MessageTemplatePage,
   NotificationEvent,
   NotificationFeed,
   NotificationPreferencesUpdate,
@@ -616,14 +617,34 @@ export function useWebhookNotifications(filters: WebhookNotificationFilters) {
 
 // ---------- message templates ----------
 
-export function useMessageTemplates(options?: ListQueryOpts<MessageTemplate>) {
+const fetchTemplatePage = (params: { page: number; limit: number; search?: string }) =>
+  httpBrowserClient
+    .get(ApiEndpoints.gateway.messageTemplates(), {
+      params: { ...params, search: params.search || undefined },
+    })
+    .then((r) => r.data as MessageTemplatePage)
+
+/** Templates page by page, last used first; search matches the name. */
+export function useMessageTemplatePages(
+  { search = '', limit }: { search?: string; limit: number },
+  options?: { enabled?: boolean }
+) {
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.messageTemplates, 'pages', search, limit],
+    queryFn: ({ pageParam }) => fetchTemplatePage({ page: pageParam, limit, search }),
+    initialPageParam: 1,
+    getNextPageParam: (last) =>
+      last?.meta && last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
+    ...options,
+  })
+}
+
+/** How many templates the account has, from one row of the list. */
+export function useMessageTemplateCount(options?: { enabled?: boolean }) {
   return useQuery({
-    queryKey: queryKeys.messageTemplates,
-    queryFn: () =>
-      httpBrowserClient
-        .get(ApiEndpoints.gateway.messageTemplates())
-        .then((r) => r.data as ListEnvelope<MessageTemplate>),
-    select: selectList<MessageTemplate>,
+    queryKey: [...queryKeys.messageTemplates, 'count'],
+    queryFn: () => fetchTemplatePage({ page: 1, limit: 1 }),
+    select: (page: MessageTemplatePage) => page.meta?.total ?? page.data.length,
     ...options,
   })
 }

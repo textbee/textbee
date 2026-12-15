@@ -27,13 +27,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 import ErrorState from '@/components/shared/error-state'
 import RelativeTime from '@/components/shared/relative-time'
 import { useToast } from '@/hooks/use-toast'
+import { Spinner } from '@/components/ui/spinner'
 import {
+  useBillingPlans,
   useDeleteMessageTemplate,
-  useMessageTemplates,
+  useMessageTemplatePages,
   useSubscription,
   type MessageTemplate,
 } from '@/lib/api'
-import { deriveBillingState } from '@/lib/billing'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import TemplateFormDialog from './template-form-dialog'
 import {
@@ -42,6 +43,8 @@ import {
   limitReachedText,
   templateCap,
   templateCountLabel,
+  templateUpgradeAvailable,
+  TEMPLATES_PAGE_SIZE,
   usageLabel,
 } from './template-limits'
 
@@ -57,18 +60,28 @@ function TemplateRowSkeleton() {
 
 export default function MessageTemplates() {
   const { toast } = useToast()
-  const { data: templates, isPending, error, refetch } = useMessageTemplates()
+  const {
+    data: pages,
+    isPending,
+    error,
+    refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useMessageTemplatePages({ limit: TEMPLATES_PAGE_SIZE })
+  const templates = pages?.pages.flatMap((page) => page.data) ?? []
   const { mutate: deleteTemplate, isPending: deleting } = useDeleteMessageTemplate()
   // undefined: closed. null: a new template. A template: edit it.
   const [editing, setEditing] = useState<MessageTemplate | null | undefined>()
   const [deletingTemplate, setDeletingTemplate] = useState<MessageTemplate | null>(null)
 
   const { data: subscription } = useSubscription()
+  const { data: plans } = useBillingPlans()
   const limit = subscription?.usage?.templateLimit
   const { cap, planLimit } = templateCap(limit)
-  // No upgrade on the top plan or a custom plan: those get the support text
-  const canUpgrade = Boolean(deriveBillingState(subscription).upgradeTier)
-  const count = templates?.length ?? 0
+  // Upgrade only when a bigger plan allows more templates; else support text
+  const canUpgrade = templateUpgradeAvailable(subscription, plans, limit)
+  const count = pages?.pages[0]?.meta?.total ?? templates.length
   // Templates over the limit after a plan change keep working. Only a new
   // one is refused, so New template stays on and its dialog says why.
   const atLimit = !isPending && !error && count >= cap
@@ -200,6 +213,20 @@ export default function MessageTemplates() {
               </li>
             ))}
           </ul>
+        )}
+
+        {hasNextPage && !error && (
+          <div className='flex justify-center'>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+            >
+              {isFetchingNextPage && <Spinner size='sm' className='mr-2' />}
+              {isFetchingNextPage ? 'Loading...' : 'Load more'}
+            </Button>
+          </div>
         )}
       </CardContent>
 

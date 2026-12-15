@@ -281,6 +281,12 @@ export interface MessageTemplate {
   updatedAt: string
 }
 
+/** One page of GET /gateway/templates. */
+export interface MessageTemplatePage {
+  data: MessageTemplate[]
+  meta: { page: number; limit: number; total: number; totalPages: number }
+}
+
 export interface WebhookSubscription {
   _id: string
   name?: string
