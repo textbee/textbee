@@ -334,6 +334,7 @@ describe('GatewayService.queueBulkJobMessages', () => {
         batchStatus as any,
         none,
         undefined,
+        undefined,
         jobs as any,
       )
     })
