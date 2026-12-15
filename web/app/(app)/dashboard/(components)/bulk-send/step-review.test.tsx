@@ -7,6 +7,7 @@ const state = (valid: number, hasFile = valid > 0) =>
   ({
     hasFile,
     plan: { valid: Array.from({ length: valid }, () => ({})), excluded: [] },
+    partsState: { summary: { recipients: valid, totalParts: valid }, done: true },
     composed: valid > 0,
     recipientCount: valid,
     estimatedSendMs: 0,

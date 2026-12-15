@@ -28,6 +28,7 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
     uploadProgress,
     stoppedUpload,
   } = bulk
+  const { summary: parts } = bulk.partsState
   // A failed row upload resumes where it stopped
   const resumable = stoppedUpload && !stoppedUpload.rowsDone
   const progressPercent = uploadProgress?.total
@@ -55,6 +56,14 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
                   : 'your device'}
               </strong>
               .
+              {parts.totalParts > parts.recipients && (
+                <>
+                  {' '}
+                  That is about{' '}
+                  <strong>{parts.totalParts.toLocaleString()} SMS parts</strong>{' '}
+                  in total. Your carrier may charge each part as one SMS.
+                </>
+              )}
             </p>
           ) : (
             <p className='text-muted-foreground'>
