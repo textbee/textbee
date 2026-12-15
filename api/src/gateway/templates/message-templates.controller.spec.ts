@@ -39,7 +39,7 @@ describe('message template routes', () => {
           provide: BillingService,
           useValue: {
             getUserLimits: async () => ({ templateLimit }),
-            hasSelfServeUpgrade: async () => true,
+            templateUpgradeAvailable: async () => true,
           },
         },
       ],
@@ -88,6 +88,27 @@ describe('message template routes', () => {
 
     await api().delete(`${base}/${id}`).expect(204, '')
     expect(model.rows).toHaveLength(0)
+  })
+
+  it('pages and searches the list through the query', async () => {
+    model.seed({ user: user._id, name: 'Order ready', body: 'Hi' })
+    model.seed({ user: user._id, name: 'Order late', body: 'Hi' })
+    model.seed({ user: user._id, name: 'Promo', body: 'Hi' })
+    const res = await api()
+      .get(base)
+      .query({ page: 2, limit: 1, search: 'order' })
+      .expect(200)
+    expect(res.body.data.map((t) => t.name)).toEqual(['Order ready'])
+    expect(res.body.meta).toEqual({
+      page: 2,
+      limit: 1,
+      total: 2,
+      totalPages: 2,
+    })
+    await api()
+      .get(base)
+      .query({ search: 'n'.repeat(61) })
+      .expect(400, { message: 'search must be at most 60 characters' })
   })
 
   it('answers 409 for a name the account already has', async () => {

@@ -10,7 +10,11 @@ import {
   TemplateVars,
 } from '../bulk-jobs/bulk-template'
 import { MAX_MESSAGE_BYTES } from '../message-size'
-import { MessageTemplate } from './message-template.schema'
+import {
+  MessageTemplate,
+  TEMPLATE_NAME_COLLATION,
+} from './message-template.schema'
+import { escapeRegExp } from '../../common/escape-regexp'
 import { BillingService } from '../../billing/billing.service'
 
 // Safety cap for an account whose plan sets no limit (-1). A plan or
@@ -18,6 +22,10 @@ import { BillingService } from '../../billing/billing.service'
 export const MAX_TEMPLATES = 1000
 export const MAX_NAME_LENGTH = 60
 export const MAX_BODY_LENGTH = 1600
+// List paging. The default page holds 100, the limit of the paid plans, so
+// a client that ignores paging still gets all of those in one page.
+export const DEFAULT_PAGE_SIZE = 100
+export const MAX_PAGE_SIZE = 100
 
 export const TEMPLATE_ERRORS = {
   notFound: 'Template not found',
@@ -30,7 +38,33 @@ export const TEMPLATE_ERRORS = {
   variableLength: `Each value in variables must be at most ${MAX_MESSAGE_BYTES} characters`,
   tooLong: `The message with these variables is longer than ${MAX_MESSAGE_BYTES} bytes`,
   noChange: 'Send name or body',
+  search: `search must be at most ${MAX_NAME_LENGTH} characters`,
 } as const
+
+/**
+ * Paging from query text. Missing or invalid values fall back to page 1 and
+ * the default size, as on the other list endpoints; limit is capped.
+ */
+export function templateListQuery(query: {
+  page?: unknown
+  limit?: unknown
+  search?: unknown
+}) {
+  const page = parseInt(String(query?.page), 10)
+  const limit = parseInt(String(query?.limit), 10)
+  const search = typeof query?.search === 'string' ? query.search.trim() : ''
+  if (search.length > MAX_NAME_LENGTH) {
+    fail(TEMPLATE_ERRORS.search, HttpStatus.BAD_REQUEST)
+  }
+  return {
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+    limit:
+      Number.isInteger(limit) && limit > 0
+        ? Math.min(limit, MAX_PAGE_SIZE)
+        : DEFAULT_PAGE_SIZE,
+    search,
+  }
+}
 
 function fail(message: string, status: HttpStatus): never {
   throw new HttpException({ message }, status)
@@ -171,7 +205,7 @@ export class MessageTemplatesService {
     const canUpgrade =
       planLimit &&
       (await this.billingService
-        .hasSelfServeUpgrade(String(user._id))
+        .templateUpgradeAvailable(String(user._id), cap)
         .catch(() => false))
     return limitReachedError(cap, count, planLimit, canUpgrade)
   }
@@ -188,18 +222,27 @@ export class MessageTemplatesService {
     return template
   }
 
-  async list(user: any) {
-    const templates: any[] = await this.templateModel
-      .find({ user: user._id })
-      .lean()
-    // Last used first, never used after, then by name
-    templates.sort((a, b) => {
-      const at = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : -1
-      const bt = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : -1
-      if (at !== bt) return bt - at
-      return String(a.name).localeCompare(String(b.name))
-    })
-    return { data: templates.map(presentTemplate) }
+  async list(user: any, query: ReturnType<typeof templateListQuery>) {
+    const { page, limit, search } = query
+    const filter: Record<string, unknown> = { user: user._id }
+    if (search) filter.name = { $regex: escapeRegExp(search), $options: 'i' }
+    const [total, templates] = await Promise.all([
+      this.templateModel.countDocuments(filter),
+      // Descending puts templates never used (no lastUsedAt) last
+      this.templateModel
+        .find(filter, null, {
+          // _id breaks ties: names equal without case, such as Abc and abc
+          sort: { lastUsedAt: -1, name: 1, _id: 1 },
+          skip: (page - 1) * limit,
+          limit,
+          collation: TEMPLATE_NAME_COLLATION,
+        })
+        .lean(),
+    ])
+    return {
+      data: (templates as any[]).map(presentTemplate),
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    }
   }
 
   async create(user: any, input: { name?: unknown; body?: unknown }) {
