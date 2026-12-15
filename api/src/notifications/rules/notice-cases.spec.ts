@@ -86,13 +86,15 @@ describe('very long texts', () => {
     ]
   })
   const quick = (work: () => unknown) => {
-    // The best of 3, so a busy machine does not fail the test.
+    // The best of 3, so a busy machine does not fail the test. Linear work on
+    // 1 MB takes about 50 ms on CI; a quadratic pattern takes minutes, so 500 ms
+    // still catches it.
     const times = [1, 2, 3].map(() => {
       const startedAt = performance.now()
       work()
       return performance.now() - startedAt
     })
-    expect(Math.min(...times)).toBeLessThan(50)
+    expect(Math.min(...times)).toBeLessThan(500)
   }
 
   it.each(floods)('a name of %s is quick and short', (_name, flood) => {

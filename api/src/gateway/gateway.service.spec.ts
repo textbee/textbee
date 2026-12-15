@@ -5098,17 +5098,19 @@ describe('GatewayService', () => {
 
         it('clears a send timeout while the carrier still tries', async () => {
           process.env.CARRIER_VERDICT_ENABLED = 'true'
+          // One time for both: the trail entry must match failedAt to the millisecond
+          const failedAt = new Date(Date.now() - 60000)
           device()
           stored({
             status: 'failed',
-            failedAt: new Date(Date.now() - 60000),
+            failedAt,
             errorCode: 'SEND_TIMEOUT',
             errorMessage: 'no report from the phone',
             issueHistory: [
               {
                 code: 'SEND_TIMEOUT',
                 message: 'no report from the phone',
-                at: new Date(Date.now() - 60000),
+                at: failedAt,
                 source: 'server',
               },
             ],
