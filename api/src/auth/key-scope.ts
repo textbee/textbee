@@ -12,7 +12,7 @@ export const REPLACED_KEY_SEND_ERROR = {
 } as const
 
 export const APP_CONNECTION_SCOPE_ERROR = {
-  error: 'This key works only for SMS, messages, conversations, bulk send control, devices, stats, templates, plan usage and webhooks.',
+  error: 'This key works only for SMS, messages, conversations, bulk send control, devices, account totals, templates, plan usage and webhooks.',
   code: 'KEY_SCOPE',
 } as const
 

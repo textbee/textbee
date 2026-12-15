@@ -272,7 +272,7 @@ export class AppConnectionCollectedDTO {
   @ApiPropertyOptional({
     type: String,
     description:
-      'Only when approved. The new key, shown this one time. It works only for sending SMS, reading messages and conversations, seeing, pausing and cancelling bulk sends, listing devices, message stats, templates, plan usage and webhooks.',
+      'Only when approved. The new key, shown this one time. It works only for sending SMS, reading messages and conversations, seeing, pausing and cancelling bulk sends, listing devices, account totals, templates, plan usage and webhooks.',
     example: 'txb_4fKq9ZxT2mPa7LsW1nVb8CyR3dHe6JuQ',
   })
   apiKey?: string

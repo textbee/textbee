@@ -100,7 +100,7 @@ describe('connect page, pending', () => {
       'Read conversations and mark them read',
       'See, pause and cancel bulk sends',
       'See your devices',
-      'See message stats',
+      'See account totals',
       'See your plan and usage',
       'Add, change and delete message templates',
       'Add and change webhooks',

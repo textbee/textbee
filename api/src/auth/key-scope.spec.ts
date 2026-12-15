@@ -192,7 +192,7 @@ describe('appConnectionKeyAllows', () => {
 
   it('says what the key is for, not the phone text', () => {
     expect(APP_CONNECTION_SCOPE_ERROR).toEqual({
-      error: 'This key works only for SMS, messages, conversations, bulk send control, devices, stats, templates, plan usage and webhooks.',
+      error: 'This key works only for SMS, messages, conversations, bulk send control, devices, account totals, templates, plan usage and webhooks.',
       code: 'KEY_SCOPE',
     })
   })
