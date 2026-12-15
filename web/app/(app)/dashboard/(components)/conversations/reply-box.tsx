@@ -243,7 +243,7 @@ export default function ReplyBox({
       </div>
 
       {unfilled && <p className='text-xs text-destructive'>{unfilled}</p>}
-      {text.length >= MAX_REPLY_LENGTH && (
+      {segments.length >= MAX_REPLY_LENGTH && (
         <p className='text-xs text-warning'>Maximum {MAX_REPLY_LENGTH} characters.</p>
       )}
       {ready && !device?.enabled && (
