@@ -341,6 +341,7 @@ export class DeviceAlertsService {
       occurredAt: now,
       settings,
     })
+    // Logs 'retry' before the retry is set; if that update fails, no retry runs
     this.log({
       device,
       event: 'offline',

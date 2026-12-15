@@ -1605,7 +1605,8 @@ describe('WebhookService.deliverDeviceEvent', () => {
       .mockResolvedValueOnce({ _id: new Types.ObjectId() })
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
 
-    await expect(deliver(service)).resolves.toBe(2)
+    // Only the delivery that was stored counts
+    await expect(deliver(service)).resolves.toBe(1)
 
     expect(webhookNotificationModel.create).toHaveBeenCalledTimes(2)
     log.mockRestore()

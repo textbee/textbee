@@ -59,5 +59,6 @@ DeviceAlertLogSchema.index(
   { at: -1 },
   { expireAfterSeconds: DEVICE_ALERT_LOG_TTL_SECONDS },
 )
+DeviceAlertLogSchema.index({ event: 1, at: -1 })
 DeviceAlertLogSchema.index({ device: 1, at: -1 })
 DeviceAlertLogSchema.index({ user: 1, at: -1 })

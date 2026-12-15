@@ -25,12 +25,14 @@ export class WebhookAlertChannel implements DeviceAlertChannel {
     return this.deliver(WebhookEvent.DEVICE_ONLINE, event)
   }
 
-  // Skipped when no webhook of the account subscribes to the event
+  // Skipped when no webhook of the account subscribes to the event, or none
+  // could be stored (the webhook service logs that; no retry, as a store
+  // can succeed before its queueing fails)
   private async deliver(
     event: WebhookEvent.DEVICE_OFFLINE | WebhookEvent.DEVICE_ONLINE,
     alert: DeviceAlertEvent,
   ): Promise<ChannelSendResult> {
-    const subscriptions = await this.webhookService.deliverDeviceEvent({
+    const queued = await this.webhookService.deliverDeviceEvent({
       userId: alert.account._id,
       event,
       deviceId: alert.device._id,
@@ -39,6 +41,6 @@ export class WebhookAlertChannel implements DeviceAlertChannel {
       offlineSince: alert.offlineSince,
       occurredAt: alert.occurredAt,
     })
-    return subscriptions ? 'sent' : 'skipped'
+    return queued ? 'sent' : 'skipped'
   }
 }
