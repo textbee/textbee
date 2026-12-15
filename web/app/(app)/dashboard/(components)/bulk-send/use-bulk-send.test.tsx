@@ -7,6 +7,7 @@ import { TestProviders, mockSession } from '@/test/render'
 import { API_BASE_URL } from '@/test/fixtures'
 import { ApiEndpoints } from '@/config/api'
 import { draftKey } from './bulk-draft'
+import { formatError } from '@/lib/utils/errorHandler'
 
 const DRAFT_KEY = draftKey(mockSession.user?.id ?? '')
 import { useBulkSend } from './use-bulk-send'
@@ -110,6 +111,40 @@ describe('useBulkSend', () => {
     expect(result.current.startedJob).toEqual({ id: 'job-1', smsBatchId: 'b1', accepted: 2 })
     // A started send leaves no draft behind
     expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull()
+  })
+
+  it('shows a start refused for other sends as a plain error, not a limit', async () => {
+    const text = 'Your other bulk sends that are running or paused still have 40 messages to send.'
+    server.use(
+      http.post(url(ApiEndpoints.gateway.bulkJobs()), () =>
+        HttpResponse.json({ id: 'job-1', status: 'draft' }, { status: 201 })
+      ),
+      http.post(`${API_BASE_URL}/gateway/bulk-jobs/:id/rows`, () =>
+        HttpResponse.json({ accepted: 1, duplicates: 0, invalid: [] })
+      ),
+      http.post(`${API_BASE_URL}/gateway/bulk-jobs/:id/start`, () =>
+        HttpResponse.json({ message: text }, { status: 409 })
+      ),
+      http.get(`${API_BASE_URL}/gateway/bulk-jobs/:id`, () =>
+        HttpResponse.json({ data: { id: 'job-1', status: 'draft' } })
+      )
+    )
+    const { result } = renderHook(() => useBulkSend(), { wrapper: wrapper(queryClient) })
+    await dropFile(
+      result,
+      new File(['name,phone\nAda,+15550100123'], 'list.csv', { type: 'text/csv' })
+    )
+    await waitFor(() => expect(result.current.recipientCount).toBe(1))
+    act(() => {
+      result.current.setDeviceId('device_1')
+      result.current.setTemplate('Hi {{ name }}')
+    })
+    act(() => result.current.sendBulk())
+
+    await waitFor(() => expect(result.current.sendError).toBeTruthy())
+    expect(formatError(result.current.sendError)).toEqual({ message: text, isRateLimit: false })
+    // Every row is uploaded, so the review step shows "Could not send"
+    expect(result.current.stoppedUpload?.rowsDone).toBe(true)
   })
 
   describe('when the start answer is lost', () => {

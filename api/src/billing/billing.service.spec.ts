@@ -456,16 +456,15 @@ describe('BillingService - canPerformAction account checks', () => {
         .fn()
         .mockResolvedValue([{ today: 10, period: 40 }])
 
-      await expect(
-        service.canPerformAction(userId, 'bulk_send_sms', 10, 40),
-      ).rejects.toMatchObject({
-        status: 429,
-        response: {
-          message: expect.stringContaining(
-            'Your other bulk sends that are running or paused still have 40 messages to send',
-          ),
-        },
-      })
+      const refused = await service
+        .canPerformAction(userId, 'bulk_send_sms', 10, 40)
+        .catch((error) => error)
+      expect(refused.getStatus()).toBe(409)
+      expect(refused.getResponse().message).toContain(
+        'Your other bulk sends that are running or paused still have 40 messages to send',
+      )
+      // Not a limit: the web shows it as a plain error
+      expect(refused.getResponse().hasReachedLimit).toBeUndefined()
       // No limit was used, so there is no limit notice or email
       expect(mockBillingNotifications.notifyOnce).not.toHaveBeenCalled()
     })

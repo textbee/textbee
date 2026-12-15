@@ -112,6 +112,15 @@ export class BulkJobsProcessor {
     const sender = await this.sender(job)
     if (!sender) return { queued: 0, done: true }
 
+    // Start removes the draft expiry from the rows; the first chunk makes
+    // sure, as that write may have failed
+    if (!job.cursor) {
+      await this.bulkJobRowModel.updateMany(
+        { job: job._id, expireAt: { $exists: true } },
+        { $unset: { expireAt: 1 } },
+      )
+    }
+
     // Never more than the rows start counted, and only rows of counted calls
     const left = Math.max(0, (job.validRows ?? 0) - (job.queuedRows ?? 0))
     const rows =
@@ -135,10 +144,13 @@ export class BulkJobsProcessor {
       return { queued: 0, done: true }
     }
     if (rows.length === 0) {
+      const now = new Date()
       await this.bulkJobModel.updateOne(
         { _id: job._id, materializedAt: { $exists: false } },
-        { $set: { materializedAt: new Date() } },
+        { $set: { materializedAt: now } },
       )
+      // No code reads the rows any more
+      await this.bulkJobs.keepRowsUntil(job._id, now)
       await this.markRunning(job._id)
       await this.batchStatus.refresh([job.smsBatch])
       return { queued: 0, done: true }

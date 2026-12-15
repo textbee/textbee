@@ -148,7 +148,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 409,
     description:
-      'The job was already started or cancelled ({"message":"Job is not a draft"}), or rows were added while it was starting. Start it again in that case.',
+      'The job was already started or cancelled ({"message":"Job is not a draft"}), or rows were added while it was starting (start it again). Or your other running or paused bulk sends still have messages to send that leave no room for this one: start it when they end.',
   })
   @ApiResponse({
     status: 429,

@@ -212,4 +212,50 @@ describe('GatewayService.queueBulkJobMessages', () => {
     expect(await queueChunk(messages)).toBe(1)
     expect(queuedIds(1)).toEqual([String(messages[0].smsId)])
   })
+
+  it('never hands a phone the unsent rows of a paused job', async () => {
+    const jobs = new BulkFakeModel()
+    gateway = new GatewayService(
+      devices as any,
+      none,
+      sms as any,
+      none,
+      none,
+      none,
+      none,
+      none,
+      queue as any,
+      none,
+      none,
+      batchStatus as any,
+      none,
+      jobs as any,
+    )
+    jobs.seed({ device: device._id, status: 'paused', smsBatch: batchId })
+    const overdue = new Date(Date.now() - 3600_000)
+    const row = {
+      device: device._id,
+      type: 'SENT',
+      requestedAt: overdue,
+      dispatchDueAt: overdue,
+      'metadata.appVersionCode': 99,
+    }
+    // A wave of the paused job whose park write failed
+    sms.seed({ ...row, smsBatch: batchId, status: 'pending' })
+    const other = sms.seed({
+      ...row,
+      smsBatch: new Types.ObjectId(),
+      status: 'pending',
+    })
+
+    const claimed = await (gateway as any).takeClaimableMessages(
+      String(device._id),
+      new Date(),
+      10,
+    )
+
+    expect(claimed.map((entry) => String(entry.smsId))).toEqual([
+      String(other._id),
+    ])
+  })
 })

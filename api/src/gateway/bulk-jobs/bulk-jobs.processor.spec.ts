@@ -15,6 +15,7 @@ describe('BulkJobsProcessor', () => {
     enqueueUnpark: jest.Mock
     fail: jest.Mock
     endUnsent: jest.Mock
+    keepRowsUntil: jest.Mock
   }
   let batchStatus: { refresh: jest.Mock }
   let processor: BulkJobsProcessor
@@ -34,6 +35,7 @@ describe('BulkJobsProcessor', () => {
       enqueueUnpark: jest.fn().mockResolvedValue(undefined),
       fail: jest.fn().mockResolvedValue(undefined),
       endUnsent: jest.fn().mockResolvedValue(false),
+      keepRowsUntil: jest.fn().mockResolvedValue(undefined),
     }
     batchStatus = { refresh: jest.fn().mockResolvedValue(undefined) }
     processor = new BulkJobsProcessor(
@@ -477,6 +479,27 @@ describe('BulkJobsProcessor', () => {
       'queue down',
     )
     expect(models.jobs.rows[0].queuedRows).toBe(1)
+  })
+
+  it('sets the 7 day row expiry once every row is a message', async () => {
+    seedRows(1)
+    await processor.processChunk(String(job._id))
+    expect(bulkJobs.keepRowsUntil).not.toHaveBeenCalled()
+
+    await processor.processChunk(String(job._id))
+    expect(bulkJobs.keepRowsUntil).toHaveBeenCalledWith(
+      job._id,
+      models.jobs.rows[0].materializedAt,
+    )
+  })
+
+  it('removes a draft expiry the start could not remove', async () => {
+    seedRows(1)
+    models.rows.rows[0].expireAt = new Date(Date.now() + 3600_000)
+
+    await processor.processChunk(String(job._id))
+
+    expect(models.rows.rows[0].expireAt).toBeUndefined()
   })
 
   it('fails the job, and never completes it, when its rows are gone', async () => {

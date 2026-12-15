@@ -2,7 +2,7 @@ import { Types } from 'mongoose'
 import { BulkFakeModel } from '../../../test/bulk-job-fakes'
 import {
   BulkWaveControl,
-  MAX_WAVE_RETRIES,
+  MAX_WAVE_RETRY_MS,
   WAVE_RETRY_MS,
   decideWave,
 } from './bulk-wave-control'
@@ -28,7 +28,7 @@ describe('decideWave', () => {
     [{ status: 'queued' }, 'send'],
     [{ status: 'paused' }, 'park'],
     [{ status: 'cancelled' }, 'cancel'],
-    [{ status: 'failed' }, 'fail'],
+    [{ status: 'failed' }, 'cancel'],
   ] as const)('%j: %s', (job, decision) => {
     expect(decideWave(job)).toBe(decision)
   })
@@ -39,7 +39,6 @@ describe('BulkWaveControl', () => {
   let sms: BulkFakeModel
   let queue: { add: jest.Mock }
   let smsQueue: { add: jest.Mock }
-  let gateway: { failBulkJobRows: jest.Mock }
   let batchStatus: { refresh: jest.Mock }
   let control: BulkWaveControl
 
@@ -48,7 +47,6 @@ describe('BulkWaveControl', () => {
     sms = new BulkFakeModel()
     queue = { add: jest.fn().mockResolvedValue({}) }
     smsQueue = { add: jest.fn().mockResolvedValue({}) }
-    gateway = { failBulkJobRows: jest.fn().mockResolvedValue(undefined) }
     batchStatus = { refresh: jest.fn().mockResolvedValue(undefined) }
     control = new BulkWaveControl(
       jobs as any,
@@ -56,7 +54,6 @@ describe('BulkWaveControl', () => {
       queue as any,
       batchStatus as any,
       smsQueue as any,
-      gateway as any,
     )
   })
 
@@ -132,19 +129,16 @@ describe('BulkWaveControl', () => {
     expect(batchStatus.refresh).toHaveBeenCalledWith(['b1'])
   })
 
-  it('fails, and does not cancel, the rows of a failed job', async () => {
+  it('cancels the never pushed rows of a failed job, with its error', async () => {
     const job = jobs.seed({ status: 'failed', error: 'Device gone' })
     const row = sms.seed({ status: 'pending' })
 
     expect(
       await control.apply(wave([row._id], { bulkJobId: String(job._id) })),
-    ).toBe('fail')
+    ).toBe('cancel')
 
-    expect(gateway.failBulkJobRows).toHaveBeenCalledWith(
-      [String(row._id)],
-      'Device gone',
-    )
-    expect(sms.rows[0].status).toBe('pending')
+    expect(sms.rows[0].status).toBe('cancelled')
+    expect(sms.rows[0].errorMessage).toBe('Device gone')
   })
 
   it('lets a running wave go out', async () => {
@@ -178,20 +172,60 @@ describe('BulkWaveControl', () => {
     expect(jobs.rows[0].hasParked).toBe(true)
     expect(smsQueue.add).toHaveBeenCalledWith(
       'send-sms',
-      { ...data, inDeviceBacklog: false, bulkRetry: 1 },
+      {
+        ...data,
+        inDeviceBacklog: false,
+        bulkRetry: 1,
+        bulkRetrySince: expect.any(Number),
+      },
       expect.objectContaining({ delay: WAVE_RETRY_MS, attempts: 1 }),
     )
   })
 
-  it('stops trying a wave again after the last retry', async () => {
-    const job = jobs.seed({ status: 'cancelled' })
+  it('backs off each retry, up to 30 minutes', async () => {
+    const job = jobs.seed({ status: 'paused' })
     jest.spyOn(sms, 'updateMany').mockRejectedValue(new Error('down'))
+    const now = Date.now()
 
-    expect(
-      await control.apply(
-        wave([], { bulkJobId: String(job._id), bulkRetry: MAX_WAVE_RETRIES }),
-      ),
-    ).toBe('cancel')
+    await control.apply(
+      wave([], {
+        bulkJobId: String(job._id),
+        bulkRetry: 2,
+        bulkRetrySince: now,
+      }),
+      now,
+    )
+    await control.apply(
+      wave([], {
+        bulkJobId: String(job._id),
+        bulkRetry: 9,
+        bulkRetrySince: now,
+      }),
+      now,
+    )
+
+    expect(smsQueue.add.mock.calls.map(([, , opts]) => opts.delay)).toEqual([
+      4 * WAVE_RETRY_MS,
+      MAX_WAVE_RETRY_MS,
+    ])
+    expect(smsQueue.add.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ bulkRetry: 3, bulkRetrySince: now }),
+    )
+  })
+
+  it('stops trying once phones can no longer claim the rows', async () => {
+    const job = jobs.seed({ status: 'paused' })
+    jest.spyOn(sms, 'updateMany').mockRejectedValue(new Error('down'))
+    const now = Date.now()
+
+    await control.apply(
+      wave([], {
+        bulkJobId: String(job._id),
+        bulkRetry: 200,
+        bulkRetrySince: now - 72 * 3600 * 1000,
+      }),
+      now,
+    )
     expect(smsQueue.add).not.toHaveBeenCalled()
   })
 

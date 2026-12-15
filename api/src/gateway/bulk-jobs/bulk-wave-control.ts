@@ -5,7 +5,7 @@ import { Queue } from 'bull'
 import { Model } from 'mongoose'
 import { SMS } from '../schemas/sms.schema'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
-import { GatewayService } from '../gateway.service'
+import { RECOVERY_WINDOW_MS } from '../pending-recovery'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { SEND_JOB_TIMEOUT_MS } from '../queue/send-timeout'
 import { BULK_JOBS_QUEUE, enqueueUnpark } from './bulk-jobs.queue'
@@ -17,12 +17,12 @@ import {
   WAVE_RUN,
 } from './bulk-sms-state'
 
-export type WaveDecision = 'send' | 'cancel' | 'fail' | 'park'
+export type WaveDecision = 'send' | 'cancel' | 'park'
 
-// A wave whose park or cancel write failed comes back this much later, up
-// to this many times, so its rows never wait unheld
+// A wave whose park or cancel write failed comes back later: 1, 2, 4 ...
+// minutes, at most 30, for as long as a phone could still claim its rows
 export const WAVE_RETRY_MS = 60_000
-export const MAX_WAVE_RETRIES = 30
+export const MAX_WAVE_RETRY_MS = 30 * 60_000
 
 /**
  * What a bulk job wave does when it comes up. A cancelled or failed job
@@ -30,8 +30,7 @@ export const MAX_WAVE_RETRIES = 30
  * queues them again, and any other job sends it.
  */
 export function decideWave(job: { status?: string } | null): WaveDecision {
-  if (job?.status === 'cancelled') return 'cancel'
-  if (job?.status === 'failed') return 'fail'
+  if (job?.status === 'cancelled' || job?.status === 'failed') return 'cancel'
   if (job?.status === 'paused') return 'park'
   return 'send'
 }
@@ -59,7 +58,6 @@ export class BulkWaveControl {
     @InjectQueue(BULK_JOBS_QUEUE) private bulkJobsQueue: Queue,
     private batchStatus: SmsBatchStatusService,
     @InjectQueue('sms') private smsQueue: Queue,
-    private gatewayService: GatewayService,
   ) {}
 
   /**
@@ -87,15 +85,14 @@ export class BulkWaveControl {
 
     const ids = waveSmsIds(data.fcmMessages)
     try {
-      if (decision === 'cancel' || decision === 'fail') {
+      if (decision === 'cancel') {
         await this.endRows(job, ids, now)
       } else {
         await this.parkRows(data.bulkJobId, ids, now)
         // A resume or a cancel between the read and the park would miss
         // these rows
         const after = await this.readJob(data.bulkJobId)
-        const later = decideWave(after)
-        if (later === 'cancel' || later === 'fail') {
+        if (decideWave(after) === 'cancel') {
           await this.endRows(after, ids, now)
         } else if (after?.status === 'queued' || after?.status === 'running') {
           await enqueueUnpark(
@@ -110,43 +107,53 @@ export class BulkWaveControl {
       this.logger.warn(
         `Bulk job ${data.bulkJobId} wave ${decision} failed: ${error?.message}`,
       )
-      await this.retryLater(data)
+      await this.retryLater(data, now)
       return decision
     }
     return decision
   }
 
-  // A failed job's rows fail with its error, so they count as failed sends
-  private async endRows(job: any, ids: string[], now: number) {
-    if (job?.status === 'failed') {
-      await this.gatewayService.failBulkJobRows(
-        ids,
-        job.error ?? 'The bulk send failed',
-      )
-    } else {
-      await this.cancelRows(ids, new Date(now))
-    }
+  // Rows that never reached the device are cancelled and not billed. A
+  // failed job's rows keep its error, so the reason shows.
+  private endRows(job: any, ids: string[], now: number) {
+    return this.cancelRows(
+      ids,
+      new Date(now),
+      job?.status === 'failed' ? job.error : undefined,
+    )
   }
 
   // The device time of the first try was given back, so the copy holds none
-  private async retryLater(data: Record<string, any>) {
+  private async retryLater(data: Record<string, any>, now = Date.now()) {
     const tries = Number(data.bulkRetry ?? 0)
-    if (tries >= MAX_WAVE_RETRIES) return
+    const since = Number(data.bulkRetrySince ?? now)
+    const delay = Math.min(WAVE_RETRY_MS * 2 ** tries, MAX_WAVE_RETRY_MS)
+    if (now + delay - since > RECOVERY_WINDOW_MS) {
+      this.logger.error(
+        `Bulk job ${data.bulkJobId} wave given up after ${tries} tries`,
+      )
+      return
+    }
     try {
       await this.smsQueue.add(
         'send-sms',
-        { ...data, inDeviceBacklog: false, bulkRetry: tries + 1 },
+        {
+          ...data,
+          inDeviceBacklog: false,
+          bulkRetry: tries + 1,
+          bulkRetrySince: since,
+        },
         {
           priority: 1,
           attempts: 1,
-          delay: WAVE_RETRY_MS,
+          delay,
           timeout: SEND_JOB_TIMEOUT_MS,
           removeOnComplete: { age: 24 * 3600 },
           removeOnFail: { age: 72 * 3600 },
         },
       )
     } catch (error) {
-      this.logger.warn(
+      this.logger.error(
         `Bulk job ${data.bulkJobId} wave retry not queued: ${error?.message}`,
       )
     }
@@ -172,17 +179,25 @@ export class BulkWaveControl {
     )
   }
 
-  // Cancels messages no wave pushed. Returns how many changed.
+  // Cancels messages no wave pushed. error names why, for a failed job.
+  // Returns how many changed.
   async cancelRows(
     filterOrIds: string[] | Record<string, unknown>,
     at: Date,
+    error?: string,
   ): Promise<number> {
     const filter = Array.isArray(filterOrIds)
       ? { _id: { $in: filterOrIds } }
       : filterOrIds
     const result = await this.smsModel.updateMany(
       { ...filter, ...UNSENT } as any,
-      { $set: { status: 'cancelled', cancelledAt: at } },
+      {
+        $set: {
+          status: 'cancelled',
+          cancelledAt: at,
+          ...(error && { errorMessage: error }),
+        },
+      },
     )
     return result?.modifiedCount ?? 0
   }

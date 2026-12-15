@@ -753,7 +753,7 @@
             "description": "No bulk job with that id on your account: {\"message\":\"Job not found\"}."
           },
           "409": {
-            "description": "The job was already started or cancelled ({\"message\":\"Job is not a draft\"}), or rows were added while it was starting. Start it again in that case."
+            "description": "The job was already started or cancelled ({\"message\":\"Job is not a draft\"}), or rows were added while it was starting (start it again). Or your other running or paused bulk sends still have messages to send that leave no room for this one: start it when they end."
           },
           "429": {
             "description": "Your daily, monthly, or per-batch plan limit does not fit the valid rows. The body says which one. Nothing was sent."

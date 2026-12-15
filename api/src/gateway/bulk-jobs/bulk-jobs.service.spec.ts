@@ -32,8 +32,6 @@ describe('BulkJobsService', () => {
   let gateway: {
     resolveSenderDevice: jest.Mock
     getRecipientsPreview: jest.Mock
-    failBulkJobMessages: jest.Mock
-    failBulkJobRows: jest.Mock
   }
   let billing: { canPerformAction: jest.Mock; bulkSendLimitFor: jest.Mock }
   let batchStatus: { refresh: jest.Mock; recompute: jest.Mock }
@@ -57,8 +55,6 @@ describe('BulkJobsService', () => {
     gateway = {
       resolveSenderDevice: jest.fn(async () => ({ ...device })),
       getRecipientsPreview: jest.fn(() => 'preview'),
-      failBulkJobMessages: jest.fn().mockResolvedValue(undefined),
-      failBulkJobRows: jest.fn().mockResolvedValue(undefined),
     }
     billing = {
       canPerformAction: jest.fn().mockResolvedValue({ overLimit: false }),
@@ -74,7 +70,6 @@ describe('BulkJobsService', () => {
       queue as any,
       batchStatus as any,
       queue as any,
-      gateway as any,
     )
     service = new BulkJobsService(
       models.jobs as any,
@@ -576,10 +571,27 @@ describe('BulkJobsService', () => {
           error: 'Failed to queue the job: redis down',
         }),
       )
-      expect(gateway.failBulkJobMessages).toHaveBeenCalledWith(
-        jobRow(id).smsBatch,
-        'Failed to queue the job: redis down',
-      )
+    })
+
+    it('cancels the never pushed messages of a failed job, with its error', async () => {
+      const batchId = new Types.ObjectId()
+      const job = models.jobs.seed({
+        user: user._id,
+        status: 'running',
+        smsBatch: batchId,
+        messageTemplate: 'Hi',
+      })
+      models.sms.seed({ smsBatch: batchId, status: 'pending' })
+      models.sms.seed({ smsBatch: batchId, status: 'dispatched' })
+
+      await service.fail(job._id, 'Device gone')
+
+      expect(models.sms.rows.map((row) => row.status)).toEqual([
+        'cancelled',
+        'dispatched',
+      ])
+      expect(models.sms.rows[0].errorMessage).toBe('Device gone')
+      expect(models.sms.rows[1].errorMessage).toBeUndefined()
     })
   })
 
@@ -928,16 +940,16 @@ describe('BulkJobsService', () => {
         updatedAt: new Date(Date.now() - 20 * 60_000),
       })
       next.hasParked = true
-      gateway.failBulkJobMessages.mockRejectedValueOnce(new Error('down'))
+      const row = models.rows.seed({ job: next._id, contactNumber: '+1' })
+      jest
+        .spyOn(models.sms, 'updateMany')
+        .mockRejectedValueOnce(new Error('down'))
 
       expect(await service.recoverStalled()).toBe(1)
 
-      expect(gateway.failBulkJobMessages).toHaveBeenCalledWith(
-        stuck.smsBatch,
-        'x',
-        true,
-      )
       expect(stuck.hasParked).toBe(true)
+      // The swept job's rows get their 7 day expiry
+      expect(row.expireAt).toBeInstanceOf(Date)
       // Moved back, so it does not hold the oldest page
       expect(stuck.updatedAt.getTime()).toBeGreaterThan(Date.now() - 60_000)
       expect(next.hasParked).toBeUndefined()
@@ -1015,11 +1027,23 @@ describe('presentBulkJob', () => {
     )
   })
 
-  it('counts rows not yet queued as failed on a failed job', () => {
-    expect(
-      presentBulkJob({ ...base, status: 'failed' }, { failureCount: 1 })
-        .failedCount,
-    ).toBe(5)
+  it('counts rows that never reached the device as cancelled on a failed job', () => {
+    const job = presentBulkJob(
+      { ...base, status: 'failed' },
+      { failureCount: 1, sentCount: 5 },
+    )
+    expect(job.failedCount).toBe(1)
+    expect(job.cancelledCount).toBe(4)
+  })
+
+  it('counts a chunk cut short by a failure once', () => {
+    // 500 rows became messages, and the job failed before its cursor moved
+    const job = presentBulkJob(
+      { ...base, validRows: 1000, queuedRows: 0, status: 'failed' },
+      { cancelledCount: 500 },
+    )
+    expect(job.cancelledCount).toBe(1000)
+    expect(job.failedCount).toBe(0)
   })
 
   it('counts waiting messages and rows not yet queued as queued on an active job', () => {

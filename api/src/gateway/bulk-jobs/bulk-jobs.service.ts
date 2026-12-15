@@ -50,7 +50,6 @@ export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000
 // Rows are kept this long after the job ends
 export const ROWS_KEPT_AFTER_END_MS = 7 * 24 * 60 * 60 * 1000
 // Upper bound for rows of a job still sending, past its scheduled time
-const ROWS_KEPT_WHILE_RUNNING_MS = 30 * 24 * 60 * 60 * 1000
 export const MAX_LIST_LIMIT = 50
 const DEFAULT_LIST_LIMIT = 10
 
@@ -121,8 +120,23 @@ export function presentBulkJob(
 ) {
   const b = batch ?? {}
   const pending = (b.pendingCount ?? 0) + (b.dispatchedCount ?? 0)
-  const notQueued = Math.max(0, (job.validRows ?? 0) - (job.queuedRows ?? 0))
   const active = ACTIVE_STATUSES.includes(job.status)
+  // Rows that never became messages. An ended job counts them from its
+  // messages, so a chunk cut short is never counted twice.
+  const stored =
+    pending +
+    (b.sentCount ?? 0) +
+    (b.deliveredCount ?? 0) +
+    (b.failureCount ?? 0) +
+    (b.unknownCount ?? 0) +
+    (b.cancelledCount ?? 0)
+  const notQueued = Math.max(
+    0,
+    (job.validRows ?? 0) - (active ? (job.queuedRows ?? 0) : stored),
+  )
+  // A message that never reached the device is cancelled, also for a
+  // failed job, and is not billed
+  const ended = job.status === 'cancelled' || job.status === 'failed'
   return {
     id: String(job._id),
     status: job.status,
@@ -134,11 +148,9 @@ export function presentBulkJob(
     queuedCount: pending + (active ? notQueued : 0),
     sentCount: b.sentCount ?? 0,
     deliveredCount: b.deliveredCount ?? 0,
-    failedCount:
-      (b.failureCount ?? 0) + (job.status === 'failed' ? notQueued : 0),
+    failedCount: b.failureCount ?? 0,
     unknownCount: b.unknownCount ?? 0,
-    cancelledCount:
-      (b.cancelledCount ?? 0) + (job.status === 'cancelled' ? notQueued : 0),
+    cancelledCount: (b.cancelledCount ?? 0) + (ended ? notQueued : 0),
     createdAt: job.createdAt,
     scheduledAt: job.scheduledAt ?? null,
     startedAt: job.startedAt ?? null,
@@ -513,12 +525,19 @@ export class BulkJobsService {
       )
     }
 
-    // Rows of an active job never expire: a paused job keeps them. Every
-    // end sets the 7 day expiry.
-    await this.bulkJobRowModel.updateMany(
-      { job: job._id },
-      { $unset: { expireAt: 1 } },
-    )
+    // Rows of an active job never expire: a paused job keeps them. The end
+    // of materialization and every end set the 7 day expiry. The first
+    // chunk repeats this unset in case it fails here.
+    try {
+      await this.bulkJobRowModel.updateMany(
+        { job: job._id },
+        { $unset: { expireAt: 1 } },
+      )
+    } catch (error) {
+      this.logger.warn(
+        `Bulk job ${job._id} row expiry not removed: ${error?.message}`,
+      )
+    }
 
     try {
       await this.enqueueChunk(String(job._id), 0)
@@ -684,13 +703,14 @@ export class BulkJobsService {
           hasParked: true,
           updatedAt: { $lt: idleSince },
         },
-        { status: 1, smsBatch: 1, error: 1, cancelledAt: 1 },
+        { status: 1, smsBatch: 1, error: 1, cancelledAt: 1, completedAt: 1 },
         { sort: { updatedAt: 1 }, limit: pageSize },
       )
       .lean()
     for (const job of ended) {
       try {
         await this.endUnsent(job)
+        await this.keepRowsUntil(job._id, job.completedAt ?? new Date())
         await this.bulkJobModel.updateOne(
           { _id: job._id },
           { $unset: { hasParked: 1 } },
@@ -769,8 +789,9 @@ export class BulkJobsService {
         { _id: job.smsBatch },
         { $set: { error } },
       )
-      // Nothing more goes out for a failed job
-      await this.gatewayService.failBulkJobMessages(job.smsBatch, error)
+      // Nothing more goes out for a failed job. Unsent rows never reached
+      // the device: cancelled, so not billed, with the job's error.
+      await this.bulkWaves.cancelRows({ smsBatch: job.smsBatch }, now, error)
       await this.batchStatus.refresh([job.smsBatch])
     }
     await this.keepRowsUntil(job._id, now)
@@ -788,10 +809,10 @@ export class BulkJobsService {
         job.cancelledAt ?? new Date(),
       )
     } else if (job.status === 'failed') {
-      await this.gatewayService.failBulkJobMessages(
-        job.smsBatch,
+      await this.bulkWaves.cancelRows(
+        { smsBatch: job.smsBatch },
+        job.completedAt ?? new Date(),
         job.error,
-        true,
       )
     } else {
       return false

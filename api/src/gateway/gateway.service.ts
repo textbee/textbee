@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
+import { HttpException, HttpStatus, Injectable, Optional } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import {
   DISCONNECT_RECORD_UNSET,
@@ -145,6 +145,7 @@ import {
 import { presentSmsBatch } from './sms-batch-response'
 import { insertSkippingDuplicates } from './bulk-jobs/insert-new'
 import { PARKED, UNSENT } from './bulk-jobs/bulk-sms-state'
+import { BulkJob } from './bulk-jobs/schemas/bulk-job.schema'
 
 export type BulkJobQueueInput = {
   device: any
@@ -322,6 +323,9 @@ export class GatewayService {
     private readonly batchStatus: SmsBatchStatusService,
     @InjectModel(DeviceLink.name)
     private deviceLinkModel: Model<DeviceLinkDocument>,
+    @Optional()
+    @InjectModel(BulkJob.name)
+    private bulkJobModel?: Model<BulkJob>,
   ) {}
 
   // Blocks creating or re-enabling a device when the user's plan device limit
@@ -1141,11 +1145,9 @@ export class GatewayService {
     }
   }
 
-  // strict: a failed write throws instead of being logged
   private async failUnsentMessages(
     filter: Record<string, unknown>,
     errorMessage: string,
-    strict = false,
   ): Promise<void> {
     try {
       const failedAt = new Date()
@@ -1166,7 +1168,6 @@ export class GatewayService {
         { updatePipeline: true },
       )
     } catch (error) {
-      if (strict) throw error
       console.error('failed to mark unsent messages as failed', error)
     }
   }
@@ -1438,28 +1439,6 @@ export class GatewayService {
     await this.queueBulkEntries(input, input.messages)
   }
 
-  /** Fails the messages of a bulk job that no wave pushed. */
-  async failBulkJobMessages(
-    smsBatchId: Types.ObjectId,
-    errorMessage: string,
-    strict = false,
-  ) {
-    await this.failUnsentMessages(
-      { smsBatch: smsBatchId, ...UNSENT },
-      errorMessage,
-      strict,
-    )
-  }
-
-  /** Fails the given messages of a bulk job that no wave pushed. */
-  async failBulkJobRows(smsIds: string[], errorMessage: string) {
-    await this.failUnsentMessages(
-      { _id: { $in: smsIds }, ...UNSENT },
-      errorMessage,
-      true,
-    )
-  }
-
   private async queueBulkEntries(
     input: BulkJobQueueInput,
     messages: BulkJobQueueInput['messages'],
@@ -1473,7 +1452,9 @@ export class GatewayService {
       : 0
     const scheduledTime = startAt > Date.now() ? startAt : undefined
     const scheduledAt =
-      scheduledTime === undefined ? undefined : new Date(scheduledTime).toISOString()
+      scheduledTime === undefined
+        ? undefined
+        : new Date(scheduledTime).toISOString()
     const entries = messages.map((entry) => ({
       smsId: entry.smsId,
       scheduledTime,
@@ -3277,10 +3258,14 @@ export class GatewayService {
   ): Promise<any[]> {
     const claimed: any[] = []
     const firstDispatches: any[] = []
+    const filter = {
+      ...pendingRecoveryFilter(deviceId, now, pull?.installId),
+      ...(await this.pausedBulkRowsFilter(deviceId)),
+    }
     while (claimed.length < limit) {
       // The pre-claim row, so the push time this overwrites can be kept
       const sms = await this.smsModel.findOneAndUpdate(
-        pendingRecoveryFilter(deviceId, now, pull?.installId),
+        filter,
         {
           $set: {
             status: 'dispatched',
@@ -3325,6 +3310,24 @@ export class GatewayService {
     }
     await this.batchStatus.refresh(claimed.map((sms) => sms.smsBatchId))
     return claimed
+  }
+
+  // Unsent rows of a paused bulk job wait for a resume, also when the write
+  // that parks them failed
+  private async pausedBulkRowsFilter(deviceId: string) {
+    const paused =
+      (await this.bulkJobModel
+        ?.find(
+          { device: deviceId, status: 'paused', smsBatch: { $exists: true } },
+          { smsBatch: 1 },
+        )
+        .lean()) ?? []
+    if (paused.length === 0) return {}
+    return {
+      $nor: [
+        { smsBatch: { $in: paused.map((job) => job.smsBatch) }, ...UNSENT },
+      ],
+    }
   }
 
   // installId is passed for a device that claims through the new endpoint

@@ -2021,14 +2021,13 @@ export class BillingService {
       }
 
       // Rows other bulk sends have not stored yet keep room for themselves.
-      // Only a refusal: limit notices and emails come from stored messages.
+      // A plain conflict: no limit was reached, so no limit notice or email.
       if (reserved > 0 && value > Math.min(monthlyRoom, dailyRoom) - reserved) {
         throw new HttpException(
           {
             message: `This batch has ${value} recipients. Your other bulk sends that are running or paused still have ${pluralize(reserved, 'message', 'messages')} to send, and they count against your limit. Nothing was sent. Start this batch when those sends end, or cancel one of them.`,
-            hasReachedLimit: true,
           },
-          HttpStatus.TOO_MANY_REQUESTS,
+          HttpStatus.CONFLICT,
         )
       }
 
