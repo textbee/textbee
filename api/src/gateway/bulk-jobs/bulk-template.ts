@@ -105,11 +105,14 @@ export function renderedLength(
   return length
 }
 
-/** Variable names in a template, in order of first use, each once. */
+/**
+ * Variable names in a template, in order of first use, each once. An empty
+ * name, as in {{ }} or {{ | x }}, takes no value and is left out.
+ */
 export function templateVariables(template: string): string[] {
   const found = new Set<string>()
   for (const [, , name] of findVariables(String(template ?? ''))) {
-    found.add(name)
+    if (name) found.add(name)
   }
   return [...found]
 }
@@ -134,7 +137,7 @@ export function renderTemplate(
 export function requiredVariables(template: string): string[] {
   const found = new Set<string>()
   for (const [, , name, fallback] of findVariables(String(template ?? ''))) {
-    if (fallback === undefined) found.add(name)
+    if (name && fallback === undefined) found.add(name)
   }
   return [...found]
 }

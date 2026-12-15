@@ -182,8 +182,9 @@ function findVariables(template: string): Variable[] {
 /** Column placeholders present in a template, in order of first appearance. */
 export function extractTemplateVariables(template: string): string[] {
   const found: string[] = []
+  // An empty name, as in {{ }} or {{ | x }}, takes no value
   findVariables(template).forEach(([, , name]) => {
-    if (found.indexOf(name) === -1) found.push(name)
+    if (name && found.indexOf(name) === -1) found.push(name)
   })
   return found
 }
@@ -195,7 +196,7 @@ export function extractTemplateVariables(template: string): string[] {
 export function requiredVariables(template: string): string[] {
   const found: string[] = []
   findVariables(template).forEach(([, , name, fallback]) => {
-    if (fallback === undefined && found.indexOf(name) === -1) found.push(name)
+    if (name && fallback === undefined && found.indexOf(name) === -1) found.push(name)
   })
   return found
 }
@@ -204,7 +205,7 @@ export function requiredVariables(template: string): string[] {
 export function variableDefaults(template: string): Record<string, string> {
   const defaults: Record<string, string> = Object.create(null)
   findVariables(template).forEach(([, , name, fallback]) => {
-    if (fallback !== undefined && !Object.hasOwn(defaults, name)) {
+    if (name && fallback !== undefined && !Object.hasOwn(defaults, name)) {
       defaults[name] = fallback
     }
   })

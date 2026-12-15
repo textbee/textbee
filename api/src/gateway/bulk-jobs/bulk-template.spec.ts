@@ -24,7 +24,9 @@ const DEFAULT_CASES: Array<
   ['{{ a | b } c }}', {}, '{{ a | b } c }}', [], []],
   ['{{ n | x }} and {{ n }}', {}, 'x and ', ['n'], ['n']],
   ['{{ a | b }}{{ c }}', { c: 'C' }, 'bC', ['a', 'c'], ['c']],
-  ['{{ | x }}', {}, 'x', [''], []],
+  ['{{ | x }}', {}, 'x', [], []],
+  ['Hi {{ }}!', {}, 'Hi !', [], []],
+  ['{{ | x }}{{ }}{{ a }}', {}, 'x', ['a'], ['a']],
   ['{{ constructor | x }}', {}, 'x', ['constructor'], []],
 ]
 
@@ -111,18 +113,27 @@ describe('bulk template', () => {
     })
 
     it('reads a long blank value once, however often it is used', () => {
-      // 9,000 bytes of {{a|x}} and a blank 9,000-character value: rows calls
-      // render this for every row, so the work must not grow with uses x length
+      // 9,000 bytes of {{a|x}}: rows calls render this for every row, so a
+      // blank 9,000-character value must cost about as much as a short one.
+      // Checking it on every use made it over 10 times slower. A ratio, not
+      // a time limit, so a busy machine does not fail it.
       const template = '{{a|x}}'.repeat(1285)
-      const vars = { a: ' '.repeat(9000) }
-      const started = Date.now()
-      for (let i = 0; i < 50; i++) {
-        renderedLength(template, vars)
-        renderTemplate(template, vars, 9000)
-        missingVariables(['a'], vars)
+      const time = (vars: Record<string, string>) => {
+        const started = performance.now()
+        for (let i = 0; i < 20; i++) {
+          renderedLength(template, vars)
+          renderTemplate(template, vars, 9000)
+          missingVariables(['a'], vars)
+        }
+        return performance.now() - started
       }
-      expect(Date.now() - started).toBeLessThan(100)
-      expect(renderTemplate(template, vars)).toBe('x'.repeat(1285))
+      time({ a: 'y' })
+      const short = time({ a: 'y' })
+      const blank = time({ a: ' '.repeat(9000) })
+      expect(blank).toBeLessThan(short * 4 + 20)
+      expect(renderTemplate(template, { a: ' '.repeat(9000) })).toBe(
+        'x'.repeat(1285),
+      )
     })
 
     it('scans 9,000 bytes of bars quickly', () => {

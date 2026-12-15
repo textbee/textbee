@@ -8,6 +8,7 @@ import { API_BASE_URL, mockDevices } from '@/test/fixtures'
 import { server } from '@/test/msw/server'
 import { TestProviders } from '@/test/render'
 import ReplyBox from '../conversations/reply-box'
+import SmsComposerDialog from '../message-history/sms-composer-dialog'
 import {
   templateSendFields,
   templateSentText,
@@ -124,5 +125,38 @@ describe('ReplyBox with a template', () => {
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toEqual(expect.objectContaining({ templateId: 'tpl_1' }))
     expect(bodies[0].message).toBeUndefined()
+  })
+})
+
+describe('SmsComposerDialog with a template', () => {
+  const listUrl = `${API_BASE_URL}${ApiEndpoints.gateway.messageTemplates()}`
+
+  it('turns Send off when the template fills in to nothing', async () => {
+    server.use(
+      http.get(listUrl, () =>
+        HttpResponse.json({ data: [template({ body: '{{ a | }}', variables: ['a'] })] })
+      )
+    )
+    render(
+      <SmsComposerDialog
+        open
+        onOpenChange={() => {}}
+        title='Reply'
+        description='Send a reply'
+        icon={() => null}
+        deviceId='device_1'
+        recipient='+15555550123'
+        submitLabel='Send reply'
+        successTitle='Sent'
+        errorTitle='Not sent'
+      />,
+      { wrapper: TestProviders }
+    )
+    await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /Order ready/ }))
+    expect(screen.getByRole('button', { name: /Send reply/ })).toHaveProperty(
+      'disabled',
+      true
+    )
   })
 })

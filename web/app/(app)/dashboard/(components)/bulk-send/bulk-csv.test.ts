@@ -32,7 +32,9 @@ const DEFAULT_CASES: Array<
   ['{{ a | b } c }}', {}, '{{ a | b } c }}', [], []],
   ['{{ n | x }} and {{ n }}', {}, 'x and ', ['n'], ['n']],
   ['{{ a | b }}{{ c }}', { c: 'C' }, 'bC', ['a', 'c'], ['c']],
-  ['{{ | x }}', {}, 'x', [''], []],
+  ['{{ | x }}', {}, 'x', [], []],
+  ['Hi {{ }}!', {}, 'Hi !', [], []],
+  ['{{ | x }}{{ }}{{ a }}', {}, 'x', ['a'], ['a']],
   ['{{ constructor | x }}', {}, 'x', ['constructor'], []],
 ]
 
@@ -207,12 +209,19 @@ describe('template default values', () => {
   })
 
   it('reads a long blank value once, however often it is used', () => {
+    // A blank 9,000-character value must cost about as much as a short one.
+    // A ratio, not a time limit, so a busy machine does not fail it.
     const template = '{{a|x}}'.repeat(1285)
-    const row = { a: ' '.repeat(9000) }
-    const started = Date.now()
-    for (let i = 0; i < 50; i++) renderTemplate(template, row)
-    expect(Date.now() - started).toBeLessThan(100)
-    expect(renderTemplate(template, row)).toBe('x'.repeat(1285))
+    const time = (row: Record<string, string>) => {
+      const started = performance.now()
+      for (let i = 0; i < 20; i++) renderTemplate(template, row)
+      return performance.now() - started
+    }
+    time({ a: 'y' })
+    const short = time({ a: 'y' })
+    const blank = time({ a: ' '.repeat(9000) })
+    expect(blank).toBeLessThan(short * 4 + 20)
+    expect(renderTemplate(template, { a: ' '.repeat(9000) })).toBe('x'.repeat(1285))
   })
 
   it('gives the first default of each variable', () => {
