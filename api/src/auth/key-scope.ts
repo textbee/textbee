@@ -12,7 +12,7 @@ export const REPLACED_KEY_SEND_ERROR = {
 } as const
 
 export const APP_CONNECTION_SCOPE_ERROR = {
-  error: 'This key works only for SMS, messages, devices, templates, plan usage and webhooks.',
+  error: 'This key works only for SMS, messages, conversations, bulk send control, devices, account totals, templates, plan usage and webhooks.',
   code: 'KEY_SCOPE',
 } as const
 
@@ -23,6 +23,16 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'GET /gateway/messages',
   'GET /gateway/devices',
   'GET /billing/usage',
+  'GET /gateway/stats',
+  'GET /gateway/conversations',
+  'GET /gateway/conversations/unread-count',
+  'POST /gateway/conversations/read',
+  // Bulk control only: creating, filling, starting and resuming a bulk send
+  // stay out
+  'GET /gateway/bulk-jobs',
+  'GET /gateway/bulk-jobs/:id',
+  'POST /gateway/bulk-jobs/:id/pause',
+  'POST /gateway/bulk-jobs/:id/cancel',
   // Templates hold no secrets and belong to the account, so DELETE is in too
   'GET /gateway/templates',
   'POST /gateway/templates',
