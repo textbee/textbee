@@ -67,6 +67,7 @@ const show = (account: Account = {}) => {
       'user.deletionRequested': false,
       'onboarding.completed': false,
       'stats.hasOutdatedApp': false,
+      'devices.offlineCount': 0,
       'sending.needsSmsPermission': false,
       'sending.permissionSource': 'failure',
       'subscription.planName': plan,
@@ -208,6 +209,7 @@ describe('every default notice', () => {
       'outdated-app',
       'verify-email',
       'past-due-billing',
+      'device-offline',
       'sms-permission-missing',
       'account-deletion-pending',
       'quota-exceeded-pro',
@@ -484,6 +486,35 @@ describe('account notices', () => {
       'The textbee app reports that the SMS permission is off, so every message will fail until it is allowed. Open Settings > Apps > textbee > Permissions and set SMS to Allow. On Android 15 and newer, tap the menu (⋮) and choose Allow restricted settings first.',
     )
     expect(labels(heartbeat)).toEqual(['Show me how', 'View messages'])
+  })
+
+  it('names the device that went offline', () => {
+    const notice = only({
+      ...scale,
+      facts: { 'devices.offlineCount': 1 },
+      values: {
+        'devices.offlineName': 'Office (samsung SM-A346E)',
+        'devices.offlineSince': '2030-04-10T09:30:00.000Z',
+      },
+    })
+    expect(notice).toMatchObject({
+      key: 'device-offline',
+      tone: 'warning',
+      title: 'Office (samsung SM-A346E) is offline.',
+      body: 'It last connected on {{devices.offlineSince}}. Messages wait until it reconnects.',
+      actions: [{ label: 'Show devices', href: '/dashboard', target: 'self' }],
+      dismissible: true,
+    })
+    expect(notice.values).toEqual({
+      'devices.offlineSince': '2030-04-10T09:30:00.000Z',
+    })
+    expect(
+      DEFAULT_NOTICES.find((n) => n.key === 'device-offline')?.dismiss,
+    ).toEqual({ enabled: true, mode: 'snooze', snoozeHours: 24 })
+  })
+
+  it('shows no offline notice without an open alert', () => {
+    expect(byKey(scale, 'device-offline')).toBeUndefined()
   })
 
   it('tells when the account is deleted', () => {

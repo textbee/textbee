@@ -7,6 +7,10 @@ import {
   Subscription,
   SubscriptionSchema,
 } from '../billing/schemas/subscription.schema'
+import {
+  DeviceAlertSetting,
+  DeviceAlertSettingSchema,
+} from '../device-alerts/schemas/device-alert-settings.schema'
 import { Device, DeviceSchema } from '../gateway/schemas/device.schema'
 import { SMS, SMSSchema } from '../gateway/schemas/sms.schema'
 import { UsersModule } from '../users/users.module'
@@ -47,6 +51,8 @@ import { NotificationHealthTask } from './tasks/notification-health.task'
       { name: Plan.name, schema: PlanSchema },
       { name: SMS.name, schema: SMSSchema },
       { name: Device.name, schema: DeviceSchema },
+      // Read so the offline notice follows the device alert switches.
+      { name: DeviceAlertSetting.name, schema: DeviceAlertSettingSchema },
     ]),
     UsersModule,
     AuthModule,

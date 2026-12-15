@@ -16,6 +16,8 @@ export const queryKeys = {
   // Per account: a tab that outlives a sign-out never reuses another
   // account's answer
   notificationFeed: (userId: string) => ['notificationFeed', userId] as const,
+  // Prefix covering the feed of any account. Use this to invalidate.
+  notificationFeedAll: ['notificationFeed'] as const,
   deviceLinkSettings: (userId: string) => ['deviceLinkSettings', userId] as const,
   apiKeys: (status: ApiKeyStatusFilter = 'active') =>
     ['apiKeys', status] as const,

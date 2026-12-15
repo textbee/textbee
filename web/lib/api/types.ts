@@ -26,6 +26,19 @@ export interface User {
     currentStepId?: string
     skippedStepIds?: string[]
   }
+  // Absent keys mean on
+  notificationPreferences?: NotificationPreferences
+  // productEmails false: the account used the unsubscribe link in an email
+  emailPreferences?: { productEmails?: boolean }
+}
+
+export interface NotificationPreferences {
+  deviceOfflineEmail?: boolean
+}
+
+// productEmails is the setting the unsubscribe link in emails changes
+export type NotificationPreferencesUpdate = NotificationPreferences & {
+  productEmails?: boolean
 }
 
 export interface GatewayStats {
@@ -86,6 +99,8 @@ export interface Device {
   apiKeySource?: string
   // When the dashboard's Disconnect device turned it off; only while it is off for that reason
   disconnectedAt?: string | null
+  // The owner's offline alerts switch; absent means on
+  offlineAlertsEnabled?: boolean
   createdAt?: string
 }
 

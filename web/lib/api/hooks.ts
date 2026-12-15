@@ -27,6 +27,7 @@ import type {
   GatewayStats,
   NotificationEvent,
   NotificationFeed,
+  NotificationPreferencesUpdate,
   Plan,
   ServedNotification,
   SimNumber,
@@ -211,6 +212,23 @@ export function useSetDefaultDevice() {
   })
 }
 
+export function useSetOfflineAlerts() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      httpBrowserClient.patch(ApiEndpoints.gateway.setOfflineAlerts(id), {
+        enabled,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
+      // Turning alerts off removes the offline notice of the device
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.notificationFeedAll,
+      })
+    },
+  })
+}
+
 // An empty phoneNumber removes that slot's label.
 export function useUpdateSimNumbers() {
   const queryClient = useQueryClient()
@@ -360,6 +378,18 @@ export function useUpdateProfile(
       void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
       options?.onSuccess?.(...args)
     },
+  })
+}
+
+export function useUpdateNotificationPreferences() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (data: NotificationPreferencesUpdate) =>
+      httpBrowserClient.patch(ApiEndpoints.auth.notificationPreferences(), data),
+    // Returned, so the save stays pending until the account is read again
+    // and the switch shows the saved value
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.currentUser }),
   })
 }
 

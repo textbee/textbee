@@ -58,6 +58,35 @@ export function deviceNames(devices: VersionedDevice[]): string {
     : named
 }
 
+export interface OfflineDevice extends VersionedDevice {
+  enabled?: boolean | null
+  offlineAlert?: {
+    since?: Date | string | null
+    channels?: string[] | null
+  } | null
+}
+
+const offlineSinceOf = (device: OfflineDevice): number =>
+  device.offlineAlert?.since
+    ? new Date(device.offlineAlert.since).getTime()
+    : NaN
+
+/**
+ * Devices with an open offline alert that was sent to the dashboard, the one
+ * offline longest first. An episode that sent nothing does not count, and
+ * neither does a device that is turned off.
+ */
+export function offlineDevices<T extends OfflineDevice>(devices: T[]): T[] {
+  return devices
+    .filter(
+      (device) =>
+        device.enabled === true &&
+        Number.isFinite(offlineSinceOf(device)) &&
+        (device.offlineAlert?.channels ?? []).includes('inApp'),
+    )
+    .sort((a, b) => offlineSinceOf(a) - offlineSinceOf(b))
+}
+
 /** "2.9.0 (build 20)", or what is known of it. */
 export function appVersionLabel(
   versionName?: string | null,

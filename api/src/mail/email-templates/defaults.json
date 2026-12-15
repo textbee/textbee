@@ -1,5 +1,5 @@
 {
-  "_about": "Email templates for account and usage notices. Generated from textbee-admin; do not edit by hand. The copy here is a plain fallback: the api sends the copy stored in the emailtemplates collection (an admin edit, else the base copy), and uses these fields only when the collection has neither.",
+  "_about": "Email templates for account, usage and device notices. Generated from textbee-admin; do not edit by hand. The copy here is a plain fallback: the api sends the copy stored in the emailtemplates collection (an admin edit, else the base copy), and uses these fields only when the collection has neither.",
   "version": 2,
   "generatedAt": "2026-10-30",
   "senders": {
@@ -16,6 +16,10 @@
     {
       "key": "footer_notice",
       "body": "This is a notice about your textbee account.\n\n© {{year}} textbee.dev"
+    },
+    {
+      "key": "footer_product",
+      "body": "You get these emails because you have a textbee account. You can [unsubscribe from product emails]({{unsubscribeUrl}}).\n\n© {{year}} textbee.dev"
     }
   ],
   "templates": [
@@ -469,6 +473,63 @@
       "subject": "Your new phone was not added",
       "preheader": "Your plan's phone limit is reached.",
       "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour {{planName}} plan covers {{deviceLimit}} active phones, and all of them are in use. To swap phones, turn off one you no longer use on the dashboard.\n\nYour plan: [{{appHost}}]({{billingUrl}})"
+    },
+    {
+      "key": "O1",
+      "stream": "devices",
+      "name": "Device offline",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "product",
+      "shell": true,
+      "listUnsubscribeHeader": true,
+      "variables": {
+        "firstName": "Sam",
+        "deviceName": "Office device (samsung SM-A346E)",
+        "lastSeenAt": "14 Dec 2026, 18:42 UTC",
+        "devicesUrl": "https://app.textbee.dev/dashboard"
+      },
+      "subject": "{{deviceName}} is offline",
+      "preheader": "Messages wait until it reconnects.",
+      "body": "# {{deviceName}} is offline\n\nHi {{firstName}},\n\n{{deviceName}} last connected to textbee on {{lastSeenAt}}. Messages you send through it wait until it reconnects.\n\nTo get it back online:\n\n1. Open the textbee app on the device.\n2. Turn off battery optimization for textbee.\n3. Check the internet connection of the device.\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
+    },
+    {
+      "key": "O2",
+      "stream": "devices",
+      "name": "Device back online",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "product",
+      "shell": true,
+      "listUnsubscribeHeader": true,
+      "variables": {
+        "firstName": "Sam",
+        "deviceName": "Office device (samsung SM-A346E)",
+        "offlineSince": "14 Dec 2026, 18:42 UTC",
+        "onlineAt": "14 Dec 2026, 21:05 UTC",
+        "devicesUrl": "https://app.textbee.dev/dashboard"
+      },
+      "subject": "{{deviceName}} is back online",
+      "preheader": "Messages that waited go out now.",
+      "body": "# {{deviceName}} is back online\n\nHi {{firstName}},\n\n{{deviceName}} connected to textbee again on {{onlineAt}}. It was offline since {{offlineSince}}.\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
+    },
+    {
+      "key": "O3",
+      "stream": "devices",
+      "name": "Device alerts paused for today",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "product",
+      "shell": true,
+      "listUnsubscribeHeader": true,
+      "variables": {
+        "firstName": "Sam",
+        "alertCount": "10",
+        "devicesUrl": "https://app.textbee.dev/dashboard"
+      },
+      "subject": "Device alerts paused for today",
+      "preheader": "More of your devices went offline today.",
+      "body": "# Device alerts paused for today\n\nHi {{firstName}},\n\nYou got {{alertCount}} device alerts by email today. We send no more device alerts by email until tomorrow (UTC).\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
     }
   ]
 }

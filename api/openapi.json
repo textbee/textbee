@@ -1078,7 +1078,9 @@
                 "MESSAGE_DELIVERED",
                 "MESSAGE_FAILED",
                 "UNKNOWN_STATE",
-                "SMS_STATUS_UPDATED"
+                "SMS_STATUS_UPDATED",
+                "DEVICE_OFFLINE",
+                "DEVICE_ONLINE"
               ],
               "type": "string"
             }
@@ -1087,7 +1089,7 @@
             "name": "deviceId",
             "required": false,
             "in": "query",
-            "description": "Only return deliveries for messages from this device.",
+            "description": "Only return deliveries for messages from this device, and its device events.",
             "schema": {
               "type": "string"
             }
@@ -1515,6 +1517,47 @@
           "sims"
         ]
       },
+      "DeviceOfflineAlertDTO": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "format": "date-time",
+            "type": "string",
+            "description": "Last heartbeat before the device went offline."
+          },
+          "notifiedAt": {
+            "format": "date-time",
+            "type": "string",
+            "description": "When the offline alert went out. Absent when none was sent."
+          },
+          "channels": {
+            "description": "Channels the alert went to, such as email, inApp and webhook.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skipped": {
+            "type": "string",
+            "description": "Why no alert went out: turned-off, old-build, switch-off, account, plan or repeat (an alert for this device went out a short time ago)."
+          },
+          "retryAt": {
+            "format": "date-time",
+            "type": "string",
+            "description": "When skipped is repeat: the time after which the alert goes out if the device is still offline. On a sent alert: when the channels in retryChannels get one more try."
+          },
+          "retryChannels": {
+            "description": "Channels whose alert failed and that get one more try at retryAt.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "since"
+        ]
+      },
       "BatteryInfoDTO": {
         "type": "object",
         "properties": {
@@ -1799,6 +1842,18 @@
             "format": "date-time",
             "type": "string",
             "description": "Last heartbeat. A device silent for long is likely offline and sends will queue."
+          },
+          "offlineAlertsEnabled": {
+            "type": "boolean",
+            "description": "Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts."
+          },
+          "offlineAlert": {
+            "description": "Set while the device is offline and textbee has noticed it. Removed by the next heartbeat.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeviceOfflineAlertDTO"
+              }
+            ]
           },
           "apiKeyRevoked": {
             "type": "boolean",
@@ -3493,6 +3548,71 @@
           "data"
         ]
       },
+      "DeviceEventPayloadDTO": {
+        "type": "object",
+        "properties": {
+          "webhookEvent": {
+            "type": "string",
+            "enum": [
+              "DEVICE_OFFLINE",
+              "DEVICE_ONLINE"
+            ],
+            "description": "The event, as in every other webhook body."
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "DEVICE_OFFLINE",
+              "DEVICE_ONLINE"
+            ],
+            "description": "The same value as webhookEvent."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Id of the device."
+          },
+          "deviceName": {
+            "type": "string",
+            "description": "Name of the device as the dashboard shows it: your name for it, then brand and model in brackets.",
+            "example": "Office device (samsung SM-A346E)"
+          },
+          "lastHeartbeat": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Last heartbeat of the device. For DEVICE_ONLINE this is the heartbeat that ended the offline time."
+          },
+          "offlineSince": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last heartbeat before the device went offline."
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When textbee found the device offline (DEVICE_OFFLINE), or when its heartbeat came back (DEVICE_ONLINE)."
+          },
+          "webhookSubscriptionId": {
+            "type": "string",
+            "description": "Subscription this delivery is for."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Unique per delivery. A retry of the same delivery keeps it."
+          }
+        },
+        "required": [
+          "webhookEvent",
+          "event",
+          "deviceId",
+          "deviceName",
+          "lastHeartbeat",
+          "offlineSince",
+          "occurredAt",
+          "webhookSubscriptionId",
+          "idempotencyKey"
+        ]
+      },
       "WebhookCreatorDTO": {
         "type": "object",
         "properties": {
@@ -3562,7 +3682,9 @@
                 "MESSAGE_DELIVERED",
                 "MESSAGE_FAILED",
                 "UNKNOWN_STATE",
-                "SMS_STATUS_UPDATED"
+                "SMS_STATUS_UPDATED",
+                "DEVICE_OFFLINE",
+                "DEVICE_ONLINE"
               ]
             }
           },
@@ -3691,13 +3813,23 @@
               "MESSAGE_DELIVERED",
               "MESSAGE_FAILED",
               "UNKNOWN_STATE",
-              "SMS_STATUS_UPDATED"
+              "SMS_STATUS_UPDATED",
+              "DEVICE_OFFLINE",
+              "DEVICE_ONLINE"
             ],
             "description": "Event that was delivered."
           },
           "payload": {
-            "type": "object",
-            "description": "Exact JSON body textbee POSTed to your endpoint."
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "$ref": "#/components/schemas/DeviceEventPayloadDTO"
+              }
+            ],
+            "description": "Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO."
           },
           "computedStatus": {
             "type": "string",
@@ -3848,7 +3980,7 @@
           },
           "events": {
             "type": "array",
-            "description": "Events to deliver. At least one is required.",
+            "description": "Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.",
             "example": [
               "MESSAGE_RECEIVED"
             ],
@@ -3860,7 +3992,9 @@
                 "MESSAGE_DELIVERED",
                 "MESSAGE_FAILED",
                 "UNKNOWN_STATE",
-                "SMS_STATUS_UPDATED"
+                "SMS_STATUS_UPDATED",
+                "DEVICE_OFFLINE",
+                "DEVICE_ONLINE"
               ]
             }
           },
@@ -3906,7 +4040,7 @@
           },
           "events": {
             "type": "array",
-            "description": "Replacement event list. Cannot be empty.",
+            "description": "Replacement event list. Cannot be empty. See CreateWebhookDto for the device events.",
             "example": [
               "MESSAGE_RECEIVED",
               "MESSAGE_DELIVERED"
@@ -3919,7 +4053,9 @@
                 "MESSAGE_DELIVERED",
                 "MESSAGE_FAILED",
                 "UNKNOWN_STATE",
-                "SMS_STATUS_UPDATED"
+                "SMS_STATUS_UPDATED",
+                "DEVICE_OFFLINE",
+                "DEVICE_ONLINE"
               ]
             }
           },

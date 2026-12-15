@@ -52,6 +52,18 @@ export const TEXT_VALUES: ReadonlyArray<TextValueDescriptor> = [
     kind: 'text',
   },
   { name: 'devices.outdatedVerb', label: '"is" or "are"', kind: 'text' },
+  {
+    name: 'devices.offlineName',
+    label: 'Device offline the longest',
+    kind: 'text',
+    volatile: true,
+  },
+  {
+    name: 'devices.offlineSince',
+    label: 'Last heartbeat of that device',
+    kind: 'date',
+    volatile: true,
+  },
   { name: 'app.latestVersion', label: 'Latest app version', kind: 'text' },
   {
     name: 'account.deletionIn',

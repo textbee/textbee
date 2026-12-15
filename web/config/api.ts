@@ -4,6 +4,7 @@ export const ApiEndpoints = {
     register: () => '/auth/register',
     signInWithGoogle: () => '/auth/google-login',
     updateProfile: () => '/auth/update-profile',
+    notificationPreferences: () => '/auth/notification-preferences',
     changePassword: () => '/auth/change-password',
 
     whoAmI: () => '/auth/who-am-i',
@@ -48,6 +49,7 @@ export const ApiEndpoints = {
     deleteDevice: (id: string) => `/gateway/devices/${id}`,
     updateDevice: (id: string) => `/gateway/devices/${id}`,
     setDefaultDevice: (id: string) => `/gateway/devices/${id}/set-default`,
+    setOfflineAlerts: (id: string) => `/gateway/devices/${id}/offline-alerts`,
     // Device-agnostic: the id now travels in the body, optionally, and the API
     // falls back to the account's default device when it is absent.
     sendSMS: () => '/gateway/send-sms',

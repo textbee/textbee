@@ -870,6 +870,73 @@ export class DeviceSystemInfoDTO {
 
 // Full device as returned by the device endpoints. The push token and hardware
 // serial are stored but never returned.
+export class DeviceOfflineAlertDTO {
+  @ApiProperty({
+    type: Date,
+    description: 'Last heartbeat before the device went offline.',
+  })
+  since: Date
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description: 'When the offline alert went out. Absent when none was sent.',
+  })
+  notifiedAt?: Date
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    description:
+      'Channels the alert went to, such as email, inApp and webhook.',
+  })
+  channels?: string[]
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Why no alert went out: turned-off, old-build, switch-off, account, plan or repeat (an alert for this device went out a short time ago).',
+  })
+  skipped?: string
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'When skipped is repeat: the time after which the alert goes out if the device is still offline. On a sent alert: when the channels in retryChannels get one more try.',
+  })
+  retryAt?: Date
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    description:
+      'Channels whose alert failed and that get one more try at retryAt.',
+  })
+  retryChannels?: string[]
+}
+
+export class OfflineAlertsInputDTO {
+  @ApiProperty({
+    type: Boolean,
+    required: true,
+    description:
+      'True to get offline alerts for this device, false to stop them.',
+  })
+  enabled: boolean
+}
+
+export class OfflineAlertsResultDTO {
+  @ApiProperty({ type: Boolean, description: 'The switch as stored.' })
+  offlineAlertsEnabled: boolean
+}
+
+export class OfflineAlertsResponseDTO {
+  @ApiProperty({ type: OfflineAlertsResultDTO, description: 'The new state.' })
+  data: OfflineAlertsResultDTO
+}
+
 export class DeviceDTO {
   @ApiProperty({
     type: String,
@@ -1019,6 +1086,22 @@ export class DeviceDTO {
       'Last heartbeat. A device silent for long is likely offline and sends will queue.',
   })
   lastHeartbeat?: Date
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts.',
+  })
+  offlineAlertsEnabled?: boolean
+
+  @ApiProperty({
+    type: () => DeviceOfflineAlertDTO,
+    required: false,
+    description:
+      'Set while the device is offline and textbee has noticed it. Removed by the next heartbeat.',
+  })
+  offlineAlert?: DeviceOfflineAlertDTO
 
   @ApiProperty({
     type: Boolean,

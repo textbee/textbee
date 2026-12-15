@@ -31,6 +31,7 @@ import {
   useDeviceLinkSettings,
   useDevices,
   useSetDefaultDevice,
+  useSetOfflineAlerts,
   useSubscription,
   type Device,
 } from '@/lib/api'
@@ -49,6 +50,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
@@ -378,6 +380,31 @@ export default function DeviceList() {
         })
       },
     })
+
+  const { mutate: setOfflineAlerts, isPending: isSettingOfflineAlerts } =
+    useSetOfflineAlerts()
+
+  const handleOfflineAlerts = (id: string, enabled: boolean) =>
+    setOfflineAlerts(
+      { id, enabled },
+      {
+        onSuccess: () => {
+          toast({
+            title: enabled ? 'Offline alerts on' : 'Offline alerts off',
+            description: enabled
+              ? 'We tell you when this device goes offline.'
+              : 'We no longer tell you when this device goes offline.',
+          })
+        },
+        onError: (err: unknown) => {
+          toast({
+            variant: 'destructive',
+            title: 'Could not change offline alerts',
+            description: errorMessage(err),
+          })
+        },
+      }
+    )
 
   const handleCopyId = (id: string) => {
     navigator.clipboard.writeText(id)
@@ -747,6 +774,16 @@ export default function DeviceList() {
                         >
                           SIM numbers
                         </DropdownMenuItem>
+                        {/* Absent means on */}
+                        <DropdownMenuCheckboxItem
+                          checked={device.offlineAlertsEnabled !== false}
+                          disabled={isSettingOfflineAlerts}
+                          onCheckedChange={(checked) =>
+                            handleOfflineAlerts(device._id, checked === true)
+                          }
+                        >
+                          Offline alerts
+                        </DropdownMenuCheckboxItem>
                         <DropdownMenuItem
                           className='text-destructive focus:text-destructive'
                           onClick={() =>

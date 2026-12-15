@@ -33,6 +33,8 @@ export interface TemplatedEmail {
   meta?: Record<string, any>
   /** Variables kept out of the stored copy, such as one-time links. */
   redactVars?: string[]
+  /** Checked on the account as read for this send; false skips as unsubscribed. */
+  wanted?: (user: any) => boolean
 }
 
 export type TemplatedResult = 'sent' | 'failed' | 'skipped'
@@ -110,6 +112,7 @@ export class MailService {
     vars = {},
     meta = {},
     redactVars = [],
+    wanted,
   }: TemplatedEmail): Promise<TemplatedResult> {
     const template = this.emailTemplates.getDefault(key)
     if (!template) throw new Error(`Unknown email template: ${key}`)
@@ -121,7 +124,9 @@ export class MailService {
     const suppressed = address
       ? !!(await this.suppressionModel.exists({ email: address.toLowerCase() }))
       : false
-    const reason = skipReason(user, suppressed, key)
+    const reason =
+      skipReason(user, suppressed, key) ??
+      (wanted && !wanted(user) ? 'unsubscribed' : null)
     if (reason) {
       await this.saveSkip(address, reason, log)
       return 'skipped'
