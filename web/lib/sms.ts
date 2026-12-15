@@ -2,7 +2,10 @@
 // reply composer so all three report segment counts identically.
 
 export type SegmentInfo = {
+  // Plain text length, for "N characters" labels
   length: number
+  // Slots used: GSM-7 extension characters take 2. Drives the parts math.
+  units: number
   segments: number
   perSegment: number
   // GSM-7 fits more per segment than UCS-2, which is needed for non-Latin
@@ -31,20 +34,38 @@ export function getSegmentInfo(text: string): SegmentInfo {
   const encoding = gsm ? 'GSM-7' : 'UCS-2'
   const single = gsm ? 160 : 70
   const multi = gsm ? 153 : 67
+  // Extension characters take 2 in GSM-7 (an escape plus the character)
   const length = text.length
+  let units = length
+  if (gsm) {
+    for (let i = 0; i < text.length; i += 1) {
+      if (GSM_7_EXTENDED.indexOf(text.charAt(i)) !== -1) units += 1
+    }
+  }
 
   if (length === 0) {
-    return { length: 0, segments: 0, perSegment: single, encoding }
+    return { length: 0, units: 0, segments: 0, perSegment: single, encoding }
   }
-  if (length <= single) {
-    return { length, segments: 1, perSegment: single, encoding }
+  if (units <= single) {
+    return { length, units, segments: 1, perSegment: single, encoding }
   }
   return {
     length,
-    segments: Math.ceil(length / multi),
+    units,
+    segments: Math.ceil(units / multi),
     perSegment: multi,
     encoding,
   }
+}
+
+/** "1 SMS part" or "2 SMS parts". */
+export function partsLabel(info: SegmentInfo): string {
+  return `${info.segments} SMS part${info.segments === 1 ? '' : 's'}`
+}
+
+/** The encoding in plain words: "standard" (GSM-7) or "Unicode" (UCS-2). */
+export function encodingLabel(info: SegmentInfo): string {
+  return info.encoding === 'GSM-7' ? 'standard' : 'Unicode'
 }
 
 /**

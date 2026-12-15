@@ -18,12 +18,12 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import {
   useCreateMessageTemplate,
-  useMessageTemplates,
+  useBillingPlans,
+  useMessageTemplateCount,
   useSubscription,
   useUpdateMessageTemplate,
   type MessageTemplate,
 } from '@/lib/api'
-import { deriveBillingState } from '@/lib/billing'
 import { formatError } from '@/lib/utils/errorHandler'
 import { cn } from '@/lib/utils'
 import {
@@ -34,6 +34,7 @@ import {
   MAX_TEMPLATE_NAME,
   TEMPLATES_PATH,
   templateCap,
+  templateUpgradeAvailable,
 } from './template-limits'
 
 type TemplateFormDialogProps = {
@@ -74,15 +75,15 @@ function TemplateForm({
   const [body, setBody] = useState(template?.body ?? initialBody)
   const create = useCreateMessageTemplate()
   const update = useUpdateMessageTemplate()
-  const { data: templates } = useMessageTemplates({ enabled: !template })
+  const { data: count = 0 } = useMessageTemplateCount({ enabled: !template })
   const { data: subscription } = useSubscription({ enabled: !template })
+  const { data: plans } = useBillingPlans({ enabled: !template })
   const mutation = template ? update : create
 
-  const count = templates?.length ?? 0
   const limit = subscription?.usage?.templateLimit
   const { cap, planLimit } = templateCap(limit)
-  // No upgrade on the top plan or a custom plan: those get the support text
-  const canUpgrade = Boolean(deriveBillingState(subscription).upgradeTier)
+  // Upgrade only when a bigger plan allows more templates; else support text
+  const canUpgrade = templateUpgradeAvailable(subscription, plans, limit)
   const atLimit = !template && count >= cap
   const nameTooLong = name.trim().length > MAX_TEMPLATE_NAME
   // A message box can hold more than a template: say so, never cut it

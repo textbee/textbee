@@ -7,6 +7,7 @@ import {
   missingVariablesMessage,
   presentTemplate,
   TEMPLATE_ERRORS,
+  templateListQuery,
 } from './message-templates.service'
 
 async function failure(work: Promise<unknown>) {
@@ -24,7 +25,7 @@ describe('MessageTemplatesService', () => {
   const other = { _id: new Types.ObjectId() }
   let model: InMemoryModel
   let service: MessageTemplatesService
-  let billing: { getUserLimits: jest.Mock; hasSelfServeUpgrade: jest.Mock }
+  let billing: { getUserLimits: jest.Mock; templateUpgradeAvailable: jest.Mock }
 
   const planLimit = (templateLimit: number | undefined) =>
     billing.getUserLimits.mockResolvedValue({ templateLimit })
@@ -33,7 +34,7 @@ describe('MessageTemplatesService', () => {
     model = new InMemoryModel()
     billing = {
       getUserLimits: jest.fn().mockResolvedValue({ templateLimit: -1 }),
-      hasSelfServeUpgrade: jest.fn().mockResolvedValue(true),
+      templateUpgradeAvailable: jest.fn().mockResolvedValue(true),
     }
     service = new MessageTemplatesService(model as any, billing as any)
   })
@@ -156,17 +157,21 @@ describe('MessageTemplatesService', () => {
         },
       })
       expect(model.rows).toHaveLength(1)
-      expect(billing.hasSelfServeUpgrade).toHaveBeenCalledWith(String(user._id))
+      expect(billing.templateUpgradeAvailable).toHaveBeenCalledWith(
+        String(user._id),
+        1,
+      )
     })
 
     it.each([
       [
         'no bigger plan exists',
-        () => billing.hasSelfServeUpgrade.mockResolvedValue(false),
+        () => billing.templateUpgradeAvailable.mockResolvedValue(false),
       ],
       [
         'the plan lookup fails',
-        () => billing.hasSelfServeUpgrade.mockRejectedValue(new Error('down')),
+        () =>
+          billing.templateUpgradeAvailable.mockRejectedValue(new Error('down')),
       ],
     ])('points to support, not an upgrade, when %s', async (_case, setUp) => {
       setUp()
@@ -194,7 +199,9 @@ describe('MessageTemplatesService', () => {
       planLimit(1)
       const a = model.seed({ user: user._id, name: 'A', body: 'Hi {{ n }}' })
       model.seed({ user: user._id, name: 'B', body: 'Yo' })
-      expect((await service.list(user)).data).toHaveLength(2)
+      expect(
+        (await service.list(user, templateListQuery({}))).data,
+      ).toHaveLength(2)
       await expect(
         service.update(user, String(a._id), { body: 'Hello {{ n }}' }),
       ).resolves.toBeDefined()
@@ -276,13 +283,122 @@ describe('MessageTemplatesService', () => {
         lastUsedAt: new Date('2026-06-01'),
       })
       model.seed({ user: other._id, name: 'theirs', body: 'x' })
-      const { data } = await service.list(user)
+      const { data, meta } = await service.list(user, templateListQuery({}))
       expect(data.map((t) => t.name)).toEqual([
         'new',
         'old',
         'a never',
         'b never',
       ])
+      expect(meta).toEqual({ page: 1, limit: 100, total: 4, totalPages: 1 })
+    })
+
+    it('sorts names without regard to case', async () => {
+      model.seed({ user: user._id, name: 'banana', body: 'x' })
+      model.seed({ user: user._id, name: 'Cherry', body: 'x' })
+      model.seed({ user: user._id, name: 'apple', body: 'x' })
+      const { data } = await service.list(user, templateListQuery({}))
+      expect(data.map((t) => t.name)).toEqual(['apple', 'banana', 'Cherry'])
+    })
+
+    it('returns 100 by default, so a client that ignores paging gets them all', async () => {
+      for (let i = 0; i < 100; i++) {
+        model.seed({
+          user: user._id,
+          name: `T${String(i).padStart(3, '0')}`,
+          body: 'x',
+        })
+      }
+      const { data, meta } = await service.list(user, templateListQuery({}))
+      expect(data).toHaveLength(100)
+      expect(meta).toEqual({ page: 1, limit: 100, total: 100, totalPages: 1 })
+    })
+
+    it('pages names equal without case in a fixed order', async () => {
+      model.seed({ user: user._id, name: 'abc', body: 'x' })
+      model.seed({ user: user._id, name: 'Abc', body: 'x' })
+      const names: string[] = []
+      for (const page of ['1', '2']) {
+        const { data } = await service.list(
+          user,
+          templateListQuery({ page, limit: '1' }),
+        )
+        names.push(...data.map((t) => t.name))
+      }
+      expect(names.sort()).toEqual(['Abc', 'abc'])
+    })
+
+    it('pages with page and limit', async () => {
+      for (let i = 0; i < 5; i++) {
+        model.seed({ user: user._id, name: `T${i}`, body: 'x' })
+      }
+      const second = await service.list(
+        user,
+        templateListQuery({ page: '2', limit: '2' }),
+      )
+      expect(second.data.map((t) => t.name)).toEqual(['T2', 'T3'])
+      expect(second.meta).toEqual({
+        page: 2,
+        limit: 2,
+        total: 5,
+        totalPages: 3,
+      })
+      const past = await service.list(
+        user,
+        templateListQuery({ page: '4', limit: '2' }),
+      )
+      expect(past.data).toEqual([])
+    })
+
+    it('finds names by text, case ignored, with regex characters taken literally', async () => {
+      model.seed({ user: user._id, name: 'Order ready', body: 'x' })
+      model.seed({ user: user._id, name: 'Reorder (Pro)', body: 'x' })
+      model.seed({ user: user._id, name: 'Promo', body: 'x' })
+      model.seed({ user: other._id, name: 'Order theirs', body: 'x' })
+      const found = await service.list(
+        user,
+        templateListQuery({ search: ' ORDER ' }),
+      )
+      expect(found.data.map((t) => t.name)).toEqual([
+        'Order ready',
+        'Reorder (Pro)',
+      ])
+      expect(found.meta.total).toBe(2)
+      const literal = await service.list(
+        user,
+        templateListQuery({ search: '(pro)' }),
+      )
+      expect(literal.data.map((t) => t.name)).toEqual(['Reorder (Pro)'])
+      const none = await service.list(user, templateListQuery({ search: '.*' }))
+      expect(none.data).toEqual([])
+    })
+  })
+
+  describe('templateListQuery', () => {
+    it.each([
+      [{}, { page: 1, limit: 100, search: '' }],
+      [
+        { page: '3', limit: '20' },
+        { page: 3, limit: 20, search: '' },
+      ],
+      [
+        { page: '0', limit: '-5' },
+        { page: 1, limit: 100, search: '' },
+      ],
+      [
+        { page: 'x', limit: 'y' },
+        { page: 1, limit: 100, search: '' },
+      ],
+      [{ limit: '500' }, { page: 1, limit: 100, search: '' }],
+      [{ search: ['a'] }, { page: 1, limit: 100, search: '' }],
+    ])('reads %j', (input, expected) => {
+      expect(templateListQuery(input as any)).toEqual(expected)
+    })
+
+    it('refuses a search longer than a name can be', () => {
+      expect(() => templateListQuery({ search: 'n'.repeat(61) })).toThrow(
+        TEMPLATE_ERRORS.search,
+      )
     })
   })
 

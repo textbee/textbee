@@ -33,7 +33,7 @@ import {
   useSubscription,
   type MessageTemplate,
 } from '@/lib/api'
-import { getSegmentInfo } from '@/lib/sms'
+import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
 import {
@@ -210,8 +210,7 @@ export default function SmsComposerDialog({
                 rows={4}
               />
               <p className='text-xs text-muted-foreground'>
-                {segments.length} characters, {segments.segments} segment
-                {segments.segments === 1 ? '' : 's'} ({segments.encoding})
+                {segments.length} characters, {partsLabel(segments)} ({encodingLabel(segments)})
               </p>
               {errors.message && (
                 <p className='text-sm text-destructive mt-1'>

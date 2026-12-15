@@ -17,7 +17,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { RateLimitError } from '@/components/shared/rate-limit-error'
 import { useSendSms, type Device, type MessageTemplate } from '@/lib/api'
-import { getSegmentInfo } from '@/lib/sms'
+import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import { formatDeviceName } from '@/lib/utils'
 import { formatError } from '@/lib/utils/errorHandler'
 import { SimPicker } from '../sim-picker'
@@ -231,9 +231,8 @@ export default function ReplyBox({
           </Popover>
 
           <span className='shrink-0 whitespace-nowrap text-xs text-muted-foreground'>
-            {segments.length} characters, {segments.segments} segment
-            {segments.segments === 1 ? '' : 's'}
-            <span className='hidden sm:inline'> ({segments.encoding})</span>
+            {segments.length} characters, {partsLabel(segments)}
+            <span className='hidden sm:inline'> ({encodingLabel(segments)})</span>
           </span>
         </div>
 

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { ApiEndpoints } from '@/config/api'
 import type { MessageTemplate } from '@/lib/api'
-import { API_BASE_URL, mockSubscription } from '@/test/fixtures'
+import { API_BASE_URL, mockBillingPlans, mockSubscription } from '@/test/fixtures'
 import { server } from '@/test/msw/server'
 import { TestProviders } from '@/test/render'
 import MessageTemplates from '.'
@@ -35,8 +35,39 @@ const template = (over: Partial<MessageTemplate> = {}): MessageTemplate => ({
   ...over,
 })
 
+// Pages and searches like GET /gateway/templates
 const serveList = (list: MessageTemplate[]) =>
-  server.use(http.get(listUrl, () => HttpResponse.json({ data: list })))
+  server.use(
+    http.get(listUrl, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      const page = Number(query.get('page') ?? 1)
+      const limit = Number(query.get('limit') ?? 100)
+      const search = (query.get('search') ?? '').toLowerCase()
+      const found = list.filter((t) => t.name.toLowerCase().includes(search))
+      return HttpResponse.json({
+        data: found.slice((page - 1) * limit, page * limit),
+        meta: { page, limit, total: found.length, totalPages: Math.ceil(found.length / limit) },
+      })
+    })
+  )
+
+const plansUrl = `${API_BASE_URL}${ApiEndpoints.billing.plans()}`
+
+// Pro and Scale with these template limits
+const onPlans = (pro?: number, scale?: number) =>
+  server.use(
+    http.get(plansUrl, () =>
+      HttpResponse.json(
+        mockBillingPlans.map((plan: any) =>
+          plan.name === 'pro'
+            ? { ...plan, templateLimit: pro }
+            : plan.name === 'scale'
+              ? { ...plan, templateLimit: scale }
+              : plan
+        )
+      )
+    )
+  )
 
 const subscriptionUrl = `${API_BASE_URL}${ApiEndpoints.billing.currentSubscription()}`
 
@@ -101,6 +132,30 @@ describe('Templates page', () => {
     render(<MessageTemplates />, { wrapper: TestProviders })
     expect(await screen.findByText(/2 of 5 templates\./)).toBeTruthy()
     expect(screen.queryByText(/Your plan allows/)).toBeNull()
+  })
+
+  it('loads the next page with Load more', async () => {
+    serveList(many(30))
+    render(<MessageTemplates />, { wrapper: TestProviders })
+    expect(await screen.findByText('T24')).toBeTruthy()
+    expect(screen.queryByText('T25')).toBeNull()
+    expect(screen.getByText(/30 templates\./)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('T29')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+  })
+
+  it('on Pro at 100, with Scale also at 100, shows the support text', async () => {
+    onTemplateLimit(100, 'pro')
+    onPlans(100, 100)
+    serveList(many(100))
+    render(<MessageTemplates />, { wrapper: TestProviders })
+    expect(
+      await screen.findByText(
+        'Your plan allows up to 100 templates and you have 100. Delete a template or contact support@textbee.dev for a higher limit.'
+      )
+    ).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Upgrade plan' })).toBeNull()
   })
 
   it.each(['scale', 'custom-acme'])(
@@ -186,6 +241,49 @@ describe('TemplatePicker', () => {
     await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
     expect(await screen.findByText(EMPTY_TEMPLATES_TEXT)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Manage templates' })).toBeTruthy()
+  })
+
+  it('searches by name and offers to clear a search with no match', async () => {
+    serveList([template(), template({ id: 'tpl_2', name: 'Promo' })])
+    render(<TemplatePicker onPick={vi.fn()} />, { wrapper: TestProviders })
+    await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    expect(await screen.findByRole('button', { name: /Promo/ })).toBeTruthy()
+    const box = screen.getByLabelText('Search templates')
+    expect(box.getAttribute('maxLength')).toBe('60')
+    await userEvent.type(box, 'ORDER')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Order ready/ })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /Promo/ })).toBeNull()
+    })
+    await userEvent.clear(box)
+    await userEvent.type(box, 'nothing')
+    expect(await screen.findByText('No templates match "nothing".')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(await screen.findByRole('button', { name: /Promo/ })).toBeTruthy()
+  })
+
+  it('clears the search after a pick', async () => {
+    serveList([template(), template({ id: 'tpl_2', name: 'Promo' })])
+    render(<TemplatePicker onPick={vi.fn()} />, { wrapper: TestProviders })
+    await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    await userEvent.type(await screen.findByLabelText('Search templates'), 'promo')
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Order ready/ })).toBeNull()
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /Promo/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    expect((screen.getByLabelText('Search templates') as HTMLInputElement).value).toBe('')
+    expect(await screen.findByRole('button', { name: /Order ready/ })).toBeTruthy()
+  })
+
+  it('loads more templates on request', async () => {
+    serveList(many(25))
+    render(<TemplatePicker onPick={vi.fn()} />, { wrapper: TestProviders })
+    await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    expect(await screen.findByRole('button', { name: /T19/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /T20/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByRole('button', { name: /T24/ })).toBeTruthy()
   })
 
   it('offers a retry when the list fails', async () => {
