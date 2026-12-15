@@ -266,6 +266,18 @@ export interface WebhookNotification {
   payload?: unknown
 }
 
+// A saved message text. {{ name }} variables fill in at send time.
+export interface MessageTemplate {
+  id: string
+  name: string
+  body: string
+  variables: string[]
+  lastUsedAt: string | null
+  useCount: number
+  createdAt: string
+  updatedAt: string
+}
+
 export interface WebhookSubscription {
   _id: string
   name?: string

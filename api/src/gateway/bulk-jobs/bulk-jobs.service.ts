@@ -18,7 +18,7 @@ import {
 } from '../message-size'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { BulkJobRow } from './schemas/bulk-job-row.schema'
-import { MAX_ROWS_PER_CALL, prepareRows } from './bulk-job-rows'
+import { MAX_ROWS_PER_CALL, prepareRows, rowVarsError } from './bulk-job-rows'
 import { MAX_TEMPLATE_VARIABLES, templateVariables } from './bulk-template'
 import {
   ACTIVE_STATUSES,
@@ -241,6 +241,12 @@ export class BulkJobsService {
     }
     const job = await this.findOwn(user, id)
     assertTransition('rows', job.status)
+    // Only the template's variables: other columns are not kept
+    const varsError = rowVarsError(
+      rows,
+      templateVariables(job.messageTemplate ?? ''),
+    )
+    if (varsError) badRequest(varsError)
     if ((job.rowCalls?.length ?? 0) >= MAX_ROW_CALLS) {
       badRequest(
         `A job takes at most ${MAX_ROW_CALLS} rows calls. Send up to ${MAX_ROWS_PER_CALL} rows a call.`,

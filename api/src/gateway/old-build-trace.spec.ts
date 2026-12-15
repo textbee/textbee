@@ -14,6 +14,7 @@ import { UsersService } from '../users/users.service'
 import { WebhookService } from '../webhook/webhook.service'
 import { APP_SETTINGS, SETTING_KEYS, setPlatformValues } from './app-settings'
 import { GatewayController } from './gateway.controller'
+import { MessageTemplatesService } from './templates/message-templates.service'
 import { GatewayService } from './gateway.service'
 import { SmsQueueService } from './queue/sms-queue.service'
 import { Device } from './schemas/device.schema'
@@ -237,6 +238,14 @@ describe('full trace of older app builds with a hand-made key', () => {
       providers: [
         GatewayService,
         { provide: getModelToken(Device.name), useValue: devices },
+        // A send without templateId keeps its body
+        {
+          provide: MessageTemplatesService,
+          useValue: {
+            resolveSend: async (_user: unknown, body: unknown) => ({ body }),
+            markUsed: async () => undefined,
+          },
+        },
         { provide: getModelToken(IdempotencyKey.name), useValue: {} },
         {
           provide: getModelToken(DeviceTombstone.name),

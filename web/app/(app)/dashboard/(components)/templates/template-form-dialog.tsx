@@ -1,0 +1,225 @@
+'use client'
+
+import { useState } from 'react'
+import Link from 'next/link'
+import { AlertCircle } from 'lucide-react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/spinner'
+import { Textarea } from '@/components/ui/textarea'
+import { useToast } from '@/hooks/use-toast'
+import {
+  useCreateMessageTemplate,
+  useMessageTemplates,
+  useUpdateMessageTemplate,
+  type MessageTemplate,
+} from '@/lib/api'
+import { formatError } from '@/lib/utils/errorHandler'
+import { cn } from '@/lib/utils'
+import {
+  countLabel,
+  LIMIT_REACHED_TEXT,
+  MAX_TEMPLATE_BODY,
+  MAX_TEMPLATE_NAME,
+  MAX_TEMPLATES,
+  TEMPLATES_PATH,
+} from './template-limits'
+
+type TemplateFormDialogProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  // Set to edit a template, unset to create one
+  template?: MessageTemplate
+  // Text a new template starts with, from a message box
+  initialBody?: string
+  // False on the Templates page itself, so it links nowhere
+  showManageLink?: boolean
+}
+
+// Create or edit one template: name and text, both limited as typed
+export default function TemplateFormDialog({
+  open,
+  onOpenChange,
+  ...props
+}: TemplateFormDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className='sm:max-w-[520px]'>
+        {/* Mounts on each open, so every open starts from the given text */}
+        <TemplateForm {...props} close={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function TemplateForm({
+  template,
+  initialBody = '',
+  showManageLink = true,
+  close,
+}: Omit<TemplateFormDialogProps, 'open' | 'onOpenChange'> & { close: () => void }) {
+  const { toast } = useToast()
+  const [name, setName] = useState(template?.name ?? '')
+  const [body, setBody] = useState(template?.body ?? initialBody)
+  const create = useCreateMessageTemplate()
+  const update = useUpdateMessageTemplate()
+  const { data: templates } = useMessageTemplates({ enabled: !template })
+  const mutation = template ? update : create
+
+  const atLimit = !template && (templates?.length ?? 0) >= MAX_TEMPLATES
+  const nameTooLong = name.trim().length > MAX_TEMPLATE_NAME
+  // A message box can hold more than a template: say so, never cut it
+  const bodyTooLong = body.length > MAX_TEMPLATE_BODY
+  const canSave =
+    Boolean(name.trim()) &&
+    Boolean(body.trim()) &&
+    !nameTooLong &&
+    !bodyTooLong &&
+    !atLimit &&
+    !mutation.isPending
+  const serverError = mutation.error ? formatError(mutation.error).message : null
+  // 409: the account has a template with this name
+  const nameTaken =
+    (mutation.error as { response?: { status?: number } } | null)?.response
+      ?.status === 409
+
+  const save = () => {
+    if (!canSave) return
+    const values = { name: name.trim(), body }
+    const done = (saved: MessageTemplate) => {
+      toast({
+        title: template ? 'Template updated' : 'Template saved',
+        description: `"${saved.name}" is ready to use.`,
+      })
+      close()
+    }
+    if (template) update.mutate({ id: template.id, ...values }, { onSuccess: done })
+    else create.mutate(values, { onSuccess: done })
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>
+          {template ? 'Edit template' : initialBody ? 'Save as template' : 'New template'}
+        </DialogTitle>
+        <DialogDescription>
+          Use {'{{ name }}'} for a value that changes per message.
+        </DialogDescription>
+      </DialogHeader>
+
+      <form
+        className='space-y-4'
+        onSubmit={(e) => {
+          e.preventDefault()
+          // The dialog renders in a portal, but React still bubbles the
+          // submit to the message form around the button
+          e.stopPropagation()
+          save()
+        }}
+      >
+        {atLimit && (
+          <Alert variant='destructive'>
+            <AlertCircle className='h-4 w-4' />
+            <AlertDescription>
+              {LIMIT_REACHED_TEXT}{' '}
+              {showManageLink && (
+                <Link href={TEMPLATES_PATH} className='font-medium underline'>
+                  Manage templates
+                </Link>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <div className='space-y-1.5'>
+          <div className='flex items-center justify-between'>
+            <Label htmlFor='template-name'>Name</Label>
+            <span
+              className={cn(
+                'text-xs tabular-nums text-muted-foreground',
+                nameTooLong && 'text-destructive'
+              )}
+            >
+              {countLabel(name.length, MAX_TEMPLATE_NAME)}
+            </span>
+          </div>
+          <Input
+            id='template-name'
+            value={name}
+            maxLength={MAX_TEMPLATE_NAME}
+            placeholder='Order ready'
+            autoFocus
+            aria-invalid={nameTaken || undefined}
+            onChange={(e) => {
+              setName(e.target.value)
+              if (mutation.error) mutation.reset()
+            }}
+          />
+          {nameTaken && (
+            <p className='text-sm text-destructive'>
+              You already have a template with this name. Choose another name.
+            </p>
+          )}
+        </div>
+
+        <div className='space-y-1.5'>
+          <div className='flex items-center justify-between'>
+            <Label htmlFor='template-body'>Message</Label>
+            <span
+              className={cn(
+                'text-xs tabular-nums text-muted-foreground',
+                bodyTooLong && 'text-destructive'
+              )}
+            >
+              {countLabel(body.length, MAX_TEMPLATE_BODY)}
+            </span>
+          </div>
+          <Textarea
+            id='template-body'
+            value={body}
+            maxLength={bodyTooLong ? undefined : MAX_TEMPLATE_BODY}
+            rows={6}
+            placeholder='Hi {{ name }}, your order is ready.'
+            onChange={(e) => {
+              setBody(e.target.value)
+              if (mutation.error) mutation.reset()
+            }}
+          />
+          {bodyTooLong && (
+            <p className='text-sm text-destructive'>
+              A template holds up to {MAX_TEMPLATE_BODY.toLocaleString('en-US')}{' '}
+              characters. Shorten the message to save it.
+            </p>
+          )}
+        </div>
+
+        {serverError && !nameTaken && (
+          <p role='alert' className='text-sm text-destructive'>
+            Could not save. {serverError}
+          </p>
+        )}
+
+        <DialogFooter>
+          <Button type='button' variant='outline' onClick={close}>
+            Cancel
+          </Button>
+          <Button type='submit' disabled={!canSave}>
+            {mutation.isPending && <Spinner size='sm' className='mr-2' color='white' />}
+            {mutation.isPending ? 'Saving...' : template ? 'Save changes' : 'Save template'}
+          </Button>
+        </DialogFooter>
+      </form>
+    </>
+  )
+}

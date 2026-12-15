@@ -30,6 +30,7 @@ export default function MessagingTabs() {
           badge,
           badgeLabel: 'unread',
         },
+        { href: '/dashboard/messaging/templates', label: 'Templates' },
         { href: '/dashboard/messaging/history', label: 'History' },
         { href: '/dashboard/messaging/api-guide', label: 'API' },
       ]}

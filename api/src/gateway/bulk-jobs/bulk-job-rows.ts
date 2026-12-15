@@ -1,6 +1,7 @@
 import { toContactNumber } from '../contact-number'
 import { messageByteLength, MAX_MESSAGE_BYTES } from '../message-size'
 import {
+  renderedLength,
   renderTemplate,
   templateVariables,
   TemplateVars,
@@ -36,7 +37,7 @@ export type PreparedRows = {
   seenVariables: string[]
 }
 
-function cellText(value: unknown): string | undefined {
+export function cellText(value: unknown): string | undefined {
   if (typeof value === 'string') return value
   if (typeof value === 'number' && Number.isFinite(value)) {
     // Integers print in full, never as 1.2e+21
@@ -53,6 +54,38 @@ export function normalizeRecipient(raw: unknown): string | undefined {
   const digits = text.replace(/\D/g, '')
   if (digits.length < MIN_DIGITS || digits.length > MAX_DIGITS) return undefined
   return text.startsWith('+') ? `+${digits}` : digits
+}
+
+/**
+ * The first problem with the rows' vars, or undefined. vars is an object
+ * when given. Each value the template uses is text, a number, true or
+ * false, or empty, and fits in one message. Other columns are not read.
+ */
+export function rowVarsError(
+  input: unknown[],
+  variables: string[],
+): string | undefined {
+  for (let index = 0; index < input.length; index++) {
+    const vars = (input[index] as any)?.vars
+    if (vars == null) continue
+    if (typeof vars !== 'object' || Array.isArray(vars)) {
+      return `rows[${index}].vars must be an object of column names and values`
+    }
+    for (const name of variables) {
+      if (!Object.hasOwn(vars, name)) continue
+      const value = vars[name]
+      if (value == null) continue
+      const at = `rows[${index}].vars.${name}`
+      if (!['string', 'number', 'boolean'].includes(typeof value)) {
+        return `${at} must be text, a number, or true or false`
+      }
+      const text = String(value)
+      if (messageByteLength(text, MAX_MESSAGE_BYTES) > MAX_MESSAGE_BYTES) {
+        return `${at} is longer than ${MAX_MESSAGE_BYTES} bytes, the limit for one message`
+      }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -94,12 +127,18 @@ export function prepareRows(
       seenVariables.add(name)
     }
 
-    const message = renderTemplate(options.template, vars)
+    // A character takes at least one byte: a message longer than the limit
+    // in characters is refused before it is built
+    if (renderedLength(options.template, vars) > MAX_MESSAGE_BYTES) {
+      result.invalid.push({ index, reason: ROW_ERRORS.messageTooLong })
+      return
+    }
+    const message = renderTemplate(options.template, vars, MAX_MESSAGE_BYTES)
     if (!message.trim()) {
       result.invalid.push({ index, reason: ROW_ERRORS.emptyMessage })
       return
     }
-    if (messageByteLength(message) > MAX_MESSAGE_BYTES) {
+    if (messageByteLength(message, MAX_MESSAGE_BYTES) > MAX_MESSAGE_BYTES) {
       result.invalid.push({ index, reason: ROW_ERRORS.messageTooLong })
       return
     }

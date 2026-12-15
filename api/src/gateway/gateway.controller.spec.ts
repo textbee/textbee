@@ -1,6 +1,10 @@
 import { Types } from 'mongoose'
 import { GatewayController } from './gateway.controller'
 import { GatewayService } from './gateway.service'
+import { InMemoryModel } from '../../test/in-memory-model'
+import { MessageTemplatesService } from './templates/message-templates.service'
+
+const noTemplates = {} as MessageTemplatesService
 
 describe('GatewayController API key recording', () => {
   const deviceId = '507f1f77bcf86cd799439011'
@@ -27,6 +31,7 @@ describe('GatewayController API key recording', () => {
     }
     controller = new GatewayController(
       gatewayService as unknown as GatewayService,
+      noTemplates,
     )
   })
 
@@ -196,7 +201,7 @@ describe('GatewayController API key recording', () => {
 
     it('gets an empty message page without a read', async () => {
       const service = { getMessages: jest.fn() }
-      const routes = new GatewayController(service as unknown as GatewayService)
+      const routes = new GatewayController(service as unknown as GatewayService, noTemplates)
 
       await expect(
         routes.getMessages(deviceId, { ...request(), query: { page: '2', limit: '20' } }),
@@ -212,7 +217,7 @@ describe('GatewayController API key recording', () => {
         updateSMSStatus: jest.fn().mockResolvedValue({}),
         disconnectDevice: jest.fn().mockResolvedValue({ disconnected: true }),
       }
-      const routes = new GatewayController(service as unknown as GatewayService)
+      const routes = new GatewayController(service as unknown as GatewayService, noTemplates)
       const phone = { installId: 'install-new' }
 
       await routes.receiveSMS(deviceId, {} as any, request())
@@ -241,7 +246,11 @@ describe('GatewayController send request details', () => {
       sendBulkSMS: jest.fn().mockResolvedValue({ smsBatchId: 'b2' }),
       resolveSenderDevice: jest.fn().mockResolvedValue({ _id: deviceId }),
     }
-    const controller = new GatewayController(gatewayService as unknown as GatewayService)
+    const templates = new MessageTemplatesService(new InMemoryModel() as any)
+    const controller = new GatewayController(
+      gatewayService as unknown as GatewayService,
+      templates,
+    )
     return { gatewayService, controller }
   }
 
@@ -300,5 +309,111 @@ describe('GatewayController send request details', () => {
     expect(gatewayService.sendBulkSMS).toHaveBeenCalledWith(deviceId, body, {
       source: 'dashboard',
     })
+  })
+})
+
+describe('GatewayController send with a saved template', () => {
+  const deviceId = '507f1f77bcf86cd799439011'
+  const user = { _id: new Types.ObjectId() }
+
+  const setup = () => {
+    const model = new InMemoryModel()
+    const template = model.seed({
+      user: user._id,
+      name: 'Ready',
+      body: 'Hi {{ name }}, order {{ order }} is ready',
+      useCount: 1,
+    })
+    const gatewayService = {
+      sendSMS: jest.fn().mockResolvedValue({ smsBatchId: 'b1' }),
+      resolveSenderDevice: jest.fn().mockResolvedValue({ _id: deviceId }),
+    }
+    const controller = new GatewayController(
+      gatewayService as unknown as GatewayService,
+      new MessageTemplatesService(model as any),
+    )
+    return { model, template, gatewayService, controller }
+  }
+  const req = { user, headers: {} }
+
+  it('sends the filled-in text through the plain send path and counts one use', async () => {
+    const { model, template, gatewayService, controller } = setup()
+    await controller.sendSMSDeviceless(req, {
+      templateId: String(template._id),
+      variables: { name: 'Ada' },
+      recipients: ['+15555550123'],
+    } as any)
+
+    // sendSMS runs the size, billing and plan checks on this text
+    expect(gatewayService.sendSMS).toHaveBeenCalledWith(
+      deviceId,
+      expect.objectContaining({
+        message: 'Hi Ada, order  is ready',
+        recipients: ['+15555550123'],
+      }),
+      expect.anything(),
+    )
+    expect(model.rows[0].useCount).toBe(2)
+    expect(model.rows[0].lastUsedAt).toBeInstanceOf(Date)
+  })
+
+  it('counts no use when the send fails', async () => {
+    const { model, template, gatewayService, controller } = setup()
+    gatewayService.sendSMS.mockRejectedValue(new Error('limit'))
+    await expect(
+      controller.sendSMSDeviceless(req, {
+        templateId: String(template._id),
+        recipients: ['+15555550123'],
+      } as any),
+    ).rejects.toThrow('limit')
+    expect(model.rows[0].useCount).toBe(1)
+    expect(model.rows[0].lastUsedAt).toBeUndefined()
+  })
+
+  it('refuses message and templateId together before any send', async () => {
+    const { template, gatewayService, controller } = setup()
+    await expect(
+      controller.sendSMSDeviceless(req, {
+        templateId: String(template._id),
+        message: 'Hi',
+        recipients: ['+15555550123'],
+      } as any),
+    ).rejects.toMatchObject({
+      response: { message: 'Send either message or templateId, not both' },
+      status: 400,
+    })
+    expect(gatewayService.resolveSenderDevice).not.toHaveBeenCalled()
+    expect(gatewayService.sendSMS).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for a template of another account', async () => {
+    const { model, gatewayService, controller } = setup()
+    const theirs = model.seed({
+      user: new Types.ObjectId(),
+      name: 'Theirs',
+      body: 'Hi',
+    })
+    await expect(
+      controller.sendSMSDeviceless(req, {
+        templateId: String(theirs._id),
+        recipients: ['+15555550123'],
+      } as any),
+    ).rejects.toMatchObject({
+      response: { message: 'Template not found' },
+      status: 404,
+    })
+    expect(gatewayService.sendSMS).not.toHaveBeenCalled()
+  })
+
+  it('passes a plain message body through unchanged', async () => {
+    const { model, gatewayService, controller } = setup()
+    const body = { message: 'Hi', recipients: ['+15555550123'] } as any
+    await controller.sendSMSDeviceless(req, body)
+    expect(gatewayService.sendSMS).toHaveBeenCalledWith(
+      deviceId,
+      body,
+      expect.anything(),
+    )
+    expect(model.rows[0].useCount).toBe(1)
   })
 })

@@ -33,12 +33,21 @@ export class CreateBulkJobInputDTO {
 
   @ApiProperty({
     type: String,
-    required: true,
+    required: false,
     description:
-      'Text of every message. {{ name }} is replaced with the value of the row variable name. A variable a row does not have, or has empty, becomes empty text. The text outside the variables must fit in 9000 bytes, and each filled-in message too.',
+      'Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. A variable a row does not have, or has empty, becomes empty text. The text outside the variables must fit in 9000 bytes, and each filled-in message too.',
     example: 'Hi {{ name }}, your order {{ order_id }} is ready.',
   })
-  messageTemplate: string
+  messageTemplate?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Id of a saved template, from GET /gateway/templates. Send it in place of messageTemplate: the job uses the template text as it is now, and later changes to the template do not change the job. The rows bring the variable values in vars. Sending both gets a 400. The template counts one use when the job is created.',
+    example: '6762f0c2a1b2c3d4e5f60718',
+  })
+  templateId?: string
 
   @ApiProperty({
     type: String,
@@ -75,7 +84,7 @@ export class BulkJobRowInputDTO {
     type: 'object',
     additionalProperties: { type: 'string' },
     description:
-      'Values for the template variables, by variable name. Only the variables the template uses are kept. Numbers and true or false are stored as text.',
+      'Values for the template variables, by variable name. Each value the template uses is text, a number, or true or false, and at most 9000 bytes. Only the variables the template uses are checked and kept. Numbers and true or false are stored as text.',
     example: { name: 'Alice', order_id: 'A-1042' },
   })
   vars?: Record<string, string>

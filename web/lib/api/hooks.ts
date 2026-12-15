@@ -25,6 +25,7 @@ import type {
   Device,
   DeviceLinkSettings,
   GatewayStats,
+  MessageTemplate,
   NotificationEvent,
   NotificationFeed,
   NotificationPreferencesUpdate,
@@ -613,6 +614,56 @@ export function useWebhookNotifications(filters: WebhookNotificationFilters) {
   })
 }
 
+// ---------- message templates ----------
+
+export function useMessageTemplates(options?: ListQueryOpts<MessageTemplate>) {
+  return useQuery({
+    queryKey: queryKeys.messageTemplates,
+    queryFn: () =>
+      httpBrowserClient
+        .get(ApiEndpoints.gateway.messageTemplates())
+        .then((r) => r.data as ListEnvelope<MessageTemplate>),
+    select: selectList<MessageTemplate>,
+    ...options,
+  })
+}
+
+export type MessageTemplateInput = { name: string; body: string }
+
+const invalidateTemplates = (queryClient: QueryClient) =>
+  void queryClient.invalidateQueries({ queryKey: queryKeys.messageTemplates })
+
+export function useCreateMessageTemplate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (values: MessageTemplateInput) =>
+      httpBrowserClient
+        .post(ApiEndpoints.gateway.messageTemplates(), values)
+        .then(unwrapData<MessageTemplate>),
+    onSuccess: () => invalidateTemplates(queryClient),
+  })
+}
+
+export function useUpdateMessageTemplate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...values }: Partial<MessageTemplateInput> & { id: string }) =>
+      httpBrowserClient
+        .patch(ApiEndpoints.gateway.messageTemplate(id), values)
+        .then(unwrapData<MessageTemplate>),
+    onSuccess: () => invalidateTemplates(queryClient),
+  })
+}
+
+export function useDeleteMessageTemplate() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      httpBrowserClient.delete(ApiEndpoints.gateway.messageTemplate(id)),
+    onSuccess: () => invalidateTemplates(queryClient),
+  })
+}
+
 // ---------- messaging ----------
 
 // Matches the zod-inferred SendSmsFormData shape; validation happens via the
@@ -624,6 +675,9 @@ export type SendSmsPayload = {
   deviceId: string
   recipients?: string[]
   message?: string
+  // In place of message: the server fills the saved text and counts a use
+  templateId?: string
+  variables?: Record<string, string>
   // Zero-based slot: 0 is SIM 1. Never sent with simSubscriptionId.
   simSlotIndex?: number
   simSubscriptionId?: number
@@ -651,7 +705,11 @@ export function useSendSms() {
     mutationKey: ['send-sms'],
     mutationFn: (data: SendSmsPayload) =>
       httpBrowserClient.post(ApiEndpoints.gateway.sendSMS(), data),
-    onSuccess: () => invalidateAfterSend(queryClient),
+    onSuccess: (_res, data) => {
+      invalidateAfterSend(queryClient)
+      // The list sorts by last use
+      if (data.templateId) invalidateTemplates(queryClient)
+    },
   })
 }
 

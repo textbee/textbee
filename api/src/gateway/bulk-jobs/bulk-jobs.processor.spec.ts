@@ -107,6 +107,25 @@ describe('BulkJobsProcessor', () => {
     expect(batchStatus.refresh).toHaveBeenCalledWith([batchId])
   })
 
+  it('stores a row whose message is too long as cancelled, and goes on', async () => {
+    seedRows(2)
+    models.rows.rows[0].vars = { name: 'x'.repeat(20_000) }
+
+    await processor.processChunk(String(job._id))
+
+    const [call] = gateway.queueBulkJobMessages.mock.calls[0]
+    expect(call.messages).toEqual([
+      expect.objectContaining({
+        message: '',
+        cancelReason: 'Message is longer than 9000 bytes',
+      }),
+      expect.objectContaining({ message: 'Hi n1' }),
+    ])
+    expect(call.messages[1].cancelReason).toBeUndefined()
+    // Both rows count, so the job's totals add up
+    expect(models.jobs.rows[0].queuedRows).toBe(2)
+  })
+
   it('reuses the message ids when a chunk runs again', async () => {
     seedRows(3)
     gateway.queueBulkJobMessages.mockRejectedValueOnce(new Error('queue down'))

@@ -1525,6 +1525,12 @@ describe('WebhookService.deliverDeviceEvent', () => {
       occurredAt,
     })
 
+  it('answers 0 when no subscription asks for the event', async () => {
+    const { service } = setup([])
+
+    await expect(deliver(service)).resolves.toBe(0)
+  })
+
   it('finds the active subscriptions of the account for the event and device', async () => {
     const { service, webhookSubscriptionModel } = setup([])
 
@@ -1599,7 +1605,8 @@ describe('WebhookService.deliverDeviceEvent', () => {
       .mockResolvedValueOnce({ _id: new Types.ObjectId() })
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
 
-    await expect(deliver(service)).resolves.toBeUndefined()
+    // Only the delivery that was stored counts
+    await expect(deliver(service)).resolves.toBe(1)
 
     expect(webhookNotificationModel.create).toHaveBeenCalledTimes(2)
     log.mockRestore()

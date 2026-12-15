@@ -33,6 +33,7 @@ export class ConversationLastMessageDTO {
       'delivered',
       'failed',
       'unknown',
+      'cancelled',
       'received',
     ],
     description:
@@ -112,7 +113,7 @@ export class MarkConversationReadInputDTO {
   @ApiProperty({
     type: String,
     description:
-      'The contact value from GET /gateway/conversations. A phone number in another common form or a sender name in any case is read the same way. Maximum 320 characters.',
+      'The contact value from GET /gateway/conversations. Send it as returned there, including the leading + of an international number. In a phone number, spaces and dashes are ignored. A sender name matches in any case. Maximum 320 characters.',
     example: '+15555550123',
     maxLength: 320,
   })

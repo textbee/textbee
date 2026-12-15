@@ -17,6 +17,7 @@
   <a href="https://textbee.dev/docs/api-reference?ref=gh-readme"><b>API reference</b></a> ·
   <a href="https://textbee.dev/download?ref=gh-readme"><b>Download the app</b></a> ·
   <a href="https://textbee.dev/discord"><b>Discord</b></a> ·
+  <a href="https://t.me/textbeedev"><b>Telegram</b></a> ·
   <a href="#self-hosting"><b>Self-host</b></a>
 </p>
 
@@ -90,6 +91,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 **Receive**
 - Receive SMS on the phone and read them from the API or dashboard
 - Account-level message history: one call covers every device
+- Conversations: messages grouped by contact, with unread state, search and a reply box in the dashboard, and the same list in the API
 - SMS filters on the phone: forward only the messages you need, with allow or block rules on sender and text
 
 **Integrate**
@@ -100,6 +102,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 **Operate**
 - API keys with per-key revocation
 - Web dashboard for devices, usage, history, and webhooks
+- Offline alerts: an email, a dashboard notice, and `DEVICE_OFFLINE` / `DEVICE_ONLINE` webhook events when a device stops sending heartbeats
 - Self-host with Docker Compose, or use the hosted service at [textbee.dev](https://textbee.dev?ref=gh-readme)
 
 ## Quick start
@@ -248,6 +251,8 @@ resp, err := http.DefaultClient.Do(req)
 
 </details>
 
+For a large list, use a bulk job: `POST /gateway/bulk-jobs` creates it with one message template and `{{ variable }}` placeholders, `POST /gateway/bulk-jobs/{id}/rows` adds up to 5,000 recipients per call, and `POST /gateway/bulk-jobs/{id}/start` sends it. A running job can be paused, resumed, or cancelled. See the [bulk SMS guide](https://textbee.dev/docs/sending-sms/sending-bulk-sms?ref=gh-readme).
+
 Every endpoint, field, and error code is in the [API reference](https://textbee.dev/docs/api-reference?ref=gh-readme). The API also serves an interactive OpenAPI (Swagger) page at [api.textbee.dev](https://api.textbee.dev).
 
 ## Receive SMS
@@ -267,7 +272,14 @@ const messages = await textbee.getMessages({ direction: 'received' })
 messages = textbee.get_messages(direction="received")
 ```
 
-Read the [receiving SMS guide](https://textbee.dev/docs/receiving-sms?ref=gh-readme) for pagination, filters, and SIM details.
+To read the messages with one contact, add `contact=%2B15555550123` (the encoded `+15555550123`) to `GET /gateway/messages`. `GET /gateway/conversations` lists one entry per contact, with the newest message and an unread flag. `GET /gateway/conversations/unread-count` counts the unread conversations, and `POST /gateway/conversations/read` with a `contact` marks one as read. The dashboard shows the same list under **Messaging** > **Conversations**.
+
+```bash
+curl "https://api.textbee.dev/api/v1/gateway/conversations" \
+  -H "x-api-key: YOUR_API_KEY"
+```
+
+Read the [receiving SMS guide](https://textbee.dev/docs/receiving-sms?ref=gh-readme) for pagination, filters, conversations, and SIM details.
 
 ## Webhooks
 
@@ -649,6 +661,7 @@ Open the Android project in Android Studio from the `android/` folder. It has `d
 ## Community and support
 
 - [Discord](https://textbee.dev/discord): questions, help, and announcements
+- [Telegram](https://t.me/textbeedev): community chat and help
 - [GitHub issues](https://github.com/textbee/textbee/issues/new): bug reports and feature requests
 - [Docs](https://textbee.dev/docs?ref=gh-readme) and [FAQ](https://textbee.dev/docs/faq?ref=gh-readme)
 - Email: [contact@textbee.dev](mailto:contact@textbee.dev)

@@ -64,6 +64,10 @@ export const ApiEndpoints = {
     ) => `/gateway/bulk-jobs/${encodeURIComponent(id)}/${action}`,
     // Account-level: device selection travels as a deviceIds query param,
     // absent means every live device on the account.
+    // Saved message texts, sent with templateId or copied into a message box
+    messageTemplates: () => '/gateway/templates',
+    messageTemplate: (id: string) =>
+      `/gateway/templates/${encodeURIComponent(id)}`,
     getMessages: () => '/gateway/messages',
     // One row per contact; the thread itself is getMessages with ?contact=
     getConversations: () => '/gateway/conversations',

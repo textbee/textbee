@@ -43,6 +43,11 @@ const SLOW_RESPONSE = {
     'The query took too long. Try again, or narrow it with deviceIds.',
 } as const
 
+const SLOW_COUNT_RESPONSE = {
+  status: 503,
+  description: 'The query took too long. Try again later.',
+} as const
+
 @ApiTags('gateway')
 @ApiBearerAuth()
 @ApiSecurity('x-api-key')
@@ -55,7 +60,7 @@ export class ConversationsController {
     description:
       'One entry per contact you exchanged messages with, the conversation with the newest message first. ' +
       'Each entry has the newest message and whether the conversation is unread. ' +
-      'A conversation whose newest message came from a deleted device is left out. Messages stored before contactNumber existed are not included. ' +
+      'A conversation with messages only from deleted devices is left out. When a device is deleted, the preview moves to the newest message on a remaining device. Messages stored before contactNumber existed are not included. ' +
       'For the messages of one conversation, call GET /gateway/messages with contact set to the contact value.',
   })
   @ApiResponse({
@@ -96,7 +101,7 @@ export class ConversationsController {
     required: false,
     type: String,
     description:
-      'Comma-separated device ids, from GET /gateway/devices. Only conversations whose newest message came from one of these devices. Default: all devices on the account.',
+      'Comma-separated device ids, from GET /gateway/devices. Only conversations with at least one message on one of these devices. lastMessage can still come from another device. Default: all devices on the account.',
   })
   @ApiQuery({
     name: 'search',
@@ -128,7 +133,7 @@ export class ConversationsController {
     type: UnreadConversationCountResponseDTO,
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
-  @ApiResponse(SLOW_RESPONSE)
+  @ApiResponse(SLOW_COUNT_RESPONSE)
   @UseGuards(AuthGuard)
   @Get('/conversations/unread-count')
   async unreadConversationCount(
