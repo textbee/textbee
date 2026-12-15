@@ -266,6 +266,44 @@ export class BillingService {
   }
 
   /**
+   * Messages a cancelled bulk job stopped before the phone got them. They
+   * never went out, so the quota leaves them out. Served by a partial index
+   * on cancelled rows. A failed count leaves nothing out.
+   */
+  private async cancelledSince(
+    userId: Types.ObjectId,
+    dayStart: Date,
+    periodStart: Date,
+  ): Promise<{ today: number; period: number }> {
+    try {
+      const since = dayStart < periodStart ? dayStart : periodStart
+      const [row] = await this.smsModel.aggregate([
+        {
+          $match: {
+            user: userId,
+            status: 'cancelled',
+            createdAt: { $gte: since },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            today: {
+              $sum: { $cond: [{ $gte: ['$createdAt', dayStart] }, 1, 0] },
+            },
+            period: {
+              $sum: { $cond: [{ $gte: ['$createdAt', periodStart] }, 1, 0] },
+            },
+          },
+        },
+      ])
+      return { today: row?.today ?? 0, period: row?.period ?? 0 }
+    } catch {
+      return { today: 0, period: 0 }
+    }
+  }
+
+  /**
    * Usage and limits of one account. The billing reply and the dashboard
    * notifications both read this, so their numbers are the same.
    */
@@ -276,14 +314,22 @@ export class BillingService {
     now: Date = new Date(),
   ) {
     const period = this.usagePeriod(user, subscription, plan, now)
-    const processedSmsToday = await this.smsModel.countDocuments({
-      user: user._id,
-      createdAt: { $gte: dailyWindowStart(now) },
-    })
-    const processedSmsLastMonth = await this.smsModel.countDocuments({
-      user: user._id,
-      createdAt: { $gte: period.start },
-    })
+    const dayStart = dailyWindowStart(now)
+    const cancelled = await this.cancelledSince(
+      user._id,
+      dayStart,
+      period.start,
+    )
+    const processedSmsToday =
+      (await this.smsModel.countDocuments({
+        user: user._id,
+        createdAt: { $gte: dayStart },
+      })) - cancelled.today
+    const processedSmsLastMonth =
+      (await this.smsModel.countDocuments({
+        user: user._id,
+        createdAt: { $gte: period.start },
+      })) - cancelled.period
 
     const {
       dailyLimit,
@@ -1087,6 +1133,13 @@ export class BillingService {
     return this.getEffectiveLimits(subscription, subscription.plan)
   }
 
+  /** Recipients one bulk send may hold, or -1 when no limit applies. */
+  async bulkSendLimitFor(userId: string): Promise<number> {
+    if (this.isLimitExempt(userId)) return -1
+    const { bulkSendLimit } = await this.getUserLimits(userId)
+    return typeof bulkSendLimit === 'number' ? bulkSendLimit : -1
+  }
+
   /**
    * The next plan with room for one more than these active devices, or null:
    * none is big enough, the plan is a custom one, or a payment is due first.
@@ -1737,6 +1790,8 @@ export class BillingService {
     userId: string,
     action: 'send_sms' | 'receive_sms' | 'bulk_send_sms',
     value: number,
+    // Messages already promised but not stored yet, counted as used
+    reserved = 0,
   ): Promise<{ overLimit: boolean }> {
     try {
       const user = await this.userModel
@@ -1801,14 +1856,22 @@ export class BillingService {
       }
 
       const period = this.usagePeriod(user, subscription, plan, now)
-      const processedSmsToday = await this.smsModel.countDocuments({
-        user: user._id,
-        createdAt: { $gte: dailyWindowStart(now) },
-      })
-      const processedSmsLastMonth = await this.smsModel.countDocuments({
-        user: user._id,
-        createdAt: { $gte: period.start },
-      })
+      const dayStart = dailyWindowStart(now)
+      const cancelled = await this.cancelledSince(
+        user._id,
+        dayStart,
+        period.start,
+      )
+      const processedSmsToday =
+        (await this.smsModel.countDocuments({
+          user: user._id,
+          createdAt: { $gte: dayStart },
+        })) - cancelled.today
+      const processedSmsLastMonth =
+        (await this.smsModel.countDocuments({
+          user: user._id,
+          createdAt: { $gte: period.start },
+        })) - cancelled.period
 
       const { dailyLimit, monthlyLimit, bulkSendLimit } = effectiveLimits
       const dailyFinite = dailyLimit !== -1
@@ -1954,6 +2017,17 @@ export class BillingService {
             ...(paymentHold && { paymentHold: true }),
           },
           HttpStatus.TOO_MANY_REQUESTS,
+        )
+      }
+
+      // Rows other bulk sends have not stored yet keep room for themselves.
+      // A plain conflict: no limit was reached, so no limit notice or email.
+      if (reserved > 0 && value > Math.min(monthlyRoom, dailyRoom) - reserved) {
+        throw new HttpException(
+          {
+            message: `This batch has ${value} recipients. Your other bulk sends that are running or paused still have ${pluralize(reserved, 'message', 'messages')} to send, and they count against your limit. Nothing was sent. Start this batch when those sends end, or cancel one of them.`,
+          },
+          HttpStatus.CONFLICT,
         )
       }
 

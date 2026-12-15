@@ -36,6 +36,9 @@ export const queryKeys = {
   // filters. A send must invalidate this: the sending device may not be part
   // of the selection key currently on screen (e.g. the 'all' view).
   messagesAll: ['messages'] as const,
+  // Prefix covering the recent list and every single job
+  bulkJobs: ['bulkJobs'] as const,
+  bulkJob: (id: string) => ['bulkJobs', id] as const,
   // Under the messages prefix, so a send refreshes the open thread too
   conversationThread: (contact: string) =>
     ['messages', 'conversation', contact] as const,

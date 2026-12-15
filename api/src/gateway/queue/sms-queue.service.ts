@@ -122,7 +122,7 @@ export class SmsQueueService {
    * added jobs so a caller can roll them back if a later step fails. If a
    * wave fails to enqueue, the waves already added are removed first.
    * backlogDelayMs is the per-message time reserved on the device for these
-   * messages, or 0 when none was reserved.
+   * messages, or 0 when none was reserved. jobData is added to every wave.
    */
   async addSendSmsJob(
     deviceId: string,
@@ -136,6 +136,7 @@ export class SmsQueueService {
       sendDelaySeconds,
     ),
     backlogDelayMs = 0,
+    jobData?: Record<string, unknown>,
   ): Promise<Job[]> {
     // Time from the first wave to the end, so a backlog wait does not count
     const firstWaveMs = plan.waves[0]?.delayMs ?? this.resolveBaseDelayMs(delayMs)
@@ -157,6 +158,7 @@ export class SmsQueueService {
             smsBatchId,
             // Lets the processor give back the time of failed pushes
             ...(backlogDelayMs > 0 && { inDeviceBacklog: true, backlogDelayMs }),
+            ...jobData,
           },
           {
             priority: 1, // TODO: Make this dynamic based on users subscription plan

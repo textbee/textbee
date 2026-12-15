@@ -15,6 +15,7 @@ export function matches(row: Row, filter: Row): boolean {
   return Object.entries(filter).every(([key, condition]) => {
     if (key === '$or') return (condition as Row[]).some((part) => matches(row, part))
     if (key === '$and') return (condition as Row[]).every((part) => matches(row, part))
+    if (key === '$nor') return !(condition as Row[]).some((part) => matches(row, part))
     const value = row[key]
     const isOperator =
       condition &&
@@ -114,7 +115,7 @@ export class InMemoryModel {
   find(
     filter: Row,
     _projection?: unknown,
-    options: { limit?: number; sort?: Record<string, 1 | -1> } = {},
+    options: { limit?: number; skip?: number; sort?: Record<string, 1 | -1> } = {},
   ) {
     return new Query(() => {
       const found = this.rows.filter((row) => matches(row, filter)).map((row) => ({ ...row }))
@@ -125,7 +126,8 @@ export class InMemoryModel {
           row[field] instanceof Date ? row[field].getTime() : String(row[field])
         found.sort((a, b) => (value(a) < value(b) ? -order : value(a) > value(b) ? order : 0))
       }
-      return options.limit ? found.slice(0, options.limit) : found
+      const from = options.skip ?? 0
+      return options.limit ? found.slice(from, from + options.limit) : found.slice(from)
     })
   }
 

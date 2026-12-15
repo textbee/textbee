@@ -54,6 +54,14 @@ export const ApiEndpoints = {
     // falls back to the account's default device when it is absent.
     sendSMS: () => '/gateway/send-sms',
     sendBulkSMS: () => '/gateway/send-bulk-sms',
+    // Server bulk jobs: create a draft, add rows, start, then follow it
+    bulkJobs: (limit?: number) =>
+      limit ? `/gateway/bulk-jobs?limit=${limit}` : '/gateway/bulk-jobs',
+    bulkJob: (id: string) => `/gateway/bulk-jobs/${encodeURIComponent(id)}`,
+    bulkJobAction: (
+      id: string,
+      action: 'rows' | 'start' | 'pause' | 'resume' | 'cancel'
+    ) => `/gateway/bulk-jobs/${encodeURIComponent(id)}/${action}`,
     // Account-level: device selection travels as a deviceIds query param,
     // absent means every live device on the account.
     getMessages: () => '/gateway/messages',
