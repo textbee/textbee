@@ -17,7 +17,7 @@ describe('DeviceAlertLogSchema', () => {
 
   it('lists the entries of one event, of a device and of an account, newest first', () => {
     const keys = DeviceAlertLogSchema.indexes().map(([key]) => key)
-    expect(keys).toContainEqual({ event: 1, at: -1 })
+    expect(keys).toContainEqual({ event: 1, at: -1, _id: -1 })
     expect(keys).toContainEqual({ device: 1, at: -1 })
     expect(keys).toContainEqual({ user: 1, at: -1 })
   })

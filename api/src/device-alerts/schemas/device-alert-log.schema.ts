@@ -59,6 +59,7 @@ DeviceAlertLogSchema.index(
   { at: -1 },
   { expireAfterSeconds: DEVICE_ALERT_LOG_TTL_SECONDS },
 )
-DeviceAlertLogSchema.index({ event: 1, at: -1 })
+// _id breaks ties of one run, so list pages sort on the index alone
+DeviceAlertLogSchema.index({ event: 1, at: -1, _id: -1 })
 DeviceAlertLogSchema.index({ device: 1, at: -1 })
 DeviceAlertLogSchema.index({ user: 1, at: -1 })
