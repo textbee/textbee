@@ -94,7 +94,8 @@ function variableValues(body: string, input: unknown): TemplateVars {
       fail(TEMPLATE_ERRORS.variableLength, HttpStatus.BAD_REQUEST)
     }
   }
-  const vars: TemplateVars = {}
+  // No prototype, so a variable named __proto__ keeps its value
+  const vars: TemplateVars = Object.create(null)
   for (const name of templateVariables(body)) {
     if (Object.hasOwn(input, name)) vars[name] = cellText(input[name]) ?? ''
   }
@@ -151,13 +152,11 @@ export class MessageTemplatesService {
         body,
         useCount: 0,
       })
-      // Parallel creates can all pass the count above. The ones past the
-      // limit, by insert order, are taken back.
-      const before = await this.templateModel.countDocuments({
-        user: user._id,
-        _id: { $lte: template._id },
-      })
-      if (before > MAX_TEMPLATES) {
+      // Parallel creates can all pass the count above. A create that finds
+      // the account past the limit after its insert is taken back, so a
+      // race can fail both creates but never keeps a 101st template.
+      const after = await this.templateModel.countDocuments({ user: user._id })
+      if (after > MAX_TEMPLATES) {
         await this.templateModel.deleteOne({ _id: template._id, user: user._id })
         fail(TEMPLATE_ERRORS.limitReached, HttpStatus.BAD_REQUEST)
       }

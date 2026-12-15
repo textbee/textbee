@@ -56,6 +56,8 @@ import SaveAsTemplateButton from '../templates/save-as-template-button'
 
 // Same cap as the message box
 const MAX_MESSAGE_LENGTH = 1600
+// Most values POST /gateway/send-sms takes in variables
+const MAX_SENT_VARIABLES = 100
 
 export default function SendSms() {
   // Typed hook rather than a raw useQuery(['devices']) reading devices.data:
@@ -152,10 +154,15 @@ export default function SendSms() {
 
   const onSubmit = ({ message: text, ...rest }: SendSmsFormData) => {
     if (finalTooLong) return
-    // An unchanged template is filled in by the server, which counts the use
-    if (picked && text === picked.body) {
+    // An unchanged template is filled in by the server, which counts the
+    // use. The API takes at most 100 values, so a template with more
+    // variables goes as filled-in text.
+    if (picked && text === picked.body && variables.length <= MAX_SENT_VARIABLES) {
+      const sentVars = Object.fromEntries(
+        variables.filter((name) => Object.hasOwn(vars, name)).map((name) => [name, vars[name]])
+      )
       send(
-        { ...rest, templateId: picked.id, variables: vars },
+        { ...rest, templateId: picked.id, variables: sentVars },
         { ...rest, message: renderTemplate(text, vars) }
       )
     } else {

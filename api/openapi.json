@@ -2398,7 +2398,18 @@
           "variables": {
             "type": "object",
             "additionalProperties": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "nullable": true
             },
             "description": "Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty or null value, becomes empty text. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.",
             "example": {

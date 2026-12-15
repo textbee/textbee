@@ -507,12 +507,15 @@ export class SendSMSRequestDTO extends OmitType(SendSMSInputDTO, [
 
   @ApiPropertyOptional({
     type: 'object',
-    additionalProperties: { type: 'string' },
+    additionalProperties: {
+      oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }],
+      nullable: true,
+    },
     description:
       'Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty or null value, becomes empty text. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.',
     example: { name: 'Alice', order_id: 'A-1042' },
   })
-  variables?: Record<string, string>
+  variables?: Record<string, string | number | boolean | null>
 }
 
 export class SendBulkSMSRequestDTO extends SendBulkSMSInputDTO {

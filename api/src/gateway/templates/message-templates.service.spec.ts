@@ -250,6 +250,15 @@ describe('MessageTemplatesService', () => {
       expect(result.templateId).toEqual(row._id)
     })
 
+    it('keeps a value for a variable named __proto__', async () => {
+      const row = model.seed({ user: user._id, name: 'A', body: 'Hi {{ __proto__ }}' })
+      const { body } = await service.resolveSend<Record<string, any>>(user, {
+        templateId: String(row._id),
+        variables: JSON.parse('{"__proto__":"Ada"}'),
+      })
+      expect(body.message).toBe('Hi Ada')
+    })
+
     it('never reads a variable from the object prototype', async () => {
       const row = model.seed({ user: user._id, name: 'A', body: 'x{{ constructor }}' })
       const { body } = await service.resolveSend<Record<string, any>>(user, {
