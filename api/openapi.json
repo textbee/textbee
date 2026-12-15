@@ -1141,7 +1141,7 @@
         ]
       },
       "post": {
-        "description": "Saves a message text to reuse. An account holds up to 100 templates, on every plan.",
+        "description": "Saves a message text to reuse. The plan sets how many templates an account can hold (templates.limit in GET /billing/usage). A plan with no limit holds up to 1000. Templates over the limit after a plan change keep working: they can still be used, edited and deleted. Only new ones are refused.",
         "operationId": "MessageTemplatesController_create_v1",
         "parameters": [],
         "requestBody": {
@@ -1166,13 +1166,48 @@
             }
           },
           "400": {
-            "description": "name is not 1 to 60 characters, or body is not 1 to 1,600 characters, or the account already has 100 templates: {\"message\":\"Template limit reached (100)\"}."
+            "description": "name is not 1 to 60 characters, or body is not 1 to 1,600 characters, or the account is at its template limit. The limit error has hasReachedLimit true, the limit and the current count.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "description": "What went wrong.",
+                      "example": "Your plan allows up to 1 template and you have 1. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit."
+                    },
+                    "hasReachedLimit": {
+                      "type": "boolean",
+                      "description": "True only on the limit error.",
+                      "example": true
+                    },
+                    "templateLimit": {
+                      "type": "integer",
+                      "description": "Templates the account can hold. 1000 when the plan sets no limit.",
+                      "example": 1
+                    },
+                    "templateCount": {
+                      "type": "integer",
+                      "description": "Templates the account holds now.",
+                      "example": 1
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
           },
           "409": {
             "description": "You already have a template with this name: {\"message\":\"A template with this name already exists\"}."
+          },
+          "503": {
+            "description": "The template limit could not be checked. Nothing was saved. Try again."
           }
         },
         "security": [
@@ -4127,7 +4162,7 @@
         "type": "object",
         "properties": {
           "data": {
-            "description": "Your templates, at most 100. The last used come first, templates never used come after, and equal ones sort by name.",
+            "description": "All your templates. The last used come first, templates never used come after, and equal ones sort by name.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MessageTemplateDTO"
@@ -4962,6 +4997,14 @@
                 "$ref": "#/components/schemas/UsageCountDTO"
               }
             ]
+          },
+          "templates": {
+            "description": "Saved message templates and how many the plan allows. A limit of -1 means the plan sets no limit; the account then holds up to 1,000. Templates over the limit after a plan change keep working; only new ones are refused.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsageCountDTO"
+              }
+            ]
           }
         },
         "required": [
@@ -4973,7 +5016,8 @@
           "messages",
           "bulkSendLimit",
           "devices",
-          "webhooks"
+          "webhooks",
+          "templates"
         ]
       }
     }

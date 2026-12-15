@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { ApiEndpoints } from '@/config/api'
 import type { MessageTemplate } from '@/lib/api'
-import { API_BASE_URL } from '@/test/fixtures'
+import { API_BASE_URL, mockSubscription } from '@/test/fixtures'
 import { server } from '@/test/msw/server'
 import { TestProviders } from '@/test/render'
 import MessageTemplates from '.'
@@ -38,6 +38,21 @@ const template = (over: Partial<MessageTemplate> = {}): MessageTemplate => ({
 const serveList = (list: MessageTemplate[]) =>
   server.use(http.get(listUrl, () => HttpResponse.json({ data: list })))
 
+const subscriptionUrl = `${API_BASE_URL}${ApiEndpoints.billing.currentSubscription()}`
+
+const onTemplateLimit = (templateLimit: number) =>
+  server.use(
+    http.get(subscriptionUrl, () =>
+      HttpResponse.json({
+        ...mockSubscription,
+        usage: { ...mockSubscription.usage, templateLimit },
+      })
+    )
+  )
+
+const many = (n: number) =>
+  Array.from({ length: n }, (_, i) => template({ id: `t${i}`, name: `T${i}` }))
+
 describe('Templates page', () => {
   it('shows the empty state with a next step', async () => {
     serveList([])
@@ -65,15 +80,56 @@ describe('Templates page', () => {
     expect(await screen.findByText('Order ready')).toBeTruthy()
   })
 
-  it('turns New template off at the limit and says why', async () => {
-    serveList(
-      Array.from({ length: 100 }, (_, i) => template({ id: `t${i}`, name: `T${i}` }))
-    )
+  it('at the 1,000 cap of an unlimited plan says why, with no upgrade', async () => {
+    onTemplateLimit(-1)
+    serveList(many(1000))
     render(<MessageTemplates />, { wrapper: TestProviders })
-    expect(await screen.findByText(/the most an account can hold/)).toBeTruthy()
     expect(
-      screen.getByRole('button', { name: /New template/ })
-    ).toHaveProperty('disabled', true)
+      await screen.findByText(
+        'You have reached the maximum of 1,000 templates. Delete a template or contact support@textbee.dev.'
+      )
+    ).toBeTruthy()
+    expect(screen.getByText(/1000 templates\./)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Upgrade plan' })).toBeNull()
+    expect(screen.queryByText(/upgrade/i)).toBeNull()
+  }, 20_000)
+
+  it('shows the count against the plan limit', async () => {
+    onTemplateLimit(5)
+    serveList(many(2))
+    render(<MessageTemplates />, { wrapper: TestProviders })
+    expect(await screen.findByText(/2 of 5 templates\./)).toBeTruthy()
+    expect(screen.queryByText(/Your plan allows/)).toBeNull()
+  })
+
+  it('at the plan limit keeps New template on and offers an upgrade', async () => {
+    onTemplateLimit(1)
+    serveList([template()])
+    render(<MessageTemplates />, { wrapper: TestProviders })
+    expect(
+      await screen.findByText(
+        'Your plan allows up to 1 template and you have 1. Upgrade your plan to save more, or delete one you no longer need.'
+      )
+    ).toBeTruthy()
+    expect(screen.getByText(/1 of 1 template\./)).toBeTruthy()
+    expect(
+      screen.getByRole('link', { name: 'Upgrade plan' }).getAttribute('href')
+    ).toBe('/dashboard/account/billing')
+    // Templates over the limit stay usable
+    expect(screen.getByRole('button', { name: 'Edit Order ready' })).toHaveProperty(
+      'disabled',
+      false
+    )
+
+    const newButton = screen.getByRole('button', { name: /New template/ })
+    expect(newButton).toHaveProperty('disabled', false)
+    await userEvent.click(newButton)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Template limit reached')).toBeTruthy()
+    expect(
+      within(dialog).getByRole('link', { name: 'Upgrade plan' }).getAttribute('href')
+    ).toBe('/dashboard/account/billing')
+    expect(within(dialog).queryByLabelText('Name')).toBeNull()
   })
 
   it('deletes a template after a confirm', async () => {
@@ -166,6 +222,47 @@ describe('Save as template', () => {
     expect(
       await screen.findByText(/already have a template with this name/)
     ).toBeTruthy()
+  })
+
+  it('shows an upgrade prompt at the plan limit', async () => {
+    onTemplateLimit(1)
+    serveList([template()])
+    render(<SaveAsTemplateButton text='Hello' />, { wrapper: TestProviders })
+    await userEvent.click(screen.getByRole('button', { name: /Save as template/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Template limit reached')).toBeTruthy()
+    expect(
+      within(dialog).getByRole('link', { name: 'Upgrade plan' }).getAttribute('href')
+    ).toBe('/dashboard/account/billing')
+    expect(
+      within(dialog).getByRole('link', { name: 'Manage templates' }).getAttribute('href')
+    ).toBe('/dashboard/messaging/templates')
+  })
+
+  it('shows the server limit message when the limit changed', async () => {
+    serveList([])
+    server.use(
+      http.post(listUrl, () =>
+        HttpResponse.json(
+          {
+            message:
+              'Your plan allows up to 1 template and you have 1. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+            hasReachedLimit: true,
+            templateLimit: 1,
+            templateCount: 1,
+          },
+          { status: 400 }
+        )
+      )
+    )
+    render(<SaveAsTemplateButton text='Hello' />, { wrapper: TestProviders })
+    await userEvent.click(screen.getByRole('button', { name: /Save as template/ }))
+    await userEvent.type(await screen.findByLabelText('Name'), 'Mine')
+    onTemplateLimit(1)
+    serveList([template()])
+    await userEvent.click(screen.getByRole('button', { name: 'Save template' }))
+    // The limit and count reload, so the dialog turns into the prompt
+    expect(await screen.findByText('Template limit reached')).toBeTruthy()
   })
 
   it('is off while the message box is empty', () => {

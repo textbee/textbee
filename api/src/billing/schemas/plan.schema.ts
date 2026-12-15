@@ -26,6 +26,11 @@ export class Plan {
   @Prop({ type: Number })
   webhookLimit?: number
 
+  // max number of saved message templates; -1 means unlimited. No default on
+  // purpose: absent means unlimited, so no plan loses templates by accident
+  @Prop({ type: Number })
+  templateLimit?: number
+
   @Prop({ required: true })
   monthlyPrice: number // in cents
 

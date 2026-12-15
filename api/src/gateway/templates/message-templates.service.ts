@@ -11,15 +11,17 @@ import {
 } from '../bulk-jobs/bulk-template'
 import { MAX_MESSAGE_BYTES } from '../message-size'
 import { MessageTemplate } from './message-template.schema'
+import { BillingService } from '../../billing/billing.service'
 
-export const MAX_TEMPLATES = 100
+// Safety cap for an account whose plan sets no limit (-1). A plan or
+// override with a number uses that number exactly, above or below this.
+export const MAX_TEMPLATES = 1000
 export const MAX_NAME_LENGTH = 60
 export const MAX_BODY_LENGTH = 1600
 
 export const TEMPLATE_ERRORS = {
   notFound: 'Template not found',
   nameTaken: 'A template with this name already exists',
-  limitReached: `Template limit reached (${MAX_TEMPLATES})`,
   both: 'Send either message or templateId, not both',
   name: `name must be 1 to ${MAX_NAME_LENGTH} characters`,
   body: `body must be 1 to ${MAX_BODY_LENGTH.toLocaleString('en-US')} characters`,
@@ -32,6 +34,27 @@ export const TEMPLATE_ERRORS = {
 
 function fail(message: string, status: HttpStatus): never {
   throw new HttpException({ message }, status)
+}
+
+/** The 400 for a create over the limit, in the shape webhooks use. */
+export function limitReachedError(
+  limit: number,
+  count: number,
+  planLimit: boolean,
+) {
+  const templates = `template${limit === 1 ? '' : 's'}`
+  const message = planLimit
+    ? `Your plan allows up to ${limit} ${templates} and you have ${count}. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.`
+    : `You have reached the maximum of ${limit.toLocaleString('en-US')} ${templates}. Delete a template or contact support@textbee.dev.`
+  return new HttpException(
+    {
+      message,
+      hasReachedLimit: true,
+      templateLimit: limit,
+      templateCount: count,
+    },
+    HttpStatus.BAD_REQUEST,
+  )
 }
 
 function isDuplicateKey(error: any) {
@@ -107,7 +130,28 @@ export class MessageTemplatesService {
   constructor(
     @InjectModel(MessageTemplate.name)
     private templateModel: Model<MessageTemplate>,
+    private readonly billingService: BillingService,
   ) {}
+
+  // Subscription override, then plan, then unlimited (capped at
+  // MAX_TEMPLATES). If the lookup fails, ask the caller to retry instead of
+  // applying a limit that may be lower than the user's plan.
+  private async templateLimit(user: any) {
+    let limit: number
+    try {
+      const limits = await this.billingService.getUserLimits(String(user._id))
+      limit = limits?.templateLimit ?? -1
+    } catch (error) {
+      console.error('templateLimit: failed to load limits', error)
+      throw new HttpException(
+        'Could not check your template limit. Please try again.',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      )
+    }
+    return limit === -1
+      ? { cap: MAX_TEMPLATES, planLimit: false }
+      : { cap: limit, planLimit: true }
+  }
 
   /** The user's template, or 404 for any other id. */
   async findOwn(user: any, id: unknown) {
@@ -123,7 +167,7 @@ export class MessageTemplatesService {
 
   async list(user: any) {
     const templates: any[] = await this.templateModel
-      .find({ user: user._id }, null, { limit: MAX_TEMPLATES * 2 })
+      .find({ user: user._id })
       .lean()
     // Last used first, never used after, then by name
     templates.sort((a, b) => {
@@ -138,10 +182,9 @@ export class MessageTemplatesService {
   async create(user: any, input: { name?: unknown; body?: unknown }) {
     const name = cleanName(input?.name)
     const body = cleanBody(input?.body)
+    const { cap, planLimit } = await this.templateLimit(user)
     const count = await this.templateModel.countDocuments({ user: user._id })
-    if (count >= MAX_TEMPLATES) {
-      fail(TEMPLATE_ERRORS.limitReached, HttpStatus.BAD_REQUEST)
-    }
+    if (count >= cap) throw limitReachedError(cap, count, planLimit)
     if (await this.templateModel.exists({ user: user._id, name })) {
       fail(TEMPLATE_ERRORS.nameTaken, HttpStatus.CONFLICT)
     }
@@ -154,11 +197,14 @@ export class MessageTemplatesService {
       })
       // Parallel creates can all pass the count above. A create that finds
       // the account past the limit after its insert is taken back, so a
-      // race can fail both creates but never keeps a 101st template.
+      // race can fail both creates but never keeps one over the limit.
       const after = await this.templateModel.countDocuments({ user: user._id })
-      if (after > MAX_TEMPLATES) {
+      if (after > cap) {
         await this.templateModel.deleteOne({ _id: template._id, user: user._id })
-        fail(TEMPLATE_ERRORS.limitReached, HttpStatus.BAD_REQUEST)
+        const count = await this.templateModel.countDocuments({
+          user: user._id,
+        })
+        throw limitReachedError(cap, count, planLimit)
       }
       return { data: presentTemplate(template) }
     } catch (e) {

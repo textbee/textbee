@@ -1,5 +1,6 @@
-// Same limits as the API (POST /gateway/templates)
-export const MAX_TEMPLATES = 100
+// Same limits as the API (POST /gateway/templates). MAX_TEMPLATES applies
+// when the plan sets no template limit.
+export const MAX_TEMPLATES = 1000
 export const MAX_TEMPLATE_NAME = 60
 export const MAX_TEMPLATE_BODY = 1600
 
@@ -8,7 +9,37 @@ export const TEMPLATES_PATH = '/dashboard/messaging/templates'
 export const EMPTY_TEMPLATES_TEXT =
   'No templates yet. Save a message as a template to reuse it.'
 
-export const LIMIT_REACHED_TEXT = `You have ${MAX_TEMPLATES} templates, the most an account can hold. Delete one to save a new one.`
+// No upgrade wording: an account at this cap already has no plan limit
+export const LIMIT_REACHED_TEXT = `You have reached the maximum of ${MAX_TEMPLATES.toLocaleString('en-US')} templates. Delete a template or contact support@textbee.dev.`
+
+export const BILLING_PATH = '/dashboard/account/billing'
+
+const templatesWord = (count: number) => (count === 1 ? 'template' : 'templates')
+
+/**
+ * The most templates the account can hold, from usage.templateLimit. Absent
+ * or -1 means the plan sets no limit, so the account cap applies.
+ */
+export function templateCap(limit: number | undefined) {
+  return limit === undefined || limit === -1
+    ? { cap: MAX_TEMPLATES, planLimit: false }
+    : { cap: limit, planLimit: true }
+}
+
+/** "1 of 1 template", or "3 templates" when the plan sets no limit. */
+export function templateCountLabel(count: number, limit: number | undefined) {
+  const { cap, planLimit } = templateCap(limit)
+  return planLimit
+    ? `${count} of ${cap} ${templatesWord(cap)}`
+    : `${count} ${templatesWord(count)}`
+}
+
+/** Why a new template cannot be saved, and what to do instead. */
+export function limitReachedText(count: number, limit: number | undefined) {
+  const { cap, planLimit } = templateCap(limit)
+  if (!planLimit) return LIMIT_REACHED_TEXT
+  return `Your plan allows up to ${cap} ${templatesWord(cap)} and you have ${count}. Upgrade your plan to save more, or delete one you no longer need.`
+}
 
 /** "12 / 60", with a thousands separator for the body limit. */
 export function countLabel(length: number, max: number): string {
