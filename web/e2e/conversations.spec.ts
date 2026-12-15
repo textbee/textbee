@@ -96,7 +96,7 @@ test.describe('conversations (mocked API, no real backend)', () => {
     // A long draft widens the count; it must not overlap the picker
     await thread.getByPlaceholder('Type a reply').fill('x'.repeat(1600))
     const picker = await thread.getByRole('button', { name: /^Send from/ }).boundingBox()
-    const count = await thread.getByText('1600 characters, 11 segments').boundingBox()
+    const count = await thread.getByText('1600 characters, 11 SMS parts').boundingBox()
     expect(picker && count).toBeTruthy()
     const overlaps =
       picker!.x < count!.x + count!.width &&
