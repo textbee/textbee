@@ -121,7 +121,9 @@ export default function SendSms() {
   // One input per variable, only for text that came from a template
   const variables = picked ? extractTemplateVariables(message) : []
   const defaults = variables.length ? variableDefaults(message) : {}
-  const finalMessage = variables.length ? renderTemplate(message, vars) : message
+  // Template text is always filled in: {{ }} or {{ | x }} has no input but
+  // still changes the text the server sends
+  const finalMessage = picked ? renderTemplate(message, vars) : message
   const finalTooLong = finalMessage.length > MAX_MESSAGE_LENGTH
   const segments = getSegmentInfo(finalMessage)
 

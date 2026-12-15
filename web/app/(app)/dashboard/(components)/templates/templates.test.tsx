@@ -450,6 +450,12 @@ describe('Send tab with a template', () => {
     expect(bodies[0].templateId).toBeUndefined()
   })
 
+  it('counts a template with only empty-name variables as the server sends it', async () => {
+    await setup(template({ body: 'Hi {{ }}{{ | there }}!', variables: [] }))
+    expect(screen.queryByText(/Fill in the template/)).toBeNull()
+    expect(screen.getByText(/^9 characters/)).toBeTruthy()
+  })
+
   it('shows a default as the input placeholder and in the preview', async () => {
     const bodies = await setup(
       template({ body: 'Hi {{ name | there }}, order {{ order }} is ready' })
