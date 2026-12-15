@@ -112,7 +112,7 @@
     },
     "/api/v1/gateway/send-sms": {
       "post": {
-        "description": "Sends one message to one or more recipients from a phone on your account. deviceId is optional: without it textbee uses your default device, otherwise the enabled device with the most recent heartbeat. Every recipient counts as one message against your plan.",
+        "description": "Sends one message to one or more recipients from a phone on your account. deviceId is optional: without it textbee uses your default device, otherwise the enabled device with the most recent heartbeat. Every recipient counts as one message against your plan. Send the text in message, or send templateId and variables to use a saved template: textbee fills in the template before any other check, so the size and plan checks see the final text.",
         "operationId": "GatewayController_sendSMSDeviceless_v1",
         "parameters": [
           {
@@ -158,13 +158,16 @@
             }
           },
           "400": {
-            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, or the Idempotency-Key header is not valid."
+            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
           },
           "403": {
             "description": "This account cannot send or receive messages."
+          },
+          "404": {
+            "description": "templateId is not a template on your account: {\"message\":\"Template not found\"}."
           },
           "409": {
             "description": "An earlier request with this Idempotency-Key is still running, or stopped before it answered. Its messages may have been sent. Wait and retry with the same key within 24 hours of the first request. A retry after that, or a send with a new key, can send the messages twice."
@@ -570,7 +573,7 @@
     },
     "/api/v1/gateway/bulk-jobs": {
       "post": {
-        "description": "Creates a draft bulk send with one message template. Add the recipients with POST /gateway/bulk-jobs/{id}/rows, then start it with POST /gateway/bulk-jobs/{id}/start. Nothing is sent or counted against your plan before the start. A draft not started in 24 hours is deleted with its rows.",
+        "description": "Creates a draft bulk send with one message template: the text in messageTemplate, or a saved template by templateId. Add the recipients with POST /gateway/bulk-jobs/{id}/rows, then start it with POST /gateway/bulk-jobs/{id}/start. Nothing is sent or counted against your plan before the start. A draft not started in 24 hours is deleted with its rows.",
         "operationId": "BulkJobsController_create_v1",
         "parameters": [],
         "requestBody": {
@@ -595,13 +598,13 @@
             }
           },
           "400": {
-            "description": "messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device."
+            "description": "messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, both messageTemplate and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
           },
           "404": {
-            "description": "deviceId is not a device on your account."
+            "description": "deviceId is not a device on your account, or templateId is not a template on your account ({\"message\":\"Template not found\"})."
           }
         },
         "security": [
@@ -1102,6 +1105,177 @@
           }
         ],
         "summary": "Mark a conversation read",
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/api/v1/gateway/templates": {
+      "get": {
+        "description": "Your saved message templates, the last used first. Send one with templateId on POST /gateway/send-sms or POST /gateway/bulk-jobs.",
+        "operationId": "MessageTemplatesController_list_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The templates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTemplateListResponseDTO"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "List message templates",
+        "tags": [
+          "gateway"
+        ]
+      },
+      "post": {
+        "description": "Saves a message text to reuse. An account holds up to 100 templates, on every plan.",
+        "operationId": "MessageTemplatesController_create_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMessageTemplateInputDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The template was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTemplateResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "name is not 1 to 60 characters, or body is not 1 to 1,600 characters, or the account already has 100 templates: {\"message\":\"Template limit reached (100)\"}."
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          },
+          "409": {
+            "description": "You already have a template with this name: {\"message\":\"A template with this name already exists\"}."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "Create a message template",
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/api/v1/gateway/templates/{id}": {
+      "patch": {
+        "description": "Changes the name, the text, or both. Fields you omit keep their value. Sends made before the change keep their text.",
+        "operationId": "MessageTemplatesController_update_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Template id, from GET /gateway/templates.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMessageTemplateInputDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The template after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTemplateResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "name is not 1 to 60 characters, or body is not 1 to 1,600 characters, or neither name nor body was sent."
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          },
+          "404": {
+            "description": "No template with that id on your account: {\"message\":\"Template not found\"}."
+          },
+          "409": {
+            "description": "You already have a template with this name: {\"message\":\"A template with this name already exists\"}."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "Update a message template",
+        "tags": [
+          "gateway"
+        ]
+      },
+      "delete": {
+        "description": "Deletes the template. Messages already sent with it and bulk jobs already created with it are not changed.",
+        "operationId": "MessageTemplatesController_remove_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Template id, from GET /gateway/templates.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The template was deleted."
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          },
+          "404": {
+            "description": "No template with that id on your account: {\"message\":\"Template not found\"}."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "Delete a message template",
         "tags": [
           "gateway"
         ]
@@ -2161,11 +2335,6 @@
       "SendSMSRequestDTO": {
         "type": "object",
         "properties": {
-          "message": {
-            "type": "string",
-            "description": "Text of the message. Long messages are split by the carrier. At most 9000 bytes, counted in modified UTF-8, which differs from UTF-8 only in that a character outside the Basic Multilingual Plane, such as an emoji, counts as 6 bytes and U+0000 counts as 2. That is about 9000 Latin letters, 4500 Cyrillic, Greek or Arabic letters, or 3000 Chinese, Japanese or Korean characters. A longer message gets a 400 and is not sent.",
-            "example": "Your appointment is confirmed for Tuesday at 10am."
-          },
           "recipients": {
             "description": "Phone numbers or short codes to send to. Use international format (+ and country code) to reach another country. Local format works for numbers in the same country as the sending SIM. Values with letters are rejected. Each recipient is billed as one message.",
             "example": [
@@ -2215,10 +2384,41 @@
           "deviceId": {
             "type": "string",
             "description": "Device to send from. When omitted, uses your default device, or the enabled device with the most recent heartbeat."
+          },
+          "message": {
+            "type": "string",
+            "description": "Text of the message. Required unless templateId is sent. Long messages are split by the carrier. At most 9000 bytes, counted in modified UTF-8, which differs from UTF-8 only in that a character outside the Basic Multilingual Plane, such as an emoji, counts as 6 bytes and U+0000 counts as 2. That is about 9000 Latin letters, 4500 Cyrillic, Greek or Arabic letters, or 3000 Chinese, Japanese or Korean characters. A longer message gets a 400 and is not sent.",
+            "example": "Your appointment is confirmed for Tuesday at 10am."
+          },
+          "templateId": {
+            "type": "string",
+            "description": "Id of a saved template, from GET /gateway/templates. Send it in place of message: the message is the template text with its variables filled in. Sending both gets a 400. The template counts one use when the send is accepted.",
+            "example": "6762f0c2a1b2c3d4e5f60718"
+          },
+          "variables": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "nullable": true
+            },
+            "description": "Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty or null value, becomes empty text. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.",
+            "example": {
+              "name": "Alice",
+              "order_id": "A-1042"
+            }
           }
         },
         "required": [
-          "message",
           "recipients"
         ]
       },
@@ -3223,18 +3423,20 @@
           },
           "messageTemplate": {
             "type": "string",
-            "description": "Text of every message. {{ name }} is replaced with the value of the row variable name. A variable a row does not have, or has empty, becomes empty text. The text outside the variables must fit in 9000 bytes, and each filled-in message too.",
+            "description": "Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. A variable a row does not have, or has empty, becomes empty text. The text outside the variables must fit in 9000 bytes, and each filled-in message too.",
             "example": "Hi {{ name }}, your order {{ order_id }} is ready."
+          },
+          "templateId": {
+            "type": "string",
+            "description": "Id of a saved template, from GET /gateway/templates. Send it in place of messageTemplate: the job uses the template text as it is now, and later changes to the template do not change the job. The rows bring the variable values in vars. Sending both gets a 400. The template counts one use when the job is created.",
+            "example": "6762f0c2a1b2c3d4e5f60718"
           },
           "scheduledAt": {
             "type": "string",
             "description": "ISO 8601 time to send the messages. Must be in the future when the job is created and when it is started. Omit to send when the job starts.",
             "example": "2026-12-24T09:00:00Z"
           }
-        },
-        "required": [
-          "messageTemplate"
-        ]
+        }
       },
       "CreateBulkJobResponseDTO": {
         "type": "object",
@@ -3863,6 +4065,131 @@
         "required": [
           "contact"
         ]
+      },
+      "MessageTemplateDTO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Template id. Send it as templateId."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the template."
+          },
+          "body": {
+            "type": "string",
+            "description": "Text of the template."
+          },
+          "variables": {
+            "description": "Variable names in the text, in order of first use, each once.",
+            "example": [
+              "name",
+              "order_id"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lastUsedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When a send or bulk job last used the template. Null when it was never used."
+          },
+          "useCount": {
+            "type": "number",
+            "description": "How many sends and bulk jobs used the template.",
+            "example": 12
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "body",
+          "variables",
+          "lastUsedAt",
+          "useCount",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "MessageTemplateListResponseDTO": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "description": "Your templates, at most 100. The last used come first, templates never used come after, and equal ones sort by name.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageTemplateDTO"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "CreateMessageTemplateInputDTO": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Name of the template, 1 to 60 characters after spaces at the start and end are removed. Each name is used once per account.",
+            "example": "Order ready"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1600,
+            "description": "Text of the template, 1 to 1,600 characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. A variable with no value, or an empty value, becomes empty text.",
+            "example": "Hi {{ name }}, your order {{ order_id }} is ready for pickup."
+          }
+        },
+        "required": [
+          "name",
+          "body"
+        ]
+      },
+      "MessageTemplateResponseDTO": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MessageTemplateDTO"
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "UpdateMessageTemplateInputDTO": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Name of the template, 1 to 60 characters after spaces at the start and end are removed. Each name is used once per account. Omit it to keep the name.",
+            "example": "Order ready"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1600,
+            "description": "Text of the template, 1 to 1,600 characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. A variable with no value, or an empty value, becomes empty text. Omit it to keep the text.",
+            "example": "Hi {{ name }}, order {{ order_id }} is ready."
+          }
+        }
       },
       "DeviceEventPayloadDTO": {
         "type": "object",

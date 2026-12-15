@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import StepShell from './step-shell'
+import TemplatePicker from '../templates/template-picker'
+import SaveAsTemplateButton from '../templates/save-as-template-button'
 import type { BulkSendState } from './use-bulk-send'
 
 export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
@@ -53,7 +55,15 @@ export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
         )}
 
         <div className='space-y-1.5'>
-          <Label htmlFor='message-template'>Message template</Label>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <Label htmlFor='message-template'>Message template</Label>
+            <div className='flex items-center gap-1'>
+              {/* Copies the text only: a bulk send from here counts no
+                  template use, unlike POST /gateway/bulk-jobs with templateId */}
+              <TemplatePicker onPick={(t) => setTemplate(t.body)} />
+              <SaveAsTemplateButton text={template} />
+            </div>
+          </div>
           <Textarea
             id='message-template'
             ref={templateRef}

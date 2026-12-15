@@ -22,6 +22,7 @@ import {
 import { AuthGuard } from '../../auth/guards/auth.guard'
 import { batchRequestDetails } from '../batch-request'
 import { BulkJobsService, MAX_LIST_LIMIT } from './bulk-jobs.service'
+import { MessageTemplatesService } from '../templates/message-templates.service'
 import {
   AddBulkJobRowsInputDTO,
   AddBulkJobRowsResponseDTO,
@@ -58,12 +59,15 @@ const FINISHED_RESPONSE = {
 @Controller('gateway/bulk-jobs')
 @UseGuards(AuthGuard)
 export class BulkJobsController {
-  constructor(private readonly bulkJobs: BulkJobsService) {}
+  constructor(
+    private readonly bulkJobs: BulkJobsService,
+    private readonly templates: MessageTemplatesService,
+  ) {}
 
   @ApiOperation({
     summary: 'Create a bulk job',
     description:
-      'Creates a draft bulk send with one message template. Add the recipients with POST /gateway/bulk-jobs/{id}/rows, then start it with POST /gateway/bulk-jobs/{id}/start. Nothing is sent or counted against your plan before the start. A draft not started in 24 hours is deleted with its rows.',
+      'Creates a draft bulk send with one message template: the text in messageTemplate, or a saved template by templateId. Add the recipients with POST /gateway/bulk-jobs/{id}/rows, then start it with POST /gateway/bulk-jobs/{id}/start. Nothing is sent or counted against your plan before the start. A draft not started in 24 hours is deleted with its rows.',
   })
   @ApiResponse({
     status: 201,
@@ -73,21 +77,28 @@ export class BulkJobsController {
   @ApiResponse({
     status: 400,
     description:
-      'messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device.',
+      'messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, both messageTemplate and templateId were sent ({"message":"Send either message or templateId, not both"}), scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse({
     status: 404,
-    description: 'deviceId is not a device on your account.',
+    description:
+      'deviceId is not a device on your account, or templateId is not a template on your account ({"message":"Template not found"}).',
   })
   @Post()
   @HttpCode(HttpStatus.CREATED)
   async create(@Request() req, @Body() body: CreateBulkJobInputDTO) {
-    return this.bulkJobs.create(
+    const { body: input, templateId } = await this.templates.resolveBulkJob(
       req.user,
-      body ?? ({} as any),
+      body ?? ({} as CreateBulkJobInputDTO),
+    )
+    const job = await this.bulkJobs.create(
+      req.user,
+      input,
       batchRequestDetails(req),
     )
+    void this.templates.markUsed(req.user, templateId)
+    return job
   }
 
   @ApiOperation({

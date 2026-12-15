@@ -56,6 +56,7 @@ import {
   OfflineAlertsResponseDTO,
 } from './gateway.dto'
 import { GatewayService } from './gateway.service'
+import { MessageTemplatesService } from './templates/message-templates.service'
 import { batchRequestDetails } from './batch-request'
 import {
   IDEMPOTENCY_KEY_HEADER,
@@ -180,7 +181,10 @@ function parsePagination(query: {
 @ApiSecurity('x-api-key')
 @Controller('gateway')
 export class GatewayController {
-  constructor(private readonly gatewayService: GatewayService) {}
+  constructor(
+    private readonly gatewayService: GatewayService,
+    private readonly templates: MessageTemplatesService,
+  ) {}
 
   @UseGuards(AuthGuard)
   @ApiOperation({
@@ -458,7 +462,7 @@ export class GatewayController {
   @ApiOperation({
     summary: 'Send an SMS',
     description:
-      'Sends one message to one or more recipients from a phone on your account. deviceId is optional: without it textbee uses your default device, otherwise the enabled device with the most recent heartbeat. Every recipient counts as one message against your plan.',
+      'Sends one message to one or more recipients from a phone on your account. deviceId is optional: without it textbee uses your default device, otherwise the enabled device with the most recent heartbeat. Every recipient counts as one message against your plan. Send the text in message, or send templateId and variables to use a saved template: textbee fills in the template before any other check, so the size and plan checks see the final text.',
   })
   @ApiResponse({
     status: 200,
@@ -470,10 +474,15 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, or the Idempotency-Key header is not valid.',
+      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({"message":"Send either message or templateId, not both"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
+  @ApiResponse({
+    status: 404,
+    description:
+      'templateId is not a template on your account: {"message":"Template not found"}.',
+  })
   @ApiResponse({
     status: 429,
     description:
@@ -488,15 +497,21 @@ export class GatewayController {
   @Post('/send-sms')
   @HttpCode(HttpStatus.OK)
   async sendSMSDeviceless(@Request() req, @Body() body: SendSMSRequestDTO) {
+    // The template text is filled in first, so every send check sees it
+    const { body: smsData, templateId } = await this.templates.resolveSend(
+      req.user,
+      body ?? ({} as SendSMSRequestDTO),
+    )
     const device = await this.gatewayService.resolveSenderDevice(
       req.user,
-      body.deviceId,
+      smsData.deviceId,
     )
     const data = await this.gatewayService.sendSMS(
       device._id.toString(),
-      body,
+      smsData as SendSMSInputDTO,
       batchRequestDetails(req),
     )
+    void this.templates.markUsed(req.user, templateId)
     return { data }
   }
 

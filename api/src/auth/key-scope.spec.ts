@@ -10,6 +10,7 @@ import { BillingController } from '../billing/billing.controller'
 import { DeviceLinksController } from '../device-links/device-links.controller'
 import { GatewayController } from '../gateway/gateway.controller'
 import { GatewayService } from '../gateway/gateway.service'
+import { MessageTemplatesService } from '../gateway/templates/message-templates.service'
 import { IdempotencyKey } from '../gateway/schemas/idempotency-key.schema'
 import { NotificationsController } from '../notifications/notifications.controller'
 import { applyApiConventions } from '../openapi/swagger-config'
@@ -283,6 +284,10 @@ describe('sign-in key scope on every route', () => {
     // The routes a hand-made key reaches read these answers further
     gatewayService.resolveSenderDevice = jest.fn(async () => ({ _id: LINKED }))
     moduleRef.get(WebhookService).findWebhooksForUser = jest.fn(async () => [])
+    // A send without templateId keeps its body
+    moduleRef.get(MessageTemplatesService).resolveSend = jest.fn(
+      async (_user, body) => ({ body }),
+    )
 
     app = moduleRef.createNestApplication({ logger: false })
     applyApiConventions(app)

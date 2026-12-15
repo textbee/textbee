@@ -37,7 +37,7 @@ export type PreparedRows = {
   seenVariables: string[]
 }
 
-function cellText(value: unknown): string | undefined {
+export function cellText(value: unknown): string | undefined {
   if (typeof value === 'string') return value
   if (typeof value === 'number' && Number.isFinite(value)) {
     // Integers print in full, never as 1.2e+21

@@ -18,6 +18,9 @@ import { BULK_JOBS_QUEUE, BulkJobsService } from './bulk-jobs.service'
 import { BulkWaveControl } from './bulk-wave-control'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { BulkJobRow } from './schemas/bulk-job-row.schema'
+import { InMemoryModel } from '../../../test/in-memory-model'
+import { MessageTemplate } from '../templates/message-template.schema'
+import { MessageTemplatesService } from '../templates/message-templates.service'
 
 // The bulk job routes through the real Nest pipeline, so the status codes
 // and bodies a client sees are the ones checked.
@@ -29,6 +32,7 @@ describe('bulk job routes', () => {
   let app: INestApplication
   let models: ReturnType<typeof bulkJobModels>
   let device: Record<string, any>
+  let templates: InMemoryModel
   const queue = {
     add: jest.fn().mockResolvedValue({}),
     getJob: jest.fn().mockResolvedValue(null),
@@ -37,6 +41,7 @@ describe('bulk job routes', () => {
   beforeEach(async () => {
     models = bulkJobModels()
     device = models.devices.seed({ user: user._id, enabled: true })
+    templates = new InMemoryModel()
     const signedIn = {
       canActivate: (context: any) => {
         const req = context.switchToHttp().getRequest()
@@ -49,6 +54,8 @@ describe('bulk job routes', () => {
       providers: [
         BulkJobsService,
         BulkWaveControl,
+        MessageTemplatesService,
+        { provide: getModelToken(MessageTemplate.name), useValue: templates },
         { provide: getModelToken(BulkJob.name), useValue: models.jobs },
         { provide: getModelToken(BulkJobRow.name), useValue: models.rows },
         { provide: getModelToken(Device.name), useValue: models.devices },
@@ -184,5 +191,60 @@ describe('bulk job routes', () => {
     await api()
       .post(`/api/v1/gateway/bulk-jobs/${created.body.id}/start`)
       .expect(400, { message: 'Job has no valid rows' })
+  })
+
+  describe('with a saved template', () => {
+    it('creates the job from the template text and counts one use', async () => {
+      const template = templates.seed({
+        user: user._id,
+        name: 'Ready',
+        body: 'Hi {{ name }}, order ready',
+        useCount: 2,
+      })
+      const created = await api()
+        .post('/api/v1/gateway/bulk-jobs')
+        .send({ templateId: String(template._id) })
+        .expect(201)
+      const job = models.jobs.rows.find(
+        (row) => String(row._id) === created.body.id,
+      )
+      expect(job?.messageTemplate).toBe('Hi {{ name }}, order ready')
+      expect(job?.unknownVariables).toEqual(['name'])
+      expect(templates.rows[0].useCount).toBe(3)
+      expect(templates.rows[0].lastUsedAt).toBeInstanceOf(Date)
+    })
+
+    it('answers 404 for a template of another account', async () => {
+      const other = templates.seed({
+        user: new Types.ObjectId(),
+        name: 'Theirs',
+        body: 'Hi',
+      })
+      await api()
+        .post('/api/v1/gateway/bulk-jobs')
+        .send({ templateId: String(other._id) })
+        .expect(404, { message: 'Template not found' })
+      expect(models.jobs.rows).toHaveLength(0)
+    })
+
+    it('refuses messageTemplate and templateId together', async () => {
+      const template = templates.seed({ user: user._id, name: 'A', body: 'Hi' })
+      await api()
+        .post('/api/v1/gateway/bulk-jobs')
+        .send({ templateId: String(template._id), messageTemplate: 'Hi' })
+        .expect(400, {
+          message: 'Send either message or templateId, not both',
+        })
+      expect(templates.rows[0].useCount).toBeUndefined()
+    })
+
+    it('counts no use when the job is refused', async () => {
+      const template = templates.seed({ user: user._id, name: 'A', body: 'Hi' })
+      await api()
+        .post('/api/v1/gateway/bulk-jobs')
+        .send({ templateId: String(template._id), scheduledAt: 'soon' })
+        .expect(400)
+      expect(templates.rows[0].useCount).toBeUndefined()
+    })
   })
 })

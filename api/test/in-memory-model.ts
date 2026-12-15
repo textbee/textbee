@@ -173,6 +173,12 @@ export class InMemoryModel {
     })
   }
 
+  async deleteOne(filter: Row) {
+    const index = this.rows.findIndex((row) => matches(row, filter))
+    if (index >= 0) this.rows.splice(index, 1)
+    return { deletedCount: index >= 0 ? 1 : 0 }
+  }
+
   async countDocuments(filter: Row) {
     return this.rows.filter((row) => matches(row, filter)).length
   }

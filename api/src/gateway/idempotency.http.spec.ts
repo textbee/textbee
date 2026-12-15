@@ -6,6 +6,7 @@ import request from 'supertest'
 import { AuthGuard } from '../auth/guards/auth.guard'
 import { applyApiConventions } from '../openapi/swagger-config'
 import { GatewayController } from './gateway.controller'
+import { MessageTemplatesService } from './templates/message-templates.service'
 import { GatewayService } from './gateway.service'
 import { CanModifyDevice } from './guards/can-modify-device.guard'
 import { DeviceRouteThrottleGuard } from './guards/device-route-throttle.guard'
@@ -71,6 +72,14 @@ describe('Idempotency-Key on the send routes', () => {
       controllers: [GatewayController],
       providers: [
         { provide: GatewayService, useValue: gatewayService },
+        // A send without templateId keeps its body
+        {
+          provide: MessageTemplatesService,
+          useValue: {
+            resolveSend: async (_user: unknown, body: unknown) => ({ body }),
+            markUsed: async () => undefined,
+          },
+        },
         { provide: getModelToken(IdempotencyKey.name), useValue: model },
         IdempotencyInterceptor,
       ],

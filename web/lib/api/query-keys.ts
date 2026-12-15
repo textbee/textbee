@@ -13,6 +13,7 @@ export const queryKeys = {
   smsPermissionStatus: ['smsPermissionStatus'] as const,
   webhooks: ['webhooks'] as const,
   billingPlans: ['billingPlans'] as const,
+  messageTemplates: ['messageTemplates'] as const,
   // Per account: a tab that outlives a sign-out never reuses another
   // account's answer
   notificationFeed: (userId: string) => ['notificationFeed', userId] as const,

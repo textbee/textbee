@@ -1,4 +1,9 @@
-import { ApiProperty, getSchemaPath } from '@nestjs/swagger'
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  getSchemaPath,
+  OmitType,
+} from '@nestjs/swagger'
 import { SMSType } from './sms-type.enum'
 import { SIM_SELECTIONS } from './sim-report'
 
@@ -470,7 +475,10 @@ export class SendBulkSMSInputDTO {
   messages: SMSData[]
 }
 
-export class SendSMSRequestDTO extends SendSMSInputDTO {
+// message is optional here: templateId can take its place
+export class SendSMSRequestDTO extends OmitType(SendSMSInputDTO, [
+  'message',
+] as const) {
   @ApiProperty({
     type: String,
     required: false,
@@ -478,6 +486,36 @@ export class SendSMSRequestDTO extends SendSMSInputDTO {
       'Device to send from. When omitted, uses your default device, or the enabled device with the most recent heartbeat.',
   })
   deviceId?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Text of the message. Required unless templateId is sent. Long messages are split by the carrier. At most 9000 bytes, counted in modified UTF-8, which differs from UTF-8 only in that a character outside the Basic Multilingual Plane, such as an emoji, counts as 6 bytes and U+0000 counts as 2. That is about 9000 Latin letters, 4500 Cyrillic, Greek or Arabic letters, or 3000 Chinese, Japanese or Korean characters. A longer message gets a 400 and is not sent.',
+    example: 'Your appointment is confirmed for Tuesday at 10am.',
+  })
+  message?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Id of a saved template, from GET /gateway/templates. Send it in place of message: the message is the template text with its variables filled in. Sending both gets a 400. The template counts one use when the send is accepted.',
+    example: '6762f0c2a1b2c3d4e5f60718',
+  })
+  templateId?: string
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: {
+      oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }],
+      nullable: true,
+    },
+    description:
+      'Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty or null value, becomes empty text. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.',
+    example: { name: 'Alice', order_id: 'A-1042' },
+  })
+  variables?: Record<string, string | number | boolean | null>
 }
 
 export class SendBulkSMSRequestDTO extends SendBulkSMSInputDTO {
