@@ -11,6 +11,7 @@ import { DeviceLinksController } from '../device-links/device-links.controller'
 import { GatewayController } from '../gateway/gateway.controller'
 import { GatewayService } from '../gateway/gateway.service'
 import { MessageTemplatesService } from '../gateway/templates/message-templates.service'
+import { MessageTemplatesController } from '../gateway/templates/message-templates.controller'
 import { IdempotencyKey } from '../gateway/schemas/idempotency-key.schema'
 import { NotificationsController } from '../notifications/notifications.controller'
 import { applyApiConventions } from '../openapi/swagger-config'
@@ -98,6 +99,10 @@ describe('appConnectionKeyAllows', () => {
         'GET /gateway/messages',
         'GET /gateway/devices',
         'GET /billing/usage',
+        'GET /gateway/templates',
+        'POST /gateway/templates',
+        'PATCH /gateway/templates/:id',
+        'DELETE /gateway/templates/:id',
         'GET /webhooks',
         'GET /webhooks/:webhookId',
         'POST /webhooks',
@@ -111,6 +116,10 @@ describe('appConnectionKeyAllows', () => {
     ['GET', '/gateway/messages'],
     ['GET', '/gateway/devices'],
     ['GET', '/billing/usage'],
+    ['GET', '/gateway/templates'],
+    ['POST', '/gateway/templates'],
+    ['PATCH', '/gateway/templates/:id'],
+    ['DELETE', '/gateway/templates/:id'],
     ['GET', '/webhooks'],
     ['GET', '/webhooks/:webhookId'],
     ['POST', '/webhooks'],
@@ -136,9 +145,23 @@ describe('appConnectionKeyAllows', () => {
     ['POST', '/gateway/devices'],
     ['GET', '/gateway/stats'],
     ['PUT', '/gateway/send-sms'],
+    ['PUT', '/gateway/templates/:id'],
+    ['GET', '/gateway/templates/:id'],
   ])('refuses %s %s with the app text', (method, path) => {
     expect(appConnectionKeyAllows(req(method, path))).toBe(false)
     expect(refusal(method, path)).toEqual({ status: 403, body: APP_CONNECTION_SCOPE_ERROR })
+  })
+
+  it.each([
+    ['GET', '/gateway/templates'],
+    ['POST', '/gateway/templates'],
+    ['PATCH', '/gateway/templates/:id'],
+    ['DELETE', '/gateway/templates/:id'],
+  ])('lets %s %s through, with or without a version', (method, path) => {
+    for (const prefix of ['', '/api/v1', '/api/v2']) {
+      const route = { path: `${prefix}${path}` }
+      expect(appConnectionKeyAllows({ method, route })).toBe(true)
+    }
   })
 
   it('refuses a request whose matched route is unknown', () => {
@@ -148,7 +171,7 @@ describe('appConnectionKeyAllows', () => {
 
   it('says what the key is for, not the phone text', () => {
     expect(APP_CONNECTION_SCOPE_ERROR).toEqual({
-      error: 'This key works only for SMS, messages, devices, plan usage and webhooks.',
+      error: 'This key works only for SMS, messages, devices, templates, plan usage and webhooks.',
       code: 'KEY_SCOPE',
     })
   })
@@ -169,6 +192,7 @@ describe('sign-in key scope on every route', () => {
     BillingController,
     DeviceLinksController,
     GatewayController,
+    MessageTemplatesController,
     NotificationsController,
     SupportController,
     WebhookController,
@@ -218,10 +242,15 @@ describe('sign-in key scope on every route', () => {
   const routes: Route[] = []
   for (const controller of CONTROLLERS) {
     const base = Reflect.getMetadata(PATH_METADATA, controller)
+    const classGuards: unknown[] =
+      Reflect.getMetadata(GUARDS_METADATA, controller) ?? []
     for (const name of Object.getOwnPropertyNames(controller.prototype)) {
       const handler = controller.prototype[name]
       if (name === 'constructor' || typeof handler !== 'function') continue
-      const guards: unknown[] = Reflect.getMetadata(GUARDS_METADATA, handler) ?? []
+      const guards: unknown[] = [
+        ...classGuards,
+        ...(Reflect.getMetadata(GUARDS_METADATA, handler) ?? []),
+      ]
       if (!guards.includes(AuthGuard)) continue
       const paths = Reflect.getMetadata(PATH_METADATA, handler)
       const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler)]
@@ -393,6 +422,17 @@ describe('sign-in key scope on every route', () => {
     ['POST', '/webhooks'],
     ['PATCH', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
   ])('lets an app connection key call %s %s', async (method, path) => {
+    const res = await call(method, path, 'txb_app')
+    expect(res.status).toBeLessThan(400)
+    expect(res.body?.code).not.toBe('KEY_SCOPE')
+  })
+
+  it.each([
+    ['GET', '/gateway/templates'],
+    ['POST', '/gateway/templates'],
+    ['PATCH', '/gateway/templates/665f1c2ab3d4e5f6a7b8c9ff'],
+    ['DELETE', '/gateway/templates/665f1c2ab3d4e5f6a7b8c9ff'],
+  ])('lets an app key manage templates: %s %s', async (method, path) => {
     const res = await call(method, path, 'txb_app')
     expect(res.status).toBeLessThan(400)
     expect(res.body?.code).not.toBe('KEY_SCOPE')

@@ -22,6 +22,7 @@ export const TEXT = {
     'Read your sent and received messages',
     'See your devices',
     'See your plan and usage',
+    'Add, change and delete message templates',
     'Add and change webhooks',
   ],
   cannotDo: 'It cannot change your account, billing or API keys.',
