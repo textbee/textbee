@@ -15,6 +15,7 @@ import type { BulkSendState } from './use-bulk-send'
 export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
   const {
     plan,
+    hasFile,
     selectedDevice,
     composed,
     sendBulk,
@@ -57,7 +58,9 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
             </p>
           ) : (
             <p className='text-muted-foreground'>
-              No recipients yet. Upload your file in step 1.
+              {hasFile
+                ? 'No usable phone numbers yet. Check the phone column in step 2.'
+                : 'No recipients yet. Upload your file in step 1.'}
             </p>
           )}
           {plan.excluded.length > 0 && (
