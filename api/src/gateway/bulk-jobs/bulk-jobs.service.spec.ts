@@ -138,6 +138,7 @@ describe('BulkJobsService', () => {
         },
         'messageTemplate has 101 variables. The limit is 100.',
       ],
+      [{ strictVariables: 'yes' }, 'strictVariables must be true or false'],
     ])('refuses %j', async (input, message) => {
       expect(await failure(createJob(input))).toEqual({
         status: 400,
@@ -240,6 +241,43 @@ describe('BulkJobsService', () => {
       expect((await service.get(user, id)).data.unknownVariables).toEqual([
         'city',
       ])
+    })
+
+    it('never counts a variable with a default as unknown', async () => {
+      const { id } = await createJob({
+        messageTemplate: 'Hi {{ name | there }} {{ city }}',
+      })
+      expect(jobRow(id).unknownVariables).toEqual(['city'])
+      expect(jobRow(id).strictVariables).toBeUndefined()
+    })
+
+    it('leaves out rows that miss a value with strictVariables', async () => {
+      const { id } = await createJob({
+        messageTemplate: 'Hi {{ name }} {{ city | here }}',
+        strictVariables: true,
+      })
+      expect(jobRow(id).strictVariables).toBe(true)
+
+      const result = await service.addRows(user, id, [
+        { phone: '+15550100123', vars: { name: 'Ada' } },
+        { phone: '+15550100124', vars: { name: '' } },
+        { phone: '+15550100125' },
+      ])
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          accepted: 1,
+          invalid: [
+            { index: 1, reason: 'No value for name' },
+            { index: 2, reason: 'No value for name' },
+          ],
+        }),
+      )
+      expect(jobRow(id)).toEqual(
+        expect.objectContaining({ validRows: 1, invalidRows: 2 }),
+      )
+      expect(models.rows.rows).toHaveLength(1)
+      expect((await service.get(user, id)).data.strictVariables).toBe(true)
     })
 
     it('renders {{ constructor }} as empty text', async () => {

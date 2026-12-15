@@ -474,7 +474,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({"message":"Send either message or templateId, not both"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes.',
+      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({"message":"Send either message or templateId, not both"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes, strictVariables is sent with templateId and is not true or false, or strictVariables is true and a variable without a default has no value ({"message":"strictVariables is on and these template variables have no value: name"}).',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)

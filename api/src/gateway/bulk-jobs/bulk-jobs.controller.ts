@@ -77,7 +77,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 400,
     description:
-      'messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, both messageTemplate and templateId were sent ({"message":"Send either message or templateId, not both"}), scheduledAt is not a future ISO 8601 time, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device.',
+      'messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, both messageTemplate and templateId were sent ({"message":"Send either message or templateId, not both"}), scheduledAt is not a future ISO 8601 time, strictVariables is not true or false, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse({

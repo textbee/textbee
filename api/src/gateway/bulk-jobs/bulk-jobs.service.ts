@@ -19,7 +19,11 @@ import {
 import { BulkJob } from './schemas/bulk-job.schema'
 import { BulkJobRow } from './schemas/bulk-job-row.schema'
 import { MAX_ROWS_PER_CALL, prepareRows, rowVarsError } from './bulk-job-rows'
-import { MAX_TEMPLATE_VARIABLES, templateVariables } from './bulk-template'
+import {
+  MAX_TEMPLATE_VARIABLES,
+  requiredVariables,
+  templateVariables,
+} from './bulk-template'
 import {
   ACTIVE_STATUSES,
   BULK_JOB_ERRORS,
@@ -59,6 +63,7 @@ export type CreateBulkJobInput = {
   simSubscriptionId?: number | string
   messageTemplate?: string
   scheduledAt?: string
+  strictVariables?: boolean
 }
 
 type BatchCounts = Partial<
@@ -162,6 +167,7 @@ export function presentBulkJob(
     ...(detail && {
       messageTemplate: job.messageTemplate,
       unknownVariables: job.unknownVariables ?? [],
+      strictVariables: job.strictVariables === true,
     }),
   }
 }
@@ -202,6 +208,10 @@ export class BulkJobsService {
       )
     }
     const scheduledAt = parseScheduledAt(input.scheduledAt)
+    const strict = input.strictVariables
+    if (strict != null && typeof strict !== 'boolean') {
+      badRequest('strictVariables must be true or false')
+    }
 
     const device = await this.gatewayService.resolveSenderDevice(
       user,
@@ -220,7 +230,9 @@ export class BulkJobsService {
             simSubscriptionId: sim.stored.simSubscriptionId,
           }),
       messageTemplate: template,
-      unknownVariables: variables,
+      // A variable with a default is never unknown
+      unknownVariables: requiredVariables(template),
+      ...(strict && { strictVariables: true }),
       ...(scheduledAt && { scheduledAt }),
       status: 'draft',
       // Set here: the rows call filter compares it
@@ -311,6 +323,7 @@ export class BulkJobsService {
       .lean()
     const prepared = prepareRows(rows, {
       template: job.messageTemplate,
+      strict: job.strictVariables === true,
       countryIso: simCountryIso(device as any, {
         simSlotIndex: job.simSlotIndex,
         simSubscriptionId: job.simSubscriptionId,

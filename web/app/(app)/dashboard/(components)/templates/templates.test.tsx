@@ -395,8 +395,8 @@ describe('Save as template', () => {
 describe('Send tab with a template', () => {
   const sendUrl = `${API_BASE_URL}${ApiEndpoints.gateway.sendSMS()}`
 
-  const setup = async () => {
-    serveList([template()])
+  const setup = async (picked = template()) => {
+    serveList([picked])
     const bodies: any[] = []
     server.use(
       http.post(sendUrl, async ({ request }) => {
@@ -448,5 +448,25 @@ describe('Send tab with a template', () => {
       expect.objectContaining({ message: 'Hi Ada, order  is ready!' })
     )
     expect(bodies[0].templateId).toBeUndefined()
+  })
+
+  it('counts a template with only empty-name variables as the server sends it', async () => {
+    await setup(template({ body: 'Hi {{ }}{{ | there }}!', variables: [] }))
+    expect(screen.queryByText(/Fill in the template/)).toBeNull()
+    expect(screen.getByText(/^9 characters/)).toBeTruthy()
+  })
+
+  it('shows a default as the input placeholder and in the preview', async () => {
+    const bodies = await setup(
+      template({ body: 'Hi {{ name | there }}, order {{ order }} is ready' })
+    )
+    expect(screen.getByLabelText('name').getAttribute('placeholder')).toBe('there')
+    await userEvent.type(screen.getByLabelText('order'), '42')
+    expect(screen.getByText('Hi there, order 42 is ready')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /Send message/ }))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toEqual(
+      expect.objectContaining({ templateId: 'tpl_1', variables: { order: '42' } })
+    )
   })
 })
