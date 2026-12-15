@@ -6,6 +6,7 @@ import { Model } from 'mongoose'
 import { SMS } from '../schemas/sms.schema'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
 import { BulkJob } from './schemas/bulk-job.schema'
+import { SEND_JOB_TIMEOUT_MS } from '../queue/send-timeout'
 import { BULK_JOBS_QUEUE, enqueueUnpark } from './bulk-jobs.queue'
 import {
   PARKED,
@@ -16,6 +17,11 @@ import {
 } from './bulk-sms-state'
 
 export type WaveDecision = 'send' | 'cancel' | 'park'
+
+// A wave whose park or cancel write failed comes back this much later, up
+// to this many times, so its rows never wait unheld
+export const WAVE_RETRY_MS = 60_000
+export const MAX_WAVE_RETRIES = 30
 
 /**
  * What a bulk job wave does when it comes up. A cancelled or failed job
@@ -50,13 +56,14 @@ export class BulkWaveControl {
     @InjectModel(SMS.name) private smsModel: Model<SMS>,
     @InjectQueue(BULK_JOBS_QUEUE) private bulkJobsQueue: Queue,
     private batchStatus: SmsBatchStatusService,
+    @InjectQueue('sms') private smsQueue: Queue,
   ) {}
 
   /**
    * Applies the job's state to a wave before it is pushed. A parked or
-   * cancelled wave ends here and adds no queue job. An unread state parks
-   * the wave, and a failed park still holds it back: the stall sweep queues
-   * parked rows again, and the status sweep ends rows it never reaches.
+   * cancelled wave ends here. An unread state parks the wave. A failed park
+   * or cancel write still holds the wave back, and the wave comes back
+   * later to try again.
    */
   async apply(
     data: Record<string, any>,
@@ -97,9 +104,34 @@ export class BulkWaveControl {
       this.logger.warn(
         `Bulk job ${data.bulkJobId} wave ${decision} failed: ${error?.message}`,
       )
+      await this.retryLater(data)
       return decision
     }
     return decision
+  }
+
+  // The device time of the first try was given back, so the copy holds none
+  private async retryLater(data: Record<string, any>) {
+    const tries = Number(data.bulkRetry ?? 0)
+    if (tries >= MAX_WAVE_RETRIES) return
+    try {
+      await this.smsQueue.add(
+        'send-sms',
+        { ...data, inDeviceBacklog: false, bulkRetry: tries + 1 },
+        {
+          priority: 1,
+          attempts: 1,
+          delay: WAVE_RETRY_MS,
+          timeout: SEND_JOB_TIMEOUT_MS,
+          removeOnComplete: { age: 24 * 3600 },
+          removeOnFail: { age: 72 * 3600 },
+        },
+      )
+    } catch (error) {
+      this.logger.warn(
+        `Bulk job ${data.bulkJobId} wave retry not queued: ${error?.message}`,
+      )
+    }
   }
 
   /**
@@ -107,7 +139,10 @@ export class BulkWaveControl {
    * again. Only rows still held by that wave's run token.
    */
   async returnRows(bulkJobId: unknown, ids: string[], token: string) {
-    const result = await this.smsModel.updateMany(
+    // The flag first: a spare flag costs one empty sweep, a missing one
+    // hides the rows
+    await this.markParked(bulkJobId)
+    await this.smsModel.updateMany(
       { _id: { $in: ids }, [WAVE_RUN]: token, status: 'pending' } as any,
       {
         $set: {
@@ -117,7 +152,6 @@ export class BulkWaveControl {
         $unset: { [WAVE_RUN]: 1 },
       },
     )
-    if ((result?.modifiedCount ?? 0) > 0) await this.markParked(bulkJobId)
   }
 
   // Cancels messages no wave pushed. Returns how many changed.
@@ -138,14 +172,11 @@ export class BulkWaveControl {
   // A new park also ends an earlier resume's claim, so that resume cannot
   // clear it
   private async parkRows(bulkJobId: unknown, ids: string[], now: number) {
-    const result = await this.smsModel.updateMany(
-      { _id: { $in: ids }, ...UNSENT } as any,
-      {
-        $set: { [PARKED]: true, dispatchDueAt: new Date(now + PARKED_DUE_MS) },
-        $unset: { [UNPARK_RUN]: 1 },
-      },
-    )
-    if ((result?.modifiedCount ?? 0) > 0) await this.markParked(bulkJobId)
+    await this.markParked(bulkJobId)
+    await this.smsModel.updateMany({ _id: { $in: ids }, ...UNSENT } as any, {
+      $set: { [PARKED]: true, dispatchDueAt: new Date(now + PARKED_DUE_MS) },
+      $unset: { [UNPARK_RUN]: 1 },
+    })
   }
 
   private markParked(bulkJobId: unknown) {

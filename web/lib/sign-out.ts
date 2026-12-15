@@ -49,7 +49,7 @@ export async function signOutTo(
   }
   if (signedOut || loadOnFailure) {
     forgetFeedCopies()
-    forgetDrafts(window.localStorage)
+    forgetDrafts()
     loadPage(safeRedirect(path, window.location.origin) ?? Routes.login)
   }
   return signedOut

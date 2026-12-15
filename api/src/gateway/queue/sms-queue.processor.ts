@@ -185,7 +185,13 @@ export class SmsQueueProcessor {
     // or one a repeated wave carries is never pushed.
     if (job.data?.bulkJobId && !ownership) {
       const queuedCount = fcmMessages.length
-      fcmMessages = await this.takeBulkRows(job.data.bulkJobId, fcmMessages)
+      try {
+        fcmMessages = await this.takeBulkRows(job.data.bulkJobId, fcmMessages)
+      } catch (error) {
+        // Nothing was pushed: give back the wave's device time
+        await this.releaseDeviceBacklog(job, device, queuedCount)
+        throw error
+      }
       await this.releaseDeviceBacklog(job, device, queuedCount - fcmMessages.length)
       if (fcmMessages.length === 0) {
         await this.batchStatus.refresh([smsBatchId])

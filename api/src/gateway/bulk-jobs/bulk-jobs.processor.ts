@@ -12,7 +12,7 @@ import { resolveSendDelaySeconds } from '../queue/dispatch-pacing'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { BulkJobRow } from './schemas/bulk-job-row.schema'
 import { renderTemplate } from './bulk-template'
-import { BulkJobsService, DEVICE_GONE } from './bulk-jobs.service'
+import { BulkJobsService, DEVICE_GONE, ROWS_GONE } from './bulk-jobs.service'
 import {
   BULK_JOBS_QUEUE,
   ChunkData,
@@ -56,12 +56,11 @@ export class BulkJobsProcessor {
     )
   }
 
-  // Queues the next chunk of a resumed job's parked messages
+  // Queues the next chunk of a resumed job's parked messages. A failure
+  // never fails the job: the rows stay parked and the stall sweep retries.
   @Process({ name: UNPARK_JOB, concurrency: 2 })
   async handleUnpark(queueJob: Job<{ jobId: string }>) {
-    return this.failOnLastAttempt(queueJob, () =>
-      this.unparkChunk(queueJob.data.jobId),
-    )
+    return this.unparkChunk(queueJob.data.jobId)
   }
 
   // only names the chunk that must still be current for the failure to count
@@ -130,6 +129,11 @@ export class BulkJobsProcessor {
             )
             .lean()
 
+    if (rows.length === 0 && left > 0) {
+      // Rows of an active job never expire, so this is a loss: say so
+      await this.bulkJobs.fail(job._id, ROWS_GONE)
+      return { queued: 0, done: true }
+    }
     if (rows.length === 0) {
       await this.bulkJobModel.updateOne(
         { _id: job._id, materializedAt: { $exists: false } },
@@ -141,6 +145,7 @@ export class BulkJobsProcessor {
     }
 
     const smsIds = await this.assignSmsIds(rows)
+    const last = rows[rows.length - 1]._id
     let queued: number
     try {
       queued = await this.gatewayService.queueBulkJobMessages({
@@ -161,24 +166,20 @@ export class BulkJobsProcessor {
         })),
       })
     } catch (error) {
-      await this.endIfStopped(job._id).catch(() => undefined)
+      // Rows stored before the error are counted, so an ended job shows
+      // each recipient once
+      if (await this.endIfStopped(job._id).catch(() => false)) {
+        const stored = await this.smsModel
+          .countDocuments({ _id: { $in: [...smsIds.values()] } } as any)
+          .catch(() => 0)
+        await this.moveCursor(job, last, stored).catch(() => undefined)
+      }
       throw error
     }
+    const moved = await this.moveCursor(job, last, rows.length)
     // A cancel or a failure during the insert swept before these rows
     // existed: end them here, so they never count or go out
     if (await this.endIfStopped(job._id)) return { queued: 0, done: true }
-
-    const last = rows[rows.length - 1]._id
-    // The chain read with the cursor move: a resume during this chunk saw
-    // the old cursor and its chunk is dropped, so this one carries on under
-    // the new chain
-    const moved: any = await this.bulkJobModel
-      .findOneAndUpdate(
-        { _id: job._id, cursor: job.cursor ?? { $exists: false } },
-        { $set: { cursor: last }, $inc: { queuedRows: rows.length } },
-        { returnDocument: 'after' },
-      )
-      .lean()
     await this.markRunning(job._id)
     await this.bulkJobs.enqueueChunk(
       String(job._id),
@@ -275,6 +276,19 @@ export class BulkJobsProcessor {
       String(ids[ids.length - 1]),
     )
     return { queued: taken.length, done: false }
+  }
+
+  // The chain read with the cursor move: a resume during this chunk saw
+  // the old cursor and its chunk is dropped, so this one carries on under
+  // the new chain
+  private moveCursor(job: any, last: Types.ObjectId, count: number) {
+    return this.bulkJobModel
+      .findOneAndUpdate(
+        { _id: job._id, cursor: job.cursor ?? { $exists: false } },
+        { $set: { cursor: last }, $inc: { queuedRows: count } },
+        { returnDocument: 'after' },
+      )
+      .lean<any>()
   }
 
   private async endIfStopped(jobId: Types.ObjectId): Promise<boolean> {

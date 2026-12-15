@@ -1141,9 +1141,11 @@ export class GatewayService {
     }
   }
 
+  // strict: a failed write throws instead of being logged
   private async failUnsentMessages(
     filter: Record<string, unknown>,
     errorMessage: string,
+    strict = false,
   ): Promise<void> {
     try {
       const failedAt = new Date()
@@ -1164,6 +1166,7 @@ export class GatewayService {
         { updatePipeline: true },
       )
     } catch (error) {
+      if (strict) throw error
       console.error('failed to mark unsent messages as failed', error)
     }
   }
@@ -1307,7 +1310,6 @@ export class GatewayService {
     }>,
     run: QueueRun,
     jobData?: Record<string, unknown>,
-    scheduledOffsetMs = 0,
   ): Promise<{
     queuedAt: number
     multiWave: boolean
@@ -1349,9 +1351,7 @@ export class GatewayService {
         group.messages.length,
         delayMs,
         device.smsSendDelaySeconds,
-        delayMs === undefined
-          ? run.reservation.pacingDelayMs
-          : scheduledOffsetMs,
+        delayMs === undefined ? run.reservation.pacingDelayMs : 0,
       )
       await this.stampDispatchDueAt(group.smsIds, plan, queuedAt)
       plannedGroups.push({ messages: group.messages, delayMs, plan })
@@ -1439,10 +1439,15 @@ export class GatewayService {
   }
 
   /** Fails the messages of a bulk job that no wave pushed. */
-  async failBulkJobMessages(smsBatchId: Types.ObjectId, errorMessage: string) {
+  async failBulkJobMessages(
+    smsBatchId: Types.ObjectId,
+    errorMessage: string,
+    strict = false,
+  ) {
     await this.failUnsentMessages(
       { smsBatch: smsBatchId, ...UNSENT },
       errorMessage,
+      strict,
     )
   }
 
@@ -1452,12 +1457,14 @@ export class GatewayService {
   ): Promise<void> {
     if (messages.length === 0) return
     const { device, smsBatchId, sim } = input
-    const scheduledTime =
-      input.scheduledAt && input.scheduledAt.getTime() > Date.now()
-        ? input.scheduledAt.getTime()
-        : undefined
+    // A chunk starts after the chunks before it. Once that time is past, it
+    // goes now, paced by the device backlog.
+    const startAt = input.scheduledAt
+      ? input.scheduledAt.getTime() + (input.scheduledOffsetMs ?? 0)
+      : 0
+    const scheduledTime = startAt > Date.now() ? startAt : undefined
     const scheduledAt =
-      scheduledTime === undefined ? undefined : input.scheduledAt.toISOString()
+      scheduledTime === undefined ? undefined : new Date(scheduledTime).toISOString()
     const entries = messages.map((entry) => ({
       smsId: entry.smsId,
       scheduledTime,
@@ -1478,7 +1485,6 @@ export class GatewayService {
         entries,
         run,
         { bulkJobId: input.bulkJobId },
-        input.scheduledOffsetMs,
       )
     } catch (e) {
       // The rows stay pending for the next try of the chunk

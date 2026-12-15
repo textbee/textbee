@@ -458,7 +458,16 @@ describe('BillingService - canPerformAction account checks', () => {
 
       await expect(
         service.canPerformAction(userId, 'bulk_send_sms', 10, 40),
-      ).rejects.toMatchObject({ status: 429 })
+      ).rejects.toMatchObject({
+        status: 429,
+        response: {
+          message: expect.stringContaining(
+            'Your other bulk sends that are running or paused still have 40 messages to send',
+          ),
+        },
+      })
+      // No limit was used, so there is no limit notice or email
+      expect(mockBillingNotifications.notifyOnce).not.toHaveBeenCalled()
     })
 
     it('counts every row when the cancelled count cannot be read', async () => {

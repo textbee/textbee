@@ -59,9 +59,11 @@ export function clearDraft(storage: Storage, userId: string) {
   }
 }
 
-// At sign-out: the next account in this browser sees no draft
-export function forgetDrafts(storage: globalThis.Storage) {
+// At sign-out: the next account in this browser sees no draft. Blocked
+// storage throws on access, so that is inside the try too.
+export function forgetDrafts() {
   try {
+    const storage = window.localStorage
     for (const key of Object.keys(storage)) {
       if (key.startsWith(DRAFT_PREFIX)) storage.removeItem(key)
     }

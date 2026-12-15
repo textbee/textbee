@@ -1,6 +1,11 @@
 import { Types } from 'mongoose'
 import { BulkFakeModel } from '../../../test/bulk-job-fakes'
-import { BulkWaveControl, decideWave } from './bulk-wave-control'
+import {
+  BulkWaveControl,
+  MAX_WAVE_RETRIES,
+  WAVE_RETRY_MS,
+  decideWave,
+} from './bulk-wave-control'
 import { PARKED, UNPARK_RUN, WAVE_RUN } from './bulk-sms-state'
 
 const wave = (
@@ -33,6 +38,7 @@ describe('BulkWaveControl', () => {
   let jobs: BulkFakeModel
   let sms: BulkFakeModel
   let queue: { add: jest.Mock }
+  let smsQueue: { add: jest.Mock }
   let batchStatus: { refresh: jest.Mock }
   let control: BulkWaveControl
 
@@ -40,12 +46,14 @@ describe('BulkWaveControl', () => {
     jobs = new BulkFakeModel()
     sms = new BulkFakeModel()
     queue = { add: jest.fn().mockResolvedValue({}) }
+    smsQueue = { add: jest.fn().mockResolvedValue({}) }
     batchStatus = { refresh: jest.fn().mockResolvedValue(undefined) }
     control = new BulkWaveControl(
       jobs as any,
       sms as any,
       queue as any,
       batchStatus as any,
+      smsQueue as any,
     )
   })
 
@@ -138,12 +146,35 @@ describe('BulkWaveControl', () => {
     expect(sms.rows[0].status).toBe('pending')
   })
 
-  it('holds back a paused wave whose park write fails', async () => {
+  it('holds back a paused wave whose park write fails, and tries it again later', async () => {
     const job = jobs.seed({ status: 'paused' })
     jest.spyOn(sms, 'updateMany').mockRejectedValue(new Error('down'))
-    expect(await control.apply(wave([], { bulkJobId: String(job._id) }))).toBe(
-      'park',
+    const data = wave([], {
+      bulkJobId: String(job._id),
+      inDeviceBacklog: true,
+    })
+
+    expect(await control.apply(data)).toBe('park')
+
+    // The flag is written first, so the sweep finds the job either way
+    expect(jobs.rows[0].hasParked).toBe(true)
+    expect(smsQueue.add).toHaveBeenCalledWith(
+      'send-sms',
+      { ...data, inDeviceBacklog: false, bulkRetry: 1 },
+      expect.objectContaining({ delay: WAVE_RETRY_MS, attempts: 1 }),
     )
+  })
+
+  it('stops trying a wave again after the last retry', async () => {
+    const job = jobs.seed({ status: 'cancelled' })
+    jest.spyOn(sms, 'updateMany').mockRejectedValue(new Error('down'))
+
+    expect(
+      await control.apply(
+        wave([], { bulkJobId: String(job._id), bulkRetry: MAX_WAVE_RETRIES }),
+      ),
+    ).toBe('cancel')
+    expect(smsQueue.add).not.toHaveBeenCalled()
   })
 
   it('holds back a paused wave whose parked flag write fails', async () => {
@@ -200,6 +231,14 @@ describe('BulkWaveControl', () => {
     expect(sms.rows[0][PARKED]).toBe(true)
     expect(sms.rows[1][WAVE_RUN]).toBe('w2')
     expect(sms.rows[1][PARKED]).toBeUndefined()
+    expect(jobs.rows[0].hasParked).toBe(true)
+  })
+
+  it('sets the job flag before it returns rows', async () => {
+    const job = jobs.seed({ status: 'running' })
+    jest.spyOn(sms, 'updateMany').mockRejectedValue(new Error('down'))
+
+    await expect(control.returnRows(job._id, [], 'w1')).rejects.toThrow('down')
     expect(jobs.rows[0].hasParked).toBe(true)
   })
 })

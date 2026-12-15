@@ -2,6 +2,7 @@ import { Types } from 'mongoose'
 import { bulkJobModels } from '../../../test/bulk-job-fakes'
 import { BulkJobsProcessor, CHUNK_SIZE } from './bulk-jobs.processor'
 import { PARKED, PARKED_DUE_MS, UNPARK_RUN } from './bulk-sms-state'
+import { ROWS_GONE } from './bulk-jobs.service'
 
 describe('BulkJobsProcessor', () => {
   let models: ReturnType<typeof bulkJobModels>
@@ -442,6 +443,9 @@ describe('BulkJobsProcessor', () => {
       expect.objectContaining({ status: 'cancelled', smsBatch: batchId }),
     )
     expect(bulkJobs.enqueueChunk).not.toHaveBeenCalled()
+    // Counted as queued, so the ended rows are not counted a second time
+    expect(models.jobs.rows[0].queuedRows).toBe(2)
+    expect(models.jobs.rows[0].cursor).toEqual(models.rows.rows[1]._id)
   })
 
   it('ends what it stored when the insert fails after a cancel', async () => {
@@ -457,6 +461,47 @@ describe('BulkJobsProcessor', () => {
     expect(bulkJobs.endUnsent).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'cancelled' }),
     )
+  })
+
+  it('counts only the rows it stored when the insert fails after a cancel', async () => {
+    seedRows(2)
+    bulkJobs.endUnsent.mockResolvedValue(true)
+    gateway.queueBulkJobMessages.mockImplementationOnce(
+      async ({ messages }) => {
+        models.sms.seed({ _id: messages[0].smsId, status: 'cancelled' })
+        throw new Error('queue down')
+      },
+    )
+
+    await expect(processor.processChunk(String(job._id))).rejects.toThrow(
+      'queue down',
+    )
+    expect(models.jobs.rows[0].queuedRows).toBe(1)
+  })
+
+  it('fails the job, and never completes it, when its rows are gone', async () => {
+    models.jobs.rows[0].validRows = 3
+
+    expect(await processor.processChunk(String(job._id))).toEqual({
+      queued: 0,
+      done: true,
+    })
+    expect(bulkJobs.fail).toHaveBeenCalledWith(job._id, ROWS_GONE)
+    expect(models.jobs.rows[0].materializedAt).toBeUndefined()
+  })
+
+  it('never fails the job when an unpark fails', async () => {
+    models.jobs.rows[0].status = 'running'
+    jest.spyOn(processor, 'unparkChunk').mockRejectedValue(new Error('down'))
+
+    await expect(
+      processor.handleUnpark({
+        data: { jobId: String(job._id) },
+        opts: { attempts: 3 },
+        attemptsMade: 2,
+      } as any),
+    ).rejects.toThrow('down')
+    expect(bulkJobs.fail).not.toHaveBeenCalled()
   })
 
   it('starts a scheduled chunk after the rows queued before it', async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   DRAFT_TTL_MS,
   clearDraft,
@@ -65,10 +65,18 @@ describe('bulk send draft', () => {
     saveDraft(window.localStorage, 'u2', choices)
     window.localStorage.setItem('other', 'kept')
 
-    forgetDrafts(window.localStorage)
+    forgetDrafts()
 
     expect(loadDraft(window.localStorage, 'u1')).toBeNull()
     expect(loadDraft(window.localStorage, 'u2')).toBeNull()
     expect(window.localStorage.getItem('other')).toBe('kept')
+  })
+
+  it('does not throw at sign-out when storage is blocked', () => {
+    const spy = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    expect(() => forgetDrafts()).not.toThrow()
+    spy.mockRestore()
   })
 })

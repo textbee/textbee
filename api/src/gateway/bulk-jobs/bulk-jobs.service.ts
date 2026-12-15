@@ -34,14 +34,17 @@ import { BULK_JOBS_QUEUE, enqueueChunk, enqueueUnpark } from './bulk-jobs.queue'
 export { BULK_JOBS_QUEUE, MATERIALIZE_JOB } from './bulk-jobs.queue'
 
 export const DEVICE_GONE = 'The device is no longer on this account'
+export const ROWS_GONE =
+  'The recipient list of this job is no longer stored. Start a new bulk send for the recipients that were not sent.'
 // Rows one job may hold when the plan sets no bulk limit
 export const MAX_JOB_ROWS = 100_000
 // Rows calls one job may take: 100,000 rows at 5,000 a call is 20
 export const MAX_ROW_CALLS = 1000
 // A started job with no chunk progress this long gets its chunk queued again
 export const STALLED_AFTER_MS = 10 * 60 * 1000
-// A rows call lock this old is from a call that stopped
-export const ROWS_LOCK_STALE_MS = 60 * 1000
+// A rows call lock this old is from a call that stopped. Far above any
+// request time, so a slow call keeps its lock.
+export const ROWS_LOCK_STALE_MS = 5 * 60 * 1000
 
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000
 // Rows are kept this long after the job ends
@@ -331,6 +334,12 @@ export class BulkJobsService {
 
     const insertedIds: Types.ObjectId[] = []
     let duplicates = prepared.duplicates + prepared.rows.length - fresh.length
+    // A call that lost its lock stores nothing another call could count
+    // as a duplicate
+    const owner = await this.bulkJobModel
+      .findOne({ _id: job._id, rowsLock: call }, { _id: 1 })
+      .lean()
+    if (!owner) conflict(BULK_JOB_ERRORS.rowsBusy)
     if (fresh.length > 0) {
       const documents = fresh.map((row) => ({
         _id: new Types.ObjectId(),
@@ -504,10 +513,11 @@ export class BulkJobsService {
       )
     }
 
-    const runUntil = Math.max(now.getTime(), job.scheduledAt?.getTime() ?? 0)
+    // Rows of an active job never expire: a paused job keeps them. Every
+    // end sets the 7 day expiry.
     await this.bulkJobRowModel.updateMany(
       { job: job._id },
-      { $set: { expireAt: new Date(runUntil + ROWS_KEPT_WHILE_RUNNING_MS) } },
+      { $unset: { expireAt: 1 } },
     )
 
     try {
@@ -591,7 +601,13 @@ export class BulkJobsService {
   async cancel(user: any, id: string) {
     const now = new Date()
     const job = await this.transition(user, id, 'cancel', () => ({
-      $set: { status: 'cancelled', cancelledAt: now, completedAt: now },
+      // Kept until the stall sweep ended the unsent rows too
+      $set: {
+        status: 'cancelled',
+        cancelledAt: now,
+        completedAt: now,
+        hasParked: true,
+      },
       $unset: { pausedAt: 1, statusBeforePause: 1 },
     }))
     if (job.smsBatch) {
@@ -673,12 +689,22 @@ export class BulkJobsService {
       )
       .lean()
     for (const job of ended) {
-      await this.endUnsent(job)
-      await this.bulkJobModel.updateOne(
-        { _id: job._id },
-        { $unset: { hasParked: 1 } },
-      )
-      recovered++
+      try {
+        await this.endUnsent(job)
+        await this.bulkJobModel.updateOne(
+          { _id: job._id },
+          { $unset: { hasParked: 1 } },
+        )
+        recovered++
+      } catch (error) {
+        this.logger.warn(
+          `Bulk job ${job._id} cleanup failed: ${error?.message}`,
+        )
+        // Moves it to the end of the queue, so it does not hold the page
+        await this.bulkJobModel
+          .updateOne({ _id: job._id }, { $set: { hasParked: true } })
+          .catch(() => undefined)
+      }
     }
     return recovered
   }
@@ -734,7 +760,7 @@ export class BulkJobsService {
         status: { $in: allowedFrom('cancel') },
         ...current,
       } as any,
-      { $set: { status: 'failed', error, completedAt: now } },
+      { $set: { status: 'failed', error, completedAt: now, hasParked: true } },
       { returnDocument: 'after' },
     )
     if (!job) return
@@ -762,7 +788,11 @@ export class BulkJobsService {
         job.cancelledAt ?? new Date(),
       )
     } else if (job.status === 'failed') {
-      await this.gatewayService.failBulkJobMessages(job.smsBatch, job.error)
+      await this.gatewayService.failBulkJobMessages(
+        job.smsBatch,
+        job.error,
+        true,
+      )
     } else {
       return false
     }
@@ -882,6 +912,7 @@ export class BulkJobsService {
           // The rollup may predate the last chunk's messages: count again
           await this.batchStatus.recompute([job.smsBatch])
           const batch = (await this.batchesOf([job])).get(String(job.smsBatch))
+          if (batch) batches.set(String(job.smsBatch), batch)
           if (!finished(batch)) return job
           const completedAt = batch.completedAt ?? new Date()
           const updated = await this.bulkJobModel

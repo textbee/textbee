@@ -55,6 +55,7 @@ describe('bulk job routes', () => {
         { provide: getModelToken(SMSBatch.name), useValue: models.batches },
         { provide: getModelToken(SMS.name), useValue: models.sms },
         { provide: getQueueToken(BULK_JOBS_QUEUE), useValue: queue },
+        { provide: getQueueToken('sms'), useValue: queue },
         { provide: SmsQueueService, useValue: {} },
         {
           provide: GatewayService,

@@ -224,6 +224,8 @@ describe('SmsQueueProcessor.handleSendSms', () => {
       expect(sendEach).not.toHaveBeenCalled()
       const token = mockSmsModel.updateMany.mock.calls[0][1].$set['metadata.bulkWaveRun']
       expect(bulkWaves.returnRows).toHaveBeenCalledWith('job-1', ['sms-1'], token)
+      // Nothing was pushed, so the wave's device time is given back
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
     })
   })
 

@@ -1905,6 +1905,25 @@ export class BillingService {
         tripped = dailyRoom <= monthlyRoom ? 'daily' : 'monthly'
       }
 
+      // Refused only because of other bulk sends not stored yet: say so,
+      // with no limit notice, as no limit was used
+      const fitsWithoutReserved =
+        reserved > 0 &&
+        tripped !== null &&
+        tripped !== 'bulk' &&
+        monthlyRoom + reserved > 0 &&
+        dailyRoom + reserved > 0 &&
+        value <= Math.min(monthlyRoom, dailyRoom) + reserved
+      if (fitsWithoutReserved) {
+        throw new HttpException(
+          {
+            message: `This batch has ${value} recipients. Your other bulk sends that are running or paused still have ${pluralize(reserved, 'message', 'messages')} to send, and they count against your limit. Nothing was sent. Start this batch when those sends end, or cancel one of them.`,
+            hasReachedLimit: true,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        )
+      }
+
       if (tripped) {
         const room = tripped === 'daily' ? dailyRoom : monthlyRoom
         const roomText = `${pluralize(room, 'message', 'messages')} left ${

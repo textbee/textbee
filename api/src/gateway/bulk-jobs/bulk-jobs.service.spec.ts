@@ -71,6 +71,7 @@ describe('BulkJobsService', () => {
       models.sms as any,
       queue as any,
       batchStatus as any,
+      queue as any,
     )
     service = new BulkJobsService(
       models.jobs as any,
@@ -294,11 +295,28 @@ describe('BulkJobsService', () => {
 
       // A lock left by a call that stopped goes stale
       jobRow(id).rowsLock = Types.ObjectId.createFromTime(
-        Math.floor((Date.now() - 2 * 60_000) / 1000),
+        Math.floor((Date.now() - 6 * 60_000) / 1000),
       )
       await service.addRows(user, id, [{ phone: '+15550100123' }])
       expect(jobRow(id).validRows).toBe(1)
       expect(jobRow(id).rowsLock).toBeUndefined()
+    })
+
+    it('stores nothing once another call took its lock', async () => {
+      const { id } = await createJob()
+      // Another call takes the lock while this one prepares its rows
+      jest.spyOn(models.devices, 'findOne').mockImplementationOnce(() => {
+        jobRow(id).rowsLock = new Types.ObjectId()
+        return { lean: async () => null } as any
+      })
+
+      expect(
+        await failure(service.addRows(user, id, [{ phone: '+15550100123' }])),
+      ).toEqual({
+        status: 409,
+        body: { message: BULK_JOB_ERRORS.rowsBusy },
+      })
+      expect(models.rows.rows).toHaveLength(0)
     })
 
     it('holds at most 100,000 rows when the plan sets no limit', async () => {
@@ -399,11 +417,9 @@ describe('BulkJobsService', () => {
         { jobId: id, chain: 0, after: 'first' },
         expect.objectContaining({ jobId: `${id}:0:first` }),
       )
-      // Rows outlive the draft window while the job runs
+      // Rows of an active job never expire, however long it is paused
       for (const row of models.rows.rows) {
-        expect(row.expireAt.getTime()).toBeGreaterThan(
-          Date.now() + DRAFT_TTL_MS,
-        )
+        expect(row.expireAt).toBeUndefined()
       }
     })
 
@@ -837,6 +853,7 @@ describe('BulkJobsService', () => {
 
       expect(batchStatus.recompute).toHaveBeenCalledWith([batch._id])
       expect(data.status).toBe('running')
+      expect(data.queuedCount).toBe(1)
       expect(jobRow(String(job._id)).status).toBe('running')
     })
 
@@ -888,6 +905,51 @@ describe('BulkJobsService', () => {
       })
       await service.fail(job._id, 'x', { chain: 0, after: 'first' })
       expect(job.status).toBe('failed')
+    })
+
+    it('keeps the cleanup flag of a failed job whose sweep fails, and goes on', async () => {
+      const stuck = models.jobs.seed({
+        user: user._id,
+        status: 'failed',
+        error: 'x',
+        smsBatch: new Types.ObjectId(),
+        messageTemplate: 'Hi',
+        updatedAt: new Date(Date.now() - 30 * 60_000),
+      })
+      stuck.hasParked = true
+      const next = models.jobs.seed({
+        user: user._id,
+        status: 'cancelled',
+        smsBatch: new Types.ObjectId(),
+        messageTemplate: 'Hi',
+        updatedAt: new Date(Date.now() - 20 * 60_000),
+      })
+      next.hasParked = true
+      gateway.failBulkJobMessages.mockRejectedValueOnce(new Error('down'))
+
+      expect(await service.recoverStalled()).toBe(1)
+
+      expect(gateway.failBulkJobMessages).toHaveBeenCalledWith(
+        stuck.smsBatch,
+        'x',
+        true,
+      )
+      expect(stuck.hasParked).toBe(true)
+      // Moved back, so it does not hold the oldest page
+      expect(stuck.updatedAt.getTime()).toBeGreaterThan(Date.now() - 60_000)
+      expect(next.hasParked).toBeUndefined()
+    })
+
+    it('marks a cancelled job for the cleanup sweep even when nothing parked', async () => {
+      const id = await createJob().then(async ({ id }) => {
+        await service.addRows(user, id, [{ phone: '+15550100123' }])
+        await service.start(user, id)
+        return id
+      })
+
+      await service.cancel(user, id)
+
+      expect(jobRow(id).hasParked).toBe(true)
     })
 
     it('queues a chunk again when a failed record holds its id', async () => {

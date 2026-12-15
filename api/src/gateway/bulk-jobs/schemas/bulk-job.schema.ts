@@ -81,8 +81,9 @@ export class BulkJob {
   @Prop({ type: Number, default: 0 })
   chain: number
 
-  // Set while waves of a pause may have parked messages; the sweep reads it
-  // instead of the messages
+  // Set while messages may wait with no wave: parked by a pause, or unsent
+  // rows of a cancelled or failed job. The sweep reads it instead of the
+  // messages.
   @Prop({ type: Boolean })
   hasParked?: boolean
 
