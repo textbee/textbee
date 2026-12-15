@@ -1,5 +1,5 @@
 import { Types } from 'mongoose'
-import { resolveDeviceAlertSettings } from '../device-alert-settings'
+import { resolveDeviceAlertSettings } from '../rules/device-alert-settings'
 import { DeviceAlertEvent } from './device-alert-channel'
 import {
   EmailAlertChannel,
@@ -129,7 +129,7 @@ describe('EmailAlertChannel', () => {
     async (kind, key) => {
       mailService.sendTemplated.mockResolvedValue('skipped')
 
-      await expect(channel[kind](event())).resolves.toBeUndefined()
+      await expect(channel[kind](event())).resolves.toBe('skipped')
 
       expect(mailService.sendTemplated).toHaveBeenCalledWith(
         expect.objectContaining({ key }),
@@ -146,7 +146,7 @@ describe('EmailAlertChannel', () => {
     reserved = false
     mailService.sendTemplated.mockResolvedValue('skipped')
 
-    await expect(channel.offline(event())).resolves.toBeUndefined()
+    await expect(channel.offline(event())).resolves.toBe('skipped')
 
     expect(userModel.updateOne).toHaveBeenLastCalledWith(
       { _id: userId, 'deviceAlertEmails.day': '2026-12-14' },
@@ -242,5 +242,43 @@ describe('EmailAlertChannel', () => {
     await channel.online(event())
 
     expect(mailService.sendTemplated).not.toHaveBeenCalled()
+  })
+
+  describe('says what it did', () => {
+    it('sent, for an email that went out', async () => {
+      await expect(channel.offline(event())).resolves.toBe('sent')
+      await expect(channel.online(event())).resolves.toBe('sent')
+    })
+
+    it('sent, for the summary above the cap', async () => {
+      reserved = false
+      await expect(channel.offline(event())).resolves.toBe('sent')
+    })
+
+    it.each([
+      ['the account turned the email off', () => undefined, true],
+      [
+        'the summary of the day went out',
+        () => {
+          reserved = false
+          summaryReserved = false
+        },
+        false,
+      ],
+      [
+        'the email was skipped',
+        () => mailService.sendTemplated.mockResolvedValue('skipped'),
+        false,
+      ],
+    ])('skipped, when %s', async (_, given, prefsOff) => {
+      given()
+      const account = prefsOff
+        ? {
+            _id: userId,
+            notificationPreferences: { deviceOfflineEmail: false },
+          }
+        : { _id: userId }
+      await expect(channel.offline(event({ account }))).resolves.toBe('skipped')
+    })
   })
 })

@@ -13,18 +13,25 @@ import {
   DeviceAlertSettingDocument,
 } from './schemas/device-alert-settings.schema'
 import {
+  ChannelOutcome,
+  DeviceAlertLog,
+  DeviceAlertLogDocument,
+} from './schemas/device-alert-log.schema'
+import {
   ChannelSwitch,
   DeviceAlertSettings,
   resolveDeviceAlertSettings,
-} from './device-alert-settings'
+} from './rules/device-alert-settings'
 import {
   offlineBefore,
-  repeatEndsAt,
+  offlineDecision,
+  planNamesByUser,
+  runRestarts,
   SkipReason,
   watchSkipReason,
   watchWindowStart,
-  withinRepeatWindow,
-} from './watch-rules'
+} from './rules/watch-rules'
+import { jobMinutes } from '../gateway/tasks/heartbeat-check.task'
 import {
   AlertAccount,
   AlertDevice,
@@ -36,9 +43,6 @@ import {
 // Devices handled per run and query; the rest wait for the next run five
 // minutes later
 export const OFFLINE_CHECK_BATCH = 1000
-// A longer gap between two runs means the API or the check was down, and
-// heartbeats could not land meanwhile
-export const RUN_GAP_MS = 15 * 60 * 1000
 // Pages of devices that all wait for their own job period that one run reads
 // past, so they cannot hide devices that went offline after them
 export const OFFLINE_CHECK_PAGES = 5
@@ -88,6 +92,11 @@ export interface OfflineCheckSummary {
   retried: number
 }
 
+const failedKeys = (outcomes: ChannelOutcome[]): string[] =>
+  outcomes
+    .filter((outcome) => outcome.result === 'failed')
+    .map((outcome) => outcome.channel)
+
 @Injectable()
 export class DeviceAlertsService {
   private readonly logger = new Logger(DeviceAlertsService.name)
@@ -102,6 +111,8 @@ export class DeviceAlertsService {
     private readonly settingsModel: Model<DeviceAlertSettingDocument>,
     @Inject(DEVICE_ALERT_CHANNELS)
     private readonly channels: DeviceAlertChannel[],
+    @InjectModel(DeviceAlertLog.name)
+    private readonly logModel: Model<DeviceAlertLogDocument>,
   ) {}
 
   /** Read every time, so an admin change applies at the next run. */
@@ -142,8 +153,7 @@ export class DeviceAlertsService {
     // First run, or the first after a gap (API down, alerts off): alerts start
     // now, so devices that could not report meanwhile do not alert. Repeat
     // episodes due later become silent-too-long on purpose: fail safe.
-    const sinceLastRun = now.getTime() - (settings.lastRunAt?.getTime() ?? NaN)
-    const restart = !settings.alertsSince || !(sinceLastRun <= RUN_GAP_MS)
+    const restart = runRestarts(settings, now)
     await this.settingsModel.updateOne(
       { key: DEVICE_ALERT_SETTINGS_KEY },
       { $set: { lastRunAt: now, ...(restart && { alertsSince: now }) } },
@@ -276,26 +286,33 @@ export class DeviceAlertsService {
       )
       return
     }
-    let reason = watchSkipReason(device, account, planName, settings, now)
-    if (reason === 'not-offline') {
-      // An open episode already found the device offline
-      if (!episode) {
-        summary.waiting += 1
-        return
-      }
-      reason = null
+    const decision = offlineDecision(
+      device,
+      account,
+      planName,
+      settings,
+      now,
+      jobMinutes(device),
+    )
+    if (decision.action === 'wait') {
+      summary.waiting += 1
+      return
     }
-    reason ??= withinRepeatWindow(device, settings, now) ? 'repeat' : null
     const since = episode?.since ?? (device.lastHeartbeat as Date)
 
-    if (reason) {
+    if (decision.action === 'skip') {
+      const { reason, retryAt } = decision
       const opened = await this.openEpisode(device, episode, {
         since,
         skipped: reason,
-        ...(reason === 'repeat' && { retryAt: repeatEndsAt(device, settings) }),
+        ...(retryAt && { retryAt }),
       })
-      if (opened) summary.skipped[reason] = (summary.skipped[reason] ?? 0) + 1
-      else summary.raced += 1
+      if (!opened) {
+        summary.raced += 1
+        return
+      }
+      summary.skipped[reason] = (summary.skipped[reason] ?? 0) + 1
+      this.log({ device, event: 'skipped', since, at: now, reason })
       return
     }
 
@@ -317,13 +334,24 @@ export class DeviceAlertsService {
       return
     }
     summary.alerted += 1
-    const failed = await this.send(channels, 'offline', {
+    const outcomes = await this.send(channels, 'offline', {
       account: account as Account,
       device,
       offlineSince: since,
       occurredAt: now,
       settings,
     })
+    // Logs 'retry' before the retry is set; if that update fails, no retry runs
+    this.log({
+      device,
+      event: 'offline',
+      since,
+      at: now,
+      channels: outcomes.map((outcome) =>
+        outcome.result === 'failed' ? { ...outcome, result: 'retry' } : outcome,
+      ),
+    })
+    const failed = failedKeys(outcomes)
     if (!failed.length) return
     // One more try for the channels that failed, while the episode is open
     await this.deviceModel.updateOne(
@@ -359,9 +387,24 @@ export class DeviceAlertsService {
       summary.raced += 1
       return
     }
-    const reason = watchSkipReason(device, account, planName, settings, now)
+    const reason = watchSkipReason(
+      device,
+      account,
+      planName,
+      settings,
+      now,
+      jobMinutes(device),
+    )
     if (reason && reason !== 'not-offline') {
       summary.skipped[reason] = (summary.skipped[reason] ?? 0) + 1
+      this.log({
+        device,
+        event: 'skipped',
+        since: episode.since,
+        at: now,
+        reason,
+        retry: true,
+      })
       return
     }
     const channels = this.channels.filter(
@@ -369,15 +412,38 @@ export class DeviceAlertsService {
         episode.retryChannels?.includes(channel.key) &&
         settings.channels[channel.key]?.enabled,
     )
-    if (!channels.length) return
+    if (!channels.length) {
+      // Turned off since the first try: the history must not keep 'retry'
+      this.log({
+        device,
+        event: 'offline',
+        since: episode.since,
+        at: now,
+        channels: (episode.retryChannels ?? []).map((channel) => ({
+          channel,
+          result: 'skipped' as const,
+        })),
+        retry: true,
+      })
+      return
+    }
     summary.retried += 1
-    const failed = await this.send(channels, 'offline', {
+    const outcomes = await this.send(channels, 'offline', {
       account: account as Account,
       device,
       offlineSince: episode.since,
       occurredAt: now,
       settings,
     })
+    this.log({
+      device,
+      event: 'offline',
+      since: episode.since,
+      at: now,
+      channels: outcomes,
+      retry: true,
+    })
+    const failed = failedKeys(outcomes)
     if (!failed.length) return
     // Never delivered: no back-online message on these channels
     await this.deviceModel.updateOne(
@@ -395,11 +461,11 @@ export class DeviceAlertsService {
   episodeClosed(previous: ClosedEpisodeDevice | null, now: Date): void {
     try {
       const alert = previous?.offlineAlert
+      if (!alert?.notifiedAt) return
       // A channel still waiting for its retry has not delivered the alert
-      const delivered = (alert?.channels ?? []).filter(
+      const delivered = (alert.channels ?? []).filter(
         (key) => !alert.retryChannels?.includes(key),
       )
-      if (!alert?.notifiedAt || !delivered.length) return
       const device: AlertDevice = {
         _id: previous._id,
         user: previous.user,
@@ -407,12 +473,26 @@ export class DeviceAlertsService {
         brand: previous.brand,
         model: previous.model,
       }
-      void this.sendBackOnline(device, alert.since, delivered, now).catch(
-        (error) =>
+      const sending = delivered.length
+        ? this.sendBackOnline(device, alert.since, delivered, now)
+        : Promise.resolve([])
+      void sending
+        .catch((error): ChannelOutcome[] => {
           this.logger.error(
             `Back-online alert for device ${device._id} failed: ${error?.message ?? error}`,
-          ),
-      )
+          )
+          return []
+        })
+        .then((channels) =>
+          this.log({
+            device,
+            event: 'online',
+            since: alert.since,
+            at: now,
+            ...(channels.length ? { channels } : {}),
+            durationMs: now.getTime() - new Date(alert.since).getTime(),
+          }),
+        )
     } catch (error) {
       this.logger.error(
         `Could not handle the closed episode of device ${previous?._id}: ${error?.message ?? error}`,
@@ -425,9 +505,9 @@ export class DeviceAlertsService {
     offlineSince: Date,
     sentTo: string[],
     now: Date,
-  ): Promise<void> {
+  ): Promise<ChannelOutcome[]> {
     const settings = await this.settings()
-    if (!settings.enabled) return
+    if (!settings.enabled) return []
     const channels = this.channels.filter(
       (channel) =>
         channel.online &&
@@ -435,15 +515,15 @@ export class DeviceAlertsService {
         settings.channels[channel.key]?.enabled &&
         settings.channels[channel.key]?.backOnline,
     )
-    if (!channels.length) return
+    if (!channels.length) return []
     const account = (await this.userModel
       .findById(device.user)
       .select(ACCOUNT_FIELDS)
       .lean()) as unknown as Account | null
     if (!account || account.isBanned || account.accountDeletionRequestedAt) {
-      return
+      return []
     }
-    await this.send(channels, 'online', {
+    return this.send(channels, 'online', {
       account,
       device: { ...device, lastHeartbeat: now },
       offlineSince,
@@ -452,26 +532,53 @@ export class DeviceAlertsService {
     })
   }
 
-  // Each channel fails alone. Answers the keys of the channels that failed.
+  // Each channel fails alone. Answers what each channel did.
   private async send(
     channels: DeviceAlertChannel[],
     kind: 'offline' | 'online',
     event: DeviceAlertEvent,
-  ): Promise<string[]> {
-    const failed: string[] = []
+  ): Promise<ChannelOutcome[]> {
+    const outcomes: ChannelOutcome[] = []
     for (const channel of channels) {
       try {
-        await (kind === 'offline'
+        const result = await (kind === 'offline'
           ? channel.offline(event)
           : channel.online?.(event))
+        outcomes.push({
+          channel: channel.key,
+          result: result === 'skipped' ? 'skipped' : 'sent',
+        })
       } catch (error) {
-        failed.push(channel.key)
+        outcomes.push({ channel: channel.key, result: 'failed' })
         this.logger.error(
           `Device ${kind} alert on ${channel.key} failed for device ${event.device._id}: ${error?.message ?? error}`,
         )
       }
     }
-    return failed
+    return outcomes
+  }
+
+  // Never awaited and never throws: an alert does not wait for its entry,
+  // and a failed write only loses the entry
+  private log(
+    entry: Omit<DeviceAlertLog, 'user' | 'device'> & {
+      device: Pick<AlertDevice, '_id' | 'user'>
+    },
+  ): void {
+    try {
+      const { device, ...rest } = entry
+      void this.logModel
+        .create({ ...rest, user: device.user, device: device._id })
+        .catch((error) => this.logFailed(device._id, error))
+    } catch (error) {
+      this.logFailed(entry.device?._id, error)
+    }
+  }
+
+  private logFailed(deviceId: unknown, error: any): void {
+    this.logger.warn(
+      `Device alert log entry for device ${deviceId} not stored: ${error?.message ?? error}`,
+    )
   }
 
   // Only when no heartbeat came in since the read and the episode is as read:
@@ -514,11 +621,6 @@ export class DeviceAlertsService {
       .select('user plan')
       .populate('plan', 'name')
       .lean()
-    const names = new Map<string, string>()
-    for (const subscription of subscriptions as any[]) {
-      const name = subscription.plan?.name
-      if (typeof name === 'string') names.set(String(subscription.user), name)
-    }
-    return names
+    return planNamesByUser(subscriptions as any[])
   }
 }
