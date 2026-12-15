@@ -227,13 +227,20 @@ export function findUnknownVariables(
 export function renderTemplate(template: string, row: CsvRow): string {
   let out = ''
   let at = 0
+  // Each name is read and checked for blankness once, so a long value used
+  // many times costs its length once
+  const cache = new Map<string, { text: string; blank: boolean }>()
   findVariables(template).forEach(([start, end, name, fallback]) => {
-    // Own keys only, so {{ constructor }} renders empty
-    const value = (Object.hasOwn(row, name) ? row[name] : undefined) ?? ''
-    const text = String(value)
+    let entry = cache.get(name)
+    if (!entry) {
+      // Own keys only, so {{ constructor }} renders empty
+      const text = String((Object.hasOwn(row, name) ? row[name] : undefined) ?? '')
+      entry = { text, blank: !text.trim() }
+      cache.set(name, entry)
+    }
     out +=
       template.slice(at, start) +
-      (fallback !== undefined && !text.trim() ? fallback : text)
+      (fallback !== undefined && entry.blank ? fallback : entry.text)
     at = end
   })
   return out + template.slice(at)

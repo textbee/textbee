@@ -206,6 +206,15 @@ describe('template default values', () => {
     ])
   })
 
+  it('reads a long blank value once, however often it is used', () => {
+    const template = '{{a|x}}'.repeat(1285)
+    const row = { a: ' '.repeat(9000) }
+    const started = Date.now()
+    for (let i = 0; i < 50; i++) renderTemplate(template, row)
+    expect(Date.now() - started).toBeLessThan(100)
+    expect(renderTemplate(template, row)).toBe('x'.repeat(1285))
+  })
+
   it('gives the first default of each variable', () => {
     expect(
       variableDefaults('{{ a | x }} {{ a | y }} {{ b }} {{ constructor | z }}')

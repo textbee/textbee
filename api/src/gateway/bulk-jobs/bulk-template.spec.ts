@@ -110,6 +110,21 @@ describe('bulk template', () => {
       expect(missingVariables(['constructor'], {})).toEqual(['constructor'])
     })
 
+    it('reads a long blank value once, however often it is used', () => {
+      // 9,000 bytes of {{a|x}} and a blank 9,000-character value: rows calls
+      // render this for every row, so the work must not grow with uses x length
+      const template = '{{a|x}}'.repeat(1285)
+      const vars = { a: ' '.repeat(9000) }
+      const started = Date.now()
+      for (let i = 0; i < 50; i++) {
+        renderedLength(template, vars)
+        renderTemplate(template, vars, 9000)
+        missingVariables(['a'], vars)
+      }
+      expect(Date.now() - started).toBeLessThan(100)
+      expect(renderTemplate(template, vars)).toBe('x'.repeat(1285))
+    })
+
     it('scans 9,000 bytes of bars quickly', () => {
       const started = Date.now()
       const template = '{{ a |'.repeat(1500) + '}}'

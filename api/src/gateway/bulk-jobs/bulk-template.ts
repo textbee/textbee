@@ -66,17 +66,23 @@ function fillVariables(
 export type TemplateVars = Record<string, string>
 
 /**
- * The text for one variable. Own keys only: {{ constructor }} is not a
- * column. A default takes the place of a missing, empty or blank value.
+ * Reads the text for each variable. Own keys only: {{ constructor }} is not
+ * a column. A default takes the place of a missing, empty or blank value.
+ * Each name is read and checked for blankness once, so a long value used
+ * many times costs its length once.
  */
-function valueOf(
-  vars: TemplateVars | null | undefined,
-  name: string,
-  fallback: string | undefined,
-): string {
-  const value = vars && Object.hasOwn(vars, name) ? vars[name] : undefined
-  const text = value == null ? '' : String(value)
-  return fallback !== undefined && !text.trim() ? fallback : text
+function valueReader(vars: TemplateVars | null | undefined) {
+  const cache = new Map<string, { text: string; blank: boolean }>()
+  return (name: string, fallback?: string): string => {
+    let entry = cache.get(name)
+    if (!entry) {
+      const value = vars && Object.hasOwn(vars, name) ? vars[name] : undefined
+      const text = value == null ? '' : String(value)
+      entry = { text, blank: !text.trim() }
+      cache.set(name, entry)
+    }
+    return fallback !== undefined && entry.blank ? fallback : entry.text
+  }
 }
 
 // Bounds the work of rendering a template for every row
@@ -92,8 +98,9 @@ export function renderedLength(
 ): number {
   const text = String(template ?? '')
   let length = text.length
+  const valueOf = valueReader(vars)
   for (const [start, end, name, fallback] of findVariables(text)) {
-    length += valueOf(vars, name, fallback).length - (end - start)
+    length += valueOf(name, fallback).length - (end - start)
   }
   return length
 }
@@ -117,11 +124,7 @@ export function renderTemplate(
   vars: TemplateVars | null | undefined,
   maxLength?: number,
 ): string {
-  return fillVariables(
-    String(template ?? ''),
-    (name, fallback) => valueOf(vars, name, fallback),
-    maxLength,
-  )
+  return fillVariables(String(template ?? ''), valueReader(vars), maxLength)
 }
 
 /**
@@ -141,7 +144,8 @@ export function missingVariables(
   required: string[],
   vars: TemplateVars | null | undefined,
 ): string[] {
-  return required.filter((name) => !valueOf(vars, name, undefined).trim())
+  const valueOf = valueReader(vars)
+  return required.filter((name) => !valueOf(name).trim())
 }
 
 /** Template variables without a default that no stored row provides. */
