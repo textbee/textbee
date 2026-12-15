@@ -97,7 +97,10 @@ describe('connect page, pending', () => {
     for (const line of [
       'Send SMS from your devices',
       'Read your sent and received messages',
+      'Read conversations and mark them read',
+      'See, pause and cancel bulk sends',
       'See your devices',
+      'See message stats',
       'See your plan and usage',
       'Add, change and delete message templates',
       'Add and change webhooks',
@@ -105,7 +108,7 @@ describe('connect page, pending', () => {
       expect(screen.getByText(line)).toBeInTheDocument()
     }
     expect(
-      screen.getByText('It cannot change your account, billing or API keys.')
+      screen.getByText('It cannot start bulk sends or change your account, billing or API keys.')
     ).toBeInTheDocument()
     expect(screen.getByText('After you allow, you return to claude.ai.')).toBeInTheDocument()
     expect(

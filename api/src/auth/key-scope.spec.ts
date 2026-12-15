@@ -7,6 +7,8 @@ import { ThrottlerModule } from '@nestjs/throttler'
 import { Types } from 'mongoose'
 import request from 'supertest'
 import { BillingController } from '../billing/billing.controller'
+import { BulkJobsController } from '../gateway/bulk-jobs/bulk-jobs.controller'
+import { ConversationsController } from '../gateway/conversations.controller'
 import { DeviceLinksController } from '../device-links/device-links.controller'
 import { GatewayController } from '../gateway/gateway.controller'
 import { GatewayService } from '../gateway/gateway.service'
@@ -103,6 +105,14 @@ describe('appConnectionKeyAllows', () => {
         'POST /gateway/templates',
         'PATCH /gateway/templates/:id',
         'DELETE /gateway/templates/:id',
+        'GET /gateway/conversations',
+        'GET /gateway/conversations/unread-count',
+        'POST /gateway/conversations/read',
+        'GET /gateway/bulk-jobs',
+        'GET /gateway/bulk-jobs/:id',
+        'POST /gateway/bulk-jobs/:id/pause',
+        'POST /gateway/bulk-jobs/:id/cancel',
+        'GET /gateway/stats',
         'GET /webhooks',
         'GET /webhooks/:webhookId',
         'POST /webhooks',
@@ -120,6 +130,14 @@ describe('appConnectionKeyAllows', () => {
     ['POST', '/gateway/templates'],
     ['PATCH', '/gateway/templates/:id'],
     ['DELETE', '/gateway/templates/:id'],
+    ['GET', '/gateway/conversations'],
+    ['GET', '/gateway/conversations/unread-count'],
+    ['POST', '/gateway/conversations/read'],
+    ['GET', '/gateway/bulk-jobs'],
+    ['GET', '/gateway/bulk-jobs/:id'],
+    ['POST', '/gateway/bulk-jobs/:id/pause'],
+    ['POST', '/gateway/bulk-jobs/:id/cancel'],
+    ['GET', '/gateway/stats'],
     ['GET', '/webhooks'],
     ['GET', '/webhooks/:webhookId'],
     ['POST', '/webhooks'],
@@ -143,7 +161,10 @@ describe('appConnectionKeyAllows', () => {
     ['DELETE', '/gateway/devices/:id'],
     ['POST', '/gateway/devices/:id/send-sms'],
     ['POST', '/gateway/devices'],
-    ['GET', '/gateway/stats'],
+    ['POST', '/gateway/bulk-jobs'],
+    ['POST', '/gateway/bulk-jobs/:id/rows'],
+    ['POST', '/gateway/bulk-jobs/:id/start'],
+    ['POST', '/gateway/bulk-jobs/:id/resume'],
     ['PUT', '/gateway/send-sms'],
     ['PUT', '/gateway/templates/:id'],
     ['GET', '/gateway/templates/:id'],
@@ -171,7 +192,7 @@ describe('appConnectionKeyAllows', () => {
 
   it('says what the key is for, not the phone text', () => {
     expect(APP_CONNECTION_SCOPE_ERROR).toEqual({
-      error: 'This key works only for SMS, messages, devices, templates, plan usage and webhooks.',
+      error: 'This key works only for SMS, messages, conversations, bulk send control, devices, stats, templates, plan usage and webhooks.',
       code: 'KEY_SCOPE',
     })
   })
@@ -190,6 +211,8 @@ describe('sign-in key scope on every route', () => {
     AppConnectionsController,
     AuthController,
     BillingController,
+    BulkJobsController,
+    ConversationsController,
     DeviceLinksController,
     GatewayController,
     MessageTemplatesController,
@@ -436,6 +459,32 @@ describe('sign-in key scope on every route', () => {
     const res = await call(method, path, 'txb_app')
     expect(res.status).toBeLessThan(400)
     expect(res.body?.code).not.toBe('KEY_SCOPE')
+  })
+
+  it.each([
+    ['GET', '/gateway/conversations'],
+    ['GET', '/gateway/conversations/unread-count'],
+    ['POST', '/gateway/conversations/read'],
+    ['GET', '/gateway/bulk-jobs'],
+    ['GET', '/gateway/bulk-jobs/665f1c2ab3d4e5f6a7b8c9ff'],
+    ['POST', '/gateway/bulk-jobs/665f1c2ab3d4e5f6a7b8c9ff/pause'],
+    ['POST', '/gateway/bulk-jobs/665f1c2ab3d4e5f6a7b8c9ff/cancel'],
+    ['GET', '/gateway/stats'],
+  ])('lets an app key call %s %s', async (method, path) => {
+    const res = await call(method, path, 'txb_app')
+    expect(res.body?.code).not.toBe('KEY_SCOPE')
+    expect(res.status).not.toBe(403)
+  })
+
+  it.each([
+    ['POST', '/gateway/bulk-jobs'],
+    ['POST', '/gateway/bulk-jobs/665f1c2ab3d4e5f6a7b8c9ff/rows'],
+    ['POST', '/gateway/bulk-jobs/665f1c2ab3d4e5f6a7b8c9ff/start'],
+    ['POST', '/gateway/bulk-jobs/665f1c2ab3d4e5f6a7b8c9ff/resume'],
+    ['GET', '/webhooks/notifications'],
+  ])('refuses an app key on %s %s', async (method, path) => {
+    const res = await call(method, path, 'txb_app')
+    expect([res.status, res.body]).toEqual([403, APP_CONNECTION_SCOPE_ERROR])
   })
 
   it('refuses an app connection key on DELETE /webhooks/:webhookId', async () => {
