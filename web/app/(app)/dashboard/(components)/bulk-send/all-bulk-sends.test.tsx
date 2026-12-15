@@ -60,10 +60,10 @@ describe('status panel wording', () => {
       job({ status: 'cancelled', queuedCount: 50, sentCount: 0, cancelledCount: 250 })
     )
     expect(counts[0]).toMatchObject({ label: 'With the device', value: 50 })
-    expect(counts[0].hint).toMatch(/still go out/)
+    expect(counts[0].hint).toMatch(/may still go out/)
   })
 
-  it('a failed job says its messages may still go out', () => {
+  it('a failed job words it the same way', () => {
     const counts = jobCounts(job({ status: 'failed', queuedCount: 5, sentCount: 0 }))
     expect(counts[0].hint).toMatch(/may still go out/)
   })
@@ -180,5 +180,31 @@ describe('AllBulkSends', () => {
     await waitFor(() => expect(seen).toContain('1:paused'))
     await userEvent.click(screen.getByRole('button', { name: 'Show all statuses' }))
     expect(await screen.findByText(/Page 1 of 2/)).toBeInTheDocument()
+  })
+
+  it('moves to the last page when the current page is gone', async () => {
+    let jobsLeft = 21
+    server.use(
+      http.get(url(ApiEndpoints.gateway.bulkJobs()), ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get('page') ?? 1)
+        const totalPages = Math.ceil(jobsLeft / 20)
+        return HttpResponse.json({
+          data: page <= totalPages ? [job({ id: `job-${page}` })] : [],
+          meta: meta(page, totalPages, jobsLeft),
+        })
+      })
+    )
+    render(
+      <TestProviders>
+        <AllBulkSends />
+      </TestProviders>
+    )
+    await screen.findByText(/Page 1 of 2/)
+    // The second page disappears before the user opens it
+    jobsLeft = 20
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText(/Page 1 of 1/)
+    expect(screen.queryByText(/There is nothing on this page/)).toBeNull()
+    expect(screen.getByText('Completed')).toBeInTheDocument()
   })
 })

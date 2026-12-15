@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
 import { ChevronLeft } from 'lucide-react'
@@ -44,6 +44,11 @@ export default function AllBulkSends() {
   const totalPages = data?.meta?.totalPages ?? 1
   const total = data?.meta?.total ?? jobs.length
   const filtered = status !== ALL
+  // After a resume or cancel the last page can vanish: go to the new last page
+  const pastLastPage = Boolean(data?.meta) && page > totalPages && totalPages >= 1
+  useEffect(() => {
+    if (pastLastPage) setPage(totalPages)
+  }, [pastLastPage, totalPages])
 
   return (
     <section className='space-y-4' aria-labelledby='all-bulk-sends'>
@@ -81,7 +86,7 @@ export default function AllBulkSends() {
       </div>
 
       <div className='frame rounded-lg border border-border bg-card'>
-        {isPending ? (
+        {isPending || pastLastPage ? (
           <div className='space-y-3 p-4' aria-label='Loading bulk sends'>
             {[0, 1, 2].map((i) => (
               <Skeleton key={i} className='h-10 w-full' />

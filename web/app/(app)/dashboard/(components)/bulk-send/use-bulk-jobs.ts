@@ -1,6 +1,6 @@
 'use client'
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import httpBrowserClient from '@/lib/httpBrowserClient'
 import { ApiEndpoints } from '@/config/api'
 import { invalidateAfterSend } from '@/lib/api'
@@ -80,7 +80,7 @@ export type JobCount = { label: string; value: number; hint?: string }
 /**
  * The counts to show for a job. A paused job shows the messages still waiting
  * for a resume, and a cancelled or failed job labels the messages the device
- * already holds, as those still go out.
+ * may already hold, as those may still go out.
  */
 export function jobCounts(job: BulkJob): JobCount[] {
   const counts: JobCount[] = []
@@ -95,10 +95,7 @@ export function jobCounts(job: BulkJob): JobCount[] {
       counts.push({
         label: 'With the device',
         value: job.queuedCount,
-        hint:
-          job.status === 'failed'
-            ? 'The device already has these messages. They may still go out.'
-            : 'The device already has these messages. They still go out.',
+        hint: 'The device may already have these messages. They may still go out.',
       })
     }
   } else {
@@ -169,7 +166,9 @@ export function useBulkJobsPage(page: number, status: string) {
         meta: res.data?.meta as BulkJobsMeta | undefined,
       }
     },
-    placeholderData: keepPreviousData,
+    // Keep the old rows while a page loads, never rows of another status
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[3] === status ? previous : undefined,
     refetchInterval: (query) =>
       (query.state.data?.jobs ?? []).some((job) => !isFinished(job.status))
         ? BULK_JOB_POLL_MS

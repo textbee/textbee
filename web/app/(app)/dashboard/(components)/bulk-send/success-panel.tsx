@@ -42,7 +42,7 @@ export default function SuccessPanel({ bulk }: { bulk: BulkSendState }) {
     ? job.status === 'completed'
       ? 'Every message has a result. Delivery reports can still arrive.'
       : job.status === 'paused'
-        ? 'Paused. Messages the device already has still go out.'
+        ? 'Paused. Messages the device may already have can still go out.'
         : isFinished(job.status)
           ? `${STATUS_LABEL[job.status]}.`
           : 'The counts update every 10 seconds.'

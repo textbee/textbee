@@ -634,7 +634,7 @@
             "name": "page",
             "required": false,
             "in": "query",
-            "description": "Page number, from 1. A missing or invalid value means 1. A page after the last one returns an empty data list.",
+            "description": "Page number, from 1. A missing or invalid value means 1. A page after the last one returns an empty data list. A page above 10000 is a 400.",
             "schema": {
               "type": "number"
             }
@@ -669,7 +669,7 @@
             }
           },
           "400": {
-            "description": "status is not one of the listed values."
+            "description": "status is not one of the listed values, or page is above the maximum."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."

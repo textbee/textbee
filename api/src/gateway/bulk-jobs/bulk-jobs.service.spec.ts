@@ -795,6 +795,24 @@ describe('BulkJobsService', () => {
         expect(res.meta.total).toBe(1)
       })
 
+      it('reads only a whole positive number as the page', async () => {
+        seedJobs(12)
+        for (const page of ['2oops', '2.5', '-1', '0', '']) {
+          expect((await service.list(user, { page })).meta.page).toBe(1)
+        }
+        expect((await service.list(user, { page: '2' })).meta.page).toBe(2)
+      })
+
+      it('rejects a page above the maximum with a 400', async () => {
+        await expect(
+          service.list(user, { page: '10001' }),
+        ).rejects.toMatchObject({ status: 400 })
+        await expect(
+          service.list(user, { page: '99999999999999999999' }),
+        ).rejects.toMatchObject({ status: 400 })
+        expect((await service.list(user, { page: '10000' })).data).toEqual([])
+      })
+
       it('rejects an unknown status and draft', async () => {
         await expect(service.list(user, { status: 'nope' })).rejects.toBeInstanceOf(
           HttpException,

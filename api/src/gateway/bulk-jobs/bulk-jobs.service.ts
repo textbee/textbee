@@ -54,6 +54,8 @@ export const ROWS_KEPT_AFTER_END_MS = 7 * 24 * 60 * 60 * 1000
 // Upper bound for rows of a job still sending, past its scheduled time
 export const MAX_LIST_LIMIT = 100
 const DEFAULT_LIST_LIMIT = 10
+// Highest page a client can ask for, so skip stays far inside what MongoDB takes
+export const MAX_LIST_PAGE = 10_000
 
 export type CreateBulkJobInput = {
   deviceId?: string
@@ -584,9 +586,12 @@ export class BulkJobsService {
       Number.isInteger(parsed) && parsed > 0
         ? Math.min(parsed, MAX_LIST_LIMIT)
         : DEFAULT_LIST_LIMIT
-    const parsedPage = Number.parseInt(String(query.page ?? ''), 10)
-    const page =
-      Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1
+    // Only a whole positive number is a page; anything else means page 1
+    const pageText = String(query.page ?? '')
+    const page = /^\d+$/.test(pageText) && Number(pageText) > 0 ? Number(pageText) : 1
+    if (page > MAX_LIST_PAGE) {
+      badRequest(`page must be at most ${MAX_LIST_PAGE}`)
+    }
     let status: BulkJobStatus | undefined
     if (query.status !== undefined && query.status !== '') {
       // Take the constant from the list, never the request text

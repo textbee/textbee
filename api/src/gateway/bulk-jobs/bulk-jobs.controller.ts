@@ -21,7 +21,7 @@ import {
 } from '@nestjs/swagger'
 import { AuthGuard } from '../../auth/guards/auth.guard'
 import { batchRequestDetails } from '../batch-request'
-import { BulkJobsService, MAX_LIST_LIMIT } from './bulk-jobs.service'
+import { BulkJobsService, MAX_LIST_LIMIT, MAX_LIST_PAGE } from './bulk-jobs.service'
 import { MessageTemplatesService } from '../templates/message-templates.service'
 import {
   AddBulkJobRowsInputDTO,
@@ -182,7 +182,7 @@ export class BulkJobsController {
     required: false,
     type: Number,
     description:
-      'Page number, from 1. A missing or invalid value means 1. A page after the last one returns an empty data list.',
+      `Page number, from 1. A missing or invalid value means 1. A page after the last one returns an empty data list. A page above ${MAX_LIST_PAGE} is a 400.`,
   })
   @ApiQuery({
     name: 'status',
@@ -203,7 +203,7 @@ export class BulkJobsController {
   })
   @ApiResponse({
     status: 400,
-    description: 'status is not one of the listed values.',
+    description: 'status is not one of the listed values, or page is above the maximum.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Get()
