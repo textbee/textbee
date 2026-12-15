@@ -6,6 +6,8 @@ import {
   isGsm7,
   isPlausiblePhone,
   isShortCode,
+  encodingLabel,
+  partsLabel,
   recipientError,
   stripPhoneFormatting,
 } from './sms'
@@ -63,6 +65,18 @@ describe('getSegmentInfo', () => {
 
   it('splits UCS-2 past 70 characters', () => {
     expect(getSegmentInfo(`😀${'a'.repeat(70)}`).segments).toBe(2)
+  })
+})
+
+describe('partsLabel and encodingLabel', () => {
+  it('says 1 SMS part and 2 SMS parts', () => {
+    expect(partsLabel(getSegmentInfo('Hi'))).toBe('1 SMS part')
+    expect(partsLabel(getSegmentInfo('a'.repeat(161)))).toBe('2 SMS parts')
+  })
+
+  it('names the encoding in plain words', () => {
+    expect(encodingLabel(getSegmentInfo('Hi'))).toBe('standard')
+    expect(encodingLabel(getSegmentInfo('Hi 😀'))).toBe('Unicode')
   })
 })
 
