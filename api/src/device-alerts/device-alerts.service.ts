@@ -365,13 +365,20 @@ export class DeviceAlertsService {
     )
     if (!channels.length) return
     summary.retried += 1
-    await this.send(channels, 'offline', {
+    const failed = await this.send(channels, 'offline', {
       account: account as Account,
       device,
       offlineSince: episode.since,
       occurredAt: now,
       settings,
     })
+    if (!failed.length) return
+    // Never delivered: no back-online message on these channels
+    await this.deviceModel.updateOne(
+      { _id: device._id, 'offlineAlert.since': episode.since },
+      { $pull: { 'offlineAlert.channels': { $in: failed } } },
+      { timestamps: false },
+    )
   }
 
   /**
@@ -382,7 +389,11 @@ export class DeviceAlertsService {
   episodeClosed(previous: ClosedEpisodeDevice | null, now: Date): void {
     try {
       const alert = previous?.offlineAlert
-      if (!alert?.notifiedAt || !alert.channels?.length) return
+      // A channel still waiting for its retry has not delivered the alert
+      const delivered = (alert?.channels ?? []).filter(
+        (key) => !alert.retryChannels?.includes(key),
+      )
+      if (!alert?.notifiedAt || !delivered.length) return
       const device: AlertDevice = {
         _id: previous._id,
         user: previous.user,
@@ -390,7 +401,7 @@ export class DeviceAlertsService {
         brand: previous.brand,
         model: previous.model,
       }
-      void this.sendBackOnline(device, alert.since, alert.channels, now).catch(
+      void this.sendBackOnline(device, alert.since, delivered, now).catch(
         (error) =>
           this.logger.error(
             `Back-online alert for device ${device._id} failed: ${error?.message ?? error}`,
@@ -472,11 +483,10 @@ export class DeviceAlertsService {
           ? { 'offlineAlert.retryAt': episode.retryAt }
           : { 'offlineAlert.since': null }),
         lastHeartbeat: device.lastHeartbeat,
-        // An alert only while the device is still on and watched
-        ...(notifiedAt && {
-          enabled: true,
-          offlineAlertsEnabled: { $ne: false },
-        }),
+        // Both switches as read, so a change after the read wins
+        enabled: device.enabled === true ? true : { $ne: true },
+        offlineAlertsEnabled:
+          device.offlineAlertsEnabled === false ? false : { $ne: false },
       },
       {
         $set: {

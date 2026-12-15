@@ -50,30 +50,36 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     const day = utcDay(occurredAt)
 
     if (await this.reserve(account, day, settings.maxAlertsPerAccountPerDay)) {
-      await this.send({
-        key: OFFLINE_EMAIL,
-        userId: account._id,
-        vars: {
-          deviceName: deviceName(device),
-          lastSeenAt: formatUtc(offlineSince),
-          devicesUrl: devicesUrl(),
+      await this.send(
+        {
+          key: OFFLINE_EMAIL,
+          userId: account._id,
+          vars: {
+            deviceName: deviceName(device),
+            lastSeenAt: formatUtc(offlineSince),
+            devicesUrl: devicesUrl(),
+          },
+          meta: { deviceId: String(device._id) },
         },
-        meta: { deviceId: String(device._id) },
-      })
+        () => this.release(account, day),
+      )
       return
     }
 
     // Above the cap: one summary a day instead of more alerts
     if (!(await this.reserveSummary(account, day))) return
-    await this.send({
-      key: SUMMARY_EMAIL,
-      userId: account._id,
-      vars: {
-        alertCount: String(settings.maxAlertsPerAccountPerDay),
-        devicesUrl: devicesUrl(),
+    await this.send(
+      {
+        key: SUMMARY_EMAIL,
+        userId: account._id,
+        vars: {
+          alertCount: String(settings.maxAlertsPerAccountPerDay),
+          devicesUrl: devicesUrl(),
+        },
+        meta: { deviceId: String(device._id) },
       },
-      meta: { deviceId: String(device._id) },
-    })
+      () => this.releaseSummary(account, day),
+    )
   }
 
   async online(event: DeviceAlertEvent): Promise<void> {
@@ -85,27 +91,41 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     ) {
       return
     }
-    await this.send({
-      key: ONLINE_EMAIL,
-      userId: account._id,
-      vars: {
-        deviceName: deviceName(device),
-        offlineSince: formatUtc(offlineSince),
-        onlineAt: formatUtc(occurredAt),
-        devicesUrl: devicesUrl(),
+    await this.send(
+      {
+        key: ONLINE_EMAIL,
+        userId: account._id,
+        vars: {
+          deviceName: deviceName(device),
+          offlineSince: formatUtc(offlineSince),
+          onlineAt: formatUtc(occurredAt),
+          devicesUrl: devicesUrl(),
+        },
+        meta: { deviceId: String(device._id) },
       },
-      meta: { deviceId: String(device._id) },
-    })
+      () => this.release(account, day),
+    )
   }
 
-  // The preferences are read again at send time; a failed send throws, so the
-  // offline check can try again
-  private async send(email: TemplatedEmail): Promise<void> {
-    const result = await this.mailService.sendTemplated({
-      ...email,
-      wanted: (user) => !emailsOff(user),
-    })
-    if (result === 'failed') throw new Error(`${email.key} email failed`)
+  // The preferences are read again at send time. A failed send gives back
+  // what it reserved and throws, so the offline check can try again.
+  private async send(
+    email: TemplatedEmail,
+    release: () => Promise<unknown>,
+  ): Promise<void> {
+    let result: Awaited<ReturnType<MailService['sendTemplated']>>
+    try {
+      result = await this.mailService.sendTemplated({
+        ...email,
+        wanted: (user) => !emailsOff(user),
+      })
+    } catch (error) {
+      await release()
+      throw error
+    }
+    if (result !== 'failed') return
+    await release()
+    throw new Error(`${email.key} email failed`)
   }
 
   /**
@@ -120,9 +140,14 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     const result = await this.userModel.updateOne(
       {
         _id: account._id,
+        // A new day starts the count again; an older day takes no slot
         $or: [
-          { 'deviceAlertEmails.day': { $ne: day } },
-          { 'deviceAlertEmails.count': { $lt: cap } },
+          { 'deviceAlertEmails.day': { $exists: false } },
+          { 'deviceAlertEmails.day': { $lt: day } },
+          {
+            'deviceAlertEmails.day': day,
+            'deviceAlertEmails.count': { $lt: cap },
+          },
         ],
       },
       [
@@ -162,5 +187,29 @@ export class EmailAlertChannel implements DeviceAlertChannel {
       { timestamps: false },
     )
     return result.modifiedCount > 0
+  }
+
+  // A failed email does not use up a slot of the day
+  private async release(account: AlertAccount, day: string): Promise<void> {
+    await this.userModel.updateOne(
+      {
+        _id: account._id,
+        'deviceAlertEmails.day': day,
+        'deviceAlertEmails.count': { $gt: 0 },
+      },
+      { $inc: { 'deviceAlertEmails.count': -1 } },
+      { timestamps: false },
+    )
+  }
+
+  private async releaseSummary(
+    account: AlertAccount,
+    day: string,
+  ): Promise<void> {
+    await this.userModel.updateOne(
+      { _id: account._id, 'deviceAlertEmails.day': day },
+      { $unset: { 'deviceAlertEmails.summary': 1 } },
+      { timestamps: false },
+    )
   }
 }

@@ -515,14 +515,16 @@ describe('DeviceAlertsService', () => {
       })
     })
 
-    it('records no eligibility condition on a skipped episode', async () => {
+    it('writes a skipped episode only while the switches are as read', async () => {
       fresh = [device({ offlineAlertsEnabled: false })]
 
       await service.checkOffline(NOW)
 
-      expect(deviceModel.updateOne.mock.calls[0][0]).not.toHaveProperty(
-        'enabled',
-      )
+      // Switched on after the read: the write misses and the next run decides
+      expect(deviceModel.updateOne.mock.calls[0][0]).toMatchObject({
+        enabled: true,
+        offlineAlertsEnabled: false,
+      })
     })
 
     describe('a channel that failed', () => {
@@ -559,8 +561,9 @@ describe('DeviceAlertsService', () => {
         const summary = await service.checkOffline(NOW)
 
         expect(summary.retried).toBe(1)
-        expect(deviceModel.updateOne).toHaveBeenCalledTimes(1)
-        expect(deviceModel.updateOne).toHaveBeenCalledWith(
+        // The claim, then no new retryAt
+        expect(deviceModel.updateOne).toHaveBeenNthCalledWith(
+          1,
           { _id: deviceId, 'offlineAlert.retryAt': ago(5) },
           {
             $unset: {
@@ -575,6 +578,20 @@ describe('DeviceAlertsService', () => {
         )
         expect(webhook.offline).not.toHaveBeenCalled()
         expect(inApp.offline).not.toHaveBeenCalled()
+      })
+
+      it('drops a channel that failed twice from the delivered list', async () => {
+        fresh = []
+        due = [device({ offlineAlert: alerted })]
+        email.offline.mockRejectedValueOnce(new Error('smtp down again'))
+
+        await service.checkOffline(NOW)
+
+        expect(deviceModel.updateOne).toHaveBeenLastCalledWith(
+          { _id: deviceId, 'offlineAlert.since': ago(180) },
+          { $pull: { 'offlineAlert.channels': { $in: ['email'] } } },
+          { timestamps: false },
+        )
       })
 
       it('does not send again once the owner turned alerts off', async () => {
@@ -689,6 +706,21 @@ describe('DeviceAlertsService', () => {
           },
         }),
       )
+    })
+
+    it('sends no back-online message on a channel still waiting for its retry', async () => {
+      episode({
+        notifiedAt: ago(100),
+        channels: ['email', 'webhook'],
+        retryChannels: ['webhook'],
+      })
+      settingsDoc = { channels: { email: { backOnline: true } } }
+
+      service.episodeClosed(previous, NOW)
+      await flush()
+
+      expect(email.online).toHaveBeenCalled()
+      expect(webhook.online).not.toHaveBeenCalled()
     })
 
     it('sends back online on the channels that sent the alert', async () => {

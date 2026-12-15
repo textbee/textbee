@@ -75,8 +75,12 @@ describe('EmailAlertChannel', () => {
     expect(filter).toEqual({
       _id: userId,
       $or: [
-        { 'deviceAlertEmails.day': { $ne: '2026-12-14' } },
-        { 'deviceAlertEmails.count': { $lt: 2 } },
+        { 'deviceAlertEmails.day': { $exists: false } },
+        { 'deviceAlertEmails.day': { $lt: '2026-12-14' } },
+        {
+          'deviceAlertEmails.day': '2026-12-14',
+          'deviceAlertEmails.count': { $lt: 2 },
+        },
       ],
     })
     expect(Array.isArray(update)).toBe(true)
@@ -99,6 +103,35 @@ describe('EmailAlertChannel', () => {
     mailService.sendTemplated.mockResolvedValue('failed')
 
     await expect(channel.offline(event())).rejects.toThrow('O1 email failed')
+  })
+
+  it('gives the slot of the day back when the email fails', async () => {
+    mailService.sendTemplated.mockResolvedValue('failed')
+
+    await expect(channel.offline(event())).rejects.toThrow()
+
+    expect(userModel.updateOne).toHaveBeenLastCalledWith(
+      {
+        _id: userId,
+        'deviceAlertEmails.day': '2026-12-14',
+        'deviceAlertEmails.count': { $gt: 0 },
+      },
+      { $inc: { 'deviceAlertEmails.count': -1 } },
+      { timestamps: false },
+    )
+  })
+
+  it('gives the summary of the day back when it fails', async () => {
+    reserved = false
+    mailService.sendTemplated.mockRejectedValue(new Error('render'))
+
+    await expect(channel.offline(event())).rejects.toThrow('render')
+
+    expect(userModel.updateOne).toHaveBeenLastCalledWith(
+      { _id: userId, 'deviceAlertEmails.day': '2026-12-14' },
+      { $unset: { 'deviceAlertEmails.summary': 1 } },
+      { timestamps: false },
+    )
   })
 
   it('sends one summary in place of alerts above the daily cap', async () => {
