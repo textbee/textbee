@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -9,6 +9,7 @@ import StepShell from './step-shell'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
 import type { BulkSendState } from './use-bulk-send'
+import { describeParts } from './bulk-parts'
 
 export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
   const {
@@ -28,6 +29,8 @@ export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
     composed,
     insertVariable,
   } = bulk
+  const { summary: parts, done: partsDone } = bulk.partsState
+  const partsText = describeParts(parts)
 
   return (
     <>
@@ -85,6 +88,43 @@ export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
             )}
           </div>
         </div>
+
+        {partsText.headline && !partsText.warn && (
+          <p className='text-xs text-muted-foreground'>
+            {partsText.headline}
+            {!partsDone && ' Checking...'}
+          </p>
+        )}
+
+        {partsText.warn && parts.longest && (
+          <Alert className='border-amber-500/50 bg-amber-500/10 text-amber-900 dark:text-amber-200'>
+            <AlertTriangle className='h-4 w-4 !text-amber-600' />
+            <AlertTitle>Some messages take more than 1 SMS part</AlertTitle>
+            <AlertDescription className='space-y-2'>
+              <p>
+                {partsText.headline}
+                {!partsDone && ' Checking...'} Your carrier may charge each
+                part as one SMS. You can still send.
+              </p>
+              {partsText.unicode && <p>{partsText.unicode}</p>}
+              <details>
+                <summary className='cursor-pointer text-xs font-medium'>
+                  Show longest
+                </summary>
+                <p className='mt-2 text-xs'>
+                  {parts.longest.raw} gets {parts.longest.parts} parts:
+                </p>
+                <p className='mt-1 whitespace-pre-wrap break-words rounded-md bg-background/60 p-2 text-xs'>
+                  {parts.longest.text}
+                </p>
+              </details>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {!partsText.warn && partsText.unicode && (
+          <p className='text-xs text-muted-foreground'>{partsText.unicode}</p>
+        )}
 
         {unknownVariables.length > 0 && (
           <Alert variant='destructive'>
