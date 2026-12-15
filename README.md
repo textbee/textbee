@@ -36,12 +36,6 @@
   <a href="https://textbee.dev/discord"><img src="https://img.shields.io/discord/1236287182940016723?style=flat&label=Discord&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
-<p align="center">
-  <a href="https://textbee.dev/dashboard?ref=gh-readme">
-    <img src=".github/assets/dashboard-overview.png" alt="textbee web dashboard: devices, API keys, usage, and webhooks for your Android SMS gateway" width="900">
-  </a>
-</p>
-
 ## What is textbee?
 
 textbee is a free, open-source **SMS gateway** that uses an Android phone and its SIM card to send and receive SMS. Your code talks to a REST API, the API pushes each message to the phone, and the phone sends it over the carrier network. Incoming messages flow back to you through the API, the web dashboard, or webhooks.
