@@ -494,6 +494,19 @@ describe('DeviceAlertsService', () => {
         expect(warn).toHaveBeenCalledTimes(1)
       })
 
+      it('stops and warns when a full page shares one heartbeat time', async () => {
+        const warn = jest
+          .spyOn((service as any).logger, 'warn')
+          .mockImplementation(() => undefined)
+        const page = fullPage(150)
+        pages(() => page)
+
+        await service.checkOffline(NOW)
+
+        expect(freshReads()).toHaveLength(2)
+        expect(warn.mock.calls[0][0]).toContain('one heartbeat time')
+      })
+
       it('does not warn for a page that is not full', async () => {
         const warn = jest.spyOn((service as any).logger, 'warn')
         fresh = [waiting(150)]

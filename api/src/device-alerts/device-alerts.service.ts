@@ -188,6 +188,12 @@ export class DeviceAlertsService {
         .select(DEVICE_FIELDS)
         .lean()) as unknown as CandidateDevice[]
       const fresh = read.filter((device) => !seen.has(String(device._id)))
+      if (read.length === OFFLINE_CHECK_BATCH && !fresh.length) {
+        this.logger.warn(
+          `Offline check: a full page of devices shares one heartbeat time; devices past them were not checked`,
+        )
+        break
+      }
       const waitingBefore = summary.waiting
       await this.checkDevices(fresh, settings, now, summary)
       const allWaiting =
