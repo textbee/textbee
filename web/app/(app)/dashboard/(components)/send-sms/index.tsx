@@ -44,7 +44,7 @@ import {
   type SendSmsPayload,
 } from '@/lib/api'
 import { smsPermissionGuideUrl } from '@/config/external-links'
-import { getSegmentInfo } from '@/lib/sms'
+import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import RecipientInput from './recipient-input'
 import { SimPicker } from '../sim-picker'
 import {
@@ -292,13 +292,11 @@ export default function SendSms() {
             />
             <div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
               <span>
-                {segments.length} characters, {segments.segments} segment
-                {segments.segments === 1 ? '' : 's'} ({segments.encoding})
+                {segments.length} characters, {partsLabel(segments)} ({encodingLabel(segments)})
               </span>
               {segments.segments > 1 && (
                 <span className='text-warning'>
-                  Over {segments.perSegment} characters counts as multiple
-                  messages
+                  A message over {segments.perSegment} characters takes more than 1 SMS part
                 </span>
               )}
             </div>

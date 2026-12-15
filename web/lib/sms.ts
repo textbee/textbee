@@ -58,6 +58,16 @@ export function getSegmentInfo(text: string): SegmentInfo {
   }
 }
 
+/** "1 SMS part" or "2 SMS parts". */
+export function partsLabel(info: SegmentInfo): string {
+  return `${info.segments} SMS part${info.segments === 1 ? '' : 's'}`
+}
+
+/** The encoding in plain words: "standard" (GSM-7) or "Unicode" (UCS-2). */
+export function encodingLabel(info: SegmentInfo): string {
+  return info.encoding === 'GSM-7' ? 'standard' : 'Unicode'
+}
+
 /**
  * Strip formatting so "+1 (415) 555-0101" and "+14155550101" are recognised as
  * the same recipient for duplicate detection.

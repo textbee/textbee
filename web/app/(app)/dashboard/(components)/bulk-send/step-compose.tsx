@@ -9,6 +9,7 @@ import StepShell from './step-shell'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
 import type { BulkSendState } from './use-bulk-send'
+import { encodingLabel, partsLabel } from '@/lib/sms'
 import { describeParts } from './bulk-parts'
 
 export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
@@ -77,13 +78,11 @@ export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
           />
           <div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
             <span>
-              {segments.length} characters, {segments.segments} segment
-              {segments.segments === 1 ? '' : 's'} ({segments.encoding})
+              {segments.length} characters, {partsLabel(segments)} ({encodingLabel(segments)})
             </span>
             {segments.segments > 1 && (
               <span className='text-warning'>
-                Over {segments.perSegment} characters counts as multiple
-                messages
+                A message over {segments.perSegment} characters takes more than 1 SMS part
               </span>
             )}
           </div>
