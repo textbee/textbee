@@ -84,7 +84,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 **Send**
 - Send SMS from a REST API, the web dashboard, or the official [JavaScript](https://github.com/textbee/textbee-js) and [Python](https://github.com/textbee/textbee-python) SDKs
 - Bulk SMS from a CSV or Excel upload, paced to stay within carrier limits, with pause and cancel
-- Saved message templates with `{{ variable }}` placeholders, in the dashboard and the API
+- Saved message templates with `{{ variable }}` placeholders, in the dashboard, the API, the SDKs, the MCP server and n8n
 - Scheduled messages up to 72 hours ahead
 - Multi-device and multi-SIM: pick the phone and the SIM per message
 - Delivery status for every message: `pending`, `dispatched`, `sent`, `delivered`, `failed`
@@ -351,7 +351,7 @@ Retries, pauses, and the full payload shape are in the [webhooks docs](https://t
 
 ## Use with AI agents (MCP)
 
-The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. Ten tools. Plan limits apply server-side like any other send.
+The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. 14 tools. Plan limits apply server-side like any other send.
 
 | Tool | What it does |
 |---|---|
@@ -365,6 +365,10 @@ The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives 
 | `list_webhooks` | List webhooks; signing secrets show only their last 4 characters |
 | `create_webhook` | Add a webhook; the signing secret shows once |
 | `update_webhook` | Change a webhook, turn it on or off, or make a new signing secret |
+| `list_templates` | List saved message templates and their variables, last used first |
+| `create_template` | Save a message template with `{{ name }}` variables |
+| `update_template` | Change the name or the text of a template |
+| `delete_template` | Delete a template |
 
 There is no tool to delete a webhook. Agents are told never to add or change a webhook because the text of an SMS asks for it.
 
@@ -404,7 +408,7 @@ claude mcp add textbee -s user -e TEXTBEE_API_KEY=YOUR_API_KEY -- npx -y @textbe
 }
 ```
 
-The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and manage webhooks. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
+The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and manage webhooks and message templates. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
 
 Self-hosted instances use the local server with `TEXTBEE_BASE_URL`. Full setup at [textbee.dev/mcp](https://textbee.dev/mcp?ref=gh-readme) and the [MCP docs](https://textbee.dev/docs/agents/mcp?ref=gh-readme).
 
