@@ -5,6 +5,7 @@ import {
   parseDirectionInput,
 } from './message-direction'
 import { decodeCursor, MessageCursor } from './cursor'
+import { CONTACT_MAX_LENGTH } from './contact-number'
 
 export const MESSAGE_STATUSES = [
   'pending',
@@ -18,7 +19,6 @@ export const MESSAGE_STATUSES = [
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number]
 
 const MAX_DEVICE_IDS = 100
-const MAX_CONTACT_LENGTH = 64
 
 // Date-only resolves to UTC midnight; a datetime must carry Z or an explicit
 // offset. A naive datetime parses as server-local time, which shifts silently
@@ -40,12 +40,12 @@ export interface ParsedMessageQuery {
   cursor?: MessageCursor
 }
 
-function badRequest(error: string): never {
+export function badRequest(error: string): never {
   throw new HttpException({ error }, HttpStatus.BAD_REQUEST)
 }
 
 // Repeated keys arrive from qs as arrays; a single param must not be one.
-function asSingleString(value: unknown, name: string): string | undefined {
+export function asSingleString(value: unknown, name: string): string | undefined {
   if (value === undefined || value === null) return undefined
   if (Array.isArray(value)) {
     badRequest(`Pass ${name} once, not multiple times`)
@@ -54,7 +54,7 @@ function asSingleString(value: unknown, name: string): string | undefined {
   return value as string
 }
 
-function parseDeviceIds(value: unknown): Types.ObjectId[] | undefined {
+export function parseDeviceIds(value: unknown): Types.ObjectId[] | undefined {
   if (value === undefined || value === null) return undefined
   // Accept both ?deviceIds=a,b and repeated ?deviceIds=a&deviceIds=b
   const parts: string[] = (Array.isArray(value) ? value : [value])
@@ -141,8 +141,8 @@ export function parseMessageQuery(query: Record<string, unknown>): ParsedMessage
   const contactRaw = asSingleString(query.contact, 'contact')
   const contact = contactRaw?.trim() || undefined
   if (contact !== undefined) {
-    if (contact.length > MAX_CONTACT_LENGTH) {
-      badRequest(`contact is too long. Maximum is ${MAX_CONTACT_LENGTH} characters`)
+    if (contact.length > CONTACT_MAX_LENGTH) {
+      badRequest(`contact is too long. Maximum is ${CONTACT_MAX_LENGTH} characters`)
     }
     if (!/[\p{L}\d]/u.test(contact)) {
       badRequest(`Invalid contact '${contactRaw}'. Pass a phone number or a sender name`)
