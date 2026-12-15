@@ -58,6 +58,8 @@ export default function ComposeStep({ bulk }: { bulk: BulkSendState }) {
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <Label htmlFor='message-template'>Message template</Label>
             <div className='flex items-center gap-1'>
+              {/* Copies the text only: a bulk send from here counts no
+                  template use, unlike POST /gateway/bulk-jobs with templateId */}
               <TemplatePicker onPick={(t) => setTemplate(t.body)} />
               <SaveAsTemplateButton text={template} />
             </div>

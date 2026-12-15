@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, type ComponentType } from 'react'
+import { useEffect, useState, type ComponentType } from 'react'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { sendSmsSchema, type SendSmsFormData } from '@/lib/schemas'
@@ -27,10 +27,16 @@ import { toast } from '@/hooks/use-toast'
 import { formatError } from '@/lib/utils/errorHandler'
 import { formatRateLimitMessageForToast } from '@/components/shared/rate-limit-error'
 import { formatDeviceName } from '@/lib/utils'
-import { useDevices, useSendSms, useSubscription } from '@/lib/api'
+import {
+  useDevices,
+  useSendSms,
+  useSubscription,
+  type MessageTemplate,
+} from '@/lib/api'
 import { getSegmentInfo } from '@/lib/sms'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
+import { templateSendFields, unfilledVariablesText } from '../templates/template-send'
 
 type SmsComposerDialogProps = {
   open: boolean
@@ -64,6 +70,9 @@ export default function SmsComposerDialog({
   const { data: devices } = useDevices()
   const { data: subscription, isError: subscriptionFailed } = useSubscription()
   const { mutate: sendSms, isPending: isSendingSms } = useSendSms()
+  // The template last copied in. A stale one is harmless: it only acts on
+  // text that still matches it.
+  const [picked, setPicked] = useState<MessageTemplate | null>(null)
 
   const {
     register,
@@ -89,9 +98,11 @@ export default function SmsComposerDialog({
 
   const messageValue = useWatch({ control, name: 'message' }) ?? ''
   const segments = getSegmentInfo(messageValue)
+  const unfilled = unfilledVariablesText(picked, messageValue)
 
-  const onSubmit = (data: SendSmsFormData) =>
-    sendSms(data, {
+  const onSubmit = ({ message, ...data }: SendSmsFormData) => {
+    if (unfilled) return
+    sendSms({ ...data, ...templateSendFields(picked, message) }, {
       onSuccess: () => {
         toast({ title: successTitle })
         setTimeout(() => {
@@ -111,6 +122,7 @@ export default function SmsComposerDialog({
         toast({ title: errorTitle, description, variant: 'destructive' })
       },
     })
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -176,11 +188,12 @@ export default function SmsComposerDialog({
                 <Label htmlFor='composer-message'>Message</Label>
                 <div className='flex items-center gap-1'>
                   <TemplatePicker
-                    onPick={(template) =>
+                    onPick={(template) => {
+                      setPicked(template)
                       setValue('message', template.body, {
                         shouldValidate: Boolean(errors.message),
                       })
-                    }
+                    }}
                   />
                   <SaveAsTemplateButton text={messageValue} />
                 </div>
@@ -201,6 +214,9 @@ export default function SmsComposerDialog({
                   {errors.message.message}
                 </p>
               )}
+              {unfilled && (
+                <p className='text-sm text-destructive mt-1'>{unfilled}</p>
+              )}
             </div>
           </div>
           <div className='flex justify-end gap-2'>
@@ -211,7 +227,7 @@ export default function SmsComposerDialog({
             >
               Cancel
             </Button>
-            <Button type='submit' disabled={isSendingSms}>
+            <Button type='submit' disabled={isSendingSms || Boolean(unfilled)}>
               {isSendingSms && (
                 <Spinner size='sm' className='mr-2' color='white' />
               )}

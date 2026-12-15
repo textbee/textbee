@@ -127,12 +127,14 @@ export default function SendSms() {
     setValue('message', template.body, { shouldValidate: Boolean(errors.message) })
   }
 
-  const send = (payload: SendSmsPayload) => {
+  // resend: what "Send again" sends. The text as filled in, so a template
+  // edited or deleted since then cannot change or fail it.
+  const send = (payload: SendSmsPayload, resend: SendSmsPayload = payload) => {
     // Before the send, so the baseline is the state the send starts from.
     startFastPoll()
     sendSms(payload, {
       onSuccess: () => {
-        setLastSent(payload)
+        setLastSent(resend)
         setPicked(null)
         setVars({})
         // Reset so the next message starts clean, keeping the chosen device
@@ -152,7 +154,10 @@ export default function SendSms() {
     if (finalTooLong) return
     // An unchanged template is filled in by the server, which counts the use
     if (picked && text === picked.body) {
-      send({ ...rest, templateId: picked.id, variables: vars })
+      send(
+        { ...rest, templateId: picked.id, variables: vars },
+        { ...rest, message: renderTemplate(text, vars) }
+      )
     } else {
       send({ ...rest, message: picked ? renderTemplate(text, vars) : text })
     }

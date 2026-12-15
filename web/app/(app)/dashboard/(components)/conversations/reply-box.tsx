@@ -16,13 +16,14 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { RateLimitError } from '@/components/shared/rate-limit-error'
-import { useSendSms, type Device } from '@/lib/api'
+import { useSendSms, type Device, type MessageTemplate } from '@/lib/api'
 import { getSegmentInfo } from '@/lib/sms'
 import { formatDeviceName } from '@/lib/utils'
 import { formatError } from '@/lib/utils/errorHandler'
 import { SimPicker } from '../sim-picker'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
+import { templateSendFields, unfilledVariablesText } from '../templates/template-send'
 import { MAX_REPLY_LENGTH, type ReplyChoice } from './conversation-view'
 
 type Choice = ReplyChoice & { simSubscriptionId?: number }
@@ -57,6 +58,8 @@ export default function ReplyBox({
   onSent,
 }: ReplyBoxProps) {
   const [text, setText] = useState('')
+  // The template last copied in, until the reply is sent
+  const [template, setTemplate] = useState<MessageTemplate | null>(null)
   // Null until the user picks: until then the reply follows the defaults,
   // which arrive after the thread loads
   const [picked, setPicked] = useState<Choice | null>(null)
@@ -67,6 +70,7 @@ export default function ReplyBox({
   const choice: Choice = picked ?? defaults
   const device = devices.find((d) => d._id === choice.deviceId)
   const segments = getSegmentInfo(text)
+  const unfilled = unfilledVariablesText(template, text)
   const simInvalid =
     choice.simSubscriptionId !== undefined && Number.isNaN(choice.simSubscriptionId)
   const canSend =
@@ -74,6 +78,7 @@ export default function ReplyBox({
     Boolean(text.trim()) &&
     Boolean(device?.enabled) &&
     !simInvalid &&
+    !unfilled &&
     !isPending
   const formatted = error ? formatError(error) : null
 
@@ -91,7 +96,7 @@ export default function ReplyBox({
       {
         deviceId: choice.deviceId,
         recipients: [address],
-        message: text,
+        ...templateSendFields(template, text),
         ...(choice.simSlotIndex !== undefined && { simSlotIndex: choice.simSlotIndex }),
         ...(choice.simSubscriptionId !== undefined && {
           simSubscriptionId: choice.simSubscriptionId,
@@ -100,6 +105,7 @@ export default function ReplyBox({
       {
         onSuccess: () => {
           setText('')
+          setTemplate(null)
           onSent()
         },
       }
@@ -136,8 +142,9 @@ export default function ReplyBox({
         </Label>
         <div className='-ml-2 flex items-center gap-1'>
           <TemplatePicker
-            onPick={(template) => {
-              setText(template.body.slice(0, MAX_REPLY_LENGTH))
+            onPick={(chosen) => {
+              setText(chosen.body.slice(0, MAX_REPLY_LENGTH))
+              setTemplate(chosen)
               if (error) reset()
               textareaRef.current?.focus()
             }}
@@ -235,6 +242,7 @@ export default function ReplyBox({
         </Button>
       </div>
 
+      {unfilled && <p className='text-xs text-destructive'>{unfilled}</p>}
       {segments.length >= MAX_REPLY_LENGTH && (
         <p className='text-xs text-warning'>Maximum {MAX_REPLY_LENGTH} characters.</p>
       )}
