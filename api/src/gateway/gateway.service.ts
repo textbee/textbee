@@ -1451,6 +1451,15 @@ export class GatewayService {
     )
   }
 
+  /** Fails the given messages of a bulk job that no wave pushed. */
+  async failBulkJobRows(smsIds: string[], errorMessage: string) {
+    await this.failUnsentMessages(
+      { _id: { $in: smsIds }, ...UNSENT },
+      errorMessage,
+      true,
+    )
+  }
+
   private async queueBulkEntries(
     input: BulkJobQueueInput,
     messages: BulkJobQueueInput['messages'],

@@ -33,6 +33,7 @@ describe('BulkJobsService', () => {
     resolveSenderDevice: jest.Mock
     getRecipientsPreview: jest.Mock
     failBulkJobMessages: jest.Mock
+    failBulkJobRows: jest.Mock
   }
   let billing: { canPerformAction: jest.Mock; bulkSendLimitFor: jest.Mock }
   let batchStatus: { refresh: jest.Mock; recompute: jest.Mock }
@@ -57,6 +58,7 @@ describe('BulkJobsService', () => {
       resolveSenderDevice: jest.fn(async () => ({ ...device })),
       getRecipientsPreview: jest.fn(() => 'preview'),
       failBulkJobMessages: jest.fn().mockResolvedValue(undefined),
+      failBulkJobRows: jest.fn().mockResolvedValue(undefined),
     }
     billing = {
       canPerformAction: jest.fn().mockResolvedValue({ overLimit: false }),
@@ -72,6 +74,7 @@ describe('BulkJobsService', () => {
       queue as any,
       batchStatus as any,
       queue as any,
+      gateway as any,
     )
     service = new BulkJobsService(
       models.jobs as any,

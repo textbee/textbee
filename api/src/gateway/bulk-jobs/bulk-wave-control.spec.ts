@@ -28,7 +28,7 @@ describe('decideWave', () => {
     [{ status: 'queued' }, 'send'],
     [{ status: 'paused' }, 'park'],
     [{ status: 'cancelled' }, 'cancel'],
-    [{ status: 'failed' }, 'cancel'],
+    [{ status: 'failed' }, 'fail'],
   ] as const)('%j: %s', (job, decision) => {
     expect(decideWave(job)).toBe(decision)
   })
@@ -39,6 +39,7 @@ describe('BulkWaveControl', () => {
   let sms: BulkFakeModel
   let queue: { add: jest.Mock }
   let smsQueue: { add: jest.Mock }
+  let gateway: { failBulkJobRows: jest.Mock }
   let batchStatus: { refresh: jest.Mock }
   let control: BulkWaveControl
 
@@ -47,6 +48,7 @@ describe('BulkWaveControl', () => {
     sms = new BulkFakeModel()
     queue = { add: jest.fn().mockResolvedValue({}) }
     smsQueue = { add: jest.fn().mockResolvedValue({}) }
+    gateway = { failBulkJobRows: jest.fn().mockResolvedValue(undefined) }
     batchStatus = { refresh: jest.fn().mockResolvedValue(undefined) }
     control = new BulkWaveControl(
       jobs as any,
@@ -54,6 +56,7 @@ describe('BulkWaveControl', () => {
       queue as any,
       batchStatus as any,
       smsQueue as any,
+      gateway as any,
     )
   })
 
@@ -127,6 +130,21 @@ describe('BulkWaveControl', () => {
     ])
     expect(sms.rows[0].cancelledAt).toBeInstanceOf(Date)
     expect(batchStatus.refresh).toHaveBeenCalledWith(['b1'])
+  })
+
+  it('fails, and does not cancel, the rows of a failed job', async () => {
+    const job = jobs.seed({ status: 'failed', error: 'Device gone' })
+    const row = sms.seed({ status: 'pending' })
+
+    expect(
+      await control.apply(wave([row._id], { bulkJobId: String(job._id) })),
+    ).toBe('fail')
+
+    expect(gateway.failBulkJobRows).toHaveBeenCalledWith(
+      [String(row._id)],
+      'Device gone',
+    )
+    expect(sms.rows[0].status).toBe('pending')
   })
 
   it('lets a running wave go out', async () => {

@@ -1866,16 +1866,12 @@ export class BillingService {
         (await this.smsModel.countDocuments({
           user: user._id,
           createdAt: { $gte: dayStart },
-        })) -
-        cancelled.today +
-        reserved
+        })) - cancelled.today
       const processedSmsLastMonth =
         (await this.smsModel.countDocuments({
           user: user._id,
           createdAt: { $gte: period.start },
-        })) -
-        cancelled.period +
-        reserved
+        })) - cancelled.period
 
       const { dailyLimit, monthlyLimit, bulkSendLimit } = effectiveLimits
       const dailyFinite = dailyLimit !== -1
@@ -1903,25 +1899,6 @@ export class BillingService {
         reached = true
       } else if (value > Math.min(monthlyRoom, dailyRoom)) {
         tripped = dailyRoom <= monthlyRoom ? 'daily' : 'monthly'
-      }
-
-      // Refused only because of other bulk sends not stored yet: say so,
-      // with no limit notice, as no limit was used
-      const fitsWithoutReserved =
-        reserved > 0 &&
-        tripped !== null &&
-        tripped !== 'bulk' &&
-        monthlyRoom + reserved > 0 &&
-        dailyRoom + reserved > 0 &&
-        value <= Math.min(monthlyRoom, dailyRoom) + reserved
-      if (fitsWithoutReserved) {
-        throw new HttpException(
-          {
-            message: `This batch has ${value} recipients. Your other bulk sends that are running or paused still have ${pluralize(reserved, 'message', 'messages')} to send, and they count against your limit. Nothing was sent. Start this batch when those sends end, or cancel one of them.`,
-            hasReachedLimit: true,
-          },
-          HttpStatus.TOO_MANY_REQUESTS,
-        )
       }
 
       if (tripped) {
@@ -2038,6 +2015,18 @@ export class BillingService {
             bulkSendLimit,
             monthlyLimit,
             ...(paymentHold && { paymentHold: true }),
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        )
+      }
+
+      // Rows other bulk sends have not stored yet keep room for themselves.
+      // Only a refusal: limit notices and emails come from stored messages.
+      if (reserved > 0 && value > Math.min(monthlyRoom, dailyRoom) - reserved) {
+        throw new HttpException(
+          {
+            message: `This batch has ${value} recipients. Your other bulk sends that are running or paused still have ${pluralize(reserved, 'message', 'messages')} to send, and they count against your limit. Nothing was sent. Start this batch when those sends end, or cancel one of them.`,
+            hasReachedLimit: true,
           },
           HttpStatus.TOO_MANY_REQUESTS,
         )

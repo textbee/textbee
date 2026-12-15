@@ -470,6 +470,28 @@ describe('BillingService - canPerformAction account checks', () => {
       expect(mockBillingNotifications.notifyOnce).not.toHaveBeenCalled()
     })
 
+    it('names the stored messages, not the reserved ones, when the limit is used', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest.fn().mockResolvedValue([])
+
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', 10, 40),
+      ).rejects.toMatchObject({
+        status: 429,
+        response: {
+          message: expect.not.stringContaining('other bulk sends'),
+        },
+      })
+      expect(mockBillingNotifications.notifyOnce).toHaveBeenCalledWith(
+        expect.objectContaining({
+          meta: expect.objectContaining({ processedSmsLastMonth: 300 }),
+        }),
+      )
+    })
+
     it('counts every row when the cancelled count cannot be read', async () => {
       givenUser({ emailVerifiedAt: new Date() })
       mockSmsModel.countDocuments

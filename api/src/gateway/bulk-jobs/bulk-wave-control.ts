@@ -5,6 +5,7 @@ import { Queue } from 'bull'
 import { Model } from 'mongoose'
 import { SMS } from '../schemas/sms.schema'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
+import { GatewayService } from '../gateway.service'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { SEND_JOB_TIMEOUT_MS } from '../queue/send-timeout'
 import { BULK_JOBS_QUEUE, enqueueUnpark } from './bulk-jobs.queue'
@@ -16,7 +17,7 @@ import {
   WAVE_RUN,
 } from './bulk-sms-state'
 
-export type WaveDecision = 'send' | 'cancel' | 'park'
+export type WaveDecision = 'send' | 'cancel' | 'fail' | 'park'
 
 // A wave whose park or cancel write failed comes back this much later, up
 // to this many times, so its rows never wait unheld
@@ -29,7 +30,8 @@ export const MAX_WAVE_RETRIES = 30
  * queues them again, and any other job sends it.
  */
 export function decideWave(job: { status?: string } | null): WaveDecision {
-  if (job?.status === 'cancelled' || job?.status === 'failed') return 'cancel'
+  if (job?.status === 'cancelled') return 'cancel'
+  if (job?.status === 'failed') return 'fail'
   if (job?.status === 'paused') return 'park'
   return 'send'
 }
@@ -57,6 +59,7 @@ export class BulkWaveControl {
     @InjectQueue(BULK_JOBS_QUEUE) private bulkJobsQueue: Queue,
     private batchStatus: SmsBatchStatusService,
     @InjectQueue('sms') private smsQueue: Queue,
+    private gatewayService: GatewayService,
   ) {}
 
   /**
@@ -70,8 +73,10 @@ export class BulkWaveControl {
     now = Date.now(),
   ): Promise<WaveDecision> {
     let decision: WaveDecision
+    let job: any
     try {
-      decision = decideWave(await this.readJob(data.bulkJobId))
+      job = await this.readJob(data.bulkJobId)
+      decision = decideWave(job)
     } catch (error) {
       this.logger.warn(
         `Bulk job ${data.bulkJobId} state read failed: ${error?.message}`,
@@ -82,15 +87,16 @@ export class BulkWaveControl {
 
     const ids = waveSmsIds(data.fcmMessages)
     try {
-      if (decision === 'cancel') {
-        await this.cancelRows(ids, new Date(now))
+      if (decision === 'cancel' || decision === 'fail') {
+        await this.endRows(job, ids, now)
       } else {
         await this.parkRows(data.bulkJobId, ids, now)
         // A resume or a cancel between the read and the park would miss
         // these rows
         const after = await this.readJob(data.bulkJobId)
-        if (decideWave(after) === 'cancel') {
-          await this.cancelRows(ids, new Date(now))
+        const later = decideWave(after)
+        if (later === 'cancel' || later === 'fail') {
+          await this.endRows(after, ids, now)
         } else if (after?.status === 'queued' || after?.status === 'running') {
           await enqueueUnpark(
             this.bulkJobsQueue,
@@ -108,6 +114,18 @@ export class BulkWaveControl {
       return decision
     }
     return decision
+  }
+
+  // A failed job's rows fail with its error, so they count as failed sends
+  private async endRows(job: any, ids: string[], now: number) {
+    if (job?.status === 'failed') {
+      await this.gatewayService.failBulkJobRows(
+        ids,
+        job.error ?? 'The bulk send failed',
+      )
+    } else {
+      await this.cancelRows(ids, new Date(now))
+    }
   }
 
   // The device time of the first try was given back, so the copy holds none
@@ -187,6 +205,8 @@ export class BulkWaveControl {
   }
 
   private readJob(id: unknown) {
-    return this.bulkJobModel.findOne({ _id: id }, { status: 1 }).lean()
+    return this.bulkJobModel
+      .findOne({ _id: id }, { status: 1, error: 1 })
+      .lean()
   }
 }
