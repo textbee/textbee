@@ -151,7 +151,7 @@ export default function Conversations() {
   }
 
   return (
-    <div className='overflow-hidden rounded-xl border border-border md:grid md:h-[min(70vh,44rem)] md:min-h-[28rem] md:grid-cols-[17rem_minmax(0,1fr)]'>
+    <div className='overflow-hidden rounded-xl border border-border md:grid md:h-[calc(100dvh-14rem)] md:max-h-[48rem] md:min-h-[26rem] md:grid-cols-[17rem_minmax(0,1fr)]'>
       <aside
         className={cn(
           'flex min-h-0 flex-col md:border-r md:border-border',
@@ -173,7 +173,8 @@ export default function Conversations() {
               maxLength={MAX_SEARCH_LENGTH}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className='h-9 pl-9 pr-9'
+              // The custom clear button replaces the browser's own
+              className='h-9 pl-9 pr-9 [&::-webkit-search-cancel-button]:appearance-none'
             />
             {searchInput && (
               <Button
