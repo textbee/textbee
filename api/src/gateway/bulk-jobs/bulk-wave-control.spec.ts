@@ -286,6 +286,41 @@ describe('BulkWaveControl', () => {
     expect(jobs.rows[0].hasParked).toBe(true)
   })
 
+  it('sets the job flag again after it returns rows', async () => {
+    const job = jobs.seed({ status: 'running' })
+    const row = sms.seed({ status: 'pending', [WAVE_RUN]: 'w1' })
+    const write = sms.updateMany.bind(sms)
+    jest.spyOn(sms, 'updateMany').mockImplementation((...args: any[]) => {
+      // An empty unpark run clears the flag while the rows are still taken
+      delete jobs.rows[0].hasParked
+      return (write as any)(...args)
+    })
+
+    await control.returnRows(job._id, [String(row._id)], 'w1')
+
+    expect(sms.rows[0][PARKED]).toBe(true)
+    expect(jobs.rows[0].hasParked).toBe(true)
+  })
+
+  it('cancels and parks rows the status sweep timed out, never handed ones only', async () => {
+    const cancelled = jobs.seed({ status: 'cancelled' })
+    const timedOut = { status: 'unknown', errorMessage: 'timed out' }
+    const swept = sms.seed(timedOut)
+    const handed = sms.seed({ ...timedOut, 'metadata.handedTo': 'fcm' })
+    await control.apply(
+      wave([swept._id, handed._id], { bulkJobId: String(cancelled._id) }),
+    )
+    expect(sms.rows.map((row) => row.status)).toEqual(['cancelled', 'unknown'])
+
+    const paused = jobs.seed({ status: 'paused' })
+    const later = sms.seed(timedOut)
+    await control.apply(wave([later._id], { bulkJobId: String(paused._id) }))
+    expect(sms.rows[2]).toEqual(
+      expect.objectContaining({ status: 'pending', [PARKED]: true }),
+    )
+    expect(sms.rows[2].errorMessage).toBeUndefined()
+  })
+
   it('sets the job flag before it returns rows', async () => {
     const job = jobs.seed({ status: 'running' })
     jest.spyOn(sms, 'updateMany').mockRejectedValue(new Error('down'))

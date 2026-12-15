@@ -11,9 +11,14 @@ export const UNPARK_RUN = 'metadata.bulkUnpark'
 // Far enough ahead that the status sweep and phone claims leave a parked row
 export const PARKED_DUE_MS = 365 * 24 * 60 * 60 * 1000
 
-// Rows no wave has pushed and no phone was handed
+// Rows no wave has pushed and no phone was handed. The status sweep turns
+// a row pending for 20 minutes unknown, for example a wave delayed that long.
 export const UNSENT = {
-  status: 'pending',
+  status: { $in: ['pending', 'unknown'] },
   'metadata.pushJob': { $exists: false },
   [WAVE_RUN]: { $exists: false },
+  'metadata.handedTo': { $exists: false },
 } as const
+
+// A row waiting for its wave again is pending, without the timeout note
+export const WAITING = { status: 'pending' } as const

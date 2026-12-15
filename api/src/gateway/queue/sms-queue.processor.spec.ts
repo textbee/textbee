@@ -181,9 +181,11 @@ describe('SmsQueueProcessor.handleSendSms', () => {
       expect(filter).toEqual(
         expect.objectContaining({
           _id: { $in: ['sms-1'] },
-          status: 'pending',
+          // A wave delayed past the 20 minute sweep still takes its rows
+          status: { $in: ['pending', 'unknown'] },
           'metadata.pushJob': { $exists: false },
           'metadata.bulkWaveRun': { $exists: false },
+          'metadata.handedTo': { $exists: false },
         }),
       )
       expect(update.$set['metadata.bulkWaveRun']).toEqual(expect.any(String))

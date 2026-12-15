@@ -14,6 +14,7 @@ import {
   PARKED_DUE_MS,
   UNPARK_RUN,
   UNSENT,
+  WAITING,
   WAVE_RUN,
 } from './bulk-sms-state'
 
@@ -168,15 +169,19 @@ export class BulkWaveControl {
     // hides the rows
     await this.markParked(bulkJobId)
     await this.smsModel.updateMany(
-      { _id: { $in: ids }, [WAVE_RUN]: token, status: 'pending' } as any,
+      { _id: { $in: ids }, [WAVE_RUN]: token, status: UNSENT.status } as any,
       {
         $set: {
+          ...WAITING,
           [PARKED]: true,
           dispatchDueAt: new Date(Date.now() + PARKED_DUE_MS),
         },
-        $unset: { [WAVE_RUN]: 1 },
+        $unset: { [WAVE_RUN]: 1, errorMessage: 1 },
       },
     )
+    // Again: an unpark run that found no free rows may have cleared it
+    // while these rows were still taken
+    await this.markParked(bulkJobId)
   }
 
   // Cancels messages no wave pushed. error names why, for a failed job.
@@ -207,8 +212,12 @@ export class BulkWaveControl {
   private async parkRows(bulkJobId: unknown, ids: string[], now: number) {
     await this.markParked(bulkJobId)
     await this.smsModel.updateMany({ _id: { $in: ids }, ...UNSENT } as any, {
-      $set: { [PARKED]: true, dispatchDueAt: new Date(now + PARKED_DUE_MS) },
-      $unset: { [UNPARK_RUN]: 1 },
+      $set: {
+        ...WAITING,
+        [PARKED]: true,
+        dispatchDueAt: new Date(now + PARKED_DUE_MS),
+      },
+      $unset: { [UNPARK_RUN]: 1, errorMessage: 1 },
     })
   }
 
