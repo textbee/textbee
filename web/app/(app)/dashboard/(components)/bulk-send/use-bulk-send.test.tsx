@@ -253,6 +253,34 @@ describe('useBulkSend', () => {
     await waitFor(() => expect(second.result.current.recipientColumn).toBe('mobile'))
   })
 
+  it('shows no unknown column and counts the text when a draft comes back without its file', async () => {
+    const template = 'Hi {{ name }}, see you in {{ city }}. Code {{ zip }}'
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        template,
+        fileName: 'list.csv',
+        recipientColumn: 'phone',
+        deviceId: null,
+        savedAt: Date.now(),
+      })
+    )
+
+    const { result } = renderHook(() => useBulkSend(), { wrapper: wrapper(queryClient) })
+    await waitFor(() => expect(result.current.template).toBe(template))
+
+    expect(result.current.hasFile).toBe(false)
+    expect(result.current.unknownVariables).toEqual([])
+    expect(result.current.segments.length).toBe(template.length)
+
+    // Once the file is back, a missing column is named again
+    await dropFile(
+      result,
+      new File(['name,phone,city\nAda,+15550100123,Oslo'], 'list.csv', { type: 'text/csv' })
+    )
+    await waitFor(() => expect(result.current.unknownVariables).toEqual(['zip']))
+  })
+
   it('shows the .xls message', async () => {
     const { result } = renderHook(() => useBulkSend(), { wrapper: wrapper(queryClient) })
     await dropFile(

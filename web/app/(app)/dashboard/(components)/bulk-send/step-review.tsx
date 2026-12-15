@@ -43,14 +43,23 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
         locked={!composed}
       >
         <div className='rounded-lg border border-border bg-muted/30 p-3 text-sm'>
-          <p>
-            Sending{' '}
-            <strong>{plan.valid.length.toLocaleString()} messages</strong> from{' '}
-            <strong>
-              {selectedDevice ? formatDeviceName(selectedDevice) : 'your device'}
-            </strong>
-            .
-          </p>
+          {plan.valid.length > 0 ? (
+            <p>
+              Sending{' '}
+              <strong>{plan.valid.length.toLocaleString()} messages</strong>{' '}
+              from{' '}
+              <strong>
+                {selectedDevice
+                  ? formatDeviceName(selectedDevice)
+                  : 'your device'}
+              </strong>
+              .
+            </p>
+          ) : (
+            <p className='text-muted-foreground'>
+              No recipients yet. Upload your file in step 1.
+            </p>
+          )}
           {plan.excluded.length > 0 && (
             <details className='mt-2'>
               <summary className='cursor-pointer text-xs text-muted-foreground hover:text-foreground'>
