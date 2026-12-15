@@ -262,6 +262,20 @@ describe('TemplatePicker', () => {
     expect(await screen.findByRole('button', { name: /Promo/ })).toBeTruthy()
   })
 
+  it('clears the search after a pick', async () => {
+    serveList([template(), template({ id: 'tpl_2', name: 'Promo' })])
+    render(<TemplatePicker onPick={vi.fn()} />, { wrapper: TestProviders })
+    await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    await userEvent.type(await screen.findByLabelText('Search templates'), 'promo')
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Order ready/ })).toBeNull()
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /Promo/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    expect((screen.getByLabelText('Search templates') as HTMLInputElement).value).toBe('')
+    expect(await screen.findByRole('button', { name: /Order ready/ })).toBeTruthy()
+  })
+
   it('loads more templates on request', async () => {
     serveList(many(25))
     render(<TemplatePicker onPick={vi.fn()} />, { wrapper: TestProviders })

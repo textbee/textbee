@@ -37,6 +37,6 @@ MessageTemplateSchema.index({ user: 1, name: 1 }, { unique: true })
 // The list order: last used first, never used last, then name. The list
 // query uses the same collation, so names sort without regard to case.
 MessageTemplateSchema.index(
-  { user: 1, lastUsedAt: -1, name: 1 },
+  { user: 1, lastUsedAt: -1, name: 1, _id: 1 },
   { collation: TEMPLATE_NAME_COLLATION },
 )

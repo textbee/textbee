@@ -231,7 +231,8 @@ export class MessageTemplatesService {
       // Descending puts templates never used (no lastUsedAt) last
       this.templateModel
         .find(filter, null, {
-          sort: { lastUsedAt: -1, name: 1 },
+          // _id breaks ties: names equal without case, such as Abc and abc
+          sort: { lastUsedAt: -1, name: 1, _id: 1 },
           skip: (page - 1) * limit,
           limit,
           collation: TEMPLATE_NAME_COLLATION,

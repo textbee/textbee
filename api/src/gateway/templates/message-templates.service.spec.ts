@@ -312,6 +312,20 @@ describe('MessageTemplatesService', () => {
       expect(meta).toEqual({ page: 1, limit: 100, total: 100, totalPages: 1 })
     })
 
+    it('pages names equal without case in a fixed order', async () => {
+      model.seed({ user: user._id, name: 'abc', body: 'x' })
+      model.seed({ user: user._id, name: 'Abc', body: 'x' })
+      const names: string[] = []
+      for (const page of ['1', '2']) {
+        const { data } = await service.list(
+          user,
+          templateListQuery({ page, limit: '1' }),
+        )
+        names.push(...data.map((t) => t.name))
+      }
+      expect(names.sort()).toEqual(['Abc', 'abc'])
+    })
+
     it('pages with page and limit', async () => {
       for (let i = 0; i < 5; i++) {
         model.seed({ user: user._id, name: `T${i}`, body: 'x' })

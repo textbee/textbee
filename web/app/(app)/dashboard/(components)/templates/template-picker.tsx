@@ -54,13 +54,16 @@ export default function TemplatePicker({ onPick, className }: TemplatePickerProp
     setSearch('')
   }
 
+  // Every close, by dismissal or by a pick, starts the next open unfiltered
+  const changeOpen = (next: boolean) => {
+    setOpen(next)
+    if (!next) clearSearch()
+  }
+
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) clearSearch()
-      }}
+      onOpenChange={changeOpen}
     >
       <PopoverTrigger asChild>
         <Button
@@ -131,7 +134,7 @@ export default function TemplatePicker({ onPick, className }: TemplatePickerProp
                     className='w-full rounded-md px-3 py-2 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none'
                     onClick={() => {
                       onPick(template)
-                      setOpen(false)
+                      changeOpen(false)
                     }}
                   >
                     <span className='block truncate text-sm font-medium'>
