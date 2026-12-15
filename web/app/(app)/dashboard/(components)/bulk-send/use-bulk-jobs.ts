@@ -75,18 +75,6 @@ export const FILTERABLE_STATUSES: BulkJobStatus[] = [
   'failed',
 ]
 
-/** Messages no result is known for yet, as one number per status. */
-export function waitingCount(job: BulkJob) {
-  return Math.max(
-    job.queuedCount,
-    job.validRows -
-      job.sentCount -
-      job.deliveredCount -
-      job.failedCount -
-      job.cancelledCount
-  )
-}
-
 export type JobCount = { label: string; value: number; hint?: string }
 
 /**
@@ -99,7 +87,7 @@ export function jobCounts(job: BulkJob): JobCount[] {
   if (job.status === 'paused') {
     counts.push({
       label: 'Waiting',
-      value: waitingCount(job),
+      value: job.queuedCount,
       hint: 'These messages wait until you resume.',
     })
   } else if (job.status === 'cancelled' || job.status === 'failed') {
@@ -107,7 +95,10 @@ export function jobCounts(job: BulkJob): JobCount[] {
       counts.push({
         label: 'With the device',
         value: job.queuedCount,
-        hint: 'The device already has these messages. They still go out.',
+        hint:
+          job.status === 'failed'
+            ? 'The device already has these messages. They may still go out.'
+            : 'The device already has these messages. They still go out.',
       })
     }
   } else {

@@ -99,7 +99,10 @@ export default function AllBulkSends() {
             {filtered ? (
               <>
                 <p>No {STATUS_LABEL[status as keyof typeof STATUS_LABEL].toLowerCase()} bulk sends.</p>
-                <Button variant='outline' size='sm' onClick={() => setStatus(ALL)}>
+                <Button variant='outline' size='sm' onClick={() => {
+                    setStatus(ALL)
+                    setPage(1)
+                  }}>
                   Show all statuses
                 </Button>
               </>

@@ -136,6 +136,17 @@ export function presentBulkJob(
     0,
     (job.validRows ?? 0) - (active ? (job.queuedRows ?? 0) : stored),
   )
+  // Batch counts of a large job update up to 10 s late. Whatever has no result
+  // yet is still queued, so a lagging count never shows as 0.
+  const unresolved = Math.max(
+    0,
+    (job.validRows ?? 0) -
+      (b.sentCount ?? 0) -
+      (b.deliveredCount ?? 0) -
+      (b.failureCount ?? 0) -
+      (b.unknownCount ?? 0) -
+      (b.cancelledCount ?? 0),
+  )
   // A message that never reached the device is cancelled, also for a
   // failed job, and is not billed
   const ended = job.status === 'cancelled' || job.status === 'failed'
@@ -147,7 +158,7 @@ export function presentBulkJob(
     validRows: job.validRows ?? 0,
     duplicateRows: job.duplicateRows ?? 0,
     invalidRows: job.invalidRows ?? 0,
-    queuedCount: pending + (active ? notQueued : 0),
+    queuedCount: active ? Math.max(pending + notQueued, unresolved) : pending,
     sentCount: b.sentCount ?? 0,
     deliveredCount: b.deliveredCount ?? 0,
     failedCount: b.failureCount ?? 0,

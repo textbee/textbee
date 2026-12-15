@@ -49,7 +49,7 @@ describe('status panel wording', () => {
 
   it('a paused job shows what waits, not a queued 0', () => {
     const counts = jobCounts(
-      job({ status: 'paused', queuedCount: 0, sentCount: 0, validRows: 300 })
+      job({ status: 'paused', queuedCount: 300, sentCount: 0, validRows: 300 })
     )
     expect(counts[0]).toMatchObject({ label: 'Waiting', value: 300 })
     expect(counts.find((c) => c.label === 'Queued')).toBeUndefined()
@@ -63,6 +63,11 @@ describe('status panel wording', () => {
     expect(counts[0].hint).toMatch(/still go out/)
   })
 
+  it('a failed job says its messages may still go out', () => {
+    const counts = jobCounts(job({ status: 'failed', queuedCount: 5, sentCount: 0 }))
+    expect(counts[0].hint).toMatch(/may still go out/)
+  })
+
   it('a cancelled job with nothing on the device shows no such count', () => {
     expect(
       jobCounts(job({ status: 'cancelled', cancelledCount: 300, sentCount: 0 })).map((c) => c.label)
@@ -70,7 +75,7 @@ describe('status panel wording', () => {
   })
 
   it('list rows use the same words', () => {
-    expect(progressText(job({ status: 'paused', sentCount: 100, validRows: 300 }))).toBe(
+    expect(progressText(job({ status: 'paused', sentCount: 100, queuedCount: 200, validRows: 300 }))).toBe(
       '100 sent, 200 waiting of 300'
     )
     expect(
@@ -81,7 +86,7 @@ describe('status panel wording', () => {
   it('the panel shows the real status once the job loads', async () => {
     server.use(
       http.get(url(ApiEndpoints.gateway.bulkJob('job-1')), () =>
-        HttpResponse.json({ data: job({ status: 'paused', queuedCount: 0, sentCount: 0 }) })
+        HttpResponse.json({ data: job({ status: 'paused', queuedCount: 300, sentCount: 0 }) })
       )
     )
     const bulk = {

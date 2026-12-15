@@ -805,6 +805,26 @@ describe('BulkJobsService', () => {
       })
     })
 
+    it('counts messages with no result yet as queued when batch counts lag', async () => {
+      const batch = models.batches.seed({
+        status: 'processing',
+        pendingCount: 0,
+        dispatchedCount: 0,
+        sentCount: 20,
+        failureCount: 0,
+      })
+      const job = models.jobs.seed({
+        user: user._id,
+        status: 'paused',
+        validRows: 300,
+        queuedRows: 300,
+        smsBatch: batch._id,
+      })
+      const { data } = await service.get(user, String(job._id))
+      expect(data.queuedCount).toBe(280)
+      expect(data.sentCount).toBe(20)
+    })
+
     it('completes a job once every message has a result', async () => {
       const batch = models.batches.seed({
         status: 'partial_success',
@@ -857,7 +877,8 @@ describe('BulkJobsService', () => {
       const { data } = await service.get(user, String(job._id))
 
       expect(data.status).toBe('running')
-      expect(data.queuedCount).toBe(500)
+      // No message has a result, so all 1000 rows are still queued
+      expect(data.queuedCount).toBe(1000)
     })
 
     it('queues the next chunk of a job whose chunk chain was lost', async () => {
@@ -1193,7 +1214,7 @@ describe('presentBulkJob', () => {
     expect(
       presentBulkJob(
         { ...base, status: 'paused' },
-        { pendingCount: 2, dispatchedCount: 1 },
+        { pendingCount: 2, dispatchedCount: 1, sentCount: 4 },
       ).queuedCount,
     ).toBe(7)
   })

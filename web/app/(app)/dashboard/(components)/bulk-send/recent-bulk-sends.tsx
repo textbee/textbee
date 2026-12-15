@@ -8,7 +8,6 @@ import {
   STATUS_LABEL,
   historyLink,
   useRecentBulkJobs,
-  waitingCount,
   type BulkJob,
 } from './use-bulk-jobs'
 
@@ -17,7 +16,7 @@ export function progressText(job: BulkJob) {
   if (job.deliveredCount > 0) parts.push(`${job.deliveredCount.toLocaleString()} delivered`)
   if (job.failedCount > 0) parts.push(`${job.failedCount.toLocaleString()} failed`)
   if (job.cancelledCount > 0) parts.push(`${job.cancelledCount.toLocaleString()} cancelled`)
-  if (job.status === 'paused') parts.push(`${waitingCount(job).toLocaleString()} waiting`)
+  if (job.status === 'paused') parts.push(`${job.queuedCount.toLocaleString()} waiting`)
   if ((job.status === 'cancelled' || job.status === 'failed') && job.queuedCount > 0) {
     parts.push(`${job.queuedCount.toLocaleString()} with the device`)
   }
