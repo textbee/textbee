@@ -170,6 +170,20 @@ describe('BulkJobsService', () => {
       expect(models.rows.rows).toHaveLength(0)
     })
 
+    it('accepts columns the template does not use, as before', async () => {
+      const { id } = await createJob()
+
+      const result = await service.addRows(user, id, [
+        {
+          phone: '+15550100123',
+          vars: { name: 'Ada', note: 'x'.repeat(50_000), meta: { a: 1 } },
+        },
+      ])
+      expect(result.accepted).toBe(1)
+      // Only the template's variable is kept
+      expect(models.rows.rows[0].vars).toEqual({ name: 'Ada' })
+    })
+
     it('stores valid rows and reports duplicates and invalid rows', async () => {
       const { id } = await createJob()
 

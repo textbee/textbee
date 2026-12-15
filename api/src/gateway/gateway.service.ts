@@ -172,6 +172,8 @@ export type BulkJobQueueInput = {
     recipient: string
     contactNumber?: string
     message: string
+    // Stores the message cancelled with this reason: never queued or billed
+    cancelReason?: string
   }>
 }
 import { BatchRequestDetails } from './batch-request'
@@ -1499,6 +1501,11 @@ export class GatewayService {
       )
       doc.createdAt = createdAt
       if (bulkJob) doc.metadata = { ...doc.metadata, bulkJob }
+      if (entry.cancelReason) {
+        doc.status = 'cancelled'
+        doc.cancelledAt = createdAt
+        doc.errorMessage = entry.cancelReason
+      }
       return doc
     })
     const skipped = await insertSkippingDuplicates(this.smsModel, documents)
@@ -1531,7 +1538,8 @@ export class GatewayService {
     ] as any)
     const toQueue = input.messages.filter(
       (entry) =>
-        !skipped.has(String(entry.smsId)) || unsent.has(String(entry.smsId)),
+        !entry.cancelReason &&
+        (!skipped.has(String(entry.smsId)) || unsent.has(String(entry.smsId))),
     )
     await this.queueBulkEntries(input, toQueue)
     return toQueue.length
