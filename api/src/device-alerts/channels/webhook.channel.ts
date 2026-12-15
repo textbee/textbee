@@ -2,7 +2,11 @@ import { Injectable } from '@nestjs/common'
 import { WebhookService } from '../../webhook/webhook.service'
 import { WebhookEvent } from '../../webhook/webhook-event.enum'
 import { deviceName } from '../../notifications/rules/notice-values'
-import { DeviceAlertChannel, DeviceAlertEvent } from './device-alert-channel'
+import {
+  ChannelSendResult,
+  DeviceAlertChannel,
+  DeviceAlertEvent,
+} from './device-alert-channel'
 
 // DEVICE_OFFLINE and DEVICE_ONLINE, for accounts with a webhook that
 // subscribes to them.
@@ -13,19 +17,20 @@ export class WebhookAlertChannel implements DeviceAlertChannel {
 
   constructor(private readonly webhookService: WebhookService) {}
 
-  offline(event: DeviceAlertEvent): Promise<void> {
+  offline(event: DeviceAlertEvent): Promise<ChannelSendResult> {
     return this.deliver(WebhookEvent.DEVICE_OFFLINE, event)
   }
 
-  online(event: DeviceAlertEvent): Promise<void> {
+  online(event: DeviceAlertEvent): Promise<ChannelSendResult> {
     return this.deliver(WebhookEvent.DEVICE_ONLINE, event)
   }
 
-  private deliver(
+  // Skipped when no webhook of the account subscribes to the event
+  private async deliver(
     event: WebhookEvent.DEVICE_OFFLINE | WebhookEvent.DEVICE_ONLINE,
     alert: DeviceAlertEvent,
-  ) {
-    return this.webhookService.deliverDeviceEvent({
+  ): Promise<ChannelSendResult> {
+    const subscriptions = await this.webhookService.deliverDeviceEvent({
       userId: alert.account._id,
       event,
       deviceId: alert.device._id,
@@ -34,5 +39,6 @@ export class WebhookAlertChannel implements DeviceAlertChannel {
       offlineSince: alert.offlineSince,
       occurredAt: alert.occurredAt,
     })
+    return subscriptions ? 'sent' : 'skipped'
   }
 }

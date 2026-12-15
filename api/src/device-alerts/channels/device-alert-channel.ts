@@ -36,11 +36,15 @@ export interface DeviceAlertEvent {
   settings: DeviceAlertSettings
 }
 
+/** What a channel did. A channel that returns nothing sent its message. */
+export type ChannelSendResult = 'sent' | 'skipped'
+
 export interface DeviceAlertChannel {
   readonly key: string
   /** The switches when the settings document has none. */
   readonly defaults: ChannelSwitch
-  offline(event: DeviceAlertEvent): Promise<void>
+  /** Throws when the message could not go out. */
+  offline(event: DeviceAlertEvent): Promise<ChannelSendResult | void>
   /** Absent: the channel has no back-online message. */
-  online?(event: DeviceAlertEvent): Promise<void>
+  online?(event: DeviceAlertEvent): Promise<ChannelSendResult | void>
 }

@@ -56,6 +56,7 @@ describe('DeviceAlertsService', () => {
   let userModel: any
   let subscriptionModel: any
   let settingsModel: any
+  let logModel: any
   let email: jest.Mocked<DeviceAlertChannel>
   let inApp: jest.Mocked<DeviceAlertChannel>
   let webhook: jest.Mocked<DeviceAlertChannel>
@@ -97,6 +98,7 @@ describe('DeviceAlertsService', () => {
       ),
       updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
     }
+    logModel = { create: jest.fn().mockResolvedValue({}) }
     email = channel('email')
     inApp = channel('inApp', false)
     webhook = channel('webhook')
@@ -106,7 +108,194 @@ describe('DeviceAlertsService', () => {
       subscriptionModel,
       settingsModel,
       [email, inApp, webhook],
+      logModel,
     )
+  })
+
+  describe('history entries', () => {
+    const entries = () => logModel.create.mock.calls.map(([entry]) => entry)
+
+    it('records an alert with what each channel did', async () => {
+      email.offline.mockResolvedValueOnce('skipped')
+      webhook.offline.mockRejectedValueOnce(new Error('down'))
+
+      await service.checkOffline(NOW)
+
+      expect(entries()).toEqual([
+        {
+          user: userId,
+          device: deviceId,
+          event: 'offline',
+          since: ago(180),
+          at: NOW,
+          channels: [
+            { channel: 'email', result: 'skipped' },
+            { channel: 'inApp', result: 'sent' },
+            { channel: 'webhook', result: 'retry' },
+          ],
+        },
+      ])
+    })
+
+    it('records a skipped episode with its reason', async () => {
+      fresh = [device({ offlineAlertsEnabled: false })]
+
+      await service.checkOffline(NOW)
+
+      expect(entries()).toEqual([
+        {
+          user: userId,
+          device: deviceId,
+          event: 'skipped',
+          since: ago(180),
+          at: NOW,
+          reason: 'switch-off',
+        },
+      ])
+    })
+
+    it('records nothing for a device that waits or a write that lost', async () => {
+      fresh = [
+        device({
+          appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
+          configOverrides: { periodicJobMinutes: 180 },
+          lastHeartbeat: ago(150),
+        }),
+        device({ _id: new Types.ObjectId() }),
+      ]
+      deviceModel.updateOne.mockResolvedValue({ modifiedCount: 0 })
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary).toMatchObject({ waiting: 1, raced: 1 })
+      expect(logModel.create).not.toHaveBeenCalled()
+    })
+
+    it('records the second try of a failed channel', async () => {
+      fresh = []
+      due = [
+        device({
+          offlineAlert: {
+            since: ago(180),
+            notifiedAt: ago(20),
+            channels: ['email', 'webhook'],
+            retryAt: ago(5),
+            retryChannels: ['webhook'],
+          },
+        }),
+      ]
+      webhook.offline.mockRejectedValueOnce(new Error('down again'))
+
+      await service.checkOffline(NOW)
+
+      expect(entries()).toEqual([
+        expect.objectContaining({
+          event: 'offline',
+          retry: true,
+          channels: [{ channel: 'webhook', result: 'failed' }],
+        }),
+      ])
+    })
+
+    it('records back online with the time offline and what was sent', async () => {
+      settingsDoc = { channels: { email: { backOnline: true } } }
+      service.episodeClosed(
+        {
+          ...device(),
+          offlineAlert: {
+            since: ago(180),
+            notifiedAt: ago(60),
+            channels: ['email', 'inApp', 'webhook'],
+          },
+        } as any,
+        NOW,
+      )
+      await flush()
+      await flush()
+
+      expect(entries()).toEqual([
+        {
+          user: userId,
+          device: deviceId,
+          event: 'online',
+          since: ago(180),
+          at: NOW,
+          channels: [
+            { channel: 'email', result: 'sent' },
+            { channel: 'webhook', result: 'sent' },
+          ],
+          durationMs: 180 * MINUTE_MS,
+        },
+      ])
+    })
+
+    it('records back online also when no channel has a back-online message', async () => {
+      service.episodeClosed(
+        {
+          ...device(),
+          offlineAlert: {
+            since: ago(30),
+            notifiedAt: ago(10),
+            channels: ['inApp'],
+          },
+        } as any,
+        NOW,
+      )
+      await flush()
+      await flush()
+
+      expect(entries()).toEqual([
+        expect.objectContaining({
+          event: 'online',
+          durationMs: 30 * MINUTE_MS,
+        }),
+      ])
+      expect(entries()[0]).not.toHaveProperty('channels')
+    })
+
+    it('records nothing when a skipped episode closes', async () => {
+      service.episodeClosed(
+        {
+          ...device(),
+          offlineAlert: { since: ago(30), skipped: 'plan' },
+        } as any,
+        NOW,
+      )
+      await flush()
+
+      expect(logModel.create).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['rejects', () => logModel.create.mockRejectedValue(new Error('down'))],
+      [
+        'throws',
+        () =>
+          logModel.create.mockImplementation(() => {
+            throw new Error('down')
+          }),
+      ],
+    ])('alerts as usual when the entry write %s', async (_name, fail) => {
+      fail()
+      const warn = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined)
+
+      const summary = await service.checkOffline(NOW)
+      await flush()
+
+      expect(summary).toMatchObject({ alerted: 1, failed: 0 })
+      expect(email.offline).toHaveBeenCalled()
+      expect(warn).toHaveBeenCalled()
+    })
+
+    it('does not wait for the entry write', async () => {
+      logModel.create.mockReturnValue(new Promise(() => undefined))
+
+      const summary = await service.checkOffline(NOW)
+
+      expect(summary.alerted).toBe(1)
+    })
   })
 
   describe('checkOffline', () => {
