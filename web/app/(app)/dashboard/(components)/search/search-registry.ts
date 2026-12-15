@@ -105,6 +105,14 @@ export const searchEntries: SearchEntry[] = [
     ],
   },
   {
+    href: '/dashboard/messaging/bulk/history',
+    label: 'All bulk sends',
+    group: 'Messaging',
+    icon: Upload,
+    description: 'Every past bulk send, with progress and a status filter',
+    keywords: ['bulk', 'history', 'past', 'all', 'jobs', 'progress', 'pause', 'cancel'],
+  },
+  {
     href: '/dashboard/messaging/templates',
     label: 'Message templates',
     group: 'Messaging',

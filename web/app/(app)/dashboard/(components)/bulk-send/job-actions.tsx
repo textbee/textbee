@@ -64,7 +64,7 @@ export default function JobActions({ job }: { job: BulkJob }) {
             <AlertDialogTitle>Cancel this bulk send?</AlertDialogTitle>
             <AlertDialogDescription>
               Messages not yet sent to the device are cancelled and do not count
-              against your plan. Messages the device already has still go out.
+              against your plan. Messages the device may already have can still go out.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error && (

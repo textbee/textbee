@@ -781,12 +781,104 @@ describe('BulkJobsService', () => {
         createdAt: new Date(4000),
       })
 
-      const { data } = await service.list(user, '10')
+      const { data } = await service.list(user, { limit: '10' })
 
       expect(data.map((job) => job.id)).toEqual([
         String(recent._id),
         String(old._id),
       ])
+    })
+
+    describe('paging and status filter', () => {
+      const seedJobs = (count: number, status = 'completed') =>
+        Array.from({ length: count }, (_, i) =>
+          models.jobs.seed({
+            user: user._id,
+            status,
+            createdAt: new Date(1000 + i),
+          }),
+        )
+
+      it('keeps the old default: 10 jobs, page 1, and adds meta', async () => {
+        seedJobs(12)
+        const res = await service.list(user)
+        expect(res.data).toHaveLength(10)
+        expect(res.meta).toEqual({ page: 1, limit: 10, total: 12, totalPages: 2 })
+      })
+
+      it('returns the next page and an empty page past the end', async () => {
+        const jobs = seedJobs(12)
+        const second = await service.list(user, { page: '2' })
+        expect(second.data.map((j) => j.id)).toEqual([
+          String(jobs[1]._id),
+          String(jobs[0]._id),
+        ])
+        const past = await service.list(user, { page: '9' })
+        expect(past.data).toEqual([])
+        expect(past.meta.total).toBe(12)
+      })
+
+      it('caps the page size at 100 and ignores a bad page', async () => {
+        seedJobs(3)
+        const res = await service.list(user, { limit: '500', page: 'x' })
+        expect(res.meta).toMatchObject({ page: 1, limit: 100, totalPages: 1 })
+      })
+
+      it('filters by status and counts only that status', async () => {
+        seedJobs(2, 'completed')
+        seedJobs(1, 'paused')
+        models.jobs.seed({ user: user._id, status: 'draft' })
+        const res = await service.list(user, { status: 'paused' })
+        expect(res.data).toHaveLength(1)
+        expect(res.meta.total).toBe(1)
+      })
+
+      it('reads only a whole positive number as the page', async () => {
+        seedJobs(12)
+        for (const page of ['2oops', '2.5', '-1', '0', '']) {
+          expect((await service.list(user, { page })).meta.page).toBe(1)
+        }
+        expect((await service.list(user, { page: '2' })).meta.page).toBe(2)
+      })
+
+      it('rejects a page above the maximum with a 400', async () => {
+        await expect(
+          service.list(user, { page: '10001' }),
+        ).rejects.toMatchObject({ status: 400 })
+        await expect(
+          service.list(user, { page: '99999999999999999999' }),
+        ).rejects.toMatchObject({ status: 400 })
+        expect((await service.list(user, { page: '10000' })).data).toEqual([])
+      })
+
+      it('rejects an unknown status and draft', async () => {
+        await expect(service.list(user, { status: 'nope' })).rejects.toBeInstanceOf(
+          HttpException,
+        )
+        await expect(service.list(user, { status: 'draft' })).rejects.toBeInstanceOf(
+          HttpException,
+        )
+      })
+    })
+
+    it('counts messages with no result yet as queued when batch counts lag', async () => {
+      const batch = models.batches.seed({
+        status: 'processing',
+        pendingCount: 0,
+        dispatchedCount: 0,
+        sentCount: 20,
+        failureCount: 0,
+      })
+      const job = models.jobs.seed({
+        user: user._id,
+        status: 'paused',
+        validRows: 300,
+        queuedRows: 300,
+        smsBatch: batch._id,
+      })
+      const { data } = await service.get(user, String(job._id))
+      expect(data.queuedCount).toBe(280)
+      expect(data.sentCount).toBe(20)
     })
 
     it('completes a job once every message has a result', async () => {
@@ -841,7 +933,8 @@ describe('BulkJobsService', () => {
       const { data } = await service.get(user, String(job._id))
 
       expect(data.status).toBe('running')
-      expect(data.queuedCount).toBe(500)
+      // No message has a result, so all 1000 rows are still queued
+      expect(data.queuedCount).toBe(1000)
     })
 
     it('queues the next chunk of a job whose chunk chain was lost', async () => {
@@ -1177,7 +1270,7 @@ describe('presentBulkJob', () => {
     expect(
       presentBulkJob(
         { ...base, status: 'paused' },
-        { pendingCount: 2, dispatchedCount: 1 },
+        { pendingCount: 2, dispatchedCount: 1, sentCount: 4 },
       ).queuedCount,
     ).toBe(7)
   })
