@@ -578,15 +578,15 @@ export class BulkJobsService {
       Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1
     let status: BulkJobStatus | undefined
     if (query.status !== undefined && query.status !== '') {
-      if (
-        !BULK_JOB_STATUSES.includes(query.status as BulkJobStatus) ||
-        query.status === 'draft'
-      ) {
+      // Take the constant from the list, never the request text
+      status = BULK_JOB_STATUSES.find(
+        (known) => known !== 'draft' && known === query.status,
+      )
+      if (!status) {
         badRequest(
           `status must be one of: ${BULK_JOB_STATUSES.filter((s) => s !== 'draft').join(', ')}`,
         )
       }
-      status = query.status as BulkJobStatus
     }
     // Drafts are never listed
     const filter: Record<string, unknown> = {
