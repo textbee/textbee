@@ -116,7 +116,9 @@ export function EditWebhookDialog({
     'MESSAGE_SENT',
     'MESSAGE_DELIVERED',
     'MESSAGE_FAILED',
-    
+    'DEVICE_OFFLINE',
+    'DEVICE_ONLINE',
+
     // TODO: handle these events better in the future
     // 'UNKNOWN_STATE',
     // 'SMS_STATUS_UPDATED',

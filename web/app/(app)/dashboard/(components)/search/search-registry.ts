@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bell,
   BookOpen,
   Code2,
   CreditCard,
@@ -278,6 +279,24 @@ export const searchEntries: SearchEntry[] = [
       'danger zone',
       '2fa',
       'login',
+    ],
+  },
+  {
+    href: '/dashboard/account/notifications',
+    label: 'Notifications',
+    group: 'Account',
+    icon: Bell,
+    description: 'Device offline emails and product emails',
+    keywords: [
+      'notifications',
+      'alerts',
+      'offline',
+      'device offline',
+      'email',
+      'emails',
+      'product emails',
+      'unsubscribe',
+      'preferences',
     ],
   },
   {

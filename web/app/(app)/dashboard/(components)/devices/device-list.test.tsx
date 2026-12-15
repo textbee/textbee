@@ -20,6 +20,7 @@ const MINUTE_MS = 60 * 1000
 const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE_MS).toISOString()
 
 let devices: Device[] = []
+const { setOfflineAlerts } = vi.hoisted(() => ({ setOfflineAlerts: vi.fn() }))
 let subscription: unknown = undefined
 
 vi.mock('@/lib/api', () => ({
@@ -27,6 +28,7 @@ vi.mock('@/lib/api', () => ({
   useSubscription: () => ({ data: subscription }),
   useDeleteDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useSetDefaultDevice: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetOfflineAlerts: () => ({ mutate: setOfflineAlerts, isPending: false }),
   useUpdateSimNumbers: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   // Sign-in off: the rows of today, without Reconnect
   useDeviceLinkSettings: () => ({ data: { enabled: false } }),
@@ -431,5 +433,52 @@ describe('DeviceList at the device limit', () => {
 
     expect(screen.getByText(/You've reached your plan's limit of/)).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Upgrade plan' })).not.toBeInTheDocument()
+  })
+})
+
+describe('DeviceList offline alerts', () => {
+  afterEach(() => setOfflineAlerts.mockReset())
+
+  const openMenu = () => {
+    const trigger = screen.getByRole('button', { name: 'Device actions' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    return screen.findByRole('menuitemcheckbox', { name: 'Offline alerts' })
+  }
+
+  it('shows the switch on when the device has no setting', async () => {
+    devices = [device({ lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(await openMenu()).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('turns alerts off for a device that has them on', async () => {
+    devices = [device({ lastHeartbeat: ago(5), offlineAlertsEnabled: true })]
+    render(<DeviceList />)
+
+    fireEvent.click(await openMenu())
+
+    await waitFor(() =>
+      expect(setOfflineAlerts).toHaveBeenCalledWith(
+        { id: 'device_1', enabled: false },
+        expect.anything()
+      )
+    )
+  })
+
+  it('turns alerts on for a device that has them off', async () => {
+    devices = [device({ lastHeartbeat: ago(5), offlineAlertsEnabled: false })]
+    render(<DeviceList />)
+
+    const item = await openMenu()
+    expect(item).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(item)
+
+    await waitFor(() =>
+      expect(setOfflineAlerts).toHaveBeenCalledWith(
+        { id: 'device_1', enabled: true },
+        expect.anything()
+      )
+    )
   })
 })

@@ -1,10 +1,13 @@
 import { HttpStatus, RequestMethod } from '@nestjs/common'
 import {
+  GUARDS_METADATA,
   HTTP_CODE_METADATA,
   METHOD_METADATA,
   PATH_METADATA,
 } from '@nestjs/common/constants'
 import { AuthController } from './auth.controller'
+import { AuthGuard } from './guards/auth.guard'
+import { LoginSessionGuard } from './guards/login-session.guard'
 
 describe('AuthController correct-email routes', () => {
   const emailCorrectionService = {
@@ -189,5 +192,18 @@ describe('AuthController revoke', () => {
       expect.any(Error),
     )
     log.mockRestore()
+  })
+})
+
+describe('AuthController notification-preferences', () => {
+  it('takes a dashboard login only, never an API key', () => {
+    const handler = AuthController.prototype.updateNotificationPreferences
+    expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe(
+      '/notification-preferences',
+    )
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
+      LoginSessionGuard,
+      AuthGuard,
+    ])
   })
 })

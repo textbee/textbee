@@ -36,10 +36,9 @@ export const webhookTableFeatures = tableFeatures({
 
 export type WebhookTableFeatures = typeof webhookTableFeatures
 
-// A row can open the payload modal only when the modal has SMS data to show
-// (it renders nothing without it) and there is a payload to display.
-export const canOpenDetails = (row: any): boolean =>
-  !!(row?.original?.smsData && row?.original?.payload)
+// A row can open the payload modal when there is a payload to display. Device
+// events have a payload and no SMS.
+export const canOpenDetails = (row: any): boolean => !!row?.original?.payload
 
 // Lets cells (the Actions button) open the modal through the same handler the
 // row uses.
@@ -79,7 +78,10 @@ export function DataTable<TData extends RowData>({
 
   const handleRowClick = (row: any) => {
     if (canOpenDetails(row)) {
-      setSelectedSms({...row.original.smsData, webhookStatus: row.original.status})
+      setSelectedSms({
+        ...(row.original.smsData ?? { createdAt: row.original.createdAt }),
+        webhookStatus: row.original.status,
+      })
       setSelectedPayload(row.original.payload)
       setIsModalOpen(true)
     }

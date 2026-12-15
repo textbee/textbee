@@ -7,8 +7,18 @@ import type { ConditionNode } from './rules/types'
 
 // The notifications of a new install, stored once while the collection is empty
 // (see NotificationsService.insertDefaultNotices). A change here does not reach
-// an install that has records. Only types are imported, so other code can read
-// this file alone.
+// an install that has records. A notice added later goes in
+// ADDED_DEFAULT_NOTICES with a new DEFAULT_NOTICES_VERSION: an install that
+// stored the defaults then gets it once. Only types are imported, so other code
+// can read this file alone.
+
+/** The version of this list. Raise it with each entry in ADDED_DEFAULT_NOTICES. */
+export const DEFAULT_NOTICES_VERSION = 2
+
+/** Keys added after the first version, with the version that added them. */
+export const ADDED_DEFAULT_NOTICES: Record<string, number> = {
+  'device-offline': 2,
+}
 
 export interface DefaultNotice extends Omit<
   Candidate,
@@ -179,6 +189,31 @@ export const DEFAULT_NOTICES: DefaultNotice[] = [
         },
       ],
     })),
+  },
+  {
+    ...BAR,
+    key: 'device-offline',
+    priority: 93,
+    tone: 'warning',
+    icon: 'wifi-off',
+    audience: is('devices.offlineCount', 1, 'gte'),
+    // Comes back after a day while the device is still offline
+    dismiss: { enabled: true, mode: 'snooze', snoozeHours: 24 },
+    variants: [
+      {
+        id: 'v1',
+        title: '{{devices.offlineName}} is offline.',
+        body: 'It last connected on {{devices.offlineSince}}. Messages wait until it reconnects.',
+        actions: [
+          {
+            label: 'Show devices',
+            href: '/dashboard',
+            target: 'self',
+            style: 'primary',
+          },
+        ],
+      },
+    ],
   },
   {
     ...BAR,

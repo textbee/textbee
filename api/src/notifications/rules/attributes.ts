@@ -353,6 +353,16 @@ export const ATTRIBUTES: ReadonlyArray<AttributeDescriptor> = [
     operators: FLAG,
   },
 
+  // ---------- devices ----------
+  {
+    key: 'devices.offlineCount',
+    label: 'Devices offline with an alert on the dashboard',
+    type: 'number',
+    group: 'devices',
+    operators: NUMERIC,
+    hint: 'Devices whose offline alert went to the dashboard and that have not reported since. Device alerts settings decide which devices get one.',
+  },
+
   // ---------- sending ----------
   {
     key: 'sending.needsSmsPermission',

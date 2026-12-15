@@ -52,6 +52,8 @@ import {
   ClaimMessagesInputDTO,
   HeartbeatInputDTO,
   HeartbeatResponseDTO,
+  OfflineAlertsInputDTO,
+  OfflineAlertsResponseDTO,
 } from './gateway.dto'
 import { GatewayService } from './gateway.service'
 import { batchRequestDetails } from './batch-request'
@@ -400,6 +402,34 @@ export class GatewayController {
   @Delete('/devices/:id')
   async deleteDevice(@Param('id') deviceId: string) {
     const data = await this.gatewayService.deleteDevice(deviceId)
+    return { data }
+  }
+
+  @ApiOperation({
+    summary: 'Turn offline alerts for a device on or off',
+    description:
+      'textbee tells you when this device stops reporting, by email, on the dashboard and through webhooks that subscribe to DEVICE_OFFLINE. Alerts are on for every device until you turn them off here. Turning them off also closes the alert that is open now.',
+  })
+  @ApiParam(DEVICE_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The switch is stored.',
+    type: OfflineAlertsResponseDTO,
+  })
+  @ApiResponse({ status: 400, description: 'enabled is not true or false.' })
+  @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
+  @UseGuards(AuthGuard, CanModifyDevice)
+  @Patch('/devices/:id/offline-alerts')
+  async setOfflineAlerts(
+    @Param('id') deviceId: string,
+    @Body() input: OfflineAlertsInputDTO,
+  ) {
+    const data = await this.gatewayService.setOfflineAlerts(
+      deviceId,
+      input?.enabled,
+    )
     return { data }
   }
 

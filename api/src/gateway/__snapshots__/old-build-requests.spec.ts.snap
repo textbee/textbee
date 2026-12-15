@@ -255,6 +255,9 @@ exports[`requests of app builds before phone sign-in, with a hand-made key heart
           "pullInfo.lastUpdated": "2026-11-20T10:00:00.000Z",
           "pullInfo.pullCapable": true,
         },
+        "$unset": {
+          "offlineAlert": 1,
+        },
       },
     ],
   ],

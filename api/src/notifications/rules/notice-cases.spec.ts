@@ -7,6 +7,7 @@ import {
   appVersionLabel,
   deletionIn,
   deviceNames,
+  offlineDevices,
   outdatedDevices,
   promotionTexts,
 } from './notice-values'
@@ -133,6 +134,12 @@ describe('very long texts', () => {
 describe('values', () => {
   it.each(named(fixture.devices))('%s', (_name, c: any) => {
     expect(deviceNames(outdatedDevices(c.devices, c.latest))).toBe(c.expected)
+  })
+
+  it.each(named(fixture.offlineDevices))('offline, %s', (_name, c: any) => {
+    expect(offlineDevices(c.devices).map((device: any) => device.name)).toEqual(
+      c.expected,
+    )
   })
 
   it.each(named(fixture.appVersions))('app version, %s', (_name, c: any) => {

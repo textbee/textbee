@@ -629,6 +629,9 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
           "fcmTokenUpdatedAt": "2026-11-20T10:00:00.000Z",
           "lastHeartbeat": "2026-11-20T10:00:00.000Z",
         },
+        "$unset": {
+          "offlineAlert": 1,
+        },
       },
     ],
     [
@@ -1107,6 +1110,9 @@ exports[`full trace of older app builds with a hand-made key heartbeat of an old
           "appVersionInfo.versionCode": 22,
           "appVersionLastSeenAt": "2026-11-20T10:00:00.000Z",
           "lastHeartbeat": "2026-11-20T10:00:00.000Z",
+        },
+        "$unset": {
+          "offlineAlert": 1,
         },
       },
     ],
