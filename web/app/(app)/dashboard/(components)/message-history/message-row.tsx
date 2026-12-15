@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/tooltip'
 import RelativeTime from '@/components/shared/relative-time'
 import { cn } from '@/lib/utils'
-import { getStatusBadge } from './utils'
+import { getStatusBadge, reportsStatus } from './utils'
 import { failedBeforeSent, failureReason } from './failure-view'
 import { messageDate, messageDirection } from './group'
 import { simNameWithCarrier } from './sim-label'
@@ -46,12 +46,7 @@ export function MessageRow({
     ? message.recipient || message.recipients?.[0] || 'Unknown'
     : message.sender || 'Unknown'
 
-  // Only devices on app version >= 14 report per-message status, and only for
-  // messages created after the rollout date.
-  const showStatus =
-    isSent &&
-    (device?.appVersionCode ?? 0) >= 14 &&
-    new Date(message?.createdAt ?? 0) > new Date('2025-06-05')
+  const showStatus = isSent && reportsStatus(message, device)
 
   return (
     <button

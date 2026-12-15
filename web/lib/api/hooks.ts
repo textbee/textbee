@@ -1,12 +1,14 @@
 import {
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
+  type InfiniteData,
   type QueryClient,
   type UseMutationOptions,
   type UseQueryOptions,
 } from '@tanstack/react-query'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import axios, { type AxiosError } from 'axios'
 import { useSession } from 'next-auth/react'
 import httpBrowserClient from '@/lib/httpBrowserClient'
@@ -19,6 +21,7 @@ import { queryKeys } from './query-keys'
 import type {
   ApiKey,
   ApiKeyStatusFilter,
+  ConversationPage,
   Device,
   DeviceLinkSettings,
   GatewayStats,
@@ -604,6 +607,7 @@ export function invalidateAfterSend(queryClient: QueryClient) {
   // Whole prefix, not one device key: the visible list may be the 'all' view
   // or a multi-device selection that does not key on the sending device.
   void queryClient.invalidateQueries({ queryKey: queryKeys.messagesAll })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.conversationsAll })
   void queryClient.invalidateQueries({ queryKey: queryKeys.stats })
   void queryClient.invalidateQueries({ queryKey: queryKeys.subscription })
   void queryClient.invalidateQueries({
@@ -696,6 +700,213 @@ export function useDeviceMessages(
     // 60s client-wide default. Before ...options so callers can override.
     staleTime: 15_000,
     ...options,
+  })
+}
+
+// ---------- conversations ----------
+
+// The open list and thread refresh this often while the tab is visible.
+// react-query pauses interval refetches while the document is hidden.
+export const CONVERSATION_REFRESH_MS = 15_000
+const CONVERSATION_PAGE_SIZE = 30
+export const THREAD_PAGE_SIZE = 30
+
+export type ThreadPage = {
+  data: unknown[]
+  meta?: { nextCursor?: string | null; hasMore?: boolean }
+}
+
+/**
+ * Polls only the newest page of an infinite query, every 15 seconds while
+ * the tab is visible, so a long scroll costs one request per tick. When the
+ * newest page changes, it replaces the cached first page. With more pages
+ * loaded, the query then loads once more, so no row is lost between the
+ * new first page and the old second one.
+ */
+export function useNewestPagePoll<Page>(
+  queryKey: readonly unknown[],
+  data: InfiniteData<Page, unknown> | undefined,
+  fetchNewest: () => Promise<Page>,
+  signature: (page: Page | undefined) => string,
+  enabled: boolean
+) {
+  const queryClient = useQueryClient()
+  const newestKey = queryKeys.newestPage(queryKey)
+  const keyText = JSON.stringify(queryKey)
+  const seeded = queryClient.getQueryData(newestKey) !== undefined
+  const newest = useQuery({
+    queryKey: newestKey,
+    queryFn: fetchNewest,
+    enabled: enabled && seeded,
+    staleTime: CONVERSATION_REFRESH_MS,
+    refetchInterval: CONVERSATION_REFRESH_MS,
+    refetchIntervalInBackground: false,
+  })
+
+  // Starts from the page the list just loaded, so the first poll waits a
+  // full tick instead of loading that page twice
+  useEffect(() => {
+    if (!data || queryClient.getQueryData(newestKey) !== undefined) return
+    queryClient.setQueryData(newestKey, data.pages[0], {
+      updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, keyText])
+
+  // The last newest page seen for this key
+  const seenRef = useRef<{ key: string; signature: string } | null>(null)
+  useEffect(() => {
+    const cached = queryClient.getQueryData<InfiniteData<Page, unknown>>(queryKey)
+    if (!newest.data || !cached) return
+    const next = signature(newest.data)
+    const seen = seenRef.current
+    seenRef.current = { key: keyText, signature: next }
+    if (!seen || seen.key !== keyText || seen.signature === next) return
+    // A refetch or a local edit already brought the cache this far
+    if (signature(cached.pages[0]) === next) return
+    queryClient.setQueryData<InfiniteData<Page, unknown>>(queryKey, {
+      ...cached,
+      pages: [newest.data, ...cached.pages.slice(1)],
+    })
+    if (cached.pages.length > 1) {
+      void queryClient.refetchQueries({ queryKey, exact: true })
+    }
+    // Runs once per poll result
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newest.dataUpdatedAt, keyText])
+}
+
+const conversationPageSignature = (page: ConversationPage | undefined) =>
+  JSON.stringify(
+    (page?.data ?? []).map((row) => [
+      row.contact,
+      row.lastMessage.id,
+      row.lastMessage.status,
+      row.unread,
+    ])
+  )
+
+const threadPageSignature = (page: ThreadPage | undefined) =>
+  JSON.stringify(
+    ((page?.data ?? []) as Array<{ _id?: string; status?: string }>).map(
+      (message) => [message?._id, message?.status]
+    )
+  )
+
+// One row per contact, newest first. "Load more" follows nextCursor.
+export function useConversations(deviceIds: string[], search: string) {
+  const selection = deviceIds.length ? [...deviceIds].sort().join(',') : 'all'
+  const queryKey = queryKeys.conversations(selection, search)
+  const fetchPage = (cursor: string) => {
+    const query = new URLSearchParams({ limit: String(CONVERSATION_PAGE_SIZE) })
+    if (selection !== 'all') query.set('deviceIds', selection)
+    if (search) query.set('search', search)
+    if (cursor) query.set('cursor', cursor)
+    return httpBrowserClient
+      .get(`${ApiEndpoints.gateway.getConversations()}?${query}`)
+      .then(unwrapBody<ConversationPage>)
+  }
+  const list = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam }) => fetchPage(pageParam),
+    initialPageParam: '',
+    getNextPageParam: (last) =>
+      last?.hasMore && last.nextCursor ? last.nextCursor : undefined,
+    staleTime: CONVERSATION_REFRESH_MS,
+  })
+  useNewestPagePoll(
+    queryKey,
+    list.data,
+    () => fetchPage(''),
+    conversationPageSignature,
+    true
+  )
+  return list
+}
+
+// Messages with one contact, newest page first. Older pages follow the
+// cursor, so the thread loads backwards as the user scrolls up.
+export function useConversationThread(contact: string | null) {
+  const queryKey = queryKeys.conversationThread(contact ?? '')
+  const fetchPage = (cursor: string) => {
+    const query = new URLSearchParams({
+      contact: contact ?? '',
+      limit: String(THREAD_PAGE_SIZE),
+    })
+    if (cursor) query.set('cursor', cursor)
+    return httpBrowserClient
+      .get(`${ApiEndpoints.gateway.getMessages()}?${query}`)
+      .then(unwrapBody<ThreadPage>)
+  }
+  const thread = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam }) => fetchPage(pageParam),
+    initialPageParam: '',
+    getNextPageParam: (last) =>
+      last?.meta?.hasMore && last.meta.nextCursor ? last.meta.nextCursor : undefined,
+    enabled: Boolean(contact),
+    staleTime: CONVERSATION_REFRESH_MS,
+  })
+  useNewestPagePoll(
+    queryKey,
+    thread.data,
+    () => fetchPage(''),
+    threadPageSignature,
+    Boolean(contact)
+  )
+  return thread
+}
+
+// Counted up to 100 by the API; the tab shows 99+ above 99
+export function useUnreadConversationCount(refetchInterval: number) {
+  return useQuery({
+    queryKey: queryKeys.conversationUnreadCount,
+    queryFn: () =>
+      httpBrowserClient
+        .get(ApiEndpoints.gateway.getUnreadConversationCount())
+        .then(unwrapData<{ count: number }>),
+    refetchInterval,
+    refetchIntervalInBackground: false,
+    staleTime: CONVERSATION_REFRESH_MS,
+    // A missing count only hides the badge, so do not retry hard
+    retry: 1,
+  })
+}
+
+export function useMarkConversationRead() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationKey: ['mark-conversation-read'],
+    // readAt: createdAt of the newest message shown. A message that came in
+    // after it keeps the conversation unread.
+    mutationFn: ({ contact, readAt }: { contact: string; readAt?: string }) =>
+      httpBrowserClient.post(ApiEndpoints.gateway.markConversationRead(), {
+        contact,
+        ...(readAt && { readAt }),
+      }),
+    onSuccess: (_res, { contact, readAt }) => {
+      const readTime = readAt ? new Date(readAt).getTime() : Date.now()
+      // Clear the dot in every cached list without refetching the lists
+      queryClient.setQueriesData<{ pages: ConversationPage[] }>(
+        { queryKey: [...queryKeys.conversationsAll, 'list'] },
+        (cached) =>
+          cached && {
+            ...cached,
+            pages: cached.pages.map((page) => ({
+              ...page,
+              data: page.data.map((row) =>
+                row.contact === contact &&
+                new Date(row.lastMessage.createdAt).getTime() <= readTime
+                  ? { ...row, unread: false }
+                  : row
+              ),
+            })),
+          }
+      )
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.conversationUnreadCount,
+      })
+    },
   })
 }
 

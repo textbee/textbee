@@ -5,6 +5,7 @@ const LABELS: Record<string, string> = {
   '/dashboard': 'Dashboard',
   '/dashboard/messaging': 'Messaging',
   '/dashboard/messaging/bulk': 'Bulk Send',
+  '/dashboard/messaging/conversations': 'Conversations',
   '/dashboard/messaging/history': 'History',
   '/dashboard/messaging/api-guide': 'API',
   '/dashboard/webhooks': 'Webhooks',

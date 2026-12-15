@@ -4,6 +4,18 @@ import { Device, DeviceSchema } from './schemas/device.schema'
 import { DeviceTombstone, DeviceTombstoneSchema } from './schemas/device-tombstone.schema'
 import { GatewayController } from './gateway.controller'
 import { GatewayService } from './gateway.service'
+import { ConversationsController } from './conversations.controller'
+import {
+  CONVERSATION_REPAIR_QUEUE,
+  ConversationsService,
+} from './conversations.service'
+import { ConversationRepairProcessor } from './queue/conversation-repair.processor'
+import { ConversationRepairTask } from './tasks/conversation-repair.task'
+import {
+  ConversationRepair,
+  ConversationRepairSchema,
+} from './schemas/conversation-repair.schema'
+import { Conversation, ConversationSchema } from './schemas/conversation.schema'
 import { AuthModule } from '../auth/auth.module'
 import { UsersModule } from '../users/users.module'
 import { SMS, SMSSchema } from './schemas/sms.schema'
@@ -62,6 +74,8 @@ import {
       // Read and updated when a phone sign-in completes
       { name: DeviceLink.name, schema: DeviceLinkSchema },
       { name: IdempotencyKey.name, schema: IdempotencyKeySchema },
+      { name: Conversation.name, schema: ConversationSchema },
+      { name: ConversationRepair.name, schema: ConversationRepairSchema },
     ]),
     BullModule.registerQueueAsync({
       name: 'sms',
@@ -79,15 +93,28 @@ import {
         },
       }),
     }),
+    BullModule.registerQueue({
+      name: CONVERSATION_REPAIR_QUEUE,
+      defaultJobOptions: {
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 10_000 },
+        // A finished job id blocks a repeat repair of the same device
+        removeOnComplete: { age: 24 * 3600 },
+        removeOnFail: { age: 7 * 24 * 3600 },
+      },
+    }),
     AuthModule,
     UsersModule,
     forwardRef(() => WebhookModule),
     forwardRef(() => BillingModule),
     ConfigModule,
   ],
-  controllers: [GatewayController],
+  controllers: [GatewayController, ConversationsController],
   providers: [
     GatewayService,
+    ConversationsService,
+    ConversationRepairProcessor,
+    ConversationRepairTask,
     SmsQueueService,
     SmsQueueProcessor,
     SmsStatusUpdateTask,
@@ -96,6 +123,11 @@ import {
     appConfigProviderFactory,
     IdempotencyInterceptor,
   ],
-  exports: [MongooseModule, GatewayService, SmsQueueService],
+  exports: [
+    MongooseModule,
+    GatewayService,
+    SmsQueueService,
+    ConversationsService,
+  ],
 })
 export class GatewayModule {}

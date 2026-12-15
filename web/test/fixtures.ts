@@ -160,6 +160,7 @@ export const mockMessages = {
     {
       _id: 'msg_1',
       recipient: '+15557654321',
+      contactNumber: '+15557654321',
       message: 'Hello from textbee',
       status: 'sent',
       type: 'sent',
@@ -170,6 +171,7 @@ export const mockMessages = {
     {
       _id: 'msg_2',
       sender: '+15551234567',
+      contactNumber: '+15551234567',
       message: 'Reply from a customer',
       status: 'received',
       type: 'received',
@@ -179,6 +181,39 @@ export const mockMessages = {
     },
   ],
   meta: { total: 2, page: 1, limit: 20, totalPages: 1 },
+}
+
+// GET /gateway/conversations: one row per contact. The received row is the
+// same contact as the received message in mockMessages.
+export const mockConversations = {
+  data: [
+    {
+      contact: '+15551234567',
+      lastMessage: {
+        id: 'msg_2',
+        message: 'Reply from a customer',
+        direction: 'received',
+        status: 'received',
+        createdAt: yesterdayIso(),
+        deviceId: 'device_1',
+      },
+      unread: true,
+    },
+    {
+      contact: '+15557654321',
+      lastMessage: {
+        id: 'msg_1',
+        message: 'Hello from textbee',
+        direction: 'sent',
+        status: 'sent',
+        createdAt: todayIso(),
+        deviceId: 'device_1',
+      },
+      unread: false,
+    },
+  ],
+  nextCursor: null,
+  hasMore: false,
 }
 
 // Shaped like the real /billing/plans response, which returns Plan documents:
