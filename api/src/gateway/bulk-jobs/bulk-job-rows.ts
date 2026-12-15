@@ -8,9 +8,6 @@ import {
 } from './bulk-template'
 
 export const MAX_ROWS_PER_CALL = 5000
-// Keys one row's vars may hold. Above the template's 100 variables, so
-// a row can carry a few spare columns.
-export const MAX_ROW_VARS = 200
 const MIN_DIGITS = 3
 const MAX_DIGITS = 15
 // Digits, the separators people type, and a leading plus. The Japanese long
@@ -60,31 +57,28 @@ export function normalizeRecipient(raw: unknown): string | undefined {
 }
 
 /**
- * The first problem with the rows' vars, or undefined. Each vars is an
- * object of at most MAX_ROW_VARS keys. Each value is text, a number, true
- * or false, or empty, and fits in one message.
+ * The first problem with the values of the template's variables, or
+ * undefined. Each is text, a number, true or false, or empty, and fits in
+ * one message. Other columns are not read.
  */
-export function rowVarsError(input: unknown[]): string | undefined {
+export function rowVarsError(
+  input: unknown[],
+  variables: string[],
+): string | undefined {
   for (let index = 0; index < input.length; index++) {
     const vars = (input[index] as any)?.vars
-    if (vars == null) continue
-    const at = `rows[${index}].vars`
-    if (typeof vars !== 'object' || Array.isArray(vars)) {
-      return `${at} must be an object of column names and values`
-    }
-    const names = Object.keys(vars)
-    if (names.length > MAX_ROW_VARS) {
-      return `${at} has ${names.length} columns. The limit is ${MAX_ROW_VARS}.`
-    }
-    for (const name of names) {
+    if (!vars || typeof vars !== 'object') continue
+    for (const name of variables) {
+      if (!Object.hasOwn(vars, name)) continue
       const value = vars[name]
       if (value == null) continue
+      const at = `rows[${index}].vars.${name}`
       if (!['string', 'number', 'boolean'].includes(typeof value)) {
-        return `${at}.${name} must be text, a number, or true or false`
+        return `${at} must be text, a number, or true or false`
       }
       const text = String(value)
       if (messageByteLength(text, MAX_MESSAGE_BYTES) > MAX_MESSAGE_BYTES) {
-        return `${at}.${name} is longer than ${MAX_MESSAGE_BYTES} bytes, the limit for one message`
+        return `${at} is longer than ${MAX_MESSAGE_BYTES} bytes, the limit for one message`
       }
     }
   }

@@ -213,6 +213,39 @@ describe('GatewayService.queueBulkJobMessages', () => {
     expect(queuedIds(1)).toEqual([String(messages[0].smsId)])
   })
 
+  it('stores a message with a cancel reason as cancelled and never queues it', async () => {
+    const [tooLong, fine] = [message(1), message(2)]
+
+    const queued = await gateway.queueBulkJobMessages({
+      device,
+      smsBatchId: batchId,
+      bulkJobId: 'job-1',
+      sim,
+      messages: [
+        {
+          ...tooLong,
+          message: '',
+          cancelReason: 'Message is longer than 9000 bytes',
+        },
+        fine,
+      ],
+    } as any)
+
+    expect(queued).toBe(1)
+    const stored = sms.rows.find(
+      (row) => String(row._id) === String(tooLong.smsId),
+    )
+    // Cancelled messages are left out of the plan usage
+    expect(stored).toEqual(
+      expect.objectContaining({
+        status: 'cancelled',
+        errorMessage: 'Message is longer than 9000 bytes',
+        cancelledAt: expect.any(Date),
+      }),
+    )
+    expect(queuedIds(0)).toEqual([String(fine.smsId)])
+  })
+
   it('records only the stored messages in conversations', async () => {
     const conversations = { recordMessages: jest.fn() }
     gateway = new GatewayService(

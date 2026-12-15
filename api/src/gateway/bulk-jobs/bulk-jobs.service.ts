@@ -239,10 +239,14 @@ export class BulkJobsService {
     ) {
       badRequest(`rows must hold 1 to ${MAX_ROWS_PER_CALL} rows`)
     }
-    const varsError = rowVarsError(rows)
-    if (varsError) badRequest(varsError)
     const job = await this.findOwn(user, id)
     assertTransition('rows', job.status)
+    // Only the template's variables: other columns are not kept
+    const varsError = rowVarsError(
+      rows,
+      templateVariables(job.messageTemplate ?? ''),
+    )
+    if (varsError) badRequest(varsError)
     if ((job.rowCalls?.length ?? 0) >= MAX_ROW_CALLS) {
       badRequest(
         `A job takes at most ${MAX_ROW_CALLS} rows calls. Send up to ${MAX_ROWS_PER_CALL} rows a call.`,
