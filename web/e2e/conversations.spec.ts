@@ -44,7 +44,7 @@ test.describe('conversations (mocked API, no real backend)', () => {
     await expect(list.getByText('Unread')).toHaveCount(0)
 
     await thread.getByPlaceholder('Type a reply').fill('Thanks, on my way')
-    await expect(thread.getByText('17 characters, 1 segment (GSM-7)')).toBeVisible()
+    await expect(thread.getByText('17 characters, 1 SMS part (standard)')).toBeVisible()
     await thread.getByRole('button', { name: 'Send', exact: true }).click()
 
     await expect.poll(() => sends).toEqual([
