@@ -28,7 +28,7 @@ const DEFAULT_CASES: Array<
   ['Hi {{ name | dear friend }}!', {}, 'Hi dear friend!', ['name'], []],
   ['Hi {{ name }},', { name: '  ' }, 'Hi   ,', ['name'], ['name']],
   ['{{ a | x | y }}', {}, 'x | y', ['a'], []],
-  ['{{ a | }}', {}, '', ['a'], []],
+  ['{{ a | }}', {}, '', ['a'], ['a']],
   ['{{ a | b } c }}', {}, '{{ a | b } c }}', [], []],
   ['{{ n | x }} and {{ n }}', {}, 'x and ', ['n'], ['n']],
   ['{{ a | b }}{{ c }}', { c: 'C' }, 'bC', ['a', 'c'], ['c']],
@@ -36,6 +36,16 @@ const DEFAULT_CASES: Array<
   ['Hi {{ }}!', {}, 'Hi !', [], []],
   ['{{ | x }}{{ }}{{ a }}', {}, 'x', ['a'], ['a']],
   ['{{ constructor | x }}', {}, 'x', ['constructor'], []],
+  ['Hi {{ name | "there" }},', {}, 'Hi there,', ['name'], []],
+  ["Hi {{ name | 'there' }},", {}, 'Hi there,', ['name'], []],
+  ['Hi {{ name | "there" }},', { name: ' ' }, 'Hi there,', ['name'], []],
+  ['Dear{{ title | " sir " }}!', {}, 'Dear sir !', ['title'], []],
+  ['{{ name | "" }}', {}, '', ['name'], ['name']],
+  ["{{ name | '' }}", { name: 'Ada' }, 'Ada', ['name'], ['name']],
+  ['{{ name | "there }}', {}, '"there', ['name'], []],
+  ['{{ name | "there\' }}', {}, '"there\'', ['name'], []],
+  ['{{ name | " }}', {}, '"', ['name'], []],
+  ['{{ name | "a" b" }}', {}, 'a" b', ['name'], []],
 ]
 
 describe('detectRecipientColumn', () => {

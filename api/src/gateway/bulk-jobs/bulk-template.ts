@@ -1,14 +1,33 @@
 // Same {{ column }} rules as the dashboard: an unknown or empty variable
 // becomes an empty string. {{ name | text }} uses text in its place.
 
-// [start, end, name, default]. default is undefined when there is no |.
+// [start, end, name, default]. default is undefined when there is no |, or
+// the default is empty.
 type Variable = [number, number, string, string | undefined]
+
+/**
+ * The default after the first |, trimmed. One matching pair of quotes at
+ * both ends is removed, so "there", 'there' and there are the same, and
+ * " sir " keeps its spaces. An empty default is no default.
+ */
+function defaultText(raw: string): string | undefined {
+  let text = raw.trim()
+  const quote = text[0]
+  if (
+    text.length >= 2 &&
+    (quote === '"' || quote === "'") &&
+    text[text.length - 1] === quote
+  ) {
+    text = text.slice(1, -1)
+  }
+  return text === '' ? undefined : text
+}
 
 /**
  * Each {{ name }} in a template, in order. A linear scan: a regex for this
  * can backtrack for a long time on runs of braces or spaces. Matches what
  * /\{\{\s*([^}]+?)\s*\}\}/g matched. In {{ name | text }}, the name ends
- * at the first |, and the default is the rest, both trimmed.
+ * at the first |, trimmed, and the default is the rest (see defaultText).
  */
 function findVariables(template: string): Variable[] {
   const found: Variable[] = []
@@ -33,7 +52,7 @@ function findVariables(template: string): Variable[] {
               open,
               close + 2,
               inner.slice(0, bar).trim(),
-              inner.slice(bar + 1).trim(),
+              defaultText(inner.slice(bar + 1)),
             ],
       )
       from = close + 2

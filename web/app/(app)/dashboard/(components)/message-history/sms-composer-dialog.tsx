@@ -104,7 +104,7 @@ export default function SmsComposerDialog({
   const sentText = templateSentText(picked, messageValue)
   const segments = getSegmentInfo(sentText)
   const unfilled = unfilledVariablesText(picked, messageValue)
-  // Template text can fill in to nothing, as with only {{ a | }}
+  // Template text can fill in to nothing, as with only {{ a | " " }}
   const emptyAfterFill = Boolean(picked) && !sentText.trim()
 
   const onSubmit = ({ message, ...data }: SendSmsFormData) => {

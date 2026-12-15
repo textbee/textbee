@@ -2480,7 +2480,7 @@
               ],
               "nullable": true
             },
-            "description": "Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty, blank or null value, gets its default from {{ name | default }}. A variable with no default becomes empty text, or gets a 400 with strictVariables. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.",
+            "description": "Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty, blank or null value, gets its default: {{ name | there }} uses there when name is empty. Quotes are optional. An empty default, as in {{ name | \"\" }}, is no default. A variable with no default becomes empty text, or gets a 400 with strictVariables. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.",
             "example": {
               "name": "Alice",
               "order_id": "A-1042"
@@ -3498,7 +3498,7 @@
           },
           "messageTemplate": {
             "type": "string",
-            "description": "Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. {{ name | text }} uses text when the row has no value for name, or an empty or blank one. A variable with no value and no default becomes empty text, or makes the row invalid with strictVariables. The text outside the variables must fit in 9000 bytes, and each filled-in message too.",
+            "description": "Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. {{ name | there }} uses there when name is empty. Quotes are optional. Empty means the row has no value for name, or an empty or blank one. An empty default, as in {{ name | \"\" }}, is no default. A variable with no value and no default becomes empty text, or makes the row invalid with strictVariables. The text outside the variables must fit in 9000 bytes, and each filled-in message too.",
             "example": "Hi {{ name }}, your order {{ order_id }} is ready."
           },
           "templateId": {
@@ -4241,7 +4241,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1600,
-            "description": "Text of the template, 1 to 1,600 characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. {{ name | text }} sets a default: text takes the place of a missing, empty or blank value. A variable with no value and no default becomes empty text.",
+            "description": "Text of the template, 1 to 1,600 characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. {{ name | there }} uses there when name is empty. Quotes are optional: {{ name | \"there\" }} is the same, and quotes keep spaces at the ends. Empty means missing, empty or blank. An empty default, as in {{ name | \"\" }}, is no default. A variable with no value and no default becomes empty text.",
             "example": "Hi {{ name }}, your order {{ order_id }} is ready for pickup."
           }
         },
@@ -4275,7 +4275,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1600,
-            "description": "Text of the template, 1 to 1,600 characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. {{ name | text }} sets a default: text takes the place of a missing, empty or blank value. A variable with no value and no default becomes empty text. Omit it to keep the text.",
+            "description": "Text of the template, 1 to 1,600 characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. {{ name | there }} uses there when name is empty. Quotes are optional: {{ name | \"there\" }} is the same, and quotes keep spaces at the ends. Empty means missing, empty or blank. An empty default, as in {{ name | \"\" }}, is no default. A variable with no value and no default becomes empty text. Omit it to keep the text.",
             "example": "Hi {{ name }}, order {{ order_id }} is ready."
           }
         }

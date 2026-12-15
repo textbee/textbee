@@ -35,7 +35,7 @@ export class CreateBulkJobInputDTO {
     type: String,
     required: false,
     description:
-      'Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. {{ name | text }} uses text when the row has no value for name, or an empty or blank one. A variable with no value and no default becomes empty text, or makes the row invalid with strictVariables. The text outside the variables must fit in 9000 bytes, and each filled-in message too.',
+      'Text of every message. Required unless templateId is sent. {{ name }} is replaced with the value of the row variable name. {{ name | there }} uses there when name is empty. Quotes are optional. Empty means the row has no value for name, or an empty or blank one. An empty default, as in {{ name | "" }}, is no default. A variable with no value and no default becomes empty text, or makes the row invalid with strictVariables. The text outside the variables must fit in 9000 bytes, and each filled-in message too.',
     example: 'Hi {{ name }}, your order {{ order_id }} is ready.',
   })
   messageTemplate?: string

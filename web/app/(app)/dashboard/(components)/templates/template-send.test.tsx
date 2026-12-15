@@ -134,7 +134,7 @@ describe('SmsComposerDialog with a template', () => {
   it('turns Send off when the template fills in to nothing', async () => {
     server.use(
       http.get(listUrl, () =>
-        HttpResponse.json({ data: [template({ body: '{{ a | }}', variables: ['a'] })] })
+        HttpResponse.json({ data: [template({ body: '{{ a | " " }}', variables: ['a'] })] })
       )
     )
     render(

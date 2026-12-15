@@ -512,7 +512,7 @@ export class SendSMSRequestDTO extends OmitType(SendSMSInputDTO, [
       nullable: true,
     },
     description:
-      'Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty, blank or null value, gets its default from {{ name | default }}. A variable with no default becomes empty text, or gets a 400 with strictVariables. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.',
+      'Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty, blank or null value, gets its default: {{ name | there }} uses there when name is empty. Quotes are optional. An empty default, as in {{ name | "" }}, is no default. A variable with no default becomes empty text, or gets a 400 with strictVariables. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.',
     example: { name: 'Alice', order_id: 'A-1042' },
   })
   variables?: Record<string, string | number | boolean | null>
