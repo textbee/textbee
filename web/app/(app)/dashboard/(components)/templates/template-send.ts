@@ -18,6 +18,14 @@ export function unfilledVariablesText(
 }
 
 /**
+ * The text a reply sends: template text with its defaults filled in, or
+ * typed text as it is. Counts and checks use it.
+ */
+export function templateSentText(picked: MessageTemplate | null, text: string): string {
+  return picked ? renderTemplate(text, {}) : text
+}
+
+/**
  * Send fields for a reply: an unchanged template goes by its id, so the
  * server counts the use. Edited template text goes with its defaults filled
  * in. Typed text goes as it is.
@@ -29,5 +37,5 @@ export function templateSendFields(
   if (!picked) return { message: text }
   return text === picked.body
     ? { templateId: picked.id }
-    : { message: renderTemplate(text, {}) }
+    : { message: templateSentText(picked, text) }
 }

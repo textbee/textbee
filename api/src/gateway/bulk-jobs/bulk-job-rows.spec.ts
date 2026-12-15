@@ -114,6 +114,13 @@ describe('prepareRows', () => {
     expect(missingValuesReason(['name', 'order'])).toBe(
       'No value for name, order',
     )
+    // A column counts as seen only from a row that passed
+    expect(
+      prepareRows([{ phone: '+15550100002', vars: { name: '' } }], {
+        template,
+        strict: true,
+      }).seenVariables,
+    ).toEqual([])
     // Off by default: the same rows are sent with empty text
     expect(prepareRows(rows, { template }).rows).toHaveLength(4)
   })

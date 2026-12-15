@@ -36,7 +36,11 @@ import {
 import { getSegmentInfo } from '@/lib/sms'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
-import { templateSendFields, unfilledVariablesText } from '../templates/template-send'
+import {
+  templateSendFields,
+  templateSentText,
+  unfilledVariablesText,
+} from '../templates/template-send'
 
 type SmsComposerDialogProps = {
   open: boolean
@@ -97,7 +101,7 @@ export default function SmsComposerDialog({
   }, [open, deviceId, recipient, reset])
 
   const messageValue = useWatch({ control, name: 'message' }) ?? ''
-  const segments = getSegmentInfo(messageValue)
+  const segments = getSegmentInfo(templateSentText(picked, messageValue))
   const unfilled = unfilledVariablesText(picked, messageValue)
 
   const onSubmit = ({ message, ...data }: SendSmsFormData) => {

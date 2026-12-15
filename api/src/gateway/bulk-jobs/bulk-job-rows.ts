@@ -128,12 +128,13 @@ export function prepareRows(
     }
 
     const vars: TemplateVars = {}
+    const provided: string[] = []
     const source = row?.vars && typeof row.vars === 'object' ? row.vars : {}
     for (const name of variables) {
       if (!Object.hasOwn(source, name)) continue
       const text = cellText(source[name])
       vars[name] = text ?? ''
-      seenVariables.add(name)
+      provided.push(name)
     }
 
     const missing = missingVariables(required, vars)
@@ -141,6 +142,8 @@ export function prepareRows(
       result.invalid.push({ index, reason: missingValuesReason(missing) })
       return
     }
+    // Only a row that passed counts its columns as seen
+    for (const name of provided) seenVariables.add(name)
 
     // A character takes at least one byte: a message longer than the limit
     // in characters is refused before it is built

@@ -8,7 +8,11 @@ import { API_BASE_URL, mockDevices } from '@/test/fixtures'
 import { server } from '@/test/msw/server'
 import { TestProviders } from '@/test/render'
 import ReplyBox from '../conversations/reply-box'
-import { templateSendFields, unfilledVariablesText } from './template-send'
+import {
+  templateSendFields,
+  templateSentText,
+  unfilledVariablesText,
+} from './template-send'
 
 vi.mock('next/link', () => ({
   default: ({ children, href, ...rest }: any) => (
@@ -47,6 +51,13 @@ describe('template send helpers', () => {
     expect(templateSendFields(plain, 'See you soon')).toEqual({ templateId: 'tpl_1' })
     expect(templateSendFields(plain, 'See you soon!')).toEqual({ message: 'See you soon!' })
     expect(templateSendFields(null, 'Hi')).toEqual({ message: 'Hi' })
+  })
+
+  it('counts the text a reply sends, with defaults filled in', () => {
+    const picked = template({ body: 'Hi {{ name | there }}', variables: ['name'] })
+    expect(templateSentText(picked, 'Hi {{ name | there }}')).toBe('Hi there')
+    expect(templateSentText(picked, '{{ a | }}')).toBe('')
+    expect(templateSentText(null, 'Hi {{ name | there }}')).toBe('Hi {{ name | there }}')
   })
 
   it('fills in defaults when template text was edited', () => {
