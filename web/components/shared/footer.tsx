@@ -13,6 +13,7 @@ const links = [
   { label: 'Download app', href: Routes.downloadAndroidApp },
   { label: 'Contribute', href: Routes.contribute },
   { label: 'Discord', href: ExternalLinks.discord },
+  { label: 'Telegram', href: ExternalLinks.telegram },
   { label: 'Privacy', href: Routes.privacyPolicy },
   { label: 'Terms', href: Routes.termsOfService },
   { label: 'Refund', href: Routes.refundPolicy },

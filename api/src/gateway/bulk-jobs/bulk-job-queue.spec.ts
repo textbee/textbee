@@ -213,8 +213,8 @@ describe('GatewayService.queueBulkJobMessages', () => {
     expect(queuedIds(1)).toEqual([String(messages[0].smsId)])
   })
 
-  it('never hands a phone the unsent rows of a paused job', async () => {
-    const jobs = new BulkFakeModel()
+  it('records only the stored messages in conversations', async () => {
+    const conversations = { recordMessages: jest.fn() }
     gateway = new GatewayService(
       devices as any,
       none,
@@ -229,33 +229,106 @@ describe('GatewayService.queueBulkJobMessages', () => {
       none,
       batchStatus as any,
       none,
-      jobs as any,
+      conversations as any,
     )
-    jobs.seed({ device: device._id, status: 'paused', smsBatch: batchId })
+    const [stored, fresh] = [message(1), message(2)]
+    sms.seed({ _id: stored.smsId, smsBatch: batchId, status: 'delivered' })
+
+    await gateway.queueBulkJobMessages({
+      device,
+      smsBatchId: batchId,
+      bulkJobId: String(new Types.ObjectId()),
+      sim,
+      messages: [stored, fresh],
+    } as any)
+
+    const recorded = conversations.recordMessages.mock.calls[0][0]
+    expect(recorded.map((row) => String(row._id))).toEqual([
+      String(fresh.smsId),
+    ])
+    // The time stored on the row, so the thread order matches
+    expect(recorded[0].createdAt).toEqual(
+      sms.rows.find((row) => String(row._id) === String(fresh.smsId))
+        ?.createdAt,
+    )
+  })
+
+  describe('a phone claim', () => {
+    let jobs: BulkFakeModel
     const overdue = new Date(Date.now() - 3600_000)
-    const row = {
-      device: device._id,
-      type: 'SENT',
-      requestedAt: overdue,
-      dispatchDueAt: overdue,
-      'metadata.appVersionCode': 99,
-    }
-    // A wave of the paused job whose park write failed
-    sms.seed({ ...row, smsBatch: batchId, status: 'pending' })
-    const other = sms.seed({
-      ...row,
-      smsBatch: new Types.ObjectId(),
-      status: 'pending',
+    const claimable = (fields: Record<string, unknown> = {}) =>
+      sms.seed({
+        device: device._id,
+        type: 'SENT',
+        status: 'pending',
+        requestedAt: overdue,
+        dispatchDueAt: overdue,
+        'metadata.appVersionCode': 99,
+        smsBatch: new Types.ObjectId(),
+        ...fields,
+      })
+    const claim = async () =>
+      (
+        await (gateway as any).takeClaimableMessages(
+          String(device._id),
+          new Date(),
+          10,
+        )
+      ).map((entry) => entry.smsId)
+
+    beforeEach(() => {
+      jobs = new BulkFakeModel()
+      gateway = new GatewayService(
+        devices as any,
+        none,
+        sms as any,
+        none,
+        none,
+        none,
+        none,
+        none,
+        queue as any,
+        none,
+        none,
+        batchStatus as any,
+        none,
+        undefined,
+        jobs as any,
+      )
     })
 
-    const claimed = await (gateway as any).takeClaimableMessages(
-      String(device._id),
-      new Date(),
-      10,
-    )
+    it('never hands a phone the unsent rows of a paused job', async () => {
+      const job = jobs.seed({ status: 'paused', smsBatch: batchId })
+      // A wave of the paused job whose park write failed
+      const held = claimable({
+        smsBatch: batchId,
+        metadata: { bulkJob: job._id },
+      })
+      const other = claimable()
 
-    expect(claimed.map((entry) => String(entry.smsId))).toEqual([
-      String(other._id),
-    ])
+      expect(await claim()).toEqual([String(other._id)])
+      // Given back as it was
+      const row = sms.rows.find((entry) => entry._id === held._id)
+      expect(row).toEqual(expect.objectContaining({ status: 'pending' }))
+      expect(row?.dispatchAttempts).toBeUndefined()
+      expect(row?.['metadata.recoveredAt']).toBeUndefined()
+    })
+
+    it('reads no bulk job for a row without one', async () => {
+      const findById = jest.spyOn(jobs, 'findById')
+      const row = claimable()
+
+      expect(await claim()).toEqual([String(row._id)])
+      expect(findById).not.toHaveBeenCalled()
+    })
+
+    it('hands out the row when the bulk job read fails', async () => {
+      jest.spyOn(jobs, 'findById').mockImplementation(() => {
+        throw new Error('down')
+      })
+      const row = claimable({ metadata: { bulkJob: new Types.ObjectId() } })
+
+      expect(await claim()).toEqual([String(row._id)])
+    })
   })
 })

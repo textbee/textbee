@@ -26,6 +26,7 @@ import { User } from '../users/schemas/user.schema'
 import { AuthService } from '../auth/auth.service'
 import { DEVICE_LINK_KEY_SOURCE, SERVER_MADE_KEY_SOURCES } from '../auth/schemas/api-key.schema'
 import { SMS } from './schemas/sms.schema'
+import { ConversationsService } from './conversations.service'
 import {
   contactQueryValues,
   deviceCountries,
@@ -323,6 +324,8 @@ export class GatewayService {
     private readonly batchStatus: SmsBatchStatusService,
     @InjectModel(DeviceLink.name)
     private deviceLinkModel: Model<DeviceLinkDocument>,
+    // Optional so unit tests that build this service by hand need not pass it
+    @Optional() private readonly conversations?: ConversationsService,
     @Optional()
     @InjectModel(BulkJob.name)
     private bulkJobModel?: Model<BulkJob>,
@@ -982,6 +985,7 @@ export class GatewayService {
     }
 
     this.userRollup.refreshQuietly(device.user as any)
+    void this.conversations?.removeDevice(device.user as Types.ObjectId, id)
 
     // A sign-in key must not outlive its device
     try {
@@ -1400,15 +1404,34 @@ export class GatewayService {
   async queueBulkJobMessages(input: BulkJobQueueInput): Promise<number> {
     const { device, smsBatchId, sim } = input
     const queuedAppVersion = appVersionMetadata(device)
-    const documents = input.messages.map((entry) =>
-      this.queuedSmsDocument(device, smsBatchId, sim, queuedAppVersion, {
-        _id: entry.smsId,
-        recipient: entry.recipient,
-        message: entry.message,
-        contactNumber: entry.contactNumber,
-      }),
-    )
+    // Set here, so the conversations get the stored time
+    const createdAt = new Date()
+    // Lets a phone claim skip the unsent rows of a paused job
+    const bulkJob = Types.ObjectId.isValid(input.bulkJobId)
+      ? new Types.ObjectId(input.bulkJobId)
+      : undefined
+    const documents = input.messages.map((entry) => {
+      const doc = this.queuedSmsDocument(
+        device,
+        smsBatchId,
+        sim,
+        queuedAppVersion,
+        {
+          _id: entry.smsId,
+          recipient: entry.recipient,
+          message: entry.message,
+          contactNumber: entry.contactNumber,
+        },
+      )
+      doc.createdAt = createdAt
+      if (bulkJob) doc.metadata = { ...doc.metadata, bulkJob }
+      return doc
+    })
     const skipped = await insertSkippingDuplicates(this.smsModel, documents)
+    // An earlier run already recorded the skipped ones
+    void this.conversations?.recordMessages(
+      documents.filter((doc) => !skipped.has(String(doc._id))) as any,
+    )
     const unsent =
       skipped.size === 0
         ? new Set<string>()
@@ -1585,6 +1608,7 @@ export class GatewayService {
 
     const fcmMessages: Message[] = []
     const smsIds: Types.ObjectId[] = []
+    const createdSms: any[] = []
 
     const contactCountry = simCountryIso(device, sim.stored)
     for (let recipient of recipients) {
@@ -1624,7 +1648,9 @@ export class GatewayService {
       }
       fcmMessages.push(fcmMessage)
       smsIds.push(sms._id)
+      createdSms.push(sms)
     }
+    void this.conversations?.recordMessages(createdSms)
 
     // Check if we should use the queue
     if (this.smsQueueService.isQueueEnabled()) {
@@ -1932,14 +1958,17 @@ export class GatewayService {
       if (hasInsertMany) {
         const insertedChunk = await (this.smsModel as any).insertMany(chunk, { ordered: true })
         insertedSmsDocs.push(...insertedChunk)
+        void this.conversations?.recordMessages(insertedChunk)
         continue
       }
 
       // Fallback for mocked/non-standard models that don't expose insertMany
+      const createdChunk: any[] = []
       for (const smsDocument of chunk) {
-        const createdSmsDoc = await this.smsModel.create(smsDocument)
-        insertedSmsDocs.push(createdSmsDoc)
+        createdChunk.push(await this.smsModel.create(smsDocument))
       }
+      insertedSmsDocs.push(...createdChunk)
+      void this.conversations?.recordMessages(createdChunk)
     }
 
     if (insertedSmsDocs.length !== smsToFcmMetadata.length) {
@@ -2244,6 +2273,9 @@ export class GatewayService {
       console.log(
         `Duplicate SMS detected for device ${deviceId}, sender ${dto.sender}, returning existing record: ${existingSMS._id}`,
       )
+      // The upsert is idempotent, so a retried report repairs a summary
+      // write that failed the first time
+      void this.conversations?.recordMessages([existingSMS])
       return existingSMS
     }
 
@@ -2266,6 +2298,8 @@ export class GatewayService {
       ...(simUsed && { simUsed }),
       metadata: appVersionMetadata(device, sdkClient),
     })
+
+    void this.conversations?.recordMessages([sms])
 
     this.deviceModel
       .findByIdAndUpdate(deviceId, {
@@ -3258,10 +3292,11 @@ export class GatewayService {
   ): Promise<any[]> {
     const claimed: any[] = []
     const firstDispatches: any[] = []
-    const filter = {
-      ...pendingRecoveryFilter(deviceId, now, pull?.installId),
-      ...(await this.pausedBulkRowsFilter(deviceId)),
-    }
+    const base = pendingRecoveryFilter(deviceId, now, pull?.installId)
+    let filter: Record<string, unknown> = base
+    // Paused bulk jobs met in this claim
+    const statuses = new Map<string, Promise<string | undefined>>()
+    const held: unknown[] = []
     while (claimed.length < limit) {
       // The pre-claim row, so the push time this overwrites can be kept
       const sms = await this.smsModel.findOneAndUpdate(
@@ -3289,6 +3324,12 @@ export class GatewayService {
         { returnDocument: 'before', sort: { requestedAt: 1 }, projection: '+metadata' },
       )
       if (!sms) break
+      if (await this.heldByPausedBulkJob(sms, statuses)) {
+        await this.returnClaim(sms, now)
+        held.push(sms.smsBatch)
+        filter = { ...base, $nor: [{ smsBatch: { $in: held }, ...UNSENT }] }
+        continue
+      }
       claimed.push(toRecoveryPayload(sms))
       // After a first recovery, dispatchedAt holds a poll time, not a push time
       if (sms.dispatchedAt && !sms.metadata?.recoveredAt) {
@@ -3312,21 +3353,56 @@ export class GatewayService {
     return claimed
   }
 
-  // Unsent rows of a paused bulk job wait for a resume, also when the write
-  // that parks them failed
-  private async pausedBulkRowsFilter(deviceId: string) {
-    const paused =
-      (await this.bulkJobModel
-        ?.find(
-          { device: deviceId, status: 'paused', smsBatch: { $exists: true } },
-          { smsBatch: 1 },
-        )
-        .lean()) ?? []
-    if (paused.length === 0) return {}
-    return {
-      $nor: [
-        { smsBatch: { $in: paused.map((job) => job.smsBatch) }, ...UNSENT },
-      ],
+  // A bulk job row no wave pushed, of a job that is paused. It waits for a
+  // resume, also when the write that parks it failed. Only a row with a bulk
+  // job reads the job. A failed read keeps the row claimable, as before.
+  private async heldByPausedBulkJob(
+    sms: any,
+    statuses: Map<string, Promise<string | undefined>>,
+  ): Promise<boolean> {
+    const jobId = sms.metadata?.bulkJob
+    if (!jobId || !this.bulkJobModel) return false
+    if (sms.status !== 'pending' || sms.metadata?.pushJob) return false
+    if (sms.metadata?.bulkWaveRun) return false
+    const key = String(jobId)
+    if (!statuses.has(key)) {
+      const read = async () =>
+        ((await this.bulkJobModel.findById(jobId, { status: 1 }).lean()) as any)
+          ?.status
+      statuses.set(
+        key,
+        read().catch(() => undefined),
+      )
+    }
+    return (await statuses.get(key)) === 'paused'
+  }
+
+  // Gives back a claim the phone never got, as the row was before it
+  private async returnClaim(sms: any, now: Date) {
+    const fields = {
+      status: sms.status,
+      dispatchedAt: sms.dispatchedAt,
+      errorMessage: sms.errorMessage,
+      dispatchAttempts: sms.dispatchAttempts,
+      'metadata.recoveredAt': sms.metadata?.recoveredAt,
+      'metadata.handedTo': sms.metadata?.handedTo,
+      'metadata.claimableAt': sms.metadata?.claimableAt,
+      'metadata.transport': sms.metadata?.transport,
+      'metadata.claimSource': sms.metadata?.claimSource,
+    }
+    const $set: Record<string, unknown> = {}
+    const $unset: Record<string, ''> = {}
+    for (const [field, value] of Object.entries(fields)) {
+      if (value === undefined) $unset[field] = ''
+      else $set[field] = value
+    }
+    try {
+      await this.smsModel.updateOne(
+        { _id: sms._id, status: 'dispatched', 'metadata.recoveredAt': now },
+        { $set, $unset },
+      )
+    } catch (error) {
+      console.error('failed to give back a paused bulk job message', error)
     }
   }
 

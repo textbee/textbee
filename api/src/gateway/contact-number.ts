@@ -45,6 +45,10 @@ function parsed(text: string, country?: CountryCode): string | undefined {
   }
 }
 
+// Longest contact a lookup accepts: an email address sender (RFC 5321) is
+// the longest form a stored contactNumber takes
+export const CONTACT_MAX_LENGTH = 320
+
 /**
  * The other party's number in one standard form, so the same person matches
  * however the number was written. Sender names are lowercased, short codes

@@ -201,7 +201,8 @@ describe('SmsDetailsDialog not sent box', () => {
     expect(screen.getByText('Not sent')).toBeTruthy()
     expect(screen.getByText('Short code not allowed.')).toBeTruthy()
     expect(screen.getByText('code 7')).toBeTruthy()
-    expect(screen.queryByRole('link')).toBeNull()
+    // No docs link, and no thread for a row without contactNumber
+    expect(screen.queryAllByRole('link')).toEqual([])
     expect(screen.queryByText('Text from the phone')).toBeNull()
   })
 
@@ -353,5 +354,49 @@ describe('SmsDetailsDialog reply', () => {
 
     expect(screen.getByRole('button', { name: /reply/i }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByText(/not a phone number or short code/i)).toBeTruthy()
+  })
+})
+
+describe('SmsDetailsDialog conversation link', () => {
+  const received = {
+    _id: 'm9',
+    type: 'RECEIVED' as const,
+    status: 'received',
+    sender: '(555) 555-0123',
+    message: 'hi',
+  }
+
+  it('opens the conversation by the stored contact', () => {
+    render(
+      <SmsDetailsDialog
+        message={{ ...received, contactNumber: '+15555550123' }}
+        open
+        onOpenChange={() => {}}
+      />,
+      { wrapper: TestProviders }
+    )
+    expect(
+      screen.getByRole('link', { name: 'Open conversation' }).getAttribute('href')
+    ).toBe('/dashboard/messaging/conversations?contact=%2B15555550123')
+  })
+
+  it('shows no link on older rows without contactNumber', () => {
+    render(<SmsDetailsDialog message={received} open onOpenChange={() => {}} />, {
+      wrapper: TestProviders,
+    })
+    expect(screen.queryByRole('link', { name: 'Open conversation' })).toBeNull()
+  })
+
+  it('hides the link inside the conversation', () => {
+    render(
+      <SmsDetailsDialog
+        message={{ ...received, contactNumber: '+15555550123' }}
+        open
+        onOpenChange={() => {}}
+        showConversationLink={false}
+      />,
+      { wrapper: TestProviders }
+    )
+    expect(screen.queryByRole('link', { name: 'Open conversation' })).toBeNull()
   })
 })

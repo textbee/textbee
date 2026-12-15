@@ -2,6 +2,7 @@ import type { Page, Route } from '@playwright/test'
 import {
   mockApiKeys,
   mockBillingPlans,
+  mockConversations,
   mockDevices,
   mockMessages,
   mockStats,
@@ -127,7 +128,20 @@ export async function mockApi(page: Page, overrides: MockApiOverrides = {}) {
     // Today's production API has no phone sign-in routes
     if (path === '/auth/device-link-settings')
       return json(route, { message: 'Not Found', statusCode: 404 }, 404)
-    if (path === '/gateway/messages') return json(route, mockMessages)
+    if (path === '/gateway/conversations') return json(route, mockConversations)
+    if (path === '/gateway/conversations/unread-count')
+      return json(route, { data: { count: 1 } })
+    if (path === '/gateway/conversations/read')
+      return route.fulfill({ status: 204 })
+    if (path === '/gateway/messages') {
+      // A thread asks for one contact: serve only that contact's messages
+      const contact = new URL(route.request().url()).searchParams.get('contact')
+      if (!contact) return json(route, mockMessages)
+      const data = mockMessages.data.filter(
+        (m) => (m.type === 'sent' ? m.recipient : m.sender) === contact
+      )
+      return json(route, { data, meta: { nextCursor: null, hasMore: false } })
+    }
 
     // Sends are device-agnostic now: the id travels in the body.
     if (path === '/gateway/send-sms' || path === '/gateway/send-bulk-sms')

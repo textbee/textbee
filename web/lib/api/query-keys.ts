@@ -37,6 +37,17 @@ export const queryKeys = {
   // Prefix covering the recent list and every single job
   bulkJobs: ['bulkJobs'] as const,
   bulkJob: (id: string) => ['bulkJobs', id] as const,
+  // Under the messages prefix, so a send refreshes the open thread too
+  conversationThread: (contact: string) =>
+    ['messages', 'conversation', contact] as const,
+  conversations: (selection: string, search: string) =>
+    ['conversations', 'list', selection, search] as const,
+  conversationUnreadCount: ['conversations', 'unread-count'] as const,
+  // The polled newest page of an infinite query. Outside the list prefixes,
+  // so a change to every cached list skips it.
+  newestPage: (key: readonly unknown[]) => ['newest-page', ...key] as const,
+  // Prefix covering the conversation lists and the unread count
+  conversationsAll: ['conversations'] as const,
   // start/end must be part of the key: they are sent on the request URL, and
   // react-query only refetches when the key changes (see issue #256).
   webhookNotifications: (filters: {

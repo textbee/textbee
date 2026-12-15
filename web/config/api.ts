@@ -63,6 +63,10 @@ export const ApiEndpoints = {
     // Account-level: device selection travels as a deviceIds query param,
     // absent means every live device on the account.
     getMessages: () => '/gateway/messages',
+    // One row per contact; the thread itself is getMessages with ?contact=
+    getConversations: () => '/gateway/conversations',
+    getUnreadConversationCount: () => '/gateway/conversations/unread-count',
+    markConversationRead: () => '/gateway/conversations/read',
 
     getWebhooks: () => '/webhooks',
     getWebhookNotifications: () => '/webhooks/notifications',

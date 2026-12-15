@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
   MessageSquare,
+  Send,
   Share2,
   LinkIcon,
 } from 'lucide-react'
@@ -78,23 +79,6 @@ export default function CommunityLinks() {
       <div className='grid gap-4 md:grid-cols-2'>
         <Card>
           <CardHeader>
-            <CardTitle>GitHub</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className='text-sm text-muted-foreground mb-4'>
-              Check out our source code and contribute to the project.
-            </p>
-            <Button asChild className='w-full'>
-              <Link href={ExternalLinks.github} prefetch={false} target='_blank'>
-                <Github className='mr-2 h-4 w-4' />
-                View Source
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
             <CardTitle>Discord</CardTitle>
           </CardHeader>
           <CardContent>
@@ -105,6 +89,45 @@ export default function CommunityLinks() {
               <Link href={ExternalLinks.discord} prefetch={false} target='_blank'>
                 <MessageSquare className='mr-2 h-4 w-4' />
                 Join Discord
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Telegram</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className='text-sm text-muted-foreground mb-4'>
+              Join our Telegram group for support and updates.
+            </p>
+            <Button asChild className='w-full' variant='outline'>
+              <Link
+                href={ExternalLinks.telegram}
+                prefetch={false}
+                target='_blank'
+                rel='noopener noreferrer'
+              >
+                <Send className='mr-2 h-4 w-4' />
+                Join Telegram
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>GitHub</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className='text-sm text-muted-foreground mb-4'>
+              Check out our source code and contribute to the project.
+            </p>
+            <Button asChild className='w-full'>
+              <Link href={ExternalLinks.github} prefetch={false} target='_blank'>
+                <Github className='mr-2 h-4 w-4' />
+                View Source
               </Link>
             </Button>
           </CardContent>

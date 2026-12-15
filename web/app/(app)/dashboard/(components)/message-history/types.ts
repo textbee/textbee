@@ -12,6 +12,8 @@ export type SmsMessage = {
   sender?: string
   recipient?: string
   recipients?: string[]
+  // The other party in standard form. Absent on rows stored before it.
+  contactNumber?: string
   requestedAt?: string
   receivedAt?: string
   createdAt?: string
