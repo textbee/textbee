@@ -197,6 +197,33 @@ describe('DeviceAlertsService', () => {
       ])
     })
 
+    it('records a second try whose channels were turned off as skipped', async () => {
+      settingsDoc = { channels: { webhook: { enabled: false } } }
+      fresh = []
+      due = [
+        device({
+          offlineAlert: {
+            since: ago(180),
+            notifiedAt: ago(20),
+            channels: ['email'],
+            retryAt: ago(5),
+            retryChannels: ['webhook'],
+          },
+        }),
+      ]
+
+      await service.checkOffline(NOW)
+
+      expect(webhook.offline).not.toHaveBeenCalled()
+      expect(entries()).toEqual([
+        expect.objectContaining({
+          event: 'offline',
+          retry: true,
+          channels: [{ channel: 'webhook', result: 'skipped' }],
+        }),
+      ])
+    })
+
     it('records back online with the time offline and what was sent', async () => {
       settingsDoc = { channels: { email: { backOnline: true } } }
       service.episodeClosed(

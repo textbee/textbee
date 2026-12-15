@@ -412,7 +412,21 @@ export class DeviceAlertsService {
         episode.retryChannels?.includes(channel.key) &&
         settings.channels[channel.key]?.enabled,
     )
-    if (!channels.length) return
+    if (!channels.length) {
+      // Turned off since the first try: the history must not keep 'retry'
+      this.log({
+        device,
+        event: 'offline',
+        since: episode.since,
+        at: now,
+        channels: (episode.retryChannels ?? []).map((channel) => ({
+          channel,
+          result: 'skipped' as const,
+        })),
+        retry: true,
+      })
+      return
+    }
     summary.retried += 1
     const outcomes = await this.send(channels, 'offline', {
       account: account as Account,
