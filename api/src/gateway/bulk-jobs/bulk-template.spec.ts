@@ -1,10 +1,31 @@
 import {
+  renderedLength,
   renderTemplate,
   templateVariables,
   unknownVariables,
 } from './bulk-template'
 
 describe('bulk template', () => {
+  it('stops filling once the text passes maxLength', () => {
+    const template = '{{a}}'.repeat(320)
+    const value = 'x'.repeat(1_600_000)
+
+    const out = renderTemplate(template, { a: value }, 9000)
+
+    expect(out).toHaveLength(9001)
+    expect(renderTemplate('Hi {{ a }}', { a: 'Bo' }, 5)).toBe('Hi Bo')
+    expect(renderTemplate('Hi {{ a }}!', { a: 'Bo' }, 5)).toBe('Hi Bo!')
+  })
+
+  it('computes the rendered length without building the text', () => {
+    expect(
+      renderedLength('{{a}}'.repeat(320), { a: 'x'.repeat(1_600_000) }),
+    ).toBe(512_000_000)
+    expect(renderedLength('Hi {{ a }}, {{b}}!', { a: 'Bo' })).toBe(
+      'Hi Bo, !'.length,
+    )
+  })
+
   it('fills variables with or without spaces inside the braces', () => {
     expect(
       renderTemplate('Hi {{ name }}, order {{order_id}}.', {

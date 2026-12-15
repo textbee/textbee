@@ -22,6 +22,14 @@ describe('messageByteLength', () => {
     const text = 'Order é п 中 € 123'
     expect(messageByteLength(text)).toBe(Buffer.byteLength(text, 'utf8'))
   })
+
+  it('stops counting once it passes stopAfter', () => {
+    const huge = 'x'.repeat(2_000_000)
+    expect(messageByteLength(huge, MAX_MESSAGE_BYTES)).toBe(
+      MAX_MESSAGE_BYTES + 1,
+    )
+    expect(messageByteLength('Hello', MAX_MESSAGE_BYTES)).toBe(5)
+  })
 })
 
 describe('assertMessageFits', () => {

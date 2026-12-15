@@ -1,4 +1,51 @@
-import { ROW_ERRORS, normalizeRecipient, prepareRows } from './bulk-job-rows'
+import {
+  MAX_ROW_VARS,
+  ROW_ERRORS,
+  normalizeRecipient,
+  prepareRows,
+  rowVarsError,
+} from './bulk-job-rows'
+
+describe('rowVarsError', () => {
+  it('accepts text, numbers, true or false, and empty values', () => {
+    expect(
+      rowVarsError([
+        { phone: '1', vars: { a: 'x', b: 2, c: true, d: null } },
+        { phone: '2' },
+      ]),
+    ).toBeUndefined()
+  })
+
+  it('names the row and column of a value too long for one message', () => {
+    expect(
+      rowVarsError([
+        { phone: '1', vars: { a: 'ok' } },
+        { phone: '2', vars: { a: 'x'.repeat(1_600_000) } },
+      ]),
+    ).toBe(
+      'rows[1].vars.a is longer than 9000 bytes, the limit for one message',
+    )
+    // Under 9000 characters, over 9000 bytes
+    expect(rowVarsError([{ vars: { b: '\u00e9'.repeat(4600) } }])).toContain(
+      'rows[0].vars.b is longer',
+    )
+  })
+
+  it('refuses objects, lists and too many columns', () => {
+    expect(rowVarsError([{ vars: { a: { b: 1 } } }])).toBe(
+      'rows[0].vars.a must be text, a number, or true or false',
+    )
+    expect(rowVarsError([{ vars: ['a'] }])).toBe(
+      'rows[0].vars must be an object of column names and values',
+    )
+    const wide = Object.fromEntries(
+      Array.from({ length: MAX_ROW_VARS + 1 }, (_, i) => [`c${i}`, 'x']),
+    )
+    expect(rowVarsError([{ vars: wide }])).toBe(
+      `rows[0].vars has ${MAX_ROW_VARS + 1} columns. The limit is ${MAX_ROW_VARS}.`,
+    )
+  })
+})
 
 describe('normalizeRecipient', () => {
   it.each([
@@ -61,6 +108,17 @@ describe('prepareRows', () => {
       { index: 1, reason: ROW_ERRORS.notAPhone },
     ])
     expect(result.rows).toHaveLength(1)
+  })
+
+  it('refuses, without building it, a message of many long variables', () => {
+    const template = '{{a}}'.repeat(320)
+    const result = prepareRows(
+      [{ phone: '+15550100123', vars: { a: 'x'.repeat(8000) } }],
+      { template },
+    )
+    expect(result.invalid).toEqual([
+      { index: 0, reason: ROW_ERRORS.messageTooLong },
+    ])
   })
 
   it('refuses a row whose message is empty or too long', () => {

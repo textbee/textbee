@@ -13,6 +13,10 @@ import {
   DeviceAlertSetting,
   DeviceAlertSettingSchema,
 } from './schemas/device-alert-settings.schema'
+import {
+  DeviceAlertLog,
+  DeviceAlertLogSchema,
+} from './schemas/device-alert-log.schema'
 import { DeviceAlertsService } from './device-alerts.service'
 import { DeviceOfflineCheckTask } from './tasks/device-offline-check.task'
 import { DEVICE_ALERT_CHANNELS } from './channels/device-alert-channel'
@@ -31,6 +35,7 @@ const CHANNELS = [EmailAlertChannel, InAppAlertChannel, WebhookAlertChannel]
       { name: Subscription.name, schema: SubscriptionSchema },
       { name: Plan.name, schema: PlanSchema },
       { name: DeviceAlertSetting.name, schema: DeviceAlertSettingSchema },
+      { name: DeviceAlertLog.name, schema: DeviceAlertLogSchema },
     ]),
     MailModule,
     forwardRef(() => WebhookModule),

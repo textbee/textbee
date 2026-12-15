@@ -84,7 +84,7 @@ export class BulkJobRowInputDTO {
     type: 'object',
     additionalProperties: { type: 'string' },
     description:
-      'Values for the template variables, by variable name. Only the variables the template uses are kept. Numbers and true or false are stored as text.',
+      'Values for the template variables, by variable name. At most 200 names per row. Each value is text, a number, or true or false, and at most 9000 bytes. Only the variables the template uses are kept. Numbers and true or false are stored as text.',
     example: { name: 'Alice', order_id: 'A-1042' },
   })
   vars?: Record<string, string>

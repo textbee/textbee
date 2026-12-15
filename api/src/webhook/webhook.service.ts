@@ -866,7 +866,8 @@ export class WebhookService {
   /**
    * DEVICE_OFFLINE or DEVICE_ONLINE to every active subscription of the
    * account that asked for it. A subscription limited to devices gets the
-   * events of those devices only.
+   * events of those devices only. Answers how many deliveries were stored
+   * and queued.
    */
   async deliverDeviceEvent({
     userId,
@@ -884,7 +885,7 @@ export class WebhookService {
     lastHeartbeat: Date | null
     offlineSince: Date
     occurredAt: Date
-  }): Promise<void> {
+  }): Promise<number> {
     const subscriptions = await this.webhookSubscriptionModel.find({
       user: userId as any,
       events: { $in: [event] },
@@ -926,6 +927,7 @@ export class WebhookService {
         )
       }
     }
+    return results.filter((result) => result.status === 'fulfilled').length
   }
 
   private async storeAndEnqueue({

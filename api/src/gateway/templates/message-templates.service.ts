@@ -4,6 +4,7 @@ import { Model, Types } from 'mongoose'
 import { cellText } from '../bulk-jobs/bulk-job-rows'
 import {
   MAX_TEMPLATE_VARIABLES,
+  renderedLength,
   renderTemplate,
   templateVariables,
   TemplateVars,
@@ -98,25 +99,6 @@ function variableValues(body: string, input: unknown): TemplateVars {
     if (Object.hasOwn(input, name)) vars[name] = cellText(input[name]) ?? ''
   }
   return vars
-}
-
-/**
- * Throws when the filled-in text would pass the message limit, before it is
- * built. A character is at least one byte, so a longer text never fits.
- */
-function assertRenderedLengthFits(body: string, vars: TemplateVars) {
-  const literal = renderTemplate(body, {}).length
-  let length = literal
-  for (const name of Object.keys(vars)) {
-    if (!vars[name]) continue
-    // Uses of this variable: each one-character value adds one. The body
-    // has at most 1,600 characters, so this stays small.
-    const uses = renderTemplate(body, { [name]: 'x' }).length - literal
-    length += vars[name].length * uses
-  }
-  if (length > MAX_MESSAGE_BYTES) {
-    fail(TEMPLATE_ERRORS.tooLong, HttpStatus.BAD_REQUEST)
-  }
 }
 
 @Injectable()
@@ -245,8 +227,12 @@ export class MessageTemplatesService {
     }
     const template = await this.findOwn(user, body.templateId)
     const vars = variableValues(template.body, body.variables)
-    assertRenderedLengthFits(template.body, vars)
-    const message = renderTemplate(template.body, vars)
+    // A character is at least one byte: a longer text can never fit, so
+    // it is refused before it is built
+    if (renderedLength(template.body, vars) > MAX_MESSAGE_BYTES) {
+      fail(TEMPLATE_ERRORS.tooLong, HttpStatus.BAD_REQUEST)
+    }
+    const message = renderTemplate(template.body, vars, MAX_MESSAGE_BYTES)
     return { body: { ...body, message }, templateId: template._id }
   }
 
