@@ -61,20 +61,52 @@ test.describe('conversations (mocked API, no real backend)', () => {
     page,
     context,
   }) => {
-    await page.setViewportSize({ width: 375, height: 760 })
+    await page.setViewportSize({ width: 375, height: 740 })
     await authenticate(context)
     await mockApi(page)
     await page.goto('/dashboard/messaging/conversations')
 
-    await page.getByRole('button', { name: /\+15557654321/ }).click()
+    // The list shows first, without the thread pane
+    const list = page.getByRole('complementary', { name: 'Conversations' })
+    await expect(list.getByRole('button', { name: /\+15557654321/ })).toBeVisible()
+    await expect(page.locator('section[aria-label="Conversation"]')).toBeHidden()
+
+    await list.getByRole('button', { name: /\+15557654321/ }).click()
     const thread = page.getByRole('region', {
       name: 'Conversation with +15557654321',
     })
     await expect(thread.getByText('Hello from textbee')).toBeVisible()
-    await expect(page.getByRole('complementary', { name: 'Conversations' })).toBeHidden()
+    await expect(list).toBeHidden()
+
+    // The reply row fits the screen, with no horizontal scroll
+    await expect(thread.getByPlaceholder('Type a reply')).toBeInViewport({ ratio: 1 })
+    await expect(
+      thread.getByRole('button', { name: 'Send', exact: true })
+    ).toBeInViewport({ ratio: 1 })
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    ).toBeLessThanOrEqual(0)
+    expect(
+      await thread.evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(0)
     // Focus moves into the thread that covers the list
     const back = thread.getByRole('button', { name: 'Back to conversations' })
     await expect(back).toBeFocused()
+
+    // A long draft widens the count; it must not overlap the picker
+    await thread.getByPlaceholder('Type a reply').fill('x'.repeat(1600))
+    const picker = await thread.getByRole('button', { name: /^Send from/ }).boundingBox()
+    const count = await thread.getByText('1600 characters, 11 segments').boundingBox()
+    expect(picker && count).toBeTruthy()
+    const overlaps =
+      picker!.x < count!.x + count!.width &&
+      count!.x < picker!.x + picker!.width &&
+      picker!.y < count!.y + count!.height &&
+      count!.y < picker!.y + picker!.height
+    expect(overlaps).toBe(false)
+    await expect(
+      thread.getByRole('button', { name: 'Send', exact: true })
+    ).toBeInViewport({ ratio: 1 })
 
     await back.click()
     await expect(page).toHaveURL(/\/dashboard\/messaging\/conversations$/)
