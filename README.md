@@ -1,6 +1,9 @@
 <p align="center">
   <a href="https://textbee.dev?ref=gh-readme">
-    <img src=".github/assets/logo.png" alt="textbee logo" width="96" height="96">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme-banner-dark.png">
+      <img src=".github/assets/readme-banner-light.png" alt="textbee: your Android phone is now an SMS gateway" width="900">
+    </picture>
   </a>
 </p>
 
