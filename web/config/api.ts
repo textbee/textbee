@@ -55,8 +55,14 @@ export const ApiEndpoints = {
     sendSMS: () => '/gateway/send-sms',
     sendBulkSMS: () => '/gateway/send-bulk-sms',
     // Server bulk jobs: create a draft, add rows, start, then follow it
-    bulkJobs: (limit?: number) =>
-      limit ? `/gateway/bulk-jobs?limit=${limit}` : '/gateway/bulk-jobs',
+    bulkJobs: (limit?: number, page?: number, status?: string) => {
+      const query = new URLSearchParams()
+      if (limit) query.set('limit', String(limit))
+      if (page && page > 1) query.set('page', String(page))
+      if (status) query.set('status', status)
+      const text = query.toString()
+      return text ? `/gateway/bulk-jobs?${text}` : '/gateway/bulk-jobs'
+    },
     bulkJob: (id: string) => `/gateway/bulk-jobs/${encodeURIComponent(id)}`,
     bulkJobAction: (
       id: string,

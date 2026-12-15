@@ -23,6 +23,8 @@ import { MAX_TEMPLATE_VARIABLES, templateVariables } from './bulk-template'
 import {
   ACTIVE_STATUSES,
   BULK_JOB_ERRORS,
+  BULK_JOB_STATUSES,
+  BulkJobStatus,
   allowedFrom,
   assertTransition,
   transitionError,
@@ -50,7 +52,7 @@ export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000
 // Rows are kept this long after the job ends
 export const ROWS_KEPT_AFTER_END_MS = 7 * 24 * 60 * 60 * 1000
 // Upper bound for rows of a job still sending, past its scheduled time
-export const MAX_LIST_LIMIT = 50
+export const MAX_LIST_LIMIT = 100
 const DEFAULT_LIST_LIMIT = 10
 
 export type CreateBulkJobInput = {
@@ -562,24 +564,52 @@ export class BulkJobsService {
     }
   }
 
-  async list(user: any, limitInput: unknown) {
-    const parsed = Number.parseInt(String(limitInput ?? ''), 10)
+  async list(
+    user: any,
+    query: { limit?: unknown; page?: unknown; status?: unknown } = {},
+  ) {
+    const parsed = Number.parseInt(String(query.limit ?? ''), 10)
     const limit =
       Number.isInteger(parsed) && parsed > 0
         ? Math.min(parsed, MAX_LIST_LIMIT)
         : DEFAULT_LIST_LIMIT
-    const jobs = await this.bulkJobModel
-      .find({ user: user._id, status: { $ne: 'draft' } }, null, {
-        sort: { createdAt: -1 },
-        limit,
-      })
-      .lean()
+    const parsedPage = Number.parseInt(String(query.page ?? ''), 10)
+    const page =
+      Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1
+    let status: BulkJobStatus | undefined
+    if (query.status !== undefined && query.status !== '') {
+      if (
+        !BULK_JOB_STATUSES.includes(query.status as BulkJobStatus) ||
+        query.status === 'draft'
+      ) {
+        badRequest(
+          `status must be one of: ${BULK_JOB_STATUSES.filter((s) => s !== 'draft').join(', ')}`,
+        )
+      }
+      status = query.status as BulkJobStatus
+    }
+    // Drafts are never listed
+    const filter: Record<string, unknown> = {
+      user: user._id,
+      status: status ?? { $ne: 'draft' },
+    }
+    const [jobs, total] = await Promise.all([
+      this.bulkJobModel
+        .find(filter, null, {
+          sort: { createdAt: -1 },
+          skip: (page - 1) * limit,
+          limit,
+        })
+        .lean(),
+      this.bulkJobModel.countDocuments(filter),
+    ])
     const batches = await this.batchesOf(jobs)
     const settled = await this.settle(jobs, batches)
     return {
       data: settled.map((job) =>
         presentBulkJob(job, batches.get(String(job.smsBatch))),
       ),
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
     }
   }
 

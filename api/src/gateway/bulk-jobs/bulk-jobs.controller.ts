@@ -175,23 +175,45 @@ export class BulkJobsController {
   @ApiOperation({
     summary: 'List bulk jobs',
     description:
-      'Your started bulk jobs with live counts, newest first. Drafts are not listed.',
+      'Your started bulk jobs with live counts, newest first, one page at a time. Drafts are not listed.',
+  })
+  @ApiQuery({
+    name: 'page',
+    required: false,
+    type: Number,
+    description:
+      'Page number, from 1. A missing or invalid value means 1. A page after the last one returns an empty data list.',
+  })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['queued', 'running', 'paused', 'completed', 'cancelled', 'failed'],
+    description: 'Only jobs with this status. Any other value is a 400.',
   })
   @ApiQuery({
     name: 'limit',
     required: false,
     type: Number,
-    description: `How many jobs to return, 1 to ${MAX_LIST_LIMIT}. Default 10.`,
+    description: `Jobs per page, 1 to ${MAX_LIST_LIMIT}. Default 10. A larger value means ${MAX_LIST_LIMIT}.`,
   })
   @ApiResponse({
     status: 200,
-    description: 'The jobs.',
+    description: 'One page of jobs, and the paging totals in meta.',
     type: BulkJobListResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'status is not one of the listed values.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Get()
-  async list(@Request() req, @Query('limit') limit?: string) {
-    return this.bulkJobs.list(req.user, limit)
+  async list(
+    @Request() req,
+    @Query('limit') limit?: string,
+    @Query('page') page?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.bulkJobs.list(req.user, { limit, page, status })
   }
 
   @ApiOperation({
