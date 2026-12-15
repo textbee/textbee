@@ -24,6 +24,7 @@ import {
   FALLBACK_MAX_ROWS,
   MAX_FILE_SIZE,
 } from './constants'
+import { usePartsSummary } from './use-parts-summary'
 import { SIM_ID_ERROR } from '@/lib/sim-id'
 import { queryKeys } from '@/lib/api/query-keys'
 import {
@@ -374,6 +375,8 @@ export function useBulkSend() {
   // cost. With no row yet (no file, as after a reload), the count is of the
   // text in the box, so it never says 0 under a filled box.
   const segments = getSegmentInfo(previewRow ? previewMessage : template)
+  // Parts per recipient, advisory only
+  const partsState = usePartsSummary(plan.valid, template)
 
   const hasFile = rows.length > 0
   const mapped =
@@ -579,6 +582,7 @@ export function useBulkSend() {
     previewRow,
     previewMessage,
     segments,
+    partsState,
     hasFile,
     mapped,
     composed,
