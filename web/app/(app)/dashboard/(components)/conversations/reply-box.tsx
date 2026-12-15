@@ -21,6 +21,8 @@ import { getSegmentInfo } from '@/lib/sms'
 import { formatDeviceName } from '@/lib/utils'
 import { formatError } from '@/lib/utils/errorHandler'
 import { SimPicker } from '../sim-picker'
+import TemplatePicker from '../templates/template-picker'
+import SaveAsTemplateButton from '../templates/save-as-template-button'
 import { MAX_REPLY_LENGTH, type ReplyChoice } from './conversation-view'
 
 type Choice = ReplyChoice & { simSubscriptionId?: number }
@@ -128,9 +130,21 @@ export default function ReplyBox({
           </p>
         ))}
 
-      <Label htmlFor='reply-message' className='sr-only'>
-        Reply to {address}
-      </Label>
+      <div className='flex items-center justify-between gap-2'>
+        <Label htmlFor='reply-message' className='sr-only'>
+          Reply to {address}
+        </Label>
+        <div className='-ml-2 flex items-center gap-1'>
+          <TemplatePicker
+            onPick={(template) => {
+              setText(template.body.slice(0, MAX_REPLY_LENGTH))
+              if (error) reset()
+              textareaRef.current?.focus()
+            }}
+          />
+          <SaveAsTemplateButton text={text} />
+        </div>
+      </div>
       <Textarea
         ref={textareaRef}
         id='reply-message'

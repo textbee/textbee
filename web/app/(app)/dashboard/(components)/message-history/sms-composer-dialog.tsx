@@ -29,6 +29,8 @@ import { formatRateLimitMessageForToast } from '@/components/shared/rate-limit-e
 import { formatDeviceName } from '@/lib/utils'
 import { useDevices, useSendSms, useSubscription } from '@/lib/api'
 import { getSegmentInfo } from '@/lib/sms'
+import TemplatePicker from '../templates/template-picker'
+import SaveAsTemplateButton from '../templates/save-as-template-button'
 
 type SmsComposerDialogProps = {
   open: boolean
@@ -69,6 +71,7 @@ export default function SmsComposerDialog({
     handleSubmit,
     formState: { errors },
     reset,
+    setValue,
   } = useForm<SendSmsFormData>({
     resolver: zodResolver(sendSmsSchema),
     defaultValues: {
@@ -169,11 +172,24 @@ export default function SmsComposerDialog({
               )}
             </div>
             <div className='space-y-1.5'>
-              <Label htmlFor='composer-message'>Message</Label>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <Label htmlFor='composer-message'>Message</Label>
+                <div className='flex items-center gap-1'>
+                  <TemplatePicker
+                    onPick={(template) =>
+                      setValue('message', template.body, {
+                        shouldValidate: Boolean(errors.message),
+                      })
+                    }
+                  />
+                  <SaveAsTemplateButton text={messageValue} />
+                </div>
+              </div>
               <Textarea
                 id='composer-message'
                 placeholder='Type your message'
                 {...register('message')}
+                maxLength={1600}
                 rows={4}
               />
               <p className='text-xs text-muted-foreground'>
