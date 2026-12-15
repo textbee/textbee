@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { FileText, Pencil, PlusCircle, Trash2 } from 'lucide-react'
 import {
   AlertDialog,
@@ -29,14 +30,17 @@ import { useToast } from '@/hooks/use-toast'
 import {
   useDeleteMessageTemplate,
   useMessageTemplates,
+  useSubscription,
   type MessageTemplate,
 } from '@/lib/api'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import TemplateFormDialog from './template-form-dialog'
 import {
+  BILLING_PATH,
   EMPTY_TEMPLATES_TEXT,
-  LIMIT_REACHED_TEXT,
-  MAX_TEMPLATES,
+  limitReachedText,
+  templateCap,
+  templateCountLabel,
   usageLabel,
 } from './template-limits'
 
@@ -58,8 +62,13 @@ export default function MessageTemplates() {
   const [editing, setEditing] = useState<MessageTemplate | null | undefined>()
   const [deletingTemplate, setDeletingTemplate] = useState<MessageTemplate | null>(null)
 
+  const { data: subscription } = useSubscription()
+  const limit = subscription?.usage?.templateLimit
+  const { cap, planLimit } = templateCap(limit)
   const count = templates?.length ?? 0
-  const atLimit = count >= MAX_TEMPLATES
+  // Templates over the limit after a plan change keep working. Only a new
+  // one is refused, so New template stays on and its dialog says why.
+  const atLimit = !isPending && !error && count >= cap
 
   const confirmDelete = () => {
     if (!deletingTemplate) return
@@ -88,12 +97,12 @@ export default function MessageTemplates() {
             </div>
             <CardDescription>
               Saved messages to reuse on the Send, Bulk Send and Conversations tabs.
-              {!isPending && !error && ` ${count} of ${MAX_TEMPLATES} used.`}
+              {!isPending && !error && ` ${templateCountLabel(count, limit)}.`}
             </CardDescription>
           </div>
           <Button
             size='sm'
-            disabled={isPending || Boolean(error) || atLimit}
+            disabled={isPending || Boolean(error)}
             onClick={() => setEditing(null)}
           >
             <PlusCircle className='h-4 w-4' />
@@ -105,7 +114,14 @@ export default function MessageTemplates() {
       <CardContent className='space-y-4'>
         {atLimit && (
           <Alert>
-            <AlertDescription>{LIMIT_REACHED_TEXT}</AlertDescription>
+            <AlertDescription className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+              <span>{limitReachedText(count, limit)}</span>
+              {planLimit && (
+                <Button size='sm' variant='outline' asChild className='shrink-0'>
+                  <Link href={BILLING_PATH}>Upgrade plan</Link>
+                </Button>
+              )}
+            </AlertDescription>
           </Alert>
         )}
 

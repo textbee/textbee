@@ -1,9 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import {
-  MAX_BODY_LENGTH,
-  MAX_NAME_LENGTH,
-  MAX_TEMPLATES,
-} from './message-templates.service'
+import { MAX_BODY_LENGTH, MAX_NAME_LENGTH } from './message-templates.service'
 
 const NAME_DESCRIPTION = `Name of the template, 1 to ${MAX_NAME_LENGTH} characters after spaces at the start and end are removed. Each name is used once per account.`
 const BODY_DESCRIPTION = `Text of the template, 1 to ${MAX_BODY_LENGTH.toLocaleString('en-US')} characters. {{ name }} is a variable: a send fills it with the value of name from variables, or from the row vars of a bulk job. A variable with no value, or an empty value, becomes empty text.`
@@ -97,7 +93,8 @@ export class MessageTemplateDTO {
 export class MessageTemplateListResponseDTO {
   @ApiProperty({
     type: [MessageTemplateDTO],
-    description: `Your templates, at most ${MAX_TEMPLATES}. The last used come first, templates never used come after, and equal ones sort by name.`,
+    description:
+      'All your templates. The last used come first, templates never used come after, and equal ones sort by name.',
   })
   data: MessageTemplateDTO[]
 }

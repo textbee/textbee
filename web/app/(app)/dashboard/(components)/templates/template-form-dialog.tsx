@@ -2,8 +2,6 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { AlertCircle } from 'lucide-react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -21,18 +19,20 @@ import { useToast } from '@/hooks/use-toast'
 import {
   useCreateMessageTemplate,
   useMessageTemplates,
+  useSubscription,
   useUpdateMessageTemplate,
   type MessageTemplate,
 } from '@/lib/api'
 import { formatError } from '@/lib/utils/errorHandler'
 import { cn } from '@/lib/utils'
 import {
+  BILLING_PATH,
   countLabel,
-  LIMIT_REACHED_TEXT,
+  limitReachedText,
   MAX_TEMPLATE_BODY,
   MAX_TEMPLATE_NAME,
-  MAX_TEMPLATES,
   TEMPLATES_PATH,
+  templateCap,
 } from './template-limits'
 
 type TemplateFormDialogProps = {
@@ -74,9 +74,13 @@ function TemplateForm({
   const create = useCreateMessageTemplate()
   const update = useUpdateMessageTemplate()
   const { data: templates } = useMessageTemplates({ enabled: !template })
+  const { data: subscription } = useSubscription({ enabled: !template })
   const mutation = template ? update : create
 
-  const atLimit = !template && (templates?.length ?? 0) >= MAX_TEMPLATES
+  const count = templates?.length ?? 0
+  const limit = subscription?.usage?.templateLimit
+  const { cap, planLimit } = templateCap(limit)
+  const atLimit = !template && count >= cap
   const nameTooLong = name.trim().length > MAX_TEMPLATE_NAME
   // A message box can hold more than a template: say so, never cut it
   const bodyTooLong = body.length > MAX_TEMPLATE_BODY
@@ -85,7 +89,6 @@ function TemplateForm({
     Boolean(body.trim()) &&
     !nameTooLong &&
     !bodyTooLong &&
-    !atLimit &&
     !mutation.isPending
   const serverError = mutation.error ? formatError(mutation.error).message : null
   // 409: the account has a template with this name
@@ -105,6 +108,33 @@ function TemplateForm({
     }
     if (template) update.mutate({ id: template.id, ...values }, { onSuccess: done })
     else create.mutate(values, { onSuccess: done })
+  }
+
+  // At the limit the dialog still opens, to say why and what to do next
+  if (atLimit) {
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>Template limit reached</DialogTitle>
+          <DialogDescription>{limitReachedText(count, limit)}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className='gap-2'>
+          <Button type='button' variant='outline' onClick={close}>
+            Cancel
+          </Button>
+          {showManageLink && (
+            <Button variant='outline' asChild>
+              <Link href={TEMPLATES_PATH}>Manage templates</Link>
+            </Button>
+          )}
+          {planLimit && (
+            <Button asChild>
+              <Link href={BILLING_PATH}>Upgrade plan</Link>
+            </Button>
+          )}
+        </DialogFooter>
+      </>
+    )
   }
 
   return (
@@ -128,20 +158,6 @@ function TemplateForm({
           save()
         }}
       >
-        {atLimit && (
-          <Alert variant='destructive'>
-            <AlertCircle className='h-4 w-4' />
-            <AlertDescription>
-              {LIMIT_REACHED_TEXT}{' '}
-              {showManageLink && (
-                <Link href={TEMPLATES_PATH} className='font-medium underline'>
-                  Manage templates
-                </Link>
-              )}
-            </AlertDescription>
-          </Alert>
-        )}
-
         <div className='space-y-1.5'>
           <div className='flex items-center justify-between'>
             <Label htmlFor='template-name'>Name</Label>

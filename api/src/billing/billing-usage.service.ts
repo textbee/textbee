@@ -8,6 +8,10 @@ import {
   WebhookSubscription,
   WebhookSubscriptionDocument,
 } from '../webhook/schemas/webhook-subscription.schema'
+import {
+  MessageTemplate,
+  MessageTemplateDocument,
+} from '../gateway/templates/message-template.schema'
 
 type CurrentSubscription = Awaited<
   ReturnType<BillingService['getCurrentSubscription']>
@@ -40,7 +44,7 @@ function intervalOf(value: unknown): 'monthly' | 'yearly' | null {
  */
 export function presentUsage(
   current: CurrentSubscription,
-  counts: { devices: number; webhooks: number },
+  counts: { devices: number; webhooks: number; templates: number },
 ): BillingUsageResponseDTO {
   const record = current as Record<string, any>
   const usage = record.usage ?? {}
@@ -103,6 +107,7 @@ export function presentUsage(
     bulkSendLimit: limitOf(usage.bulkSendLimit),
     devices: { used: counts.devices, limit: limitOf(usage.deviceLimit) },
     webhooks: { used: counts.webhooks, limit: limitOf(usage.webhookLimit) },
+    templates: { used: counts.templates, limit: limitOf(usage.templateLimit) },
   }
 }
 
@@ -113,10 +118,12 @@ export class BillingUsageService {
     @InjectModel(Device.name) private deviceModel: Model<DeviceDocument>,
     @InjectModel(WebhookSubscription.name)
     private webhookSubscriptionModel: Model<WebhookSubscriptionDocument>,
+    @InjectModel(MessageTemplate.name)
+    private messageTemplateModel: Model<MessageTemplateDocument>,
   ) {}
 
   async getUsage(user: any): Promise<BillingUsageResponseDTO> {
-    const [current, devices, webhooks] = await Promise.all([
+    const [current, devices, webhooks, templates] = await Promise.all([
       this.billingService.getCurrentSubscription(user),
       // The device limit counts enabled devices only
       this.deviceModel.countDocuments({ user: user._id, enabled: true }),
@@ -124,7 +131,8 @@ export class BillingUsageService {
         user: user._id,
         deletedAt: null,
       }),
+      this.messageTemplateModel.countDocuments({ user: user._id }),
     ])
-    return presentUsage(current, { devices, webhooks })
+    return presentUsage(current, { devices, webhooks, templates })
   }
 }

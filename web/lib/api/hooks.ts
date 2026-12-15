@@ -641,6 +641,14 @@ export function useCreateMessageTemplate() {
         .post(ApiEndpoints.gateway.messageTemplates(), values)
         .then(unwrapData<MessageTemplate>),
     onSuccess: () => invalidateTemplates(queryClient),
+    // The limit changed since the page loaded: reload it and the count
+    onError: (error) => {
+      const body = (error as { response?: { data?: { hasReachedLimit?: boolean } } })
+        ?.response?.data
+      if (!body?.hasReachedLimit) return
+      queryClient.invalidateQueries({ queryKey: queryKeys.subscription })
+      invalidateTemplates(queryClient)
+    },
   })
 }
 
