@@ -957,7 +957,7 @@
     },
     "/api/v1/gateway/conversations": {
       "get": {
-        "description": "One entry per contact you exchanged messages with, the conversation with the newest message first. Each entry has the newest message and whether the conversation is unread. A conversation whose newest message came from a deleted device is left out. Messages stored before contactNumber existed are not included. For the messages of one conversation, call GET /gateway/messages with contact set to the contact value.",
+        "description": "One entry per contact you exchanged messages with, the conversation with the newest message first. Each entry has the newest message and whether the conversation is unread. A conversation with messages only from deleted devices is left out. When a device is deleted, the preview moves to the newest message on a remaining device. Messages stored before contactNumber existed are not included. For the messages of one conversation, call GET /gateway/messages with contact set to the contact value.",
         "operationId": "ConversationsController_listConversations_v1",
         "parameters": [
           {
@@ -974,7 +974,7 @@
             "name": "deviceIds",
             "required": false,
             "in": "query",
-            "description": "Comma-separated device ids, from GET /gateway/devices. Only conversations whose newest message came from one of these devices. Default: all devices on the account.",
+            "description": "Comma-separated device ids, from GET /gateway/devices. Only conversations with at least one message on one of these devices. lastMessage can still come from another device. Default: all devices on the account.",
             "schema": {
               "type": "string"
             }
@@ -1056,7 +1056,7 @@
             "description": "Missing, invalid, or revoked API key."
           },
           "503": {
-            "description": "The query took too long. Try again, or narrow it with deviceIds."
+            "description": "The query took too long. Try again later."
           }
         },
         "security": [
@@ -3731,6 +3731,7 @@
               "delivered",
               "failed",
               "unknown",
+              "cancelled",
               "received"
             ],
             "description": "Delivery state of the newest message. received for a received message.",

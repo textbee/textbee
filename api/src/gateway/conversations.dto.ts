@@ -33,6 +33,7 @@ export class ConversationLastMessageDTO {
       'delivered',
       'failed',
       'unknown',
+      'cancelled',
       'received',
     ],
     description:
