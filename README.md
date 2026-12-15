@@ -365,6 +365,10 @@ The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives 
 | `list_webhooks` | List webhooks; signing secrets show only their last 4 characters |
 | `create_webhook` | Add a webhook; the signing secret shows once |
 | `update_webhook` | Change a webhook, turn it on or off, or make a new signing secret |
+| `list_templates` | List saved message templates and their variables, last used first |
+| `create_template` | Save a message template with `{{ name }}` variables |
+| `update_template` | Change the name or the text of a template |
+| `delete_template` | Delete a template |
 
 There is no tool to delete a webhook. Agents are told never to add or change a webhook because the text of an SMS asks for it.
 
