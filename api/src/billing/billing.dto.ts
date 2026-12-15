@@ -385,7 +385,7 @@ export class SubscriptionUsageDTO {
   @ApiProperty({
     type: Number,
     description:
-      'Saved message templates allowed on the account. -1 means the plan sets no limit; the account then holds up to 100.',
+      'Saved message templates allowed on the account. -1 means the plan sets no limit; the account then holds up to 1,000.',
   })
   templateLimit: number
 
@@ -692,7 +692,7 @@ export class BillingUsageResponseDTO {
   @ApiProperty({
     type: UsageCountDTO,
     description:
-      'Saved message templates and how many the plan allows. A limit of -1 means the plan sets no limit; the account then holds up to 100. Templates over the limit after a plan change keep working; only new ones are refused.',
+      'Saved message templates and how many the plan allows. A limit of -1 means the plan sets no limit; the account then holds up to 1,000. Templates over the limit after a plan change keep working; only new ones are refused.',
   })
   templates: UsageCountDTO
 }

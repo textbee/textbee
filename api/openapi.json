@@ -1141,7 +1141,7 @@
         ]
       },
       "post": {
-        "description": "Saves a message text to reuse. The plan sets how many templates an account can hold (templates.limit in GET /billing/usage). A plan with no limit holds up to 100. Templates over the limit after a plan change keep working: they can still be used, edited and deleted. Only new ones are refused.",
+        "description": "Saves a message text to reuse. The plan sets how many templates an account can hold (templates.limit in GET /billing/usage). A plan with no limit holds up to 1000. Templates over the limit after a plan change keep working: they can still be used, edited and deleted. Only new ones are refused.",
         "operationId": "MessageTemplatesController_create_v1",
         "parameters": [],
         "requestBody": {
@@ -1184,7 +1184,7 @@
                     },
                     "templateLimit": {
                       "type": "integer",
-                      "description": "Templates the account can hold. 100 when the plan sets no limit.",
+                      "description": "Templates the account can hold. 1000 when the plan sets no limit.",
                       "example": 1
                     },
                     "templateCount": {
@@ -4999,7 +4999,7 @@
             ]
           },
           "templates": {
-            "description": "Saved message templates and how many the plan allows. A limit of -1 means the plan sets no limit; the account then holds up to 100. Templates over the limit after a plan change keep working; only new ones are refused.",
+            "description": "Saved message templates and how many the plan allows. A limit of -1 means the plan sets no limit; the account then holds up to 1,000. Templates over the limit after a plan change keep working; only new ones are refused.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/UsageCountDTO"

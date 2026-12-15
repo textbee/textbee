@@ -179,7 +179,7 @@ export interface Plan {
   deviceLimit?: number
   // Absent means the server default applies. -1 means unlimited.
   webhookLimit?: number
-  // Absent or -1: no plan limit (the API still caps an account at 100).
+  // Absent or -1: no plan limit (the API still caps an account at 1,000).
   templateLimit?: number
   // Prices are in cents and live on the plan as monthlyPrice/yearlyPrice.
   // This type previously declared amount/currency/recurringInterval, which the

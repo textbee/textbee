@@ -1,6 +1,6 @@
 // Same limits as the API (POST /gateway/templates). MAX_TEMPLATES applies
 // when the plan sets no template limit.
-export const MAX_TEMPLATES = 100
+export const MAX_TEMPLATES = 1000
 export const MAX_TEMPLATE_NAME = 60
 export const MAX_TEMPLATE_BODY = 1600
 
@@ -9,7 +9,8 @@ export const TEMPLATES_PATH = '/dashboard/messaging/templates'
 export const EMPTY_TEMPLATES_TEXT =
   'No templates yet. Save a message as a template to reuse it.'
 
-export const LIMIT_REACHED_TEXT = `You have ${MAX_TEMPLATES} templates, the most an account can hold. Delete one to save a new one.`
+// No upgrade wording: an account at this cap already has no plan limit
+export const LIMIT_REACHED_TEXT = `You have reached the maximum of ${MAX_TEMPLATES.toLocaleString('en-US')} templates. Delete a template or contact support@textbee.dev.`
 
 export const BILLING_PATH = '/dashboard/account/billing'
 
@@ -33,11 +34,21 @@ export function templateCountLabel(count: number, limit: number | undefined) {
     : `${count} ${templatesWord(count)}`
 }
 
-/** Why a new template cannot be saved, and what to do instead. */
-export function limitReachedText(count: number, limit: number | undefined) {
+/**
+ * Why a new template cannot be saved, and what to do instead. Upgrade
+ * wording only when a bigger self-serve plan exists.
+ */
+export function limitReachedText(
+  count: number,
+  limit: number | undefined,
+  canUpgrade: boolean
+) {
   const { cap, planLimit } = templateCap(limit)
   if (!planLimit) return LIMIT_REACHED_TEXT
-  return `Your plan allows up to ${cap} ${templatesWord(cap)} and you have ${count}. Upgrade your plan to save more, or delete one you no longer need.`
+  const allows = `Your plan allows up to ${cap} ${templatesWord(cap)} and you have ${count}.`
+  return canUpgrade
+    ? `${allows} Upgrade your plan to save more, or delete one you no longer need.`
+    : `${allows} Delete a template or contact support@textbee.dev for a higher limit.`
 }
 
 /** "12 / 60", with a thousands separator for the body limit. */
