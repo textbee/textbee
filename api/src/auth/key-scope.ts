@@ -12,7 +12,7 @@ export const REPLACED_KEY_SEND_ERROR = {
 } as const
 
 export const APP_CONNECTION_SCOPE_ERROR = {
-  error: 'This key works only for SMS, messages, devices, plan usage and webhooks.',
+  error: 'This key works only for SMS, messages, devices, templates, plan usage and webhooks.',
   code: 'KEY_SCOPE',
 } as const
 
@@ -23,6 +23,8 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'GET /gateway/messages',
   'GET /gateway/devices',
   'GET /billing/usage',
+  // Read only: creating, changing and deleting templates stay out
+  'GET /gateway/templates',
   // The secret is hidden from these keys and the owner gets an email when
   // one adds a webhook or changes its address. DELETE stays out.
   'GET /webhooks',
