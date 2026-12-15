@@ -1,4 +1,11 @@
-import { HttpException, HttpStatus, Injectable, Optional } from '@nestjs/common'
+import {
+  forwardRef,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import {
   DISCONNECT_RECORD_UNSET,
@@ -152,6 +159,7 @@ import {
   DeviceLinkDocument,
 } from '../device-links/schemas/device-link.schema'
 import { makeDefaultDevice } from './default-device'
+import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
 import {
   REPLACED_INSTALL_PROJECTION,
   callerInstallId,
@@ -291,6 +299,10 @@ export class GatewayService {
     private deviceLinkModel: Model<DeviceLinkDocument>,
     // Optional so unit tests that build this service by hand need not pass it
     @Optional() private readonly conversations?: ConversationsService,
+    // Optional, so a test module without it still builds the service
+    @Optional()
+    @Inject(forwardRef(() => DeviceAlertsService))
+    private readonly deviceAlerts?: DeviceAlertsService,
   ) {}
 
   // Blocks creating or re-enabling a device when the user's plan device limit
@@ -605,6 +617,56 @@ export class GatewayService {
     )
   }
 
+  /**
+   * The owner's switch for offline alerts on one device. Off also closes the
+   * open alert, so its dashboard notice goes away. On drops an episode the
+   * switch kept silent, so the next check can alert; a sent alert stays.
+   */
+  async setOfflineAlerts(
+    deviceId: string,
+    enabled: unknown,
+  ): Promise<{ offlineAlertsEnabled: boolean }> {
+    if (typeof enabled !== 'boolean') {
+      throw new HttpException(
+        { error: 'enabled must be true or false' },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+    const result = enabled
+      ? await this.deviceModel.updateOne(
+          { _id: deviceId },
+          [
+            {
+              $set: {
+                offlineAlertsEnabled: true,
+                offlineAlert: {
+                  $cond: [
+                    { $eq: ['$offlineAlert.skipped', 'switch-off'] },
+                    '$$REMOVE',
+                    '$offlineAlert',
+                  ],
+                },
+              },
+            },
+          ],
+          { updatePipeline: true },
+        )
+      : await this.deviceModel.updateOne(
+          { _id: deviceId },
+          {
+            $set: { offlineAlertsEnabled: false },
+            $unset: { offlineAlert: 1 },
+          },
+        )
+    if (!result.matchedCount) {
+      throw new HttpException(
+        { error: 'Device not found' },
+        HttpStatus.NOT_FOUND,
+      )
+    }
+    return { offlineAlertsEnabled: enabled }
+  }
+
   async setDefaultDevice(deviceId: string): Promise<any> {
     const device = await this.deviceModel.findById(deviceId)
 
@@ -833,6 +895,10 @@ export class GatewayService {
       updateData.enabled === false && device.enabled !== true && device.turnedOffBy === 'link-page'
     if ((updateData.enabled !== undefined && !stillOff) || apiKeyId) {
       update.$unset = { ...(update.$unset as object), ...DISCONNECT_RECORD_UNSET }
+    }
+    // A device turned off has no offline alert, so its banner goes too
+    if (updateData.enabled === false) {
+      update.$unset = { ...(update.$unset as object), offlineAlert: 1 }
     }
 
     // A call of the revoked key that passed auth just before the disconnect
@@ -3457,8 +3523,16 @@ export class GatewayService {
       updateData.appVersionLastSeenAt = now
     }
 
-    const update = () =>
-      this.withFlapCount(this.tokenUpdate(device, pushToken, updateData), versionChange)
+    // The device is back: the same write closes its offline episode, so the
+    // offline check cannot open one in between
+    const update = () => {
+      const next = this.withFlapCount(
+        this.tokenUpdate(device, pushToken, updateData),
+        versionChange,
+      )
+      next.$unset = { ...(next.$unset as object), offlineAlert: 1 }
+      return next
+    }
     // A dashboard disconnect between the read and the write: the filter
     // holds the same rules, and on no match the write runs again without
     // those fields
@@ -3474,7 +3548,7 @@ export class GatewayService {
           ],
         }
     const guarded = !!ownerGuard && PUSH_OWNER_FIELDS.some((field) => field in updateData)
-    const written = guarded
+    let written = guarded
       ? await this.deviceModel.findOneAndUpdate(
           { _id: deviceId, ...ownerGuard } as Record<string, unknown>,
           update(),
@@ -3482,11 +3556,17 @@ export class GatewayService {
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())
     if (guarded && !written) {
       dropPushOwner()
-      await this.deviceModel.findByIdAndUpdate(deviceId, update())
+      written = await this.deviceModel.findByIdAndUpdate(deviceId, update())
     }
 
     if (appVersionChanged) {
       this.userRollup.refreshQuietly(device.user as any)
+    }
+
+    // The write returns the device before it: an episode there just closed.
+    // Never throws.
+    if (written?.offlineAlert) {
+      this.deviceAlerts?.episodeClosed(written as any, now)
     }
 
     // The first phone id a device hears stays until a sign-in connect replaces it
@@ -3871,6 +3951,7 @@ export class GatewayService {
           ownerInstallId: 1,
           dispatchBusyUntil: 1,
           dispatchPriorityBusyUntil: 1,
+          offlineAlert: 1,
           ...(!record && DISCONNECT_RECORD_UNSET),
         },
       },

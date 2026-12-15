@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common'
 import { Types } from 'mongoose'
 import { NotificationMetricsService } from './notification-metrics.service'
-import { DEFAULT_NOTICES } from './default-notices'
+import { DEFAULT_NOTICES, DEFAULT_NOTICES_VERSION } from './default-notices'
 import { UNKNOWN_FACT } from './rules/types'
 import { NotificationsService } from './notifications.service'
 
@@ -1362,6 +1362,11 @@ describe('NotificationsService default notifications', () => {
     /** Keys the database does not take now. */
     const refused = new Set<string>()
     t.notificationModel.exists = jest.fn(async (filter: any) => {
+      if (filter._id.$in) {
+        const ids = filter._id.$in.map(String)
+        const found = [...rows.keys()].find((id) => ids.includes(id))
+        return found ? { _id: found } : null
+      }
       const defaults = filter._id.$nin.map(String)
       const other = [...rows.keys()].find((id) => !defaults.includes(id))
       return other ? { _id: other } : null
@@ -1503,6 +1508,70 @@ describe('NotificationsService default notifications', () => {
 
     expect(t.rows.size).toBe(DEFAULT_NOTICES.length)
     expect(t.error).toHaveBeenCalledTimes(1)
+  })
+
+  describe('a notice added in a later version', () => {
+    const ADDED = 'device-offline'
+    // An install that stored the first version of the defaults
+    const firstVersion = async () => {
+      const t = withCollection()
+      await t.service.insertDefaultNotices()
+      for (const [id, row] of t.rows) if (row.key === ADDED) t.rows.delete(id)
+      delete t.settings.defaultNoticesVersion
+      return t
+    }
+    const keys = (t: any) => [...t.rows.values()].map((row: any) => row.key)
+
+    it('a new install stores it with the rest and records the version', async () => {
+      const t = withCollection()
+
+      await t.service.insertDefaultNotices()
+
+      expect(keys(t)).toContain(ADDED)
+      expect(t.settings.defaultNoticesVersion).toBe(DEFAULT_NOTICES_VERSION)
+    })
+
+    it('reaches an install that stored the first version, once', async () => {
+      const t = await firstVersion()
+      expect(keys(t)).not.toContain(ADDED)
+      // An operator edit stays
+      const [firstId, first] = [...t.rows.entries()][0]
+      t.rows.set(firstId, { ...first, priority: 1 })
+
+      await t.service.insertDefaultNotices()
+
+      expect(keys(t)).toContain(ADDED)
+      expect(t.rows.get(firstId).priority).toBe(1)
+      expect(t.settings.defaultNoticesVersion).toBe(DEFAULT_NOTICES_VERSION)
+
+      // Deleted by an operator: it does not come back
+      for (const [id, row] of t.rows) if (row.key === ADDED) t.rows.delete(id)
+      await t.service.insertDefaultNotices()
+      expect(keys(t)).not.toContain(ADDED)
+    })
+
+    it('does not bring back an older default an operator deleted', async () => {
+      const t = await firstVersion()
+      const deleted = DEFAULT_NOTICES[0].key
+      for (const [id, row] of t.rows) if (row.key === deleted) t.rows.delete(id)
+
+      await t.service.insertDefaultNotices()
+
+      expect(keys(t)).toContain(ADDED)
+      expect(keys(t)).not.toContain(deleted)
+    })
+
+    it('does not reach an install whose notices an operator manages', async () => {
+      const t = withCollection()
+      t.rows.set('own', { key: 'own' })
+      await t.service.insertDefaultNotices()
+      delete t.settings.defaultNoticesVersion
+
+      await t.service.insertDefaultNotices()
+
+      expect(keys(t)).toEqual(['own'])
+      expect(t.settings.defaultNoticesVersion).toBe(DEFAULT_NOTICES_VERSION)
+    })
   })
 
   it('never stops the start of the API', async () => {

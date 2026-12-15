@@ -9,7 +9,11 @@ import { createHash } from 'crypto'
 import { AnyBulkWriteOperation, Model, Types } from 'mongoose'
 import { UserDocument } from '../users/schemas/user.schema'
 import { NotificationContextLoader } from './context-loader'
-import { DEFAULT_NOTICES } from './default-notices'
+import {
+  ADDED_DEFAULT_NOTICES,
+  DEFAULT_NOTICES,
+  DEFAULT_NOTICES_VERSION,
+} from './default-notices'
 import {
   FeedOutcome,
   NotificationMetricsService,
@@ -165,12 +169,12 @@ export class NotificationsService implements OnModuleInit {
    * Gives a new install its notifications, once. One record of somebody else is
    * enough to get none, and the settings remember it, so nothing an operator
    * wrote, changed or deleted is touched. An insert that stored only some of them
-   * goes on at the next start.
+   * goes on at the next start. A notice added in a later version reaches an
+   * install that stored the defaults, once (addedDefaultNotices).
    */
   async insertDefaultNotices(): Promise<void> {
     try {
       const settings = await this.getSettings()
-      if (settings.defaultNoticesAt) return
       // The id comes from the key, so processes that start together cannot store
       // one twice, also before the unique index exists.
       const records = DEFAULT_NOTICES.map((notice) => ({
@@ -179,19 +183,55 @@ export class NotificationsService implements OnModuleInit {
           createHash('sha256').update(notice.key).digest('hex').slice(0, 24),
         ),
       }))
+      if (settings.defaultNoticesAt) {
+        await this.addedDefaultNotices(
+          records,
+          settings.defaultNoticesVersion ?? 1,
+        )
+        return
+      }
       const inUse = await this.notificationModel.exists({
         _id: { $nin: records.map((record) => record._id) },
       })
       if (!inUse) await this.storeDefaultNotices(records)
       await this.settingsModel.updateOne(
         { scope: 'default' },
-        { $set: { defaultNoticesAt: new Date() } },
+        {
+          $set: {
+            defaultNoticesAt: new Date(),
+            defaultNoticesVersion: DEFAULT_NOTICES_VERSION,
+          },
+        },
       )
     } catch (error) {
       this.logger.error(
         `Could not store the default notifications: ${error?.message ?? error}`,
       )
     }
+  }
+
+  /**
+   * The notices added after `seen`, for an install that stored the defaults
+   * (a default notice of an older version is still there). Each version is
+   * applied once, so a notice an operator deleted does not come back, and one
+   * an operator already added under the same key stays as it is.
+   */
+  private async addedDefaultNotices(
+    records: Array<{ key: string; _id: Types.ObjectId }>,
+    seen: number,
+  ): Promise<void> {
+    if (seen >= DEFAULT_NOTICES_VERSION) return
+    const versionOf = (key: string) => ADDED_DEFAULT_NOTICES[key] ?? 1
+    const older = records.filter((record) => versionOf(record.key) <= seen)
+    const storedDefaults = await this.notificationModel.exists({
+      _id: { $in: older.map((record) => record._id) },
+    })
+    const added = records.filter((record) => versionOf(record.key) > seen)
+    if (storedDefaults && added.length) await this.storeDefaultNotices(added)
+    await this.settingsModel.updateOne(
+      { scope: 'default' },
+      { $set: { defaultNoticesVersion: DEFAULT_NOTICES_VERSION } },
+    )
   }
 
   private async storeDefaultNotices(records: object[]): Promise<void> {

@@ -430,6 +430,16 @@ export class UpdateOnboardingDTO {
   complete?: boolean
 }
 
+export class NotificationPreferencesDTO {
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'Email when a device goes offline. Absent means on. Turning off product emails with the link in an email also stops these.',
+  })
+  deviceOfflineEmail?: boolean
+}
+
 export class UserDTO {
   @ApiProperty({ type: String, description: 'Account id.' })
   _id: string
@@ -468,8 +478,51 @@ export class UserDTO {
   })
   lastLoginAt?: Date
 
+  @ApiProperty({
+    type: () => NotificationPreferencesDTO,
+    required: false,
+    description: 'Which notices the account gets. Absent keys mean on.',
+  })
+  notificationPreferences?: NotificationPreferencesDTO
+
   @ApiProperty({ type: Date, description: 'When the account was created.' })
   createdAt: Date
+}
+
+export class NotificationPreferencesInputDTO {
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description: 'True to get an email when a device goes offline.',
+  })
+  deviceOfflineEmail?: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'Product emails, the setting the unsubscribe link in an email changes. Device offline emails need it on. Send at least one of the two fields.',
+  })
+  productEmails?: boolean
+}
+
+export class NotificationPreferencesResultDTO {
+  @ApiProperty({
+    type: Boolean,
+    description: 'Email when a device goes offline.',
+  })
+  deviceOfflineEmail: boolean
+
+  @ApiProperty({ type: Boolean, description: 'Product emails.' })
+  productEmails: boolean
+}
+
+export class NotificationPreferencesResponseDTO {
+  @ApiProperty({
+    type: NotificationPreferencesResultDTO,
+    description: 'The preferences as stored.',
+  })
+  data: NotificationPreferencesResultDTO
 }
 
 export class AuthSessionDTO {

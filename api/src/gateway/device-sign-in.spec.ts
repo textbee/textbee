@@ -375,6 +375,7 @@ describe('device routes and phone sign-in', () => {
           ownerInstallId: 1,
           dispatchBusyUntil: 1,
           dispatchPriorityBusyUntil: 1,
+          offlineAlert: 1,
           // Off by the app's own disconnect, not the dashboard's
           turnedOffBy: 1,
           turnedOffAt: 1,

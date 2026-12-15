@@ -27,6 +27,7 @@ import {
   EmailVerificationSchema,
 } from './schemas/email-verification.schema'
 import { AuthGuard } from './guards/auth.guard'
+import { LoginSessionGuard } from './guards/login-session.guard'
 import { OptionalAuthGuard } from './guards/optional-auth.guard'
 import { SentEmail, SentEmailSchema } from '../mail/schemas/sent-email.schema'
 import { User, UserSchema } from '../users/schemas/user.schema'
@@ -125,6 +126,7 @@ import {
     JwtStrategy,
     AuthGuard,
     OptionalAuthGuard,
+    LoginSessionGuard,
     MongooseModule,
     VerificationReminderTask,
     EmailCorrectionService,

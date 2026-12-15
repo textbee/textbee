@@ -12,7 +12,7 @@ export default function AccountLayout({ children }: PropsWithChildren) {
       <PageHeader
         icon={UserIcon}
         title='Account'
-        description='Manage your subscription, profile and security'
+        description='Manage your subscription, profile, security and notifications'
       />
 
       <RouteTabs
@@ -21,6 +21,7 @@ export default function AccountLayout({ children }: PropsWithChildren) {
           { href: '/dashboard/account/billing', label: 'Billing & plan' },
           { href: '/dashboard/account/profile', label: 'Profile' },
           { href: '/dashboard/account/security', label: 'Security' },
+          { href: '/dashboard/account/notifications', label: 'Notifications' },
           { href: '/dashboard/account/support', label: 'Support' },
         ]}
       />

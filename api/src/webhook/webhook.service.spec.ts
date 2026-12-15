@@ -754,7 +754,7 @@ describe('WebhookService', () => {
 
       const pipeline = webhookNotificationModel.aggregate.mock.calls[0][0]
       expect(pipeline[pipeline.length - 1]).toEqual({
-        $project: { 'webhookSubscriptionData.signingSecret': 0 },
+        $project: { 'webhookSubscriptionData.signingSecret': 0, deviceRef: 0 },
       })
     })
 
@@ -1471,5 +1471,137 @@ describe('WebhookService auto-disable email', () => {
     expect(sendEmailFromTemplate.mock.calls[0][0].context.ctaUrl).toBe(
       'https://app.example.com/dashboard/webhooks',
     )
+  })
+})
+
+describe('WebhookService.deliverDeviceEvent', () => {
+  const userId = new Types.ObjectId()
+  const deviceId = new Types.ObjectId()
+  const subscriptionId = new Types.ObjectId()
+  const lastHeartbeat = new Date('2026-12-14T09:30:00Z')
+  const occurredAt = new Date('2026-12-14T12:00:00Z')
+
+  const setup = (subscriptions: any[]) => {
+    const webhookSubscriptionModel: any = {
+      find: jest.fn().mockResolvedValue(subscriptions),
+    }
+    const webhookNotificationModel: any = {
+      create: jest.fn().mockResolvedValue({ _id: new Types.ObjectId() }),
+      updateOne: jest.fn(() => ({ exec: jest.fn() })),
+    }
+    const webhookQueueService: any = {
+      addWebhookDeliveryJob: jest.fn().mockResolvedValue(undefined),
+    }
+    const service = new WebhookService(
+      webhookSubscriptionModel,
+      webhookNotificationModel,
+      webhookQueueService,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    )
+    return {
+      service,
+      webhookSubscriptionModel,
+      webhookNotificationModel,
+      webhookQueueService,
+    }
+  }
+
+  const deliver = (
+    service: WebhookService,
+    event:
+      | WebhookEvent.DEVICE_OFFLINE
+      | WebhookEvent.DEVICE_ONLINE = WebhookEvent.DEVICE_OFFLINE,
+  ) =>
+    service.deliverDeviceEvent({
+      userId,
+      event,
+      deviceId,
+      deviceName: 'Office (samsung SM-A346E)',
+      lastHeartbeat,
+      offlineSince: lastHeartbeat,
+      occurredAt,
+    })
+
+  it('finds the active subscriptions of the account for the event and device', async () => {
+    const { service, webhookSubscriptionModel } = setup([])
+
+    await deliver(service)
+
+    expect(webhookSubscriptionModel.find).toHaveBeenCalledWith({
+      user: userId,
+      events: { $in: [WebhookEvent.DEVICE_OFFLINE] },
+      isActive: true,
+      deletedAt: null,
+      $or: [
+        { deviceIds: { $exists: false } },
+        { deviceIds: { $size: 0 } },
+        { deviceIds: { $in: [deviceId] } },
+      ],
+    })
+  })
+
+  it('stores the device payload, without an SMS, and queues it', async () => {
+    const { service, webhookNotificationModel, webhookQueueService } = setup([
+      { _id: subscriptionId, deliveryUrl: 'https://example.com/hook' },
+    ])
+
+    await deliver(service)
+
+    const created = webhookNotificationModel.create.mock.calls[0][0]
+    expect(created).not.toHaveProperty('sms')
+    expect(created).toMatchObject({
+      webhookSubscription: subscriptionId,
+      event: WebhookEvent.DEVICE_OFFLINE,
+      deliveryUrl: 'https://example.com/hook',
+    })
+    expect(created.payload).toEqual({
+      webhookEvent: 'DEVICE_OFFLINE',
+      event: 'DEVICE_OFFLINE',
+      deviceId,
+      deviceName: 'Office (samsung SM-A346E)',
+      lastHeartbeat,
+      offlineSince: lastHeartbeat,
+      occurredAt,
+      webhookSubscriptionId: subscriptionId,
+      idempotencyKey: created.idempotencyKey,
+    })
+    expect(JSON.parse(JSON.stringify(created.payload)).deviceId).toBe(
+      String(deviceId),
+    )
+    expect(webhookQueueService.addWebhookDeliveryJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends DEVICE_ONLINE with its own event name', async () => {
+    const { service, webhookNotificationModel } = setup([
+      { _id: subscriptionId, deliveryUrl: 'https://example.com/hook' },
+    ])
+
+    await deliver(service, WebhookEvent.DEVICE_ONLINE)
+
+    expect(
+      webhookNotificationModel.create.mock.calls[0][0].payload,
+    ).toMatchObject({
+      webhookEvent: 'DEVICE_ONLINE',
+      event: 'DEVICE_ONLINE',
+    })
+  })
+
+  it('keeps going when one subscription fails', async () => {
+    const { service, webhookNotificationModel } = setup([
+      { _id: new Types.ObjectId(), deliveryUrl: 'https://a.example.com' },
+      { _id: new Types.ObjectId(), deliveryUrl: 'https://b.example.com' },
+    ])
+    webhookNotificationModel.create
+      .mockRejectedValueOnce(new Error('write failed'))
+      .mockResolvedValueOnce({ _id: new Types.ObjectId() })
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    await expect(deliver(service)).resolves.toBeUndefined()
+
+    expect(webhookNotificationModel.create).toHaveBeenCalledTimes(2)
+    log.mockRestore()
   })
 })

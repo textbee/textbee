@@ -84,6 +84,12 @@ describe('public openapi document', () => {
     ).toEqual(Object.values(SMSType))
   })
 
+  it('keeps the device event payload that webhook docs point to', () => {
+    expect(
+      document.components.schemas['DeviceEventPayloadDTO']['properties'],
+    ).toHaveProperty('offlineSince')
+  })
+
   // A mismatch means a decorator changed without the spec being regenerated.
   it(`matches the committed openapi.json. ${REGENERATE_HINT}`, () => {
     expect(serializeDocument(document)).toEqual(
