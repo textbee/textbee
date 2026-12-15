@@ -271,7 +271,8 @@ describe('useBulkSend', () => {
 
     expect(result.current.hasFile).toBe(false)
     expect(result.current.unknownVariables).toEqual([])
-    expect(result.current.segments.length).toBe(template.length)
+    // Each of the 12 braces takes 2 in GSM-7
+    expect(result.current.segments.length).toBe(template.length + 12)
 
     // Once the file is back, a missing column is named again
     await dropFile(

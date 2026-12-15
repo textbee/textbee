@@ -41,6 +41,19 @@ describe('getSegmentInfo', () => {
     expect(getSegmentInfo('a'.repeat(307)).segments).toBe(3)
   })
 
+  it('counts GSM-7 extension characters as 2', () => {
+    expect(getSegmentInfo('{}').length).toBe(4)
+    expect(getSegmentInfo('a'.repeat(158) + '€').segments).toBe(1)
+    expect(getSegmentInfo('a'.repeat(159) + '€').segments).toBe(2)
+    expect(getSegmentInfo('a'.repeat(160 - 2) + '[').length).toBe(160)
+    expect(getSegmentInfo('^'.repeat(80)).segments).toBe(1)
+    expect(getSegmentInfo('^'.repeat(81)).segments).toBe(2)
+  })
+
+  it('counts extension-like characters once in UCS-2', () => {
+    expect(getSegmentInfo('😀{').length).toBe(3)
+  })
+
   it('drops to UCS-2 limits when a character needs it', () => {
     const info = getSegmentInfo('Hello 😀')
     expect(info.encoding).toBe('UCS-2')

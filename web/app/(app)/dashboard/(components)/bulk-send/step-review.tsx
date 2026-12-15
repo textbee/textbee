@@ -28,7 +28,7 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
     uploadProgress,
     stoppedUpload,
   } = bulk
-  const { summary: parts } = bulk.partsState
+  const { summary: parts, done: partsDone } = bulk.partsState
   // A failed row upload resumes where it stopped
   const resumable = stoppedUpload && !stoppedUpload.rowsDone
   const progressPercent = uploadProgress?.total
@@ -56,7 +56,10 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
                   : 'your device'}
               </strong>
               .
-              {parts.totalParts > parts.recipients && (
+              {!partsDone && parts.recipients > 0 && (
+                <span className='text-muted-foreground'> Checking SMS parts...</span>
+              )}
+              {partsDone && parts.totalParts > parts.recipients && (
                 <>
                   {' '}
                   That is about{' '}

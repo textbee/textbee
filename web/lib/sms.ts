@@ -31,7 +31,13 @@ export function getSegmentInfo(text: string): SegmentInfo {
   const encoding = gsm ? 'GSM-7' : 'UCS-2'
   const single = gsm ? 160 : 70
   const multi = gsm ? 153 : 67
-  const length = text.length
+  // Extension characters take 2 in GSM-7 (an escape plus the character)
+  let length = text.length
+  if (gsm) {
+    for (let i = 0; i < text.length; i += 1) {
+      if (GSM_7_EXTENDED.indexOf(text.charAt(i)) !== -1) length += 1
+    }
+  }
 
   if (length === 0) {
     return { length: 0, segments: 0, perSegment: single, encoding }
