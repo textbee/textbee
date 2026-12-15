@@ -172,7 +172,10 @@ describe('parseMessageQuery', () => {
     it('rejects arrays, objects, long input and input with no digit or letter', () => {
       expect400(() => parseMessageQuery({ contact: ['1', '2'] }), /once/)
       expect400(() => parseMessageQuery({ contact: { $ne: null } }), /string/)
-      expect400(() => parseMessageQuery({ contact: '1'.repeat(65) }), /too long/)
+      expect400(() => parseMessageQuery({ contact: '1'.repeat(321) }), /too long/)
+      // A long email sender still reads its thread
+      const email = `${'a'.repeat(300)}@example.com`
+      expect(parseMessageQuery({ contact: email }).contact).toBe(email)
       expect400(() => parseMessageQuery({ contact: '+--' }), /phone number or a sender name/)
     })
   })

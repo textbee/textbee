@@ -33,6 +33,7 @@ import { User } from '../users/schemas/user.schema'
 import { AuthService } from '../auth/auth.service'
 import { DEVICE_LINK_KEY_SOURCE, SERVER_MADE_KEY_SOURCES } from '../auth/schemas/api-key.schema'
 import { SMS } from './schemas/sms.schema'
+import { ConversationsService } from './conversations.service'
 import {
   contactQueryValues,
   deviceCountries,
@@ -296,6 +297,8 @@ export class GatewayService {
     private readonly batchStatus: SmsBatchStatusService,
     @InjectModel(DeviceLink.name)
     private deviceLinkModel: Model<DeviceLinkDocument>,
+    // Optional so unit tests that build this service by hand need not pass it
+    @Optional() private readonly conversations?: ConversationsService,
     // Optional, so a test module without it still builds the service
     @Optional()
     @Inject(forwardRef(() => DeviceAlertsService))
@@ -1010,6 +1013,7 @@ export class GatewayService {
     }
 
     this.userRollup.refreshQuietly(device.user as any)
+    void this.conversations?.removeDevice(device.user as Types.ObjectId, id)
 
     // A sign-in key must not outlive its device
     try {
@@ -1363,6 +1367,7 @@ export class GatewayService {
 
     const fcmMessages: Message[] = []
     const smsIds: Types.ObjectId[] = []
+    const createdSms: any[] = []
 
     const contactCountry = simCountryIso(device, sim.stored)
     for (let recipient of recipients) {
@@ -1402,7 +1407,9 @@ export class GatewayService {
       }
       fcmMessages.push(fcmMessage)
       smsIds.push(sms._id)
+      createdSms.push(sms)
     }
+    void this.conversations?.recordMessages(createdSms)
 
     // Check if we should use the queue
     if (this.smsQueueService.isQueueEnabled()) {
@@ -1717,14 +1724,17 @@ export class GatewayService {
       if (hasInsertMany) {
         const insertedChunk = await (this.smsModel as any).insertMany(chunk, { ordered: true })
         insertedSmsDocs.push(...insertedChunk)
+        void this.conversations?.recordMessages(insertedChunk)
         continue
       }
 
       // Fallback for mocked/non-standard models that don't expose insertMany
+      const createdChunk: any[] = []
       for (const smsDocument of chunk) {
-        const createdSmsDoc = await this.smsModel.create(smsDocument)
-        insertedSmsDocs.push(createdSmsDoc)
+        createdChunk.push(await this.smsModel.create(smsDocument))
       }
+      insertedSmsDocs.push(...createdChunk)
+      void this.conversations?.recordMessages(createdChunk)
     }
 
     if (insertedSmsDocs.length !== smsToFcmMetadata.length) {
@@ -2114,6 +2124,9 @@ export class GatewayService {
       console.log(
         `Duplicate SMS detected for device ${deviceId}, sender ${dto.sender}, returning existing record: ${existingSMS._id}`,
       )
+      // The upsert is idempotent, so a retried report repairs a summary
+      // write that failed the first time
+      void this.conversations?.recordMessages([existingSMS])
       return existingSMS
     }
 
@@ -2136,6 +2149,8 @@ export class GatewayService {
       ...(simUsed && { simUsed }),
       metadata: appVersionMetadata(device, sdkClient),
     })
+
+    void this.conversations?.recordMessages([sms])
 
     this.deviceModel
       .findByIdAndUpdate(deviceId, {

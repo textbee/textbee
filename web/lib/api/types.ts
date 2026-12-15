@@ -455,3 +455,24 @@ export interface DeviceLinkSettings {
   enabled: boolean
   defaultTab?: string
 }
+
+/** One row of GET /gateway/conversations: a contact and its newest message. */
+export interface Conversation {
+  // E.164 number, short code digits, or a lowercase sender name
+  contact: string
+  lastMessage: {
+    id: string
+    message?: string
+    direction: 'sent' | 'received'
+    status: string
+    createdAt: string
+    deviceId: string
+  }
+  unread: boolean
+}
+
+export interface ConversationPage {
+  data: Conversation[]
+  nextCursor: string | null
+  hasMore: boolean
+}

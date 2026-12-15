@@ -760,7 +760,7 @@ export class GatewayController {
     required: false,
     type: String,
     description:
-      'Only messages with this person, sent and received. A phone number in any common form (5555550123, +15555550123, 0015555550123) or a sender name. Local numbers are read with the country of each SIM on your devices. Matches the contactNumber field, so messages stored before contactNumber existed are not returned. Maximum 64 characters.',
+      'Only messages with this person, sent and received. A phone number in any common form (5555550123, +15555550123, 0015555550123) or a sender name. Local numbers are read with the country of each SIM on your devices. Matches the contactNumber field, so messages stored before contactNumber existed are not returned. Maximum 320 characters.',
     example: '+15555550123',
   })
   @ApiQuery({

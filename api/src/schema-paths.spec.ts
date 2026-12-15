@@ -4,6 +4,8 @@ import { DeviceTombstoneSchema } from './gateway/schemas/device-tombstone.schema
 import { SMSSchema } from './gateway/schemas/sms.schema'
 import { SMSBatchSchema } from './gateway/schemas/sms-batch.schema'
 import { IdempotencyKeySchema } from './gateway/schemas/idempotency-key.schema'
+import { ConversationSchema } from './gateway/schemas/conversation.schema'
+import { ConversationRepairSchema } from './gateway/schemas/conversation-repair.schema'
 import { ApiKeySchema } from './auth/schemas/api-key.schema'
 import { ApiKeyTombstoneSchema } from './auth/schemas/api-key-tombstone.schema'
 import { AccessFootprintSchema } from './auth/schemas/access-footprint.schema'
@@ -29,6 +31,8 @@ const REF_PATHS: Array<[string, Schema, string[]]> = [
   ['SMS', SMSSchema, ['user', 'device', 'smsBatch']],
   ['SMSBatch', SMSBatchSchema, ['user', 'device']],
   ['IdempotencyKey', IdempotencyKeySchema, ['user']],
+  ['Conversation', ConversationSchema, ['user', 'lastMessageId', 'lastDeviceId']],
+  ['ConversationRepair', ConversationRepairSchema, ['user', 'deviceId']],
   ['ApiKey', ApiKeySchema, ['user', 'linkedDevice', 'deviceLink', 'appConnection']],
   ['ApiKeyTombstone', ApiKeyTombstoneSchema, ['apiKeyId', 'userId']],
   ['AccessFootprint', AccessFootprintSchema, ['apiKey', 'user']],
