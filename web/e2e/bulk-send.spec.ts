@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { authenticate } from './session'
 import { mockApi } from './mock-api'
@@ -34,15 +36,19 @@ async function uploadCsv(page: import('@playwright/test').Page, csv: string) {
 async function gotoBulkPage(page: import('@playwright/test').Page) {
   await page.goto('/dashboard/messaging/bulk')
   await expect(
-    page.getByText(/Up to 1 MB and [\d,]+ rows on your plan/)
+    page.getByText(/Up to 5 MB and [\d,]+ rows on your plan/)
   ).toBeVisible()
 }
 
 // Keyboard selection rather than clicking the option: the Radix popper can
 // render outside the viewport on a short page, which made the click flaky.
 async function selectDevice(page: import('@playwright/test').Page) {
+  const trigger = page.getByLabel('Send from', { exact: true })
+  // The step stays inert until the file is read in its worker, and a key
+  // press on an inert control does nothing
+  await expect(page.locator('[inert]').filter({ has: trigger })).toHaveCount(0)
   // Fixtures: Google Pixel 8 is the enabled device.
-  await page.getByLabel('Send from', { exact: true }).press('Enter')
+  await trigger.press('Enter')
   await page.getByRole('option', { name: /Google Pixel 8/ }).press('Enter')
   await expect(page.getByLabel('Send from', { exact: true })).toContainText('Google Pixel 8')
 }
@@ -55,15 +61,15 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     await authenticate(context)
     await mockApi(page)
 
-    // Capture what the app actually posts to the gateway.
-    let payload: any = null
-    await page.route('**/api/v1/gateway/send-bulk-sms', (route) => {
-      payload = route.request().postDataJSON()
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ data: { success: true } }),
-      })
+    // Capture what the app actually posts to the bulk job routes.
+    const posted: { path: string; body: any }[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().includes('/gateway/bulk-jobs')) {
+        posted.push({
+          path: new URL(request.url()).pathname,
+          body: request.postDataJSON(),
+        })
+      }
     })
 
     await gotoBulkPage(page)
@@ -87,22 +93,94 @@ test.describe('bulk send (mocked API, no real backend)', () => {
 
     await expect(page.getByText('2 messages queued')).toBeVisible()
 
-    // The payload is the real assertion.
-    expect(payload).not.toBeNull()
-    expect(payload.messages).toHaveLength(2)
+    // The payloads are the real assertion: create, one rows call, start.
+    expect(posted.map((call) => call.path.replace(/[a-f\d]{24}/, ':id'))).toEqual([
+      '/api/v1/gateway/bulk-jobs',
+      '/api/v1/gateway/bulk-jobs/:id/rows',
+      '/api/v1/gateway/bulk-jobs/:id/start',
+    ])
     // The device is no longer in the URL, so the body is the only thing
     // carrying the explicit selection.
-    expect(payload.deviceId).toBe(mockDevices[0]._id)
+    expect(posted[0].body).toEqual({
+      deviceId: mockDevices[0]._id,
+      messageTemplate: 'Hi {{ name }}, order {{ order_id }} confirmed.',
+    })
 
-    const recipients = payload.messages.flatMap((m: any) => m.recipients)
-    expect(recipients).toEqual(['+14155550101', '+16475550187'])
-    // No empty recipient may ever be sent.
-    expect(recipients.some((r: string) => !r || !r.trim())).toBe(false)
+    const rows = posted[1].body.rows
+    expect(rows.map((row: any) => row.phone)).toEqual(['+14155550101', '+16475550187'])
+    // Only the columns the template uses travel with each row.
+    expect(rows[0].vars).toEqual({ name: 'Alice Johnson', order_id: 'ORD-1042' })
+  })
 
-    // Template interpolation actually happened per row.
-    expect(payload.messages[0].message).toBe(
-      'Hi Alice Johnson, order ORD-1042 confirmed.'
+  test('reads an Excel workbook and lets the user pick the sheet', async ({
+    page,
+    context,
+  }) => {
+    await authenticate(context)
+    await mockApi(page)
+    await gotoBulkPage(page)
+
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'customers.xlsx',
+      mimeType:
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: readFileSync(path.join(__dirname, '../test/files/bulk-two-sheets.xlsx')),
+    })
+
+    // Empty rows are dropped, numbers are read in full, dates as days
+    await expect(page.getByText('3 rows, 4 columns')).toBeVisible()
+    await expect(page.getByRole('cell', { name: '15550100123' })).toBeVisible()
+    await expect(page.getByRole('cell', { name: '2026-01-15' })).toBeVisible()
+    await expect(
+      page.getByText('Some numbers may have lost a leading 0 or +. Check the preview before you send.')
+    ).toBeVisible()
+
+    await page.getByLabel('Sheet', { exact: true }).press('Enter')
+    await page.getByRole('option', { name: /Notes/ }).press('Enter')
+    await expect(page.getByText('1 rows, 1 columns')).toBeVisible()
+  })
+
+  test('explains that old Excel files are not supported', async ({ page, context }) => {
+    await authenticate(context)
+    await mockApi(page)
+    await gotoBulkPage(page)
+
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'contacts.xls',
+      mimeType: 'application/vnd.ms-excel',
+      buffer: Buffer.from('old format'),
+    })
+
+    await expect(
+      page.getByText(
+        'Old Excel files (.xls) are not supported. Save the file as .xlsx or .csv and upload it again.'
+      )
+    ).toBeVisible()
+  })
+
+  test('shows progress after the send and cancels it', async ({ page, context }) => {
+    await authenticate(context)
+    await mockApi(page)
+    await gotoBulkPage(page)
+
+    await uploadCsv(page, CSV_WITH_PROBLEM_ROWS)
+    await selectDevice(page)
+    await page.getByLabel('Message template').fill('Hi {{ name }}')
+    await page.getByRole('button', { name: /send 2 messages/i }).click()
+
+    await expect(page.getByText('2 messages queued')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'View in history' })).toHaveAttribute(
+      'href',
+      /\/dashboard\/messaging\/history\?batch=[a-f\d]{24}/
     )
+    await expect(page.getByText('Recent bulk sends')).toBeVisible()
+
+    const panel = page.locator('.frame').first()
+    await panel.getByRole('button', { name: 'Cancel send' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel send' }).click()
+
+    await expect(panel.getByText('Cancelled.')).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Pause' })).toHaveCount(0)
   })
 
   test('offers a downloadable sample CSV', async ({ page, context }) => {
@@ -113,6 +191,9 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     const link = page.getByRole('link', { name: /download a sample csv/i })
     await expect(link).toBeVisible()
     await expect(link).toHaveAttribute('download', '')
+    await expect(
+      page.getByRole('link', { name: /download a sample excel file/i })
+    ).toHaveAttribute('href', '/samples/bulk-sms-sample.xlsx')
 
     // The file must actually be served, not just linked.
     const response = await page.request.get('/samples/bulk-sms-sample.csv')
@@ -120,6 +201,9 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     const body = await response.text()
     expect(body).toContain('name,phone,order_id,total')
     expect(body).toContain('+14155550101')
+
+    const workbook = await page.request.get('/samples/bulk-sms-sample.xlsx')
+    expect(workbook.status()).toBe(200)
   })
 
   test('states the file size limit in human terms', async ({
@@ -132,7 +216,7 @@ test.describe('bulk send (mocked API, no real backend)', () => {
 
     // The old copy printed the raw byte count ("max 1048576 bytes").
     await expect(page.getByText('1048576')).toHaveCount(0)
-    await expect(page.getByText(/Up to 1 MB/)).toBeVisible()
+    await expect(page.getByText(/Up to 5 MB/)).toBeVisible()
   })
 
   test('the parsed-CSV table does not widen the page at 375px', async ({
@@ -202,7 +286,7 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     await expect(page.getByText('1 will receive a message')).toBeVisible()
   })
 
-  test('explains why a non-CSV file was rejected', async ({ page, context }) => {
+  test('explains why another file type was rejected', async ({ page, context }) => {
     await authenticate(context)
     await mockApi(page)
     await gotoBulkPage(page)
@@ -210,13 +294,12 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     // Rejected drops used to return silently, so nothing happened and nothing
     // said why.
     await page.locator('input[type="file"]').setInputFiles({
-      name: 'contacts.xlsx',
-      mimeType:
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      name: 'contacts.pdf',
+      mimeType: 'application/pdf',
       buffer: Buffer.from('not a csv'),
     })
 
-    await expect(page.getByText(/is not a CSV/)).toBeVisible()
+    await expect(page.getByText(/is not a CSV or Excel file/)).toBeVisible()
   })
 
   test('rejects a drop of two CSVs instead of using only the first', async ({
@@ -240,7 +323,7 @@ test.describe('bulk send (mocked API, no real backend)', () => {
       .locator('..')
       .dispatchEvent('drop', { dataTransfer })
 
-    await expect(page.getByText('Please drop a single CSV file.')).toBeVisible()
+    await expect(page.getByText('Drop one file at a time.')).toBeVisible()
     await expect(page.getByText('a.csv')).toHaveCount(0)
   })
 
@@ -263,7 +346,7 @@ test.describe('bulk send (mocked API, no real backend)', () => {
       .locator('..')
       .dispatchEvent('drop', { dataTransfer })
 
-    await expect(page.getByText('Please drop a single CSV file.')).toBeVisible()
+    await expect(page.getByText('Drop one file at a time.')).toBeVisible()
     await expect(page.getByText('a.csv')).toHaveCount(0)
   })
 

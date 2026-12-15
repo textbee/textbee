@@ -127,6 +127,44 @@ describe('SmsQueueProcessor push ownership', () => {
         : update.$set?.[key] !== undefined,
     )
 
+  it('clears the parked state of a bulk row it takes, so the sweep sees it', async () => {
+    sendEach.mockResolvedValue(ok(1) as any)
+    const bulkWave = job('sms-1')
+    bulkWave.data.bulkJobId = 'job-1'
+
+    await processor.handleSendSms(bulkWave)
+
+    expect(smsModel.updateMany).toHaveBeenCalledWith(
+      { _id: { $in: ['sms-1'] }, 'metadata.bulkParked': true },
+      {
+        $unset: {
+          'metadata.bulkParked': 1,
+          'metadata.bulkUnpark': 1,
+          dispatchDueAt: 1,
+        },
+      },
+    )
+  })
+
+  it('writes a failure only to rows this run holds when clearing the parked state fails', async () => {
+    const bulkWave = job('sms-1')
+    bulkWave.data.bulkJobId = 'job-1'
+    const take = smsModel.updateMany.getMockImplementation()!
+    smsModel.updateMany.mockImplementation(async (filter: any, update: any) => {
+      if (filter['metadata.bulkParked']) throw new Error('down')
+      return take(filter, update)
+    })
+
+    await expect(processor.handleSendSms(bulkWave)).rejects.toThrow('down')
+
+    expect(sendEach).not.toHaveBeenCalled()
+    const token = rows['sms-1'].metadata.pushJob
+    expect(token).toEqual(expect.any(String))
+    const writes = updatesFor('status')
+    expect(writes.length).toBeGreaterThan(0)
+    expect(writes.every(([filter]) => filter['metadata.pushJob'] === token)).toBe(true)
+  })
+
   it('pushes nothing when the same job runs a second time', async () => {
     sendEach.mockResolvedValue(ok(2) as any)
 

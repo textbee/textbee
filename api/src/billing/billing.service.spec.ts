@@ -403,6 +403,111 @@ describe('BillingService - canPerformAction account checks', () => {
     })
   })
 
+  describe('messages a cancelled bulk job stopped', () => {
+    afterEach(() => {
+      delete (mockSmsModel as any).aggregate
+    })
+
+    it('leaves them out of the monthly and daily counts', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      // 300 rows this period, 40 of them cancelled; 50 today, 10 cancelled
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      const aggregate = jest.fn().mockResolvedValue([{ today: 10, period: 40 }])
+      ;(mockSmsModel as any).aggregate = aggregate
+
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', 10),
+      ).resolves.toEqual({
+        overLimit: false,
+      })
+      const [[match]] = aggregate.mock.calls[0]
+      expect(match.$match).toEqual(
+        expect.objectContaining({
+          status: 'cancelled',
+          createdAt: { $gte: expect.any(Date) },
+        }),
+      )
+    })
+
+    it.each([
+      [[{ today: 10, period: 40 }], false],
+      [[], true],
+    ])('turns a refusal into a pass once cancelled rows are left out (%j)', async (cancelled, refused) => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest.fn().mockResolvedValue(cancelled)
+
+      const verdict = service.canPerformAction(userId, 'bulk_send_sms', 10)
+
+      if (refused) await expect(verdict).rejects.toMatchObject({ status: 429 })
+      else await expect(verdict).resolves.toEqual({ overLimit: false })
+    })
+
+    it('counts messages reserved for started bulk jobs as used', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest
+        .fn()
+        .mockResolvedValue([{ today: 10, period: 40 }])
+
+      const refused = await service
+        .canPerformAction(userId, 'bulk_send_sms', 10, 40)
+        .catch((error) => error)
+      expect(refused.getStatus()).toBe(409)
+      expect(refused.getResponse().message).toContain(
+        'Your other bulk sends that are running or paused still have 40 messages to send',
+      )
+      // Not a limit: the web shows it as a plain error
+      expect(refused.getResponse().hasReachedLimit).toBeUndefined()
+      // No limit was used, so there is no limit notice or email
+      expect(mockBillingNotifications.notifyOnce).not.toHaveBeenCalled()
+    })
+
+    it('names the stored messages, not the reserved ones, when the limit is used', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest.fn().mockResolvedValue([])
+
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', 10, 40),
+      ).rejects.toMatchObject({
+        status: 429,
+        response: {
+          message: expect.not.stringContaining('other bulk sends'),
+        },
+      })
+      expect(mockBillingNotifications.notifyOnce).toHaveBeenCalledWith(
+        expect.objectContaining({
+          meta: expect.objectContaining({ processedSmsLastMonth: 300 }),
+        }),
+      )
+    })
+
+    it('counts every row when the cancelled count cannot be read', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest
+        .fn()
+        .mockRejectedValue(new Error('down'))
+
+      await expect(
+        service.canPerformAction(userId, 'send_sms', 1),
+      ).rejects.toMatchObject({
+        status: 429,
+      })
+    })
+  })
+
   describe('LIMIT_EXEMPT_USER_IDS', () => {
     const originalExempt = process.env.LIMIT_EXEMPT_USER_IDS
 

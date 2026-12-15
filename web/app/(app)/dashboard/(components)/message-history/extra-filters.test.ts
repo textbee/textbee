@@ -27,7 +27,8 @@ describe('extra filters', () => {
   it('offers only the statuses a direction can carry', () => {
     expect(statusesFor('received').map((s) => s.value)).toEqual(['received'])
     expect(statusesFor('sent').map((s) => s.value)).not.toContain('received')
-    expect(statusesFor('all')).toHaveLength(7)
+    expect(statusesFor('all')).toHaveLength(8)
+    expect(statusesFor('sent').map((s) => s.value)).toContain('cancelled')
   })
 
   it('sends local midnights, with the end day made exclusive', () => {

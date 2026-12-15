@@ -92,6 +92,10 @@ export class SMS {
 
   @Prop({ type: Date })
   failedAt: Date
+
+  // Set when a cancelled bulk job stopped the message before it went to the phone
+  @Prop({ type: Date })
+  cancelledAt?: Date
   
   @Prop({ type: String, required: false })
   errorCode: string
@@ -115,6 +119,7 @@ export class SMS {
     | 'failed'
     | 'unknown'
     | 'received'
+    | 'cancelled'
 
   // The SIM requested by the caller, not necessarily the one used
   @Prop({ type: Number, required: false })
@@ -174,6 +179,24 @@ SMSSchema.index({ device: 1, status: 1, requestedAt: -1 })
 SMSSchema.index(
   { status: 1, 'metadata.claimableAt': 1 },
   { partialFilterExpression: { 'metadata.claimableAt': { $exists: true } } },
+)
+// Serves the resume of a paused bulk job: its parked messages in id order.
+// Only parked rows are in it. Build on Atlas before deploying.
+SMSSchema.index(
+  { smsBatch: 1, _id: 1 },
+  {
+    name: 'smsBatch_1__id_1_bulkParked',
+    partialFilterExpression: { 'metadata.bulkParked': true },
+  },
+)
+// Serves the count of cancelled messages that the plan quota leaves out.
+// Only cancelled rows are in it. Build on Atlas before deploying.
+SMSSchema.index(
+  { user: 1, createdAt: -1 },
+  {
+    name: 'user_1_createdAt_-1_cancelled',
+    partialFilterExpression: { status: 'cancelled' },
+  },
 )
 // Serves the contact filter on the account message list. Only rows that
 // carry contactNumber are in it. Build on Atlas before deploying.

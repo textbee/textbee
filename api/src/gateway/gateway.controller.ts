@@ -744,7 +744,7 @@ export class GatewayController {
     name: 'status',
     required: false,
     type: String,
-    enum: ['pending', 'dispatched', 'sent', 'delivered', 'failed', 'unknown', 'received'],
+    enum: ['pending', 'dispatched', 'sent', 'delivered', 'failed', 'unknown', 'received', 'cancelled'],
     description:
       'Delivery state to return. Combine with direction: direction=sent&status=failed lists sends that failed.',
   })
