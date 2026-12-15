@@ -44,7 +44,7 @@ test.describe('conversations (mocked API, no real backend)', () => {
     await expect(list.getByText('Unread')).toHaveCount(0)
 
     await thread.getByPlaceholder('Type a reply').fill('Thanks, on my way')
-    await expect(thread.getByText('17 characters, 1 segment (GSM-7)')).toBeVisible()
+    await expect(thread.getByText('17 characters, 1 SMS part (standard)')).toBeVisible()
     await thread.getByRole('button', { name: 'Send', exact: true }).click()
 
     await expect.poll(() => sends).toEqual([
@@ -96,7 +96,7 @@ test.describe('conversations (mocked API, no real backend)', () => {
     // A long draft widens the count; it must not overlap the picker
     await thread.getByPlaceholder('Type a reply').fill('x'.repeat(1600))
     const picker = await thread.getByRole('button', { name: /^Send from/ }).boundingBox()
-    const count = await thread.getByText('1600 characters, 11 segments').boundingBox()
+    const count = await thread.getByText('1600 characters, 11 SMS parts').boundingBox()
     expect(picker && count).toBeTruthy()
     const overlaps =
       picker!.x < count!.x + count!.width &&
