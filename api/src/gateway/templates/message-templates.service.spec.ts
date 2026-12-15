@@ -22,7 +22,7 @@ describe('MessageTemplatesService', () => {
   const other = { _id: new Types.ObjectId() }
   let model: InMemoryModel
   let service: MessageTemplatesService
-  let billing: { getUserLimits: jest.Mock }
+  let billing: { getUserLimits: jest.Mock; hasSelfServeUpgrade: jest.Mock }
 
   const planLimit = (templateLimit: number | undefined) =>
     billing.getUserLimits.mockResolvedValue({ templateLimit })
@@ -31,6 +31,7 @@ describe('MessageTemplatesService', () => {
     model = new InMemoryModel()
     billing = {
       getUserLimits: jest.fn().mockResolvedValue({ templateLimit: -1 }),
+      hasSelfServeUpgrade: jest.fn().mockResolvedValue(true),
     }
     service = new MessageTemplatesService(model as any, billing as any)
   })
@@ -153,6 +154,28 @@ describe('MessageTemplatesService', () => {
         },
       })
       expect(model.rows).toHaveLength(1)
+      expect(billing.hasSelfServeUpgrade).toHaveBeenCalledWith(String(user._id))
+    })
+
+    it.each([
+      [
+        'no bigger plan exists',
+        () => billing.hasSelfServeUpgrade.mockResolvedValue(false),
+      ],
+      [
+        'the plan lookup fails',
+        () => billing.hasSelfServeUpgrade.mockRejectedValue(new Error('down')),
+      ],
+    ])('points to support, not an upgrade, when %s', async (_case, setUp) => {
+      setUp()
+      planLimit(1)
+      model.seed({ user: user._id, name: 'First', body: 'Hi' })
+      const { body } = await failure(
+        service.create(user, { name: 'Second', body: 'Hi' }),
+      )
+      expect((body as any).message).toBe(
+        'Your plan allows up to 1 template and you have 1. Delete one or contact support@textbee.dev for a higher limit.',
+      )
     })
 
     it('uses an explicit plan limit above the cap exactly as set', async () => {

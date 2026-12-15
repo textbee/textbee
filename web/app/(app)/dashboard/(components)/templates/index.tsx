@@ -33,6 +33,7 @@ import {
   useSubscription,
   type MessageTemplate,
 } from '@/lib/api'
+import { deriveBillingState } from '@/lib/billing'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import TemplateFormDialog from './template-form-dialog'
 import {
@@ -65,6 +66,8 @@ export default function MessageTemplates() {
   const { data: subscription } = useSubscription()
   const limit = subscription?.usage?.templateLimit
   const { cap, planLimit } = templateCap(limit)
+  // No upgrade on the top plan or a custom plan: those get the support text
+  const canUpgrade = Boolean(deriveBillingState(subscription).upgradeTier)
   const count = templates?.length ?? 0
   // Templates over the limit after a plan change keep working. Only a new
   // one is refused, so New template stays on and its dialog says why.
@@ -115,8 +118,8 @@ export default function MessageTemplates() {
         {atLimit && (
           <Alert>
             <AlertDescription className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-              <span>{limitReachedText(count, limit)}</span>
-              {planLimit && (
+              <span>{limitReachedText(count, limit, canUpgrade)}</span>
+              {planLimit && canUpgrade && (
                 <Button size='sm' variant='outline' asChild className='shrink-0'>
                   <Link href={BILLING_PATH}>Upgrade plan</Link>
                 </Button>

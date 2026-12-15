@@ -36,16 +36,23 @@ function fail(message: string, status: HttpStatus): never {
   throw new HttpException({ message }, status)
 }
 
-/** The 400 for a create over the limit, in the shape webhooks use. */
+/**
+ * The 400 for a create over the limit, in the shape webhooks use. Upgrade
+ * wording only when a bigger self-serve plan exists.
+ */
 export function limitReachedError(
   limit: number,
   count: number,
   planLimit: boolean,
+  canUpgrade = false,
 ) {
   const templates = `template${limit === 1 ? '' : 's'}`
-  const message = planLimit
-    ? `Your plan allows up to ${limit} ${templates} and you have ${count}. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.`
-    : `You have reached the maximum of ${limit.toLocaleString('en-US')} ${templates}. Delete a template or contact support@textbee.dev.`
+  const allows = `Your plan allows up to ${limit} ${templates} and you have ${count}.`
+  const message = !planLimit
+    ? `You have reached the maximum of ${limit.toLocaleString('en-US')} ${templates}. Delete a template or contact support@textbee.dev.`
+    : canUpgrade
+      ? `${allows} Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.`
+      : `${allows} Delete one or contact support@textbee.dev for a higher limit.`
   return new HttpException(
     {
       message,
@@ -153,6 +160,22 @@ export class MessageTemplatesService {
       : { cap: limit, planLimit: true }
   }
 
+  // Upgrade wording only when a bigger self-serve plan exists. If that
+  // lookup fails, the error points to support instead of a wrong upgrade.
+  private async limitError(
+    user: any,
+    cap: number,
+    count: number,
+    planLimit: boolean,
+  ) {
+    const canUpgrade =
+      planLimit &&
+      (await this.billingService
+        .hasSelfServeUpgrade(String(user._id))
+        .catch(() => false))
+    return limitReachedError(cap, count, planLimit, canUpgrade)
+  }
+
   /** The user's template, or 404 for any other id. */
   async findOwn(user: any, id: unknown) {
     if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) {
@@ -184,7 +207,7 @@ export class MessageTemplatesService {
     const body = cleanBody(input?.body)
     const { cap, planLimit } = await this.templateLimit(user)
     const count = await this.templateModel.countDocuments({ user: user._id })
-    if (count >= cap) throw limitReachedError(cap, count, planLimit)
+    if (count >= cap) throw await this.limitError(user, cap, count, planLimit)
     if (await this.templateModel.exists({ user: user._id, name })) {
       fail(TEMPLATE_ERRORS.nameTaken, HttpStatus.CONFLICT)
     }
@@ -204,7 +227,7 @@ export class MessageTemplatesService {
         const count = await this.templateModel.countDocuments({
           user: user._id,
         })
-        throw limitReachedError(cap, count, planLimit)
+        throw await this.limitError(user, cap, count, planLimit)
       }
       return { data: presentTemplate(template) }
     } catch (e) {

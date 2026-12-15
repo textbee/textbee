@@ -84,6 +84,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 **Send**
 - Send SMS from a REST API, the web dashboard, or the official [JavaScript](https://github.com/textbee/textbee-js) and [Python](https://github.com/textbee/textbee-python) SDKs
 - Bulk SMS from a CSV or Excel upload, paced to stay within carrier limits, with pause and cancel
+- Saved message templates with `{{ variable }}` placeholders, in the dashboard and the API
 - Scheduled messages up to 72 hours ahead
 - Multi-device and multi-SIM: pick the phone and the SIM per message
 - Delivery status for every message: `pending`, `dispatched`, `sent`, `delivered`, `failed`
@@ -252,6 +253,8 @@ resp, err := http.DefaultClient.Do(req)
 </details>
 
 For a large list, use a bulk job: `POST /gateway/bulk-jobs` creates it with one message template and `{{ variable }}` placeholders, `POST /gateway/bulk-jobs/{id}/rows` adds up to 5,000 recipients per call, and `POST /gateway/bulk-jobs/{id}/start` sends it. A running job can be paused, resumed, or cancelled. See the [bulk SMS guide](https://textbee.dev/docs/sending-sms/sending-bulk-sms?ref=gh-readme).
+
+To reuse a text, save it as a template with `POST /gateway/templates`. Then send `templateId` and `variables` on `POST /gateway/send-sms`, or `templateId` on `POST /gateway/bulk-jobs`. See the [message templates guide](https://textbee.dev/docs/sending-sms/message-templates?ref=gh-readme).
 
 Every endpoint, field, and error code is in the [API reference](https://textbee.dev/docs/api-reference?ref=gh-readme). The API also serves an interactive OpenAPI (Swagger) page at [api.textbee.dev](https://api.textbee.dev).
 

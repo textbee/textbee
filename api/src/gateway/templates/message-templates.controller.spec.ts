@@ -37,7 +37,10 @@ describe('message template routes', () => {
         { provide: getModelToken(MessageTemplate.name), useValue: model },
         {
           provide: BillingService,
-          useValue: { getUserLimits: async () => ({ templateLimit }) },
+          useValue: {
+            getUserLimits: async () => ({ templateLimit }),
+            hasSelfServeUpgrade: async () => true,
+          },
         },
       ],
     })
