@@ -201,7 +201,10 @@ export class MessageTemplatesService {
       const after = await this.templateModel.countDocuments({ user: user._id })
       if (after > cap) {
         await this.templateModel.deleteOne({ _id: template._id, user: user._id })
-        throw limitReachedError(cap, after - 1, planLimit)
+        const count = await this.templateModel.countDocuments({
+          user: user._id,
+        })
+        throw limitReachedError(cap, count, planLimit)
       }
       return { data: presentTemplate(template) }
     } catch (e) {
