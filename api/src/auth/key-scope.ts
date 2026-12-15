@@ -23,8 +23,11 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'GET /gateway/messages',
   'GET /gateway/devices',
   'GET /billing/usage',
-  // Read only: creating, changing and deleting templates stay out
+  // Templates hold no secrets and belong to the account, so DELETE is in too
   'GET /gateway/templates',
+  'POST /gateway/templates',
+  'PATCH /gateway/templates/:id',
+  'DELETE /gateway/templates/:id',
   // The secret is hidden from these keys and the owner gets an email when
   // one adds a webhook or changes its address. DELETE stays out.
   'GET /webhooks',

@@ -100,6 +100,9 @@ describe('appConnectionKeyAllows', () => {
         'GET /gateway/devices',
         'GET /billing/usage',
         'GET /gateway/templates',
+        'POST /gateway/templates',
+        'PATCH /gateway/templates/:id',
+        'DELETE /gateway/templates/:id',
         'GET /webhooks',
         'GET /webhooks/:webhookId',
         'POST /webhooks',
@@ -114,6 +117,9 @@ describe('appConnectionKeyAllows', () => {
     ['GET', '/gateway/devices'],
     ['GET', '/billing/usage'],
     ['GET', '/gateway/templates'],
+    ['POST', '/gateway/templates'],
+    ['PATCH', '/gateway/templates/:id'],
+    ['DELETE', '/gateway/templates/:id'],
     ['GET', '/webhooks'],
     ['GET', '/webhooks/:webhookId'],
     ['POST', '/webhooks'],
@@ -139,22 +145,23 @@ describe('appConnectionKeyAllows', () => {
     ['POST', '/gateway/devices'],
     ['GET', '/gateway/stats'],
     ['PUT', '/gateway/send-sms'],
-    ['POST', '/gateway/templates'],
-    ['PATCH', '/gateway/templates/:id'],
-    ['DELETE', '/gateway/templates/:id'],
+    ['PUT', '/gateway/templates/:id'],
+    ['GET', '/gateway/templates/:id'],
   ])('refuses %s %s with the app text', (method, path) => {
     expect(appConnectionKeyAllows(req(method, path))).toBe(false)
     expect(refusal(method, path)).toEqual({ status: 403, body: APP_CONNECTION_SCOPE_ERROR })
   })
 
   it.each([
-    '/gateway/templates',
-    '/api/v1/gateway/templates',
-    '/api/v2/gateway/templates',
-  ])('lets GET %s through, with or without a version', (path) => {
-    expect(appConnectionKeyAllows({ method: 'GET', route: { path } })).toBe(
-      true,
-    )
+    ['GET', '/gateway/templates'],
+    ['POST', '/gateway/templates'],
+    ['PATCH', '/gateway/templates/:id'],
+    ['DELETE', '/gateway/templates/:id'],
+  ])('lets %s %s through, with or without a version', (method, path) => {
+    for (const prefix of ['', '/api/v1', '/api/v2']) {
+      const route = { path: `${prefix}${path}` }
+      expect(appConnectionKeyAllows({ method, route })).toBe(true)
+    }
   })
 
   it('refuses a request whose matched route is unknown', () => {
@@ -420,19 +427,15 @@ describe('sign-in key scope on every route', () => {
     expect(res.body?.code).not.toBe('KEY_SCOPE')
   })
 
-  it('lets an app connection key list templates', async () => {
-    const res = await call('GET', '/gateway/templates', 'txb_app')
-    expect(res.status).toBe(200)
-    expect(res.body?.code).not.toBe('KEY_SCOPE')
-  })
-
   it.each([
+    ['GET', '/gateway/templates'],
     ['POST', '/gateway/templates'],
     ['PATCH', '/gateway/templates/665f1c2ab3d4e5f6a7b8c9ff'],
     ['DELETE', '/gateway/templates/665f1c2ab3d4e5f6a7b8c9ff'],
-  ])('refuses an app connection key on %s %s', async (method, path) => {
+  ])('lets an app key manage templates: %s %s', async (method, path) => {
     const res = await call(method, path, 'txb_app')
-    expect([res.status, res.body]).toEqual([403, APP_CONNECTION_SCOPE_ERROR])
+    expect(res.status).toBeLessThan(400)
+    expect(res.body?.code).not.toBe('KEY_SCOPE')
   })
 
   it('refuses an app connection key on DELETE /webhooks/:webhookId', async () => {
