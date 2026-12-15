@@ -93,6 +93,21 @@ test.describe('conversations (mocked API, no real backend)', () => {
     const back = thread.getByRole('button', { name: 'Back to conversations' })
     await expect(back).toBeFocused()
 
+    // A long draft widens the count; it must not overlap the picker
+    await thread.getByPlaceholder('Type a reply').fill('x'.repeat(1600))
+    const picker = await thread.getByRole('button', { name: /^Send from/ }).boundingBox()
+    const count = await thread.getByText('1600 characters, 11 segments').boundingBox()
+    expect(picker && count).toBeTruthy()
+    const overlaps =
+      picker!.x < count!.x + count!.width &&
+      count!.x < picker!.x + picker!.width &&
+      picker!.y < count!.y + count!.height &&
+      count!.y < picker!.y + picker!.height
+    expect(overlaps).toBe(false)
+    await expect(
+      thread.getByRole('button', { name: 'Send', exact: true })
+    ).toBeInViewport({ ratio: 1 })
+
     await back.click()
     await expect(page).toHaveURL(/\/dashboard\/messaging\/conversations$/)
     const row = page.getByRole('button', { name: /\+15557654321/ })

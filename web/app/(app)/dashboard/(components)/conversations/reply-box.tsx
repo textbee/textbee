@@ -146,16 +146,17 @@ export default function ReplyBox({
         onKeyDown={onKeyDown}
       />
 
-      {/* One row: device, SIM and count on the left, Send on the right */}
+      {/* Device, SIM and count on the left, Send on the right. On narrow
+          screens the count wraps under the picker. */}
       <div className='flex items-center gap-2'>
-        <div className='flex min-w-0 flex-1 items-center gap-2'>
+        <div className='flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5'>
           <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
             <PopoverTrigger asChild>
               <Button
                 type='button'
                 variant='ghost'
                 size='sm'
-                className='h-7 min-w-0 shrink gap-1.5 px-2 text-xs text-muted-foreground'
+                className='h-7 min-w-0 max-w-full gap-1.5 px-2 text-xs text-muted-foreground'
                 aria-label={`Send from ${device ? formatDeviceName(device) : 'no device'}, ${simText(choice)}. Change`}
               >
                 <Smartphone className='h-3.5 w-3.5 shrink-0' aria-hidden />
