@@ -31,6 +31,10 @@ import {
   WebhookSubscription,
   WebhookSubscriptionSchema,
 } from '../webhook/schemas/webhook-subscription.schema'
+import {
+  MessageTemplate,
+  MessageTemplateSchema,
+} from '../gateway/templates/message-template.schema'
 
 @Module({
   imports: [
@@ -58,6 +62,7 @@ import {
       { name: SentEmail.name, schema: SentEmailSchema },
       { name: BillingSetting.name, schema: BillingSettingSchema },
       { name: WebhookSubscription.name, schema: WebhookSubscriptionSchema },
+      { name: MessageTemplate.name, schema: MessageTemplateSchema },
       // Read to store the notice group of a checkout.
       { name: NotificationSettings.name, schema: NotificationSettingsSchema },
     ]),

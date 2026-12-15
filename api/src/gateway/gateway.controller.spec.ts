@@ -246,7 +246,7 @@ describe('GatewayController send request details', () => {
       sendBulkSMS: jest.fn().mockResolvedValue({ smsBatchId: 'b2' }),
       resolveSenderDevice: jest.fn().mockResolvedValue({ _id: deviceId }),
     }
-    const templates = new MessageTemplatesService(new InMemoryModel() as any)
+    const templates = new MessageTemplatesService(new InMemoryModel() as any, {} as any)
     const controller = new GatewayController(
       gatewayService as unknown as GatewayService,
       templates,
@@ -330,7 +330,7 @@ describe('GatewayController send with a saved template', () => {
     }
     const controller = new GatewayController(
       gatewayService as unknown as GatewayService,
-      new MessageTemplatesService(model as any),
+      new MessageTemplatesService(model as any, {} as any),
     )
     return { model, template, gatewayService, controller }
   }

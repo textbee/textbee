@@ -22,10 +22,17 @@ describe('MessageTemplatesService', () => {
   const other = { _id: new Types.ObjectId() }
   let model: InMemoryModel
   let service: MessageTemplatesService
+  let billing: { getUserLimits: jest.Mock }
+
+  const planLimit = (templateLimit: number | undefined) =>
+    billing.getUserLimits.mockResolvedValue({ templateLimit })
 
   beforeEach(() => {
     model = new InMemoryModel()
-    service = new MessageTemplatesService(model as any)
+    billing = {
+      getUserLimits: jest.fn().mockResolvedValue({ templateLimit: -1 }),
+    }
+    service = new MessageTemplatesService(model as any, billing as any)
   })
 
   describe('create', () => {
@@ -48,10 +55,22 @@ describe('MessageTemplatesService', () => {
 
     it.each([
       ['an empty name', { name: '   ', body: 'Hi' }, TEMPLATE_ERRORS.name],
-      ['a long name', { name: 'n'.repeat(61), body: 'Hi' }, TEMPLATE_ERRORS.name],
-      ['a name that is not text', { name: 5, body: 'Hi' }, TEMPLATE_ERRORS.name],
+      [
+        'a long name',
+        { name: 'n'.repeat(61), body: 'Hi' },
+        TEMPLATE_ERRORS.name,
+      ],
+      [
+        'a name that is not text',
+        { name: 5, body: 'Hi' },
+        TEMPLATE_ERRORS.name,
+      ],
       ['an empty body', { name: 'A', body: ' \n ' }, TEMPLATE_ERRORS.body],
-      ['a long body', { name: 'A', body: 'b'.repeat(1601) }, TEMPLATE_ERRORS.body],
+      [
+        'a long body',
+        { name: 'A', body: 'b'.repeat(1601) },
+        TEMPLATE_ERRORS.body,
+      ],
     ])('refuses %s', async (_case, input, message) => {
       expect(await failure(service.create(user, input))).toEqual({
         status: 400,
@@ -89,7 +108,7 @@ describe('MessageTemplatesService', () => {
       ).toEqual({ status: 409, body: { message: TEMPLATE_ERRORS.nameTaken } })
     })
 
-    it(`stops at ${MAX_TEMPLATES} templates`, async () => {
+    it(`stops at ${MAX_TEMPLATES} templates when the plan sets no limit`, async () => {
       for (let i = 0; i < MAX_TEMPLATES; i++) {
         model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
       }
@@ -97,8 +116,85 @@ describe('MessageTemplatesService', () => {
         await failure(service.create(user, { name: 'One more', body: 'Hi' })),
       ).toEqual({
         status: 400,
-        body: { message: 'Template limit reached (100)' },
+        body: {
+          message:
+            'An account can hold up to 100 templates and you have 100. Delete one to save a new one.',
+          hasReachedLimit: true,
+          templateLimit: 100,
+          templateCount: 100,
+        },
       })
+      expect(billing.getUserLimits).toHaveBeenCalledWith(String(user._id))
+    })
+
+    it('treats a missing limit as no limit', async () => {
+      planLimit(undefined)
+      for (let i = 0; i < 5; i++) {
+        model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
+      }
+      await expect(
+        service.create(user, { name: 'More', body: 'Hi' }),
+      ).resolves.toBeDefined()
+    })
+
+    it('stops at the plan limit', async () => {
+      planLimit(1)
+      model.seed({ user: user._id, name: 'First', body: 'Hi' })
+      expect(
+        await failure(service.create(user, { name: 'Second', body: 'Hi' })),
+      ).toEqual({
+        status: 400,
+        body: {
+          message:
+            'Your plan allows up to 1 template and you have 1. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+          hasReachedLimit: true,
+          templateLimit: 1,
+          templateCount: 1,
+        },
+      })
+      expect(model.rows).toHaveLength(1)
+    })
+
+    it('allows a plan limit above 100', async () => {
+      planLimit(150)
+      for (let i = 0; i < MAX_TEMPLATES; i++) {
+        model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
+      }
+      await expect(
+        service.create(user, { name: 'More', body: 'Hi' }),
+      ).resolves.toBeDefined()
+    })
+
+    it('keeps templates over the limit usable, editable and deletable', async () => {
+      planLimit(1)
+      const a = model.seed({ user: user._id, name: 'A', body: 'Hi {{ n }}' })
+      model.seed({ user: user._id, name: 'B', body: 'Yo' })
+      expect((await service.list(user)).data).toHaveLength(2)
+      await expect(
+        service.update(user, String(a._id), { body: 'Hello {{ n }}' }),
+      ).resolves.toBeDefined()
+      const sent = await service.resolveSend(user, {
+        templateId: String(a._id),
+        variables: { n: 'Sam' },
+      } as any)
+      expect(sent.body.message).toBe('Hello Sam')
+      await service.remove(user, String(a._id))
+      expect(model.rows).toHaveLength(1)
+      expect(
+        (await failure(service.create(user, { name: 'C', body: 'Hi' }))).status,
+      ).toBe(400)
+    })
+
+    it('answers 503 and saves nothing when the limit cannot be read', async () => {
+      billing.getUserLimits.mockRejectedValue(new Error('down'))
+      const log = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined)
+      expect(
+        (await failure(service.create(user, { name: 'A', body: 'Hi' }))).status,
+      ).toBe(503)
+      expect(model.rows).toHaveLength(0)
+      log.mockRestore()
     })
 
     it('takes back a create that a parallel one pushed past the limit', async () => {
@@ -114,7 +210,16 @@ describe('MessageTemplatesService', () => {
       model.seed({ user: user._id, name: 'Parallel', body: 'Hi' })
       expect(
         await failure(service.create(user, { name: 'Late', body: 'Hi' })),
-      ).toEqual({ status: 400, body: { message: 'Template limit reached (100)' } })
+      ).toEqual({
+        status: 400,
+        body: {
+          message:
+            'An account can hold up to 100 templates and you have 100. Delete one to save a new one.',
+          hasReachedLimit: true,
+          templateLimit: 100,
+          templateCount: 100,
+        },
+      })
       expect(model.rows).toHaveLength(MAX_TEMPLATES)
       expect(model.rows.some((r) => r.name === 'Late')).toBe(false)
     })
@@ -184,7 +289,9 @@ describe('MessageTemplatesService', () => {
 
     it('refuses an empty change and bad lengths', async () => {
       const row = model.seed({ user: user._id, name: 'A', body: 'Hi' })
-      expect((await failure(service.update(user, String(row._id), {}))).status).toBe(400)
+      expect(
+        (await failure(service.update(user, String(row._id), {}))).status,
+      ).toBe(400)
       expect(
         await failure(service.update(user, String(row._id), { name: '' })),
       ).toEqual({ status: 400, body: { message: TEMPLATE_ERRORS.name } })
@@ -251,7 +358,11 @@ describe('MessageTemplatesService', () => {
     })
 
     it('keeps a value for a variable named __proto__', async () => {
-      const row = model.seed({ user: user._id, name: 'A', body: 'Hi {{ __proto__ }}' })
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi {{ __proto__ }}',
+      })
       const { body } = await service.resolveSend<Record<string, any>>(user, {
         templateId: String(row._id),
         variables: JSON.parse('{"__proto__":"Ada"}'),
@@ -260,7 +371,11 @@ describe('MessageTemplatesService', () => {
     })
 
     it('never reads a variable from the object prototype', async () => {
-      const row = model.seed({ user: user._id, name: 'A', body: 'x{{ constructor }}' })
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'x{{ constructor }}',
+      })
       const { body } = await service.resolveSend<Record<string, any>>(user, {
         templateId: String(row._id),
         variables: {},
@@ -307,14 +422,24 @@ describe('MessageTemplatesService', () => {
     it.each([
       ['a nested object', { name: { x: 1 } }, TEMPLATE_ERRORS.variables],
       ['a list value', { name: ['a'] }, TEMPLATE_ERRORS.variables],
-      ['a value over the message limit', { name: 'x'.repeat(9001) }, TEMPLATE_ERRORS.variableLength],
+      [
+        'a value over the message limit',
+        { name: 'x'.repeat(9001) },
+        TEMPLATE_ERRORS.variableLength,
+      ],
       [
         'too many values',
-        Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`v${i}`, 'x'])),
+        Object.fromEntries(
+          Array.from({ length: 101 }, (_, i) => [`v${i}`, 'x']),
+        ),
         TEMPLATE_ERRORS.variableCount,
       ],
     ])('refuses %s', async (_case, variables, message) => {
-      const row = model.seed({ user: user._id, name: 'A', body: 'Hi {{ name }}' })
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi {{ name }}',
+      })
       expect(
         await failure(
           service.resolveSend(user, { templateId: String(row._id), variables }),
@@ -323,7 +448,11 @@ describe('MessageTemplatesService', () => {
     })
 
     it('refuses a fill that passes the limit before building it', async () => {
-      const row = model.seed({ user: user._id, name: 'A', body: '{{a}}'.repeat(320) })
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: '{{a}}'.repeat(320),
+      })
       expect(
         await failure(
           service.resolveSend(user, {
@@ -335,7 +464,11 @@ describe('MessageTemplatesService', () => {
     })
 
     it('takes a fill that ends exactly at the limit', async () => {
-      const row = model.seed({ user: user._id, name: 'A', body: 'ab {{a}} {{ b }} {{a}}' })
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'ab {{a}} {{ b }} {{a}}',
+      })
       const { body } = await service.resolveSend<Record<string, any>>(user, {
         templateId: String(row._id),
         variables: { a: 'x'.repeat(4497), b: 'y' },
@@ -346,7 +479,12 @@ describe('MessageTemplatesService', () => {
 
   describe('markUsed', () => {
     it('sets lastUsedAt and adds one use', async () => {
-      const row = model.seed({ user: user._id, name: 'A', body: 'Hi', useCount: 4 })
+      const row = model.seed({
+        user: user._id,
+        name: 'A',
+        body: 'Hi',
+        useCount: 4,
+      })
       await service.markUsed(user, row._id)
       expect(model.rows[0].useCount).toBe(5)
       expect(model.rows[0].lastUsedAt).toBeInstanceOf(Date)

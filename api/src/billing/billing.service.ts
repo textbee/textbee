@@ -337,6 +337,7 @@ export class BillingService {
       bulkSendLimit,
       deviceLimit,
       webhookLimit,
+      templateLimit,
       paymentHold,
     } = await this.messageLimits(subscription, plan, now)
     const remaining = (limit: number, used: number) =>
@@ -352,6 +353,7 @@ export class BillingService {
       bulkSendLimit,
       deviceLimit,
       webhookLimit,
+      templateLimit,
       paymentHold,
       dailyRemaining: remaining(dailyLimit, processedSmsToday),
       monthlyRemaining: remaining(monthlyLimit, processedSmsLastMonth),
@@ -1015,6 +1017,7 @@ export class BillingService {
         bulkSendLimit: plan.bulkSendLimit,
         deviceLimit: plan.deviceLimit ?? -1,
         webhookLimit: plan.webhookLimit ?? defaultWebhookLimit(),
+        templateLimit: plan.templateLimit ?? -1,
       }
     }
 
@@ -1028,6 +1031,8 @@ export class BillingService {
         subscription.customWebhookLimit ??
         plan.webhookLimit ??
         defaultWebhookLimit(),
+      templateLimit:
+        subscription.customTemplateLimit ?? plan.templateLimit ?? -1,
     }
   }
 

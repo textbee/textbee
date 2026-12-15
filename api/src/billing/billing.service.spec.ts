@@ -3072,6 +3072,32 @@ describe('BillingService - webhook limit', () => {
       expect(limits.webhookLimit).toBe(5)
     },
   )
+
+  it.each([
+    ['the override', { customTemplateLimit: 25, plan: { ...basePlan, templateLimit: 1 } }, 25],
+    ['the plan', { plan: { ...basePlan, templateLimit: 1 } }, 1],
+    ['an override of -1', { customTemplateLimit: -1, plan: { ...basePlan, templateLimit: 1 } }, -1],
+    ['a plan without a template limit', { plan: { ...basePlan } }, -1],
+  ])('takes the template limit from %s', async (_source, subscription, expected) => {
+    subscribed(subscription)
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.templateLimit).toBe(expected)
+  })
+
+  it('uses the free plan template limit when there is no subscription', async () => {
+    subscribed(null)
+    mockPlanModel.findOne.mockResolvedValue({
+      ...basePlan,
+      name: 'free',
+      templateLimit: 1,
+    })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.templateLimit).toBe(1)
+  })
 })
 
 describe('BillingService - checkout promotion', () => {

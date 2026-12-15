@@ -11,6 +11,7 @@ const usage = (overrides: Record<string, unknown> = {}) => ({
   bulkSendLimit: 500,
   deviceLimit: 5,
   webhookLimit: 10,
+  templateLimit: -1,
   paymentHold: false,
   dailyRemaining: 880,
   monthlyRemaining: 6590,
@@ -62,10 +63,11 @@ const free = () => ({
     bulkSendLimit: 50,
     deviceLimit: 1,
     webhookLimit: 5,
+    templateLimit: 1,
   }),
 })
 
-const counts = { devices: 2, webhooks: 1 }
+const counts = { devices: 2, webhooks: 1, templates: 3 }
 
 const keysDeep = (value: unknown, prefix = ''): string[] =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -108,6 +110,9 @@ describe('presentUsage', () => {
         'webhooks',
         'webhooks.used',
         'webhooks.limit',
+        'templates',
+        'templates.used',
+        'templates.limit',
       ].sort(),
     )
     expect(JSON.stringify(body)).not.toMatch(
@@ -139,12 +144,18 @@ describe('presentUsage', () => {
       bulkSendLimit: 500,
       devices: { used: 2, limit: 5 },
       webhooks: { used: 1, limit: 10 },
+      templates: { used: 3, limit: -1 },
     })
   })
 
   it('shows the free plan as active, with no interval, price or dates', () => {
-    const body = presentUsage(free() as any, { devices: 1, webhooks: 0 })
+    const body = presentUsage(free() as any, {
+      devices: 1,
+      webhooks: 0,
+      templates: 1,
+    })
     expect(body.plan).toEqual({ name: 'free', interval: null, price: null })
+    expect(body.templates).toEqual({ used: 1, limit: 1 })
     expect(body.status).toBe('active')
     expect(body.renewsAt).toBeNull()
     expect(body.endsAt).toBeNull()
@@ -237,17 +248,19 @@ describe('presentUsage', () => {
 })
 
 describe('BillingUsageService', () => {
-  it('counts enabled devices and webhooks that are not deleted', async () => {
+  it('counts enabled devices, webhooks that are not deleted and templates', async () => {
     const user = { _id: new Types.ObjectId() }
     const billingService = {
       getCurrentSubscription: jest.fn().mockResolvedValue(paid()),
     }
     const deviceModel = { countDocuments: jest.fn().mockResolvedValue(3) }
     const webhookModel = { countDocuments: jest.fn().mockResolvedValue(2) }
+    const templateModel = { countDocuments: jest.fn().mockResolvedValue(4) }
     const service = new BillingUsageService(
       billingService as any,
       deviceModel as any,
       webhookModel as any,
+      templateModel as any,
     )
 
     const body = await service.getUsage(user)
@@ -263,6 +276,10 @@ describe('BillingUsageService', () => {
     })
     expect(body.devices).toEqual({ used: 3, limit: 5 })
     expect(body.webhooks).toEqual({ used: 2, limit: 10 })
+    expect(templateModel.countDocuments).toHaveBeenCalledWith({
+      user: user._id,
+    })
+    expect(body.templates).toEqual({ used: 4, limit: -1 })
     expect(JSON.stringify(body)).not.toContain('sub_secret')
   })
 })

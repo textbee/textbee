@@ -79,7 +79,7 @@ export class MessageTemplatesController {
 
   @ApiOperation({
     summary: 'Create a message template',
-    description: `Saves a message text to reuse. An account holds up to ${MAX_TEMPLATES} templates, on every plan.`,
+    description: `Saves a message text to reuse. The plan sets how many templates an account can hold (templates.limit in GET /billing/usage). A plan with no limit holds up to ${MAX_TEMPLATES}. Templates over the limit after a plan change keep working: they can still be used, edited and deleted. Only new ones are refused.`,
   })
   @ApiResponse({
     status: 201,
@@ -88,7 +88,39 @@ export class MessageTemplatesController {
   })
   @ApiResponse({
     status: 400,
-    description: `${LENGTHS}, or the account already has ${MAX_TEMPLATES} templates: {"message":"${TEMPLATE_ERRORS.limitReached}"}.`,
+    description: `${LENGTHS}, or the account is at its template limit. The limit error has hasReachedLimit true, the limit and the current count.`,
+    schema: {
+      type: 'object',
+      properties: {
+        message: {
+          type: 'string',
+          description: 'What went wrong.',
+          example:
+            'Your plan allows up to 1 template and you have 1. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+        },
+        hasReachedLimit: {
+          type: 'boolean',
+          description: 'True only on the limit error.',
+          example: true,
+        },
+        templateLimit: {
+          type: 'integer',
+          description: `Templates the account can hold. ${MAX_TEMPLATES} when the plan sets no limit.`,
+          example: 1,
+        },
+        templateCount: {
+          type: 'integer',
+          description: 'Templates the account holds now.',
+          example: 1,
+        },
+      },
+      required: ['message'],
+    },
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      'The template limit could not be checked. Nothing was saved. Try again.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(NAME_TAKEN_RESPONSE)

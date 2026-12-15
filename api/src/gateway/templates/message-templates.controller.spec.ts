@@ -5,6 +5,7 @@ import { Types } from 'mongoose'
 import request from 'supertest'
 import { InMemoryModel } from '../../../test/in-memory-model'
 import { AuthGuard } from '../../auth/guards/auth.guard'
+import { BillingService } from '../../billing/billing.service'
 import { MessageTemplate } from './message-template.schema'
 import { MessageTemplatesController } from './message-templates.controller'
 import { MessageTemplatesService } from './message-templates.service'
@@ -18,9 +19,11 @@ describe('message template routes', () => {
   const other = new Types.ObjectId()
   let app: INestApplication
   let model: InMemoryModel
+  let templateLimit: number
 
   beforeEach(async () => {
     model = new InMemoryModel()
+    templateLimit = -1
     const signedIn = {
       canActivate: (context: any) => {
         context.switchToHttp().getRequest().user = user
@@ -32,6 +35,10 @@ describe('message template routes', () => {
       providers: [
         MessageTemplatesService,
         { provide: getModelToken(MessageTemplate.name), useValue: model },
+        {
+          provide: BillingService,
+          useValue: { getUserLimits: async () => ({ templateLimit }) },
+        },
       ],
     })
       .overrideGuard(AuthGuard)
@@ -88,14 +95,29 @@ describe('message template routes', () => {
       .expect(409, { message: 'A template with this name already exists' })
   })
 
-  it('answers 400 at the limit', async () => {
+  it('answers 400 at the plan limit, with the limit and count', async () => {
+    templateLimit = 1
+    model.seed({ user: user._id, name: 'T0', body: 'Hi' })
+    await api().post(base).send({ name: 'More', body: 'Hi' }).expect(400, {
+      message:
+        'Your plan allows up to 1 template and you have 1. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+      hasReachedLimit: true,
+      templateLimit: 1,
+      templateCount: 1,
+    })
+  })
+
+  it('answers 400 at 100 when the plan sets no limit', async () => {
     for (let i = 0; i < 100; i++) {
       model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
     }
-    await api()
-      .post(base)
-      .send({ name: 'More', body: 'Hi' })
-      .expect(400, { message: 'Template limit reached (100)' })
+    await api().post(base).send({ name: 'More', body: 'Hi' }).expect(400, {
+      message:
+        'An account can hold up to 100 templates and you have 100. Delete one to save a new one.',
+      hasReachedLimit: true,
+      templateLimit: 100,
+      templateCount: 100,
+    })
   })
 
   it('never shows, changes or deletes a template of another account', async () => {

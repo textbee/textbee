@@ -384,6 +384,13 @@ export class SubscriptionUsageDTO {
 
   @ApiProperty({
     type: Number,
+    description:
+      'Saved message templates allowed on the account. -1 means the plan sets no limit; the account then holds up to 100.',
+  })
+  templateLimit: number
+
+  @ApiProperty({
+    type: Number,
     description: 'Messages left today. -1 when the daily limit is unlimited.',
   })
   dailyRemaining: number
@@ -681,4 +688,11 @@ export class BillingUsageResponseDTO {
     description: 'Webhook subscriptions and how many the plan allows. Deleted ones do not count.',
   })
   webhooks: UsageCountDTO
+
+  @ApiProperty({
+    type: UsageCountDTO,
+    description:
+      'Saved message templates and how many the plan allows. A limit of -1 means the plan sets no limit; the account then holds up to 100. Templates over the limit after a plan change keep working; only new ones are refused.',
+  })
+  templates: UsageCountDTO
 }
