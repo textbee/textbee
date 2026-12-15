@@ -639,18 +639,28 @@ export class BulkJobsService {
 
   /** Marks started jobs whose messages all finished as completed. */
   async settleRunning(limit = 200): Promise<number> {
-    const jobs = await this.bulkJobModel
-      .find(
-        {
-          status: { $in: ['queued', 'running'] },
-          materializedAt: { $exists: true },
-        },
-        null,
-        { limit },
-      )
-      .lean()
-    const settled = await this.settle(jobs, await this.batchesOf(jobs))
-    return settled.filter((job) => job.status === 'completed').length
+    let completed = 0
+    let after: Types.ObjectId | undefined
+    // Every page, so jobs still sending never hide finished ones
+    for (;;) {
+      const jobs = await this.bulkJobModel
+        .find(
+          {
+            status: { $in: ['queued', 'running'] },
+            materializedAt: { $exists: true },
+            ...(after && { _id: { $gt: after } }),
+          },
+          null,
+          { limit, sort: { _id: 1 } },
+        )
+        .lean()
+      if (jobs.length === 0) break
+      const settled = await this.settle(jobs, await this.batchesOf(jobs))
+      completed += settled.filter((job) => job.status === 'completed').length
+      if (jobs.length < limit) break
+      after = jobs[jobs.length - 1]._id as Types.ObjectId
+    }
+    return completed
   }
 
   async enqueueChunk(jobId: string, chain: number, afterRow?: string) {
@@ -809,6 +819,13 @@ export class BulkJobsService {
         job.cancelledAt ?? new Date(),
       )
     } else if (job.status === 'failed') {
+      // Again, in case the write in fail did not go through
+      if (job.error) {
+        await this.smsBatchModel.updateOne(
+          { _id: job.smsBatch },
+          { $set: { error: job.error } },
+        )
+      }
       await this.bulkWaves.cancelRows(
         { smsBatch: job.smsBatch },
         job.completedAt ?? new Date(),
@@ -944,7 +961,12 @@ export class BulkJobsService {
             )
             .lean()
           if (!updated) return job
-          await this.keepRowsUntil(job._id, new Date())
+          // The end of materialization set an expiry already
+          await this.keepRowsUntil(job._id, new Date()).catch((error) =>
+            this.logger.warn(
+              `Bulk job ${job._id} row expiry not set: ${error?.message}`,
+            ),
+          )
           return updated
         } catch (error) {
           this.logger.warn(

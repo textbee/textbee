@@ -149,8 +149,15 @@ export class BulkJobsProcessor {
         { _id: job._id, materializedAt: { $exists: false } },
         { $set: { materializedAt: now } },
       )
-      // No code reads the rows any more
-      await this.bulkJobs.keepRowsUntil(job._id, now)
+      // No code reads the rows any more. Completion, cancel and fail set
+      // the expiry too, so a failed write here is not retried.
+      await this.bulkJobs
+        .keepRowsUntil(job._id, now)
+        .catch((error) =>
+          this.logger.warn(
+            `Bulk job ${job._id} row expiry not set: ${error?.message}`,
+          ),
+        )
       await this.markRunning(job._id)
       await this.batchStatus.refresh([job.smsBatch])
       return { queued: 0, done: true }
@@ -218,9 +225,10 @@ export class BulkJobsProcessor {
 
     let ids = await this.freeParkedIds(job)
     if (ids.length === 0) {
-      // Clear the flag, then look again: a wave may have parked rows since
+      // Clear the flag, then look again: a wave may have parked rows since.
+      // A job that ended since keeps it for the terminal sweep.
       await this.bulkJobModel.updateOne(
-        { _id: job._id },
+        { _id: job._id, status: { $in: SENDING as any } },
         { $unset: { hasParked: 1 } },
       )
       ids = await this.freeParkedIds(job)

@@ -145,7 +145,7 @@ import {
 } from './part-report'
 import { presentSmsBatch } from './sms-batch-response'
 import { insertSkippingDuplicates } from './bulk-jobs/insert-new'
-import { PARKED, UNSENT } from './bulk-jobs/bulk-sms-state'
+import { PARKED, UNSENT, WAVE_RUN } from './bulk-jobs/bulk-sms-state'
 import { BulkJob } from './bulk-jobs/schemas/bulk-job.schema'
 
 export type BulkJobQueueInput = {
@@ -304,6 +304,14 @@ function estimateCompletion(planEndMs: number, reservation: DispatchReservation)
   const busyUntilMs = reservation.busyUntil?.getTime() ?? 0
   return new Date(Math.max(planEndMs, busyUntilMs)).toISOString()
 }
+
+// Bulk job rows no wave pushed, and the job states that hold them back
+// from a phone claim
+const UNPUSHED = {
+  'metadata.pushJob': { $exists: false },
+  [WAVE_RUN]: { $exists: false },
+}
+const HELD_BULK_STATUSES = ['paused', 'cancelled', 'failed', 'gone']
 
 @Injectable()
 export class GatewayService {
@@ -1428,27 +1436,33 @@ export class GatewayService {
       return doc
     })
     const skipped = await insertSkippingDuplicates(this.smsModel, documents)
-    // An earlier run already recorded the skipped ones
-    void this.conversations?.recordMessages(
-      documents.filter((doc) => !skipped.has(String(doc._id))) as any,
-    )
-    const unsent =
+    // A skipped row an earlier run stored but did not queue is recorded
+    // again with its stored time, in case that run stopped before it
+    const unsentRows =
       skipped.size === 0
-        ? new Set<string>()
-        : new Set(
-            (
-              await this.smsModel
-                .find(
-                  {
-                    _id: { $in: [...skipped] },
-                    ...UNSENT,
-                    [PARKED]: { $exists: false },
-                  } as any,
-                  { _id: 1 },
-                )
-                .lean()
-            ).map((row) => String(row._id)),
-          )
+        ? []
+        : await this.smsModel
+            .find(
+              {
+                _id: { $in: [...skipped] },
+                ...UNSENT,
+                [PARKED]: { $exists: false },
+              } as any,
+              {
+                _id: 1,
+                user: 1,
+                device: 1,
+                contactNumber: 1,
+                type: 1,
+                createdAt: 1,
+              },
+            )
+            .lean()
+    const unsent = new Set(unsentRows.map((row) => String(row._id)))
+    void this.conversations?.recordMessages([
+      ...documents.filter((doc) => !skipped.has(String(doc._id))),
+      ...unsentRows,
+    ] as any)
     const toQueue = input.messages.filter(
       (entry) =>
         !skipped.has(String(entry.smsId)) || unsent.has(String(entry.smsId)),
@@ -3294,8 +3308,8 @@ export class GatewayService {
     const firstDispatches: any[] = []
     const base = pendingRecoveryFilter(deviceId, now, pull?.installId)
     let filter: Record<string, unknown> = base
-    // Paused bulk jobs met in this claim
-    const statuses = new Map<string, Promise<string | undefined>>()
+    // Bulk jobs met in this claim
+    const statuses = new Map<string, Promise<string | null>>()
     const held: unknown[] = []
     while (claimed.length < limit) {
       // The pre-claim row, so the push time this overwrites can be kept
@@ -3324,10 +3338,10 @@ export class GatewayService {
         { returnDocument: 'before', sort: { requestedAt: 1 }, projection: '+metadata' },
       )
       if (!sms) break
-      if (await this.heldByPausedBulkJob(sms, statuses)) {
+      if (await this.heldByBulkJob(sms, statuses)) {
         await this.returnClaim(sms, now)
         held.push(sms.smsBatch)
-        filter = { ...base, $nor: [{ smsBatch: { $in: held }, ...UNSENT }] }
+        filter = { ...base, $nor: [{ smsBatch: { $in: held }, ...UNPUSHED }] }
         continue
       }
       claimed.push(toRecoveryPayload(sms))
@@ -3353,28 +3367,34 @@ export class GatewayService {
     return claimed
   }
 
-  // A bulk job row no wave pushed, of a job that is paused. It waits for a
-  // resume, also when the write that parks it failed. Only a row with a bulk
-  // job reads the job. A failed read keeps the row claimable, as before.
-  private async heldByPausedBulkJob(
+  // A bulk job row no wave pushed waits while its job is paused or ended:
+  // a resume or the terminal sweep handles it. Also when the write that
+  // parks it failed, and when the job cannot be read. Only a row with a bulk
+  // job reads the job.
+  private async heldByBulkJob(
     sms: any,
-    statuses: Map<string, Promise<string | undefined>>,
+    statuses: Map<string, Promise<string | null>>,
   ): Promise<boolean> {
     const jobId = sms.metadata?.bulkJob
     if (!jobId || !this.bulkJobModel) return false
-    if (sms.status !== 'pending' || sms.metadata?.pushJob) return false
-    if (sms.metadata?.bulkWaveRun) return false
+    if (sms.metadata?.pushJob || sms.metadata?.bulkWaveRun) return false
     const key = String(jobId)
     if (!statuses.has(key)) {
       const read = async () =>
         ((await this.bulkJobModel.findById(jobId, { status: 1 }).lean()) as any)
-          ?.status
+          ?.status ?? 'gone'
       statuses.set(
         key,
-        read().catch(() => undefined),
+        read().catch((error) => {
+          console.warn(
+            `bulk job ${key} not read, its messages wait: ${error?.message}`,
+          )
+          return null
+        }),
       )
     }
-    return (await statuses.get(key)) === 'paused'
+    const status = await statuses.get(key)
+    return status === null || HELD_BULK_STATUSES.includes(status)
   }
 
   // Gives back a claim the phone never got, as the row was before it

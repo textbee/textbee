@@ -955,6 +955,23 @@ describe('BulkJobsService', () => {
       expect(next.hasParked).toBeUndefined()
     })
 
+    it('writes the failure reason to the batch again in the sweep', async () => {
+      const batch = models.batches.seed({ status: 'processing' })
+      const job = models.jobs.seed({
+        user: user._id,
+        status: 'failed',
+        error: 'Device gone',
+        smsBatch: batch._id,
+        messageTemplate: 'Hi',
+        updatedAt: new Date(Date.now() - 30 * 60_000),
+      })
+      job.hasParked = true
+
+      await service.recoverStalled()
+
+      expect(models.batches.rows[0].error).toBe('Device gone')
+    })
+
     it('marks a cancelled job for the cleanup sweep even when nothing parked', async () => {
       const id = await createJob().then(async ({ id }) => {
         await service.addRows(user, id, [{ phone: '+15550100123' }])
@@ -1001,6 +1018,49 @@ describe('BulkJobsService', () => {
       })
       expect(await service.settleRunning()).toBe(1)
       expect(models.jobs.rows[0].status).toBe('completed')
+    })
+
+    it('settles a finished job behind a full page of sending jobs', async () => {
+      const sending = models.batches.seed({
+        status: 'processing',
+        pendingCount: 3,
+      })
+      const done = models.batches.seed({ status: 'completed', pendingCount: 0 })
+      for (const batch of [sending, sending, done]) {
+        models.jobs.seed({
+          user: user._id,
+          status: 'running',
+          smsBatch: batch._id,
+          materializedAt: new Date(),
+          messageTemplate: 'Hi',
+        })
+      }
+
+      expect(await service.settleRunning(2)).toBe(1)
+      expect(models.jobs.rows[2].status).toBe('completed')
+    })
+
+    it('returns the completed job when its row expiry write fails', async () => {
+      const batch = models.batches.seed({
+        status: 'completed',
+        pendingCount: 0,
+      })
+      const job = models.jobs.seed({
+        user: user._id,
+        status: 'running',
+        smsBatch: batch._id,
+        materializedAt: new Date(),
+        messageTemplate: 'Hi',
+      })
+      jest
+        .spyOn(models.rows, 'updateMany')
+        .mockRejectedValueOnce(new Error('down'))
+
+      const [settled] = await (service as any).settle(
+        [job],
+        new Map([[String(batch._id), batch]]),
+      )
+      expect(settled.status).toBe('completed')
     })
   })
 })

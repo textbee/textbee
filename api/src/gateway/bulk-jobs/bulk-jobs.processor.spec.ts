@@ -356,6 +356,18 @@ describe('BulkJobsProcessor', () => {
       expect(models.jobs.rows[0].hasParked).toBeUndefined()
     })
 
+    it('keeps the cleanup flag of a job cancelled during the run', async () => {
+      const running = { ...models.jobs.rows[0] }
+      jest
+        .spyOn(models.jobs, 'findById')
+        .mockReturnValueOnce({ lean: async () => running } as any)
+      models.jobs.rows[0].status = 'cancelled'
+
+      await processor.unparkChunk(String(job._id))
+
+      expect(models.jobs.rows[0].hasParked).toBe(true)
+    })
+
     it('leaves the messages parked while the job is paused again', async () => {
       parked(1)
       models.jobs.rows[0].status = 'paused'
@@ -491,6 +503,18 @@ describe('BulkJobsProcessor', () => {
       job._id,
       models.jobs.rows[0].materializedAt,
     )
+  })
+
+  it('marks the job running when the row expiry write fails', async () => {
+    seedRows(1)
+    bulkJobs.keepRowsUntil.mockRejectedValue(new Error('down'))
+    await processor.processChunk(String(job._id))
+
+    expect(await processor.processChunk(String(job._id))).toEqual({
+      queued: 0,
+      done: true,
+    })
+    expect(models.jobs.rows[0].status).toBe('running')
   })
 
   it('removes a draft expiry the start could not remove', async () => {

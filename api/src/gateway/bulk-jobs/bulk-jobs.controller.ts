@@ -93,7 +93,7 @@ export class BulkJobsController {
   @ApiOperation({
     summary: 'Add recipients to a bulk job',
     description:
-      'Adds 1 to 5,000 rows to a draft job. Call it as many times as the list needs. Each phone number is checked and stored in standard form. A number the job already has is counted in duplicates and not stored again.',
+      'Adds 1 to 5,000 rows to a draft job. Call it up to 1,000 times per job; send large lists in calls of up to 5,000 rows. Each phone number is checked and stored in standard form. A number the job already has is counted in duplicates and not stored again.',
   })
   @ApiParam(JOB_ID_PARAM)
   @ApiResponse({
@@ -104,7 +104,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 400,
     description:
-      'rows is not a list of 1 to 5,000 rows, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000).',
+      'rows is not a list of 1 to 5,000 rows, the job already took 1,000 rows calls, or the job would hold more recipients than one bulk send allows on your plan (at most 100,000).',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(NOT_FOUND_RESPONSE)
@@ -137,7 +137,7 @@ export class BulkJobsController {
   @ApiResponse({
     status: 400,
     description:
-      'The job has no valid rows ({"message":"Job has no valid rows"}), scheduledAt has passed, the device is disabled or no longer on your account (the job then fails), the SIM choice no longer works on the device, or your email is not verified.',
+      'The job has no valid rows ({"message":"Job has no valid rows"}), scheduledAt has passed, the device is disabled (enable it and start the job again), the device is no longer on your account (the job then fails), the SIM choice no longer works on the device, or your email is not verified.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse({

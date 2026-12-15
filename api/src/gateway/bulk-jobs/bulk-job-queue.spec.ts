@@ -253,6 +253,47 @@ describe('GatewayService.queueBulkJobMessages', () => {
     )
   })
 
+  it('records a stored row a stopped run did not queue', async () => {
+    const conversations = { recordMessages: jest.fn() }
+    gateway = new GatewayService(
+      devices as any,
+      none,
+      sms as any,
+      none,
+      none,
+      none,
+      none,
+      none,
+      queue as any,
+      none,
+      none,
+      batchStatus as any,
+      none,
+      conversations as any,
+    )
+    const msg = message(1)
+    const storedAt = new Date(Date.now() - 60_000)
+    sms.seed({
+      _id: msg.smsId,
+      smsBatch: batchId,
+      status: 'pending',
+      contactNumber: msg.contactNumber,
+      createdAt: storedAt,
+    })
+
+    await gateway.queueBulkJobMessages({
+      device,
+      smsBatchId: batchId,
+      bulkJobId: String(new Types.ObjectId()),
+      sim,
+      messages: [msg],
+    } as any)
+
+    const [recorded] = conversations.recordMessages.mock.calls[0][0]
+    expect(String(recorded._id)).toBe(String(msg.smsId))
+    expect(recorded.createdAt).toEqual(storedAt)
+  })
+
   describe('a phone claim', () => {
     let jobs: BulkFakeModel
     const overdue = new Date(Date.now() - 3600_000)
@@ -322,11 +363,47 @@ describe('GatewayService.queueBulkJobMessages', () => {
       expect(findById).not.toHaveBeenCalled()
     })
 
-    it('hands out the row when the bulk job read fails', async () => {
+    it('holds a bulk row unchanged when its job cannot be read', async () => {
       jest.spyOn(jobs, 'findById').mockImplementation(() => {
         throw new Error('down')
       })
       const row = claimable({ metadata: { bulkJob: new Types.ObjectId() } })
+      const other = claimable()
+
+      expect(await claim()).toEqual([String(other._id)])
+      const stored = sms.rows.find((entry) => entry._id === row._id)
+      expect(stored?.status).toBe('pending')
+      expect(stored?.dispatchAttempts).toBeUndefined()
+    })
+
+    it('holds the unsent rows of an ended job for the sweep', async () => {
+      const job = jobs.seed({ status: 'cancelled', smsBatch: batchId })
+      claimable({ smsBatch: batchId, metadata: { bulkJob: job._id } })
+
+      expect(await claim()).toEqual([])
+      expect(sms.rows[0].status).toBe('pending')
+    })
+
+    it('holds a row a failed give-back left dispatched', async () => {
+      const job = jobs.seed({ status: 'paused', smsBatch: batchId })
+      claimable({
+        smsBatch: batchId,
+        status: 'dispatched',
+        dispatchedAt: overdue,
+        metadata: { bulkJob: job._id },
+      })
+
+      expect(await claim()).toEqual([])
+      expect(sms.rows[0].status).toBe('dispatched')
+      expect(sms.rows[0].dispatchedAt).toEqual(overdue)
+    })
+
+    it('hands out a bulk row of a running job', async () => {
+      const job = jobs.seed({ status: 'running', smsBatch: batchId })
+      const row = claimable({
+        smsBatch: batchId,
+        metadata: { bulkJob: job._id },
+      })
 
       expect(await claim()).toEqual([String(row._id)])
     })
