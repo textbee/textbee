@@ -955,6 +955,158 @@
         ]
       }
     },
+    "/api/v1/gateway/conversations": {
+      "get": {
+        "description": "One entry per contact you exchanged messages with, the conversation with the newest message first. Each entry has the newest message and whether the conversation is unread. A conversation with messages only from deleted devices is left out. When a device is deleted, the preview moves to the newest message on a remaining device. Messages stored before contactNumber existed are not included. For the messages of one conversation, call GET /gateway/messages with contact set to the contact value.",
+        "operationId": "ConversationsController_listConversations_v1",
+        "parameters": [
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Only contacts whose number or sender name contains this text. Numbers match on digits, so 555-0123 and +1 555 555 0123 both find +15555550123. Maximum 64 characters.",
+            "schema": {
+              "example": "5550123",
+              "type": "string"
+            }
+          },
+          {
+            "name": "deviceIds",
+            "required": false,
+            "in": "query",
+            "description": "Comma-separated device ids, from GET /gateway/devices. Only conversations with at least one message on one of these devices. lastMessage can still come from another device. Default: all devices on the account.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque position from a previous response nextCursor. Returns the page after that position.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 30
+            },
+            "description": "Conversations per page. Default 30, maximum 50."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of conversations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationListResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit, cursor, deviceIds, or search value."
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          },
+          "404": {
+            "description": "A deviceIds entry is not on your account."
+          },
+          "503": {
+            "description": "The query took too long. Try again, or narrow it with deviceIds."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "List conversations",
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/api/v1/gateway/conversations/unread-count": {
+      "get": {
+        "description": "Number of conversations with a message that came in after the conversation was last marked read, counted up to 100.",
+        "operationId": "ConversationsController_unreadConversationCount_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The unread count.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadConversationCountResponseDTO"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          },
+          "503": {
+            "description": "The query took too long. Try again later."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "Count unread conversations",
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/api/v1/gateway/conversations/read": {
+      "post": {
+        "description": "Records that the conversation with this contact was read up to readAt. It turns unread again when a message from the contact comes in after that time.",
+        "operationId": "ConversationsController_markConversationRead_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkConversationReadInputDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The conversation is marked read."
+          },
+          "400": {
+            "description": "contact is missing, too long, or not a phone number or sender name, or readAt is not a date."
+          },
+          "401": {
+            "description": "Missing, invalid, or revoked API key."
+          }
+        },
+        "security": [
+          {
+            "x-api-key": []
+          }
+        ],
+        "summary": "Mark a conversation read",
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
     "/api/v1/webhooks": {
       "get": {
         "description": "Every subscription on your account, deleted ones excluded. Each one says which events it receives and where they are delivered.",
@@ -3546,6 +3698,170 @@
         },
         "required": [
           "data"
+        ]
+      },
+      "ConversationLastMessageDTO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Id of the newest message with this contact.",
+            "example": "665f1c2ab3d4e5f6a7b8c9d0"
+          },
+          "message": {
+            "type": "string",
+            "description": "Text of the newest message.",
+            "example": "Thanks, see you at 5."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "sent",
+              "received"
+            ],
+            "description": "sent: your device sent it. received: your device received it.",
+            "example": "received"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "dispatched",
+              "sent",
+              "delivered",
+              "failed",
+              "unknown",
+              "cancelled",
+              "received"
+            ],
+            "description": "Delivery state of the newest message. received for a received message.",
+            "example": "received"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the platform stored the newest message. Conversations are sorted by this time.",
+            "example": "2026-12-14T09:30:00.000Z"
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Device that sent or received the newest message, from GET /gateway/devices.",
+            "example": "665f1c2ab3d4e5f6a7b8c9d1"
+          }
+        },
+        "required": [
+          "id",
+          "direction",
+          "status",
+          "createdAt",
+          "deviceId"
+        ]
+      },
+      "ConversationDTO": {
+        "type": "object",
+        "properties": {
+          "contact": {
+            "type": "string",
+            "description": "The other party: a phone number in E.164 form, a short code, or a sender name in lowercase. Pass it as contact to GET /gateway/messages for the thread, and to POST /gateway/conversations/read.",
+            "example": "+15555550123"
+          },
+          "lastMessage": {
+            "description": "The newest message with this contact, sent or received.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ConversationLastMessageDTO"
+              }
+            ]
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "Whether a message came in after the conversation was last marked read. Conversations from before this feature was released start as read.",
+            "example": true
+          }
+        },
+        "required": [
+          "contact",
+          "lastMessage",
+          "unread"
+        ]
+      },
+      "ConversationListResponseDTO": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "description": "One entry per contact, the conversation with the newest message first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationDTO"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Opaque cursor for the next page. Pass it back as the cursor query parameter. Null when there is nothing further.",
+            "example": null
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "Whether more conversations exist beyond this page.",
+            "example": false
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor",
+          "hasMore"
+        ]
+      },
+      "UnreadConversationCountDTO": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Number of unread conversations, counted up to 100. 100 means 100 or more.",
+            "example": 3
+          }
+        },
+        "required": [
+          "count"
+        ]
+      },
+      "UnreadConversationCountResponseDTO": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "description": "The unread count.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnreadConversationCountDTO"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "MarkConversationReadInputDTO": {
+        "type": "object",
+        "properties": {
+          "contact": {
+            "type": "string",
+            "description": "The contact value from GET /gateway/conversations. Send it as returned there, including the leading + of an international number. In a phone number, spaces and dashes are ignored. A sender name matches in any case. Maximum 320 characters.",
+            "example": "+15555550123",
+            "maxLength": 320
+          },
+          "readAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "createdAt of the newest message you showed, in ISO 8601. The conversation stays unread when a message came in after this time. A time in the future counts as now. Default: now.",
+            "example": "2026-12-14T10:30:00.000Z"
+          }
+        },
+        "required": [
+          "contact"
         ]
       },
       "DeviceEventPayloadDTO": {

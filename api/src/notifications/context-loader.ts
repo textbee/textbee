@@ -16,7 +16,7 @@ import {
   SubscriptionDocument,
 } from '../billing/schemas/subscription.schema'
 import { IN_APP_ALERT_DEFAULTS } from '../device-alerts/channels/in-app.channel'
-import { resolveDeviceAlertSettings } from '../device-alerts/device-alert-settings'
+import { resolveDeviceAlertSettings } from '../device-alerts/rules/device-alert-settings'
 import {
   DEVICE_ALERT_SETTINGS_KEY,
   DeviceAlertSetting,

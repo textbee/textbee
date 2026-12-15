@@ -1,10 +1,16 @@
 import { resolveDeviceAlertSettings } from './device-alert-settings'
-import { PERIODIC_JOB_MIN_VERSION_CODE } from '../gateway/tasks/heartbeat-check.task'
 import {
   alertVersionCode,
+  nextRunAfter,
   offlineAfterMs,
   offlineBefore,
+  offlineDecision,
+  PERIODIC_JOB_MIN_VERSION_CODE,
+  planNamesByUser,
   repeatEndsAt,
+  runRestarts,
+  STALE_AFTER_MS,
+  staleLimitMs,
   watchSkipReason,
   watchWindowStart,
   withinRepeatWindow,
@@ -30,7 +36,8 @@ const reason = (
   a: object | null = account,
   plan: string | null = 'free',
   s = settings,
-) => watchSkipReason(d, a, plan, s, NOW)
+  jobMinutes = 30,
+) => watchSkipReason(d, a, plan, s, NOW, jobMinutes)
 
 describe('watchSkipReason', () => {
   it('watches an enabled current device that went silent', () => {
@@ -151,31 +158,133 @@ describe('watchSkipReason', () => {
 })
 
 describe('offlineAfterMs', () => {
-  const slow = (periodicJobMinutes: number) =>
-    device({
-      appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
-      configOverrides: { periodicJobMinutes },
-    })
+  const slow = device({ appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE })
 
   it('is the setting for a device that reports often', () => {
-    expect(offlineAfterMs(device(), settings)).toBe(120 * MINUTE_MS)
-    expect(offlineAfterMs(slow(15), settings)).toBe(120 * MINUTE_MS)
+    expect(offlineAfterMs(device(), settings, 30)).toBe(120 * MINUTE_MS)
+    expect(offlineAfterMs(slow, settings, 15)).toBe(120 * MINUTE_MS)
   })
 
   it('is the job period plus grace when that is longer', () => {
-    expect(offlineAfterMs(slow(180), settings)).toBe(195 * MINUTE_MS)
+    expect(offlineAfterMs(slow, settings, 180)).toBe(195 * MINUTE_MS)
   })
 
   it('keeps a device with a 180 minute period online until its own limit', () => {
-    expect(reason({ ...slow(180), lastHeartbeat: ago(195) })).toBe(
-      'not-offline',
-    )
-    expect(reason({ ...slow(180), lastHeartbeat: ago(196) })).toBeNull()
+    const at = (minutes: number) => ({ ...slow, lastHeartbeat: ago(minutes) })
+    expect(reason(at(195), account, 'free', settings, 180)).toBe('not-offline')
+    expect(reason(at(196), account, 'free', settings, 180)).toBeNull()
   })
 
   it('ignores the period on a build without the periodic job', () => {
-    const old = device({ configOverrides: { periodicJobMinutes: 180 } })
-    expect(reason({ ...old, lastHeartbeat: ago(150) })).toBeNull()
+    expect(
+      reason(
+        device({ lastHeartbeat: ago(150) }),
+        account,
+        'free',
+        settings,
+        180,
+      ),
+    ).toBeNull()
+  })
+})
+
+describe('staleLimitMs', () => {
+  it('is the fixed limit before the periodic job build', () => {
+    expect(staleLimitMs({ appVersionCode: 21 }, 180)).toBe(STALE_AFTER_MS)
+  })
+
+  it('reads the heartbeat build first, as the heartbeat check does', () => {
+    expect(
+      staleLimitMs(
+        { appVersionCode: 30, appVersionInfo: { versionCode: 21 } },
+        180,
+      ),
+    ).toBe(STALE_AFTER_MS)
+  })
+
+  it('is the job period plus grace from that build', () => {
+    expect(staleLimitMs({ appVersionCode: 22 }, 30)).toBe(45 * MINUTE_MS)
+  })
+})
+
+describe('offlineDecision', () => {
+  const decide = (d: WatchedDevice, s = settings) =>
+    offlineDecision(d, account, 'free', s, NOW, 30)
+
+  it('alerts a watched device that went silent', () => {
+    expect(decide(device())).toEqual({ action: 'alert' })
+  })
+
+  it('waits for a device within its own limit', () => {
+    expect(decide(device({ lastHeartbeat: ago(60) }))).toEqual({
+      action: 'wait',
+    })
+  })
+
+  it('alerts a due repeat episode even within the device limit', () => {
+    expect(
+      decide(
+        device({ lastHeartbeat: ago(60), offlineAlert: { since: ago(60) } }),
+      ),
+    ).toEqual({ action: 'alert' })
+  })
+
+  it('holds a device alerted inside the repeat window until it ends', () => {
+    const d = device({ offlineAlertNotifiedAt: ago(200) })
+    expect(decide(d)).toEqual({
+      action: 'skip',
+      reason: 'repeat',
+      retryAt: ago(200 - 360),
+    })
+  })
+
+  it('names the first rule that fails', () => {
+    expect(decide(device({ offlineAlertsEnabled: false }))).toEqual({
+      action: 'skip',
+      reason: 'switch-off',
+    })
+  })
+})
+
+describe('runRestarts', () => {
+  it('restarts on the first run and after a gap', () => {
+    expect(runRestarts({ alertsSince: null, lastRunAt: ago(5) }, NOW)).toBe(
+      true,
+    )
+    expect(runRestarts({ alertsSince: ago(600), lastRunAt: null }, NOW)).toBe(
+      true,
+    )
+    expect(
+      runRestarts({ alertsSince: ago(600), lastRunAt: ago(16) }, NOW),
+    ).toBe(true)
+  })
+
+  it('goes on when the last run is recent', () => {
+    expect(
+      runRestarts({ alertsSince: ago(600), lastRunAt: ago(15) }, NOW),
+    ).toBe(false)
+  })
+})
+
+describe('nextRunAfter', () => {
+  it('is the next five minute mark', () => {
+    expect(nextRunAfter(new Date('2026-12-14T12:03:20Z'))).toEqual(
+      new Date('2026-12-14T12:05:00Z'),
+    )
+    expect(nextRunAfter(new Date('2026-12-14T12:05:00Z'))).toEqual(
+      new Date('2026-12-14T12:10:00Z'),
+    )
+  })
+})
+
+describe('planNamesByUser', () => {
+  it('maps accounts to the name of their plan', () => {
+    const names = planNamesByUser([
+      { user: 'a', plan: { name: 'pro' } },
+      { user: 'b', plan: null },
+      { user: 'c', plan: { name: 7 } },
+    ])
+    expect([...names]).toEqual([['a', 'pro']])
   })
 })
 

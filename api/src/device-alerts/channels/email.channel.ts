@@ -7,6 +7,7 @@ import { deviceName } from '../../notifications/rules/notice-values'
 import { User, UserDocument } from '../../users/schemas/user.schema'
 import {
   AlertAccount,
+  ChannelSendResult,
   DeviceAlertChannel,
   DeviceAlertEvent,
 } from './device-alert-channel'
@@ -44,13 +45,13 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
   ) {}
 
-  async offline(event: DeviceAlertEvent): Promise<void> {
-    if (emailsOff(event.account)) return
+  async offline(event: DeviceAlertEvent): Promise<ChannelSendResult> {
+    if (emailsOff(event.account)) return 'skipped'
     const { account, device, offlineSince, settings, occurredAt } = event
     const day = utcDay(occurredAt)
 
     if (await this.reserve(account, day, settings.maxAlertsPerAccountPerDay)) {
-      await this.send(
+      return this.send(
         {
           key: OFFLINE_EMAIL,
           userId: account._id,
@@ -63,12 +64,11 @@ export class EmailAlertChannel implements DeviceAlertChannel {
         },
         () => this.release(account, day),
       )
-      return
     }
 
     // Above the cap: one summary a day instead of more alerts
-    if (!(await this.reserveSummary(account, day))) return
-    await this.send(
+    if (!(await this.reserveSummary(account, day))) return 'skipped'
+    return this.send(
       {
         key: SUMMARY_EMAIL,
         userId: account._id,
@@ -82,16 +82,16 @@ export class EmailAlertChannel implements DeviceAlertChannel {
     )
   }
 
-  async online(event: DeviceAlertEvent): Promise<void> {
-    if (emailsOff(event.account)) return
+  async online(event: DeviceAlertEvent): Promise<ChannelSendResult> {
+    if (emailsOff(event.account)) return 'skipped'
     const { account, device, offlineSince, settings, occurredAt } = event
     const day = utcDay(occurredAt)
     if (
       !(await this.reserve(account, day, settings.maxAlertsPerAccountPerDay))
     ) {
-      return
+      return 'skipped'
     }
-    await this.send(
+    return this.send(
       {
         key: ONLINE_EMAIL,
         userId: account._id,
@@ -112,7 +112,7 @@ export class EmailAlertChannel implements DeviceAlertChannel {
   private async send(
     email: TemplatedEmail,
     release: () => Promise<unknown>,
-  ): Promise<void> {
+  ): Promise<ChannelSendResult> {
     let result: Awaited<ReturnType<MailService['sendTemplated']>>
     try {
       result = await this.mailService.sendTemplated({
@@ -123,9 +123,10 @@ export class EmailAlertChannel implements DeviceAlertChannel {
       await release()
       throw error
     }
-    if (result === 'sent') return
+    if (result === 'sent') return 'sent'
     await release()
     if (result === 'failed') throw new Error(`${email.key} email failed`)
+    return 'skipped'
   }
 
   /**
