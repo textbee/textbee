@@ -319,8 +319,10 @@ export function useBulkSend() {
   )
   const brokenCharacters = parsedFile?.brokenCharacters === true
 
+  // Columns are known only once a file is loaded. A restored draft has a
+  // template but no file yet, so nothing is unknown until it comes back.
   const unknownVariables = useMemo(
-    () => findUnknownVariables(template, columns),
+    () => (columns.length > 0 ? findUnknownVariables(template, columns) : []),
     [template, columns]
   )
 
@@ -367,10 +369,11 @@ export function useBulkSend() {
   const previewMessage = previewRow
     ? renderTemplate(template, previewRow.data)
     : ''
-  // Counted from the rendered message, never the raw template: falling back to
-  // the template counts the literal "{{ name }}" placeholders and misstates
-  // the segment cost.
-  const segments = getSegmentInfo(previewMessage)
+  // Counted from the rendered message when a row exists, as the raw template
+  // counts the literal "{{ name }}" placeholders and misstates the segment
+  // cost. With no row yet (no file, as after a reload), the count is of the
+  // text in the box, so it never says 0 under a filled box.
+  const segments = getSegmentInfo(previewRow ? previewMessage : template)
 
   const hasFile = rows.length > 0
   const mapped =
