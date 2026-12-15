@@ -101,6 +101,24 @@ describe('MessageTemplatesService', () => {
       })
     })
 
+    it('takes back a create that a parallel one pushed past the limit', async () => {
+      for (let i = 0; i < MAX_TEMPLATES - 1; i++) {
+        model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
+      }
+      // This create saw 99 before a parallel one stored the 100th
+      const count = model.countDocuments.bind(model)
+      model.countDocuments = jest
+        .fn()
+        .mockResolvedValueOnce(MAX_TEMPLATES - 1)
+        .mockImplementation(count)
+      model.seed({ user: user._id, name: 'Parallel', body: 'Hi' })
+      expect(
+        await failure(service.create(user, { name: 'Late', body: 'Hi' })),
+      ).toEqual({ status: 400, body: { message: 'Template limit reached (100)' } })
+      expect(model.rows).toHaveLength(MAX_TEMPLATES)
+      expect(model.rows.some((r) => r.name === 'Late')).toBe(false)
+    })
+
     it('counts only the account own templates toward the limit', async () => {
       for (let i = 0; i < MAX_TEMPLATES; i++) {
         model.seed({ user: other._id, name: `T${i}`, body: 'Hi' })
@@ -275,6 +293,45 @@ describe('MessageTemplatesService', () => {
           service.resolveSend(user, { templateId: String(theirs._id) }),
         ),
       ).toEqual({ status: 404, body: { message: 'Template not found' } })
+    })
+
+    it.each([
+      ['a nested object', { name: { x: 1 } }, TEMPLATE_ERRORS.variables],
+      ['a list value', { name: ['a'] }, TEMPLATE_ERRORS.variables],
+      ['a value over the message limit', { name: 'x'.repeat(9001) }, TEMPLATE_ERRORS.variableLength],
+      [
+        'too many values',
+        Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`v${i}`, 'x'])),
+        TEMPLATE_ERRORS.variableCount,
+      ],
+    ])('refuses %s', async (_case, variables, message) => {
+      const row = model.seed({ user: user._id, name: 'A', body: 'Hi {{ name }}' })
+      expect(
+        await failure(
+          service.resolveSend(user, { templateId: String(row._id), variables }),
+        ),
+      ).toEqual({ status: 400, body: { message } })
+    })
+
+    it('refuses a fill that passes the limit before building it', async () => {
+      const row = model.seed({ user: user._id, name: 'A', body: '{{a}}'.repeat(320) })
+      expect(
+        await failure(
+          service.resolveSend(user, {
+            templateId: String(row._id),
+            variables: { a: 'x'.repeat(9000) },
+          }),
+        ),
+      ).toEqual({ status: 400, body: { message: TEMPLATE_ERRORS.tooLong } })
+    })
+
+    it('takes a fill that ends exactly at the limit', async () => {
+      const row = model.seed({ user: user._id, name: 'A', body: 'ab {{a}} {{ b }} {{a}}' })
+      const { body } = await service.resolveSend<Record<string, any>>(user, {
+        templateId: String(row._id),
+        variables: { a: 'x'.repeat(4497), b: 'y' },
+      })
+      expect(body.message).toHaveLength(9000)
     })
   })
 

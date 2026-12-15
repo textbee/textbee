@@ -3,10 +3,12 @@ import { InjectModel } from '@nestjs/mongoose'
 import { Model, Types } from 'mongoose'
 import { cellText } from '../bulk-jobs/bulk-job-rows'
 import {
+  MAX_TEMPLATE_VARIABLES,
   renderTemplate,
   templateVariables,
   TemplateVars,
 } from '../bulk-jobs/bulk-template'
+import { MAX_MESSAGE_BYTES } from '../message-size'
 import { MessageTemplate } from './message-template.schema'
 
 export const MAX_TEMPLATES = 100
@@ -21,6 +23,9 @@ export const TEMPLATE_ERRORS = {
   name: `name must be 1 to ${MAX_NAME_LENGTH} characters`,
   body: `body must be 1 to ${MAX_BODY_LENGTH.toLocaleString('en-US')} characters`,
   variables: 'variables must be an object of text values',
+  variableCount: `variables holds at most ${MAX_TEMPLATE_VARIABLES} values`,
+  variableLength: `Each value in variables must be at most ${MAX_MESSAGE_BYTES} characters`,
+  tooLong: `The message with these variables is longer than ${MAX_MESSAGE_BYTES} bytes`,
   noChange: 'Send name or body',
 } as const
 
@@ -66,17 +71,52 @@ export function presentTemplate(template: any) {
   }
 }
 
-/** Values for the template's variables, each as text. */
+/**
+ * Values for the template's variables, each as text. Text, numbers, true,
+ * false and null only, each value and the count capped, so a send can never
+ * build a huge message before the size check.
+ */
 function variableValues(body: string, input: unknown): TemplateVars {
   if (input == null) return {}
   if (typeof input !== 'object' || Array.isArray(input)) {
     fail(TEMPLATE_ERRORS.variables, HttpStatus.BAD_REQUEST)
+  }
+  const entries = Object.entries(input)
+  if (entries.length > MAX_TEMPLATE_VARIABLES) {
+    fail(TEMPLATE_ERRORS.variableCount, HttpStatus.BAD_REQUEST)
+  }
+  for (const [, value] of entries) {
+    if (value != null && cellText(value) === undefined) {
+      fail(TEMPLATE_ERRORS.variables, HttpStatus.BAD_REQUEST)
+    }
+    if (typeof value === 'string' && value.length > MAX_MESSAGE_BYTES) {
+      fail(TEMPLATE_ERRORS.variableLength, HttpStatus.BAD_REQUEST)
+    }
   }
   const vars: TemplateVars = {}
   for (const name of templateVariables(body)) {
     if (Object.hasOwn(input, name)) vars[name] = cellText(input[name]) ?? ''
   }
   return vars
+}
+
+/**
+ * Throws when the filled-in text would pass the message limit, before it is
+ * built. A character is at least one byte, so a longer text never fits.
+ */
+function assertRenderedLengthFits(body: string, vars: TemplateVars) {
+  const literal = renderTemplate(body, {}).length
+  let length = literal
+  for (const name of Object.keys(vars)) {
+    if (!vars[name]) continue
+    // Uses of this variable: each one-character value adds one. The body
+    // has at most 1,600 characters, so this stays small.
+    const uses = renderTemplate(body, { [name]: 'x' }).length - literal
+    length += vars[name].length * uses
+  }
+  if (length > MAX_MESSAGE_BYTES) {
+    fail(TEMPLATE_ERRORS.tooLong, HttpStatus.BAD_REQUEST)
+  }
 }
 
 @Injectable()
@@ -129,6 +169,16 @@ export class MessageTemplatesService {
         body,
         useCount: 0,
       })
+      // Parallel creates can all pass the count above. The ones past the
+      // limit, by insert order, are taken back.
+      const before = await this.templateModel.countDocuments({
+        user: user._id,
+        _id: { $lte: template._id },
+      })
+      if (before > MAX_TEMPLATES) {
+        await this.templateModel.deleteOne({ _id: template._id, user: user._id })
+        fail(TEMPLATE_ERRORS.limitReached, HttpStatus.BAD_REQUEST)
+      }
       return { data: presentTemplate(template) }
     } catch (e) {
       if (isDuplicateKey(e)) fail(TEMPLATE_ERRORS.nameTaken, HttpStatus.CONFLICT)
@@ -194,10 +244,9 @@ export class MessageTemplatesService {
       fail(TEMPLATE_ERRORS.both, HttpStatus.BAD_REQUEST)
     }
     const template = await this.findOwn(user, body.templateId)
-    const message = renderTemplate(
-      template.body,
-      variableValues(template.body, body.variables),
-    )
+    const vars = variableValues(template.body, body.variables)
+    assertRenderedLengthFits(template.body, vars)
+    const message = renderTemplate(template.body, vars)
     return { body: { ...body, message }, templateId: template._id }
   }
 
@@ -217,7 +266,7 @@ export class MessageTemplatesService {
     }
   }
 
-  /** Counts one use. A failure here never fails the send. */
+  /** Counts one use. Never throws, so callers need not wait for it. */
   async markUsed(user: any, id: Types.ObjectId | undefined) {
     if (!id) return
     await this.templateModel

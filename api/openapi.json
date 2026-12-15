@@ -158,7 +158,7 @@
             }
           },
           "400": {
-            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), or variables is not an object."
+            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -2248,7 +2248,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty value, becomes empty text. Numbers and true or false are sent as text.",
+            "description": "Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty or null value, becomes empty text. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.",
             "example": {
               "name": "Alice",
               "order_id": "A-1042"

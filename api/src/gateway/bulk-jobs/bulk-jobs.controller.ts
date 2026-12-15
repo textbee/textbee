@@ -97,7 +97,7 @@ export class BulkJobsController {
       input,
       batchRequestDetails(req),
     )
-    await this.templates.markUsed(req.user, templateId)
+    void this.templates.markUsed(req.user, templateId)
     return job
   }
 
