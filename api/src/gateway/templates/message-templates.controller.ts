@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Request,
   UseGuards,
 } from '@nestjs/common'
@@ -15,17 +16,21 @@ import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiResponse,
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger'
 import { AuthGuard } from '../../auth/guards/auth.guard'
 import {
+  DEFAULT_PAGE_SIZE,
   MAX_BODY_LENGTH,
   MAX_NAME_LENGTH,
+  MAX_PAGE_SIZE,
   MAX_TEMPLATES,
   MessageTemplatesService,
   TEMPLATE_ERRORS,
+  templateListQuery,
 } from './message-templates.service'
 import {
   CreateMessageTemplateInputDTO,
@@ -63,18 +68,51 @@ export class MessageTemplatesController {
 
   @ApiOperation({
     summary: 'List message templates',
+    description: `Your saved message templates, one page at a time: the last used first, templates never used after, and equal ones by name (case is ignored). A page holds ${DEFAULT_PAGE_SIZE} by default. Send a template with templateId on POST /gateway/send-sms or POST /gateway/bulk-jobs.`,
+  })
+  @ApiQuery({
+    name: 'page',
+    required: false,
+    type: Number,
     description:
-      'Your saved message templates, the last used first. Send one with templateId on POST /gateway/send-sms or POST /gateway/bulk-jobs.',
+      'Page number, from 1. A missing or invalid value means 1. A page after the last one returns an empty data list.',
+    example: 1,
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    type: Number,
+    description: `Templates per page, 1 to ${MAX_PAGE_SIZE}. A missing or invalid value means ${DEFAULT_PAGE_SIZE}; a larger value means ${MAX_PAGE_SIZE}.`,
+    example: DEFAULT_PAGE_SIZE,
+  })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    type: String,
+    description: `Only templates whose name contains this text, case ignored. Spaces at the start and end are removed. At most ${MAX_NAME_LENGTH} characters.`,
+    example: 'order',
   })
   @ApiResponse({
     status: 200,
-    description: 'The templates.',
+    description: 'One page of templates, and the paging totals in meta.',
     type: MessageTemplateListResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: `search is longer than ${MAX_NAME_LENGTH} characters: {"message":"${TEMPLATE_ERRORS.search}"}.`,
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Get()
-  async list(@Request() req) {
-    return this.templates.list(req.user)
+  async list(
+    @Request() req,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.templates.list(
+      req.user,
+      templateListQuery({ page, limit, search }),
+    )
   }
 
   @ApiOperation({

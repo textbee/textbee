@@ -1,13 +1,21 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ChevronDown, FileText, RefreshCw } from 'lucide-react'
+import { ChevronDown, FileText, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
-import { useMessageTemplates, type MessageTemplate } from '@/lib/api'
-import { EMPTY_TEMPLATES_TEXT, TEMPLATES_PATH } from './template-limits'
+import { useMessageTemplatePages, type MessageTemplate } from '@/lib/api'
+import {
+  EMPTY_TEMPLATES_TEXT,
+  MAX_TEMPLATE_NAME,
+  PICKER_PAGE_SIZE,
+  TEMPLATES_PATH,
+} from './template-limits'
+
+const SEARCH_DEBOUNCE_MS = 300
 
 type TemplatePickerProps = {
   // Copies the template into the message box
@@ -16,15 +24,44 @@ type TemplatePickerProps = {
 }
 
 // "Templates" button next to a message box. Every state has a next step:
-// loading, error with retry, empty with a link, and the list.
+// loading, error with retry, empty with a link, no match with a clear
+// button, and the list with Load more.
 export default function TemplatePicker({ onPick, className }: TemplatePickerProps) {
   const [open, setOpen] = useState(false)
+  const [searchInput, setSearchInput] = useState('')
+  const [search, setSearch] = useState('')
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [searchInput])
+
   // Loads on first open, so a message box costs no request
-  const { data: templates, isPending, isError, refetch, isFetching } =
-    useMessageTemplates({ enabled: open })
+  const {
+    data,
+    isPending,
+    isError,
+    refetch,
+    isFetching,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useMessageTemplatePages({ search, limit: PICKER_PAGE_SIZE }, { enabled: open })
+  const templates = data?.pages.flatMap((page) => page.data) ?? []
+
+  const clearSearch = () => {
+    setSearchInput('')
+    setSearch('')
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) clearSearch()
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           type='button'
@@ -38,6 +75,20 @@ export default function TemplatePicker({ onPick, className }: TemplatePickerProp
         </Button>
       </PopoverTrigger>
       <PopoverContent align='start' className='w-80 p-0'>
+        <div className='relative border-b border-border p-2'>
+          <Search
+            className='pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground'
+            aria-hidden
+          />
+          <Input
+            value={searchInput}
+            maxLength={MAX_TEMPLATE_NAME}
+            placeholder='Search templates'
+            aria-label='Search templates'
+            className='h-8 pl-7 text-sm'
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+        </div>
         <div className='max-h-72 overflow-y-auto p-1'>
           {isPending ? (
             <p className='flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground'>
@@ -56,6 +107,15 @@ export default function TemplatePicker({ onPick, className }: TemplatePickerProp
               >
                 <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
                 Try again
+              </Button>
+            </div>
+          ) : templates.length === 0 && search ? (
+            <div className='space-y-2 px-3 py-4'>
+              <p className='text-sm text-muted-foreground'>
+                No templates match &quot;{search}&quot;.
+              </p>
+              <Button type='button' variant='outline' size='sm' onClick={clearSearch}>
+                Clear search
               </Button>
             </div>
           ) : templates.length === 0 ? (
@@ -83,6 +143,21 @@ export default function TemplatePicker({ onPick, className }: TemplatePickerProp
                   </button>
                 </li>
               ))}
+              {hasNextPage && (
+                <li className='px-2 py-1'>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    className='w-full'
+                    disabled={isFetchingNextPage}
+                    onClick={() => void fetchNextPage()}
+                  >
+                    {isFetchingNextPage && <Spinner size='sm' className='mr-2' />}
+                    {isFetchingNextPage ? 'Loading...' : 'Load more'}
+                  </Button>
+                </li>
+              )}
             </ul>
           )}
         </div>

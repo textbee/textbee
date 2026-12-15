@@ -1,3 +1,7 @@
+import { deriveBillingState } from '@/lib/billing'
+import { PLAN_TIERS } from '@/lib/plans'
+import type { Plan, Subscription } from '@/lib/api'
+
 // Same limits as the API (POST /gateway/templates). MAX_TEMPLATES applies
 // when the plan sets no template limit.
 export const MAX_TEMPLATES = 1000
@@ -5,6 +9,10 @@ export const MAX_TEMPLATE_NAME = 60
 export const MAX_TEMPLATE_BODY = 1600
 
 export const TEMPLATES_PATH = '/dashboard/messaging/templates'
+
+// Rows per request on the Templates tab and in the picker
+export const TEMPLATES_PAGE_SIZE = 25
+export const PICKER_PAGE_SIZE = 20
 
 export const EMPTY_TEMPLATES_TEXT =
   'No templates yet. Save a message as a template to reuse it.'
@@ -60,4 +68,25 @@ export function countLabel(length: number, max: number): string {
 export function usageLabel(useCount: number): string {
   if (!useCount) return 'Not used yet'
   return `Used ${useCount.toLocaleString('en-US')} ${useCount === 1 ? 'time' : 'times'}`
+}
+
+/**
+ * Whether a bigger self-serve plan allows more templates than this limit,
+ * the same rule as the API. Until the plans load, no upgrade is offered.
+ */
+export function templateUpgradeAvailable(
+  subscription: Subscription | undefined,
+  plans: Plan[] | undefined,
+  limit: number | undefined
+): boolean {
+  const { cap, planLimit } = templateCap(limit)
+  if (!planLimit) return false
+  const { upgradeTier } = deriveBillingState(subscription)
+  if (!upgradeTier) return false
+  const bigger = PLAN_TIERS.slice(PLAN_TIERS.indexOf(upgradeTier)).map((tier) => tier.id)
+  return (plans ?? []).some((plan) => {
+    if (!bigger.includes(plan.name?.toLowerCase() ?? '')) return false
+    const allows = plan.templateLimit ?? -1
+    return allows === -1 || allows > cap
+  })
 }
