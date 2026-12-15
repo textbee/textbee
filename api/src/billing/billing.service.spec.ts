@@ -2955,6 +2955,17 @@ describe('BillingService - webhook limit', () => {
     else process.env.MAX_WEBHOOKS_PER_USER = originalEnv
   })
 
+  it.each([
+    ['no subscription', null, true],
+    ['free', { plan: { name: 'free' } }, true],
+    ['Pro', { plan: { name: 'pro' } }, true],
+    ['Scale, the top plan', { plan: { name: 'scale' } }, false],
+    ['a custom plan', { plan: { name: 'custom-acme' } }, false],
+  ])('says whether %s has a bigger self-serve plan', async (_, subscription, expected) => {
+    subscribed(subscription as any)
+    expect(await service.hasSelfServeUpgrade(String(userId))).toBe(expected)
+  })
+
   describe('the next plan for more devices', () => {
     const plans = [
       { name: 'scale', deviceLimit: 15 },

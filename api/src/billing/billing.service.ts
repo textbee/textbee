@@ -1146,6 +1146,18 @@ export class BillingService {
   }
 
   /**
+   * Whether a bigger self-serve plan exists for this account: free and Pro
+   * can move up, Scale (the top plan) and custom plans cannot.
+   */
+  async hasSelfServeUpgrade(userId: string): Promise<boolean> {
+    const subscription = await this.subscriptionModel
+      .findOne({ user: new Types.ObjectId(userId), isActive: true })
+      .populate('plan')
+    const current = (subscription?.plan as Plan | undefined)?.name ?? 'free'
+    return current === 'free' || current === 'pro'
+  }
+
+  /**
    * The next plan with room for one more than these active devices, or null:
    * none is big enough, the plan is a custom one, or a payment is due first.
    */
