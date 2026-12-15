@@ -12,6 +12,7 @@ import { resolveSendDelaySeconds } from '../queue/dispatch-pacing'
 import { BulkJob } from './schemas/bulk-job.schema'
 import { BulkJobRow } from './schemas/bulk-job-row.schema'
 import { renderTemplate } from './bulk-template'
+import { MAX_MESSAGE_BYTES, messageByteLength } from '../message-size'
 import { BulkJobsService, DEVICE_GONE, ROWS_GONE } from './bulk-jobs.service'
 import {
   BULK_JOBS_QUEUE,
@@ -165,6 +166,29 @@ export class BulkJobsProcessor {
 
     const smsIds = await this.assignSmsIds(rows)
     const last = rows[rows.length - 1]._id
+    // The rows call rejects a row whose message is too long. A stored row
+    // that is too long anyway is left out, and the rest go on.
+    const messages = rows.flatMap((row) => {
+      const message = renderTemplate(
+        job.messageTemplate,
+        row.vars,
+        MAX_MESSAGE_BYTES,
+      )
+      if (messageByteLength(message, MAX_MESSAGE_BYTES) <= MAX_MESSAGE_BYTES) {
+        return [
+          {
+            smsId: smsIds.get(String(row._id)),
+            recipient: row.phone,
+            contactNumber: row.contactNumber,
+            message,
+          },
+        ]
+      }
+      this.logger.error(
+        `Bulk job ${job._id} row ${row._id} left out: message too long`,
+      )
+      return []
+    })
     let queued: number
     try {
       queued = await this.gatewayService.queueBulkJobMessages({
@@ -177,12 +201,7 @@ export class BulkJobsProcessor {
           (job.queuedRows ?? 0) *
           resolveSendDelaySeconds(sender.device.smsSendDelaySeconds) *
           1000,
-        messages: rows.map((row) => ({
-          smsId: smsIds.get(String(row._id)),
-          recipient: row.phone,
-          contactNumber: row.contactNumber,
-          message: renderTemplate(job.messageTemplate, row.vars),
-        })),
+        messages,
       })
     } catch (error) {
       // Rows stored before the error are counted, so an ended job shows
