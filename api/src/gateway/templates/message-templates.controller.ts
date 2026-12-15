@@ -1,0 +1,142 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Request,
+  UseGuards,
+} from '@nestjs/common'
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiSecurity,
+  ApiTags,
+} from '@nestjs/swagger'
+import { AuthGuard } from '../../auth/guards/auth.guard'
+import {
+  MAX_BODY_LENGTH,
+  MAX_NAME_LENGTH,
+  MAX_TEMPLATES,
+  MessageTemplatesService,
+  TEMPLATE_ERRORS,
+} from './message-templates.service'
+import {
+  CreateMessageTemplateInputDTO,
+  MessageTemplateListResponseDTO,
+  MessageTemplateResponseDTO,
+  UpdateMessageTemplateInputDTO,
+} from './message-template.dto'
+
+const TEMPLATE_ID_PARAM = {
+  name: 'id',
+  description: 'Template id, from GET /gateway/templates.',
+} as const
+
+const UNAUTHORIZED_RESPONSE = {
+  status: 401,
+  description: 'Missing, invalid, or revoked API key.',
+} as const
+const NOT_FOUND_RESPONSE = {
+  status: 404,
+  description: `No template with that id on your account: {"message":"${TEMPLATE_ERRORS.notFound}"}.`,
+} as const
+const NAME_TAKEN_RESPONSE = {
+  status: 409,
+  description: `You already have a template with this name: {"message":"${TEMPLATE_ERRORS.nameTaken}"}.`,
+} as const
+const LENGTHS = `name is not 1 to ${MAX_NAME_LENGTH} characters, or body is not 1 to ${MAX_BODY_LENGTH.toLocaleString('en-US')} characters`
+
+@ApiTags('gateway')
+@ApiBearerAuth()
+@ApiSecurity('x-api-key')
+@Controller('gateway/templates')
+@UseGuards(AuthGuard)
+export class MessageTemplatesController {
+  constructor(private readonly templates: MessageTemplatesService) {}
+
+  @ApiOperation({
+    summary: 'List message templates',
+    description:
+      'Your saved message templates, the last used first. Send one with templateId on POST /gateway/send-sms or POST /gateway/bulk-jobs.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The templates.',
+    type: MessageTemplateListResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @Get()
+  async list(@Request() req) {
+    return this.templates.list(req.user)
+  }
+
+  @ApiOperation({
+    summary: 'Create a message template',
+    description: `Saves a message text to reuse. An account holds up to ${MAX_TEMPLATES} templates, on every plan.`,
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'The template was saved.',
+    type: MessageTemplateResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: `${LENGTHS}, or the account already has ${MAX_TEMPLATES} templates: {"message":"${TEMPLATE_ERRORS.limitReached}"}.`,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NAME_TAKEN_RESPONSE)
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  async create(@Request() req, @Body() body: CreateMessageTemplateInputDTO) {
+    return this.templates.create(req.user, body)
+  }
+
+  @ApiOperation({
+    summary: 'Update a message template',
+    description:
+      'Changes the name, the text, or both. Fields you omit keep their value. Sends made before the change keep their text.',
+  })
+  @ApiParam(TEMPLATE_ID_PARAM)
+  @ApiResponse({
+    status: 200,
+    description: 'The template after the change.',
+    type: MessageTemplateResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: `${LENGTHS}, or neither name nor body was sent.`,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @ApiResponse(NAME_TAKEN_RESPONSE)
+  @Patch(':id')
+  async update(
+    @Request() req,
+    @Param('id') id: string,
+    @Body() body: UpdateMessageTemplateInputDTO,
+  ) {
+    return this.templates.update(req.user, id, body)
+  }
+
+  @ApiOperation({
+    summary: 'Delete a message template',
+    description:
+      'Deletes the template. Messages already sent with it and bulk jobs already created with it are not changed.',
+  })
+  @ApiParam(TEMPLATE_ID_PARAM)
+  @ApiResponse({ status: 204, description: 'The template was deleted.' })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(NOT_FOUND_RESPONSE)
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async remove(@Request() req, @Param('id') id: string) {
+    await this.templates.remove(req.user, id)
+  }
+}

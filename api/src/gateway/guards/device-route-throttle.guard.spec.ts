@@ -21,6 +21,7 @@ import { UsersService } from '../../users/users.service'
 import { setPlatformValues } from '../app-settings'
 import { GatewayController } from '../gateway.controller'
 import { GatewayService } from '../gateway.service'
+import { MessageTemplatesService } from '../templates/message-templates.service'
 import {
   DEVICE_ROUTE_IP_LIMIT,
   DEVICE_ROUTE_LIMIT,
@@ -160,6 +161,7 @@ describe('device route request limits', () => {
       providers: [
         { provide: APP_GUARD, useClass: ThrottlerByIpGuard },
         { provide: getModelToken(IdempotencyKey.name), useValue: {} },
+        { provide: MessageTemplatesService, useValue: {} },
         {
           provide: GatewayService,
           useValue: {

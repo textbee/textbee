@@ -54,6 +54,12 @@ import { BULK_JOBS_QUEUE, BulkJobsService } from './bulk-jobs/bulk-jobs.service'
 import { BulkJobsProcessor } from './bulk-jobs/bulk-jobs.processor'
 import { BulkJobsTask } from './bulk-jobs/bulk-jobs.task'
 import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
+import {
+  MessageTemplate,
+  MessageTemplateSchema,
+} from './templates/message-template.schema'
+import { MessageTemplatesController } from './templates/message-templates.controller'
+import { MessageTemplatesService } from './templates/message-templates.service'
 
 @Module({
   imports: [
@@ -89,6 +95,7 @@ import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
       { name: BulkJobRow.name, schema: BulkJobRowSchema },
       { name: Conversation.name, schema: ConversationSchema },
       { name: ConversationRepair.name, schema: ConversationRepairSchema },
+      { name: MessageTemplate.name, schema: MessageTemplateSchema },
     ]),
     BullModule.registerQueue({ name: BULK_JOBS_QUEUE }),
     BullModule.registerQueueAsync({
@@ -124,7 +131,12 @@ import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
     forwardRef(() => DeviceAlertsModule),
     ConfigModule,
   ],
-  controllers: [GatewayController, BulkJobsController, ConversationsController],
+  controllers: [
+    GatewayController,
+    BulkJobsController,
+    ConversationsController,
+    MessageTemplatesController,
+  ],
   providers: [
     GatewayService,
     ConversationsService,
@@ -141,6 +153,7 @@ import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
     BulkJobsProcessor,
     BulkJobsTask,
     BulkWaveControl,
+    MessageTemplatesService,
   ],
   exports: [
     MongooseModule,
