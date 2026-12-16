@@ -147,6 +147,12 @@ function packageOf(entry: { appPackage?: string | null } | undefined): string {
   return entry?.appPackage || ORIGINAL_APP_PACKAGE
 }
 
+// The key holds no package, so an entry of another app can leave it the same.
+// This makes a write that was decided before that entry match nothing.
+function noNewerEntry(last: Partial<AppVersionHistoryEntry>) {
+  return { 'appVersionHistory.firstSeenAt': { $not: { $gt: last.firstSeenAt } } }
+}
+
 /** Decides what one request does to the device's app version history; seen means the main write sets appVersionLastSeenAt. */
 export function appVersionHistoryChange(
   device: AppVersionHistoryDevice,
@@ -201,12 +207,7 @@ export function appVersionHistoryChange(
   const filter = {
     _id: device._id,
     appVersionKey: storedKey !== undefined ? storedKey : { $exists: false },
-    // The key holds no package and stays the same here, so this keeps two
-    // requests at once from both adding an entry
-    ...(packageChanged &&
-      key === storedKey && {
-        'appVersionHistory.firstSeenAt': { $not: { $gt: last.firstSeenAt } },
-      }),
+    ...(packageChanged && key === storedKey && noNewerEntry(last)),
   }
   const installSource =
     installer === NO_INSTALLER_FIELD ? 'unknown' : installSourceFor(installer)
@@ -241,7 +242,7 @@ export function appVersionHistoryChange(
       kind: 'complete',
       seen: true,
       fields,
-      filter,
+      filter: { ...filter, ...noNewerEntry(last) },
       update: [{ $set: { appVersionHistory: patchNewest(patch), ...deviceSet(fields, installerReported, now) } }],
     }
   }
@@ -261,6 +262,7 @@ export function appVersionHistoryChange(
     ...(versionName !== undefined && { versionName }),
     installSource,
     ...(installer !== NO_INSTALLER_FIELD && { installerPackage: installer }),
+    // Not known counts as none: the update call of older builds names no package
     ...(report.appPackage && { appPackage: report.appPackage }),
     ...(report.appLastUpdateTime && { installedAt: report.appLastUpdateTime }),
     firstSeenAt: now,

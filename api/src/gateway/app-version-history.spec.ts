@@ -461,7 +461,14 @@ describe('appVersionHistoryChange', () => {
           installerPackage: PLAY,
           initiatingPackage: 'com.android.chrome',
         },
-        filter: { _id: 'd1', appVersionKey: KEY_22_NO_INSTALLER },
+        filter: {
+          _id: 'd1',
+          appVersionKey: KEY_22_NO_INSTALLER,
+          // An entry added meanwhile by another app stays as it is
+          'appVersionHistory.firstSeenAt': {
+            $not: { $gt: new Date('2026-01-01T00:00:00.000Z') },
+          },
+        },
         update: [
           {
             $set: {
