@@ -97,11 +97,15 @@ export function limitReachedError(
     count > limit
       ? `They all still work. To add a new one, delete ${count - limit + 1}`
       : 'Delete one'
+  // With a limit of 0, deleting never makes room
+  const noneAllowed = `${allows}${count ? ' They all still work.' : ''} To add one, ${canUpgrade ? 'upgrade your plan or ' : ''}contact support@textbee.dev for a higher limit.`
   const message = !planLimit
     ? `You have reached the maximum of ${limit.toLocaleString('en-US')} ${templates}. Delete a template or contact support@textbee.dev.`
-    : canUpgrade
-      ? `${allows} ${makeRoom}, upgrade your plan, or contact support@textbee.dev for a higher limit.`
-      : `${allows} ${makeRoom} or contact support@textbee.dev for a higher limit.`
+    : limit === 0
+      ? noneAllowed
+      : canUpgrade
+        ? `${allows} ${makeRoom}, upgrade your plan, or contact support@textbee.dev for a higher limit.`
+        : `${allows} ${makeRoom} or contact support@textbee.dev for a higher limit.`
   return new HttpException(
     {
       message,

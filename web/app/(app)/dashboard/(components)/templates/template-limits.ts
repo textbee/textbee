@@ -56,6 +56,13 @@ export function limitReachedText(
   const { cap, planLimit } = templateCap(limit)
   if (!planLimit) return LIMIT_REACHED_TEXT
   const allows = `Your plan allows up to ${cap} ${templatesWord(cap)} and you have ${count}.`
+  // With a limit of 0, deleting never makes room
+  if (cap === 0) {
+    const works = count ? ' They all still work.' : ''
+    return canUpgrade
+      ? `${allows}${works} To add one, upgrade your plan.`
+      : `${allows}${works} To add one, contact support@textbee.dev for a higher limit.`
+  }
   if (count > cap) {
     const toDelete = count - cap + 1
     return canUpgrade

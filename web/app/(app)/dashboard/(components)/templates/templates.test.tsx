@@ -196,9 +196,21 @@ describe('Templates page', () => {
       expect(Boolean(screen.queryByRole('link', { name: 'Upgrade plan' }))).toBe(upgrade)
 
       await userEvent.click(screen.getByRole('button', { name: /New template/ }))
-      expect(within(await screen.findByRole('dialog')).getByText(text)).toBeTruthy()
+      const dialog = await screen.findByRole('dialog')
+      expect(await within(dialog).findByText(text)).toBeTruthy()
     }
   )
+
+  it('with a limit of 0 does not suggest deleting templates', async () => {
+    onTemplateLimit(0)
+    serveList(many(2))
+    render(<MessageTemplates />, { wrapper: TestProviders })
+    expect(
+      await screen.findByText(
+        'Your plan allows up to 0 templates and you have 2. They all still work. To add one, upgrade your plan.'
+      )
+    ).toBeTruthy()
+  })
 
   it('at the plan limit keeps New template on and offers an upgrade', async () => {
     onTemplateLimit(1)

@@ -224,6 +224,25 @@ describe('MessageTemplatesService', () => {
       },
     )
 
+    it.each([
+      [2, 'you have 2. They all still work. To add one,'],
+      [0, 'you have 0. To add one,'],
+    ])(
+      'with a limit of 0 and %i templates does not suggest deleting',
+      async (count, text) => {
+        planLimit(0)
+        for (let i = 0; i < count; i++) {
+          model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
+        }
+        const { body } = await failure(
+          service.create(user, { name: 'New', body: 'Hi' }),
+        )
+        expect((body as any).message).toBe(
+          `Your plan allows up to 0 templates and ${text} upgrade your plan or contact support@textbee.dev for a higher limit.`,
+        )
+      },
+    )
+
     it('uses an explicit plan limit above the cap exactly as set', async () => {
       planLimit(MAX_TEMPLATES + 500)
       for (let i = 0; i < MAX_TEMPLATES; i++) {
