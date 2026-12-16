@@ -1,4 +1,5 @@
 import * as http from 'http'
+import * as net from 'net'
 import { AddressInfo } from 'net'
 import { WebhookService } from './webhook.service'
 
@@ -84,7 +85,7 @@ const setup = () => {
   jest
     .spyOn(service as any, 'validateDeliveryUrl')
     .mockImplementation(() => undefined)
-  return { service, notif }
+  return { service, notif, webhookSubscriptionModel }
 }
 
 describe('webhook delivery response body cap', () => {
@@ -176,7 +177,7 @@ describe('webhook delivery response body cap', () => {
     expect(notif.responseBody).toBe('{"error":"bad"}')
   })
 
-  it('aborts a never-ending slow drip at the deadline and retries it', async () => {
+  it('stops reading a 2xx that drips its body at the deadline and counts it delivered', async () => {
     // Below the 10 second floor, so the floor applies.
     process.env.WEBHOOK_DELIVERY_TIMEOUT_MS = '1000'
     let drip: NodeJS.Timeout | undefined
@@ -195,10 +196,95 @@ describe('webhook delivery response body cap', () => {
 
     expect(elapsed).toBeGreaterThanOrEqual(9500)
     expect(elapsed).toBeLessThan(13000)
-    expect(notif.deliveredAt).toBeUndefined()
-    expect(notif.httpStatusCode).toBeUndefined()
-    expect(notif.errorType).toBe('retryable')
-    expect(notif.responseBody).toBe('timeout of 10000ms exceeded')
-    expect(notif.nextDeliveryAttemptAt).toBeInstanceOf(Date)
+    expect(notif.deliveredAt).toBeInstanceOf(Date)
+    expect(notif.httpStatusCode).toBe(200)
+    expect(notif.responseBody).toBe('')
+    expect(notif.errorType).toBeUndefined()
   }, 20000)
+
+  it('aborts a response whose headers drip at the deadline and retries it', async () => {
+    process.env.WEBHOOK_DELIVERY_TIMEOUT_MS = '1000'
+    const sockets = new Set<net.Socket>()
+    const dripServer = net.createServer((socket) => {
+      sockets.add(socket)
+      socket.on('error', () => undefined)
+      socket.write('HTTP/1.1 200 OK\r\nX-Slow: ')
+      const drip = setInterval(() => socket.write('a'), 500)
+      socket.on('close', () => clearInterval(drip))
+    })
+    await new Promise<void>((resolve) =>
+      dripServer.listen(0, '127.0.0.1', resolve),
+    )
+    const port = (dripServer.address() as AddressInfo).port
+    const { service, notif, webhookSubscriptionModel } = setup()
+    webhookSubscriptionModel.findById.mockResolvedValue({
+      ...(await webhookSubscriptionModel.findById()),
+      deliveryUrl: `http://127.0.0.1:${port}/hook`,
+    })
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    try {
+      const started = Date.now()
+      await service.attemptWebhookDelivery('wn_1')
+      const elapsed = Date.now() - started
+
+      expect(elapsed).toBeGreaterThanOrEqual(9500)
+      expect(elapsed).toBeLessThan(13000)
+      expect(notif.deliveredAt).toBeUndefined()
+      expect(notif.httpStatusCode).toBeUndefined()
+      expect(notif.errorType).toBe('retryable')
+      expect(notif.responseBody).toBe('timeout of 10000ms exceeded')
+      expect(notif.nextDeliveryAttemptAt).toBeInstanceOf(Date)
+      expect(log.mock.calls.at(-1)?.[0]).toMatch(
+        /message: timeout of 10000ms exceeded$/,
+      )
+    } finally {
+      for (const socket of sockets) socket.destroy()
+      await new Promise<void>((resolve) => dripServer.close(() => resolve()))
+    }
+  }, 20000)
+
+  it('counts a 2xx whose connection resets mid-body as delivered', async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/plain',
+        'Content-Length': '5000',
+      })
+      res.write('partial', () => res.socket?.destroy())
+    }
+    const { service, notif } = setup()
+
+    await service.attemptWebhookDelivery('wn_1')
+
+    expect(notif.deliveredAt).toBeInstanceOf(Date)
+    expect(notif.httpStatusCode).toBe(200)
+    expect(notif.errorType).toBeUndefined()
+    expect(notif.responseBody).toBe('')
+  })
+
+  it('keeps whole chars when the read stops inside a multi-byte char', async () => {
+    // 2 + 3n bytes never lands on the 4,000 byte read size, so the read cuts a char.
+    handler = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('ab' + '€'.repeat(5000))
+    }
+    const { service, notif } = setup()
+
+    await service.attemptWebhookDelivery('wn_1')
+
+    expect(notif.responseBody).toBe('ab' + '€'.repeat(998))
+    expect(notif.responseBody).not.toContain('\uFFFD')
+  })
+
+  it('strips a leading UTF-8 BOM before parsing JSON', async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end('\uFEFF{ "ok": true }')
+    }
+    const { service, notif } = setup()
+
+    await service.attemptWebhookDelivery('wn_1')
+
+    expect(notif.responseBody).toBe('{"ok":true}')
+  })
 })

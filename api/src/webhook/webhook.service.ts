@@ -107,7 +107,10 @@ async function responseBodyText(
   }
   if (!isReadable(data)) return serialize(data)
 
-  const { text, complete } = await readBodyHead(data, signal, timeoutMessage)
+  const head = await readBodyHead(data, signal, timeoutMessage)
+  const { complete } = head
+  // axios strips a leading UTF-8 BOM before parsing.
+  const text = head.text.replace(/^\uFEFF/, '')
   if (!complete || text === '') return serialize(text)
   try {
     return serialize(JSON.parse(text))
@@ -1160,13 +1163,14 @@ export class WebhookService {
         httpsAgent: this.deliveryHttpsAgent,
       })
 
+      httpStatusCode = response.status
+      // The receiver accepted the event, so a body that fails to arrive stores as empty.
       responseBody = await responseBodyText(
         response.data,
         deadline,
         timeoutMessage,
         false,
-      )
-      httpStatusCode = response.status
+      ).catch(() => '')
 
       webhookNotification.deliveryAttemptCount += 1
       webhookNotification.lastDeliveryAttemptAt = now
@@ -1186,6 +1190,8 @@ export class WebhookService {
         },
       )
     } catch (e) {
+      const errorMessage =
+        !e.response && deadline.aborted ? timeoutMessage : e.message
       // Classify error type
       if (e.response?.status) {
         httpStatusCode = e.response.status
@@ -1206,8 +1212,7 @@ export class WebhookService {
       } else {
         // Network/timeout errors are retryable
         errorType = 'retryable'
-        const message = deadline.aborted ? timeoutMessage : e.message
-        responseBody = message?.substring(0, 1000)
+        responseBody = errorMessage?.substring(0, 1000)
       }
 
       webhookNotification.deliveryAttemptCount += 1
@@ -1242,7 +1247,7 @@ export class WebhookService {
       )
 
       console.log(
-        `Failed to deliver webhook notification: ID ${webhookNotification._id}, status code: ${httpStatusCode}, error type: ${errorType}, message: ${e.message}`,
+        `Failed to deliver webhook notification: ID ${webhookNotification._id}, status code: ${httpStatusCode}, error type: ${errorType}, message: ${errorMessage}`,
       )
     }
   }
