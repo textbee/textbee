@@ -3824,7 +3824,7 @@ export class GatewayService {
         versionName: input.appVersionName,
         ...cleanAppInstallReport(input, now),
         useStoredVersion: true,
-        appPackage: phone.appPackage,
+        appPackage: phone.appPackage ?? null,
       },
       now,
     )

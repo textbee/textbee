@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
@@ -25,8 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +56,9 @@ import com.vernu.sms.ui.onboarding.TRY_AGAIN
 import com.vernu.sms.ui.theme.Orange600
 import com.vernu.sms.ui.theme.StatusColors
 import kotlinx.coroutines.delay
+
+// How long the copy button says that the code is copied
+private const val COPIED_SHOWN_MS = 2_000L
 
 @Composable
 fun SignInScreen(
@@ -260,9 +266,15 @@ private fun CodeBox(state: SignInState) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                    .padding(start = 16.dp, top = 20.dp, end = 16.dp)
             )
         }
+        CopyCodeButton(
+            code = state.displayCode,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(vertical = 4.dp)
+        )
         HorizontalDivider(color = colors.outline)
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -303,6 +315,40 @@ private fun CodeBox(state: SignInState) {
                 )
             }
         }
+    }
+}
+
+// For a browser on this phone that asks for the code. The button says when it is copied.
+@Composable
+private fun CopyCodeButton(code: String, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboardManager.current
+    // Counts the taps, so a second tap starts the time again
+    var taps by remember(code) { mutableIntStateOf(0) }
+    var copied by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(code, taps) {
+        if (taps == 0) return@LaunchedEffect
+        copied = true
+        delay(COPIED_SHOWN_MS)
+        copied = false
+    }
+    TextButton(
+        onClick = {
+            clipboard.setText(AnnotatedString(code))
+            taps++
+        },
+        modifier = modifier
+    ) {
+        Icon(
+            if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = if (copied) "Copied" else "Copy code",
+            // Screen readers say "Copied", but not the change back
+            modifier = Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite }
+        )
     }
 }
 

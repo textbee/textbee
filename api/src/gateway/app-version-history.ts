@@ -17,6 +17,9 @@ const MAX_VERSION_NAME_LENGTH = 255
 const MIN_UPDATE_TIME_MS = Date.UTC(2008, 0, 1)
 const MAX_UPDATE_TIME_DRIFT_MS = 24 * 60 * 60 * 1000
 
+// The package of entries and app builds that name none
+const ORIGINAL_APP_PACKAGE = 'com.vernu.sms'
+
 // The newest entries a device load needs for the rules below
 export const APP_VERSION_HISTORY_PROJECTION = {
   '+appVersionKey': 1,
@@ -28,7 +31,7 @@ export type AppVersionHistoryEntry = {
   versionName?: string
   installSource: InstallSource
   installerPackage?: string
-  // Package name of the app; absent for the original package
+  // Package name of the app; absent when the app sent none, so it ran the original package
   appPackage?: string
   installedAt?: Date
   firstSeenAt: Date
@@ -47,8 +50,9 @@ export type AppVersionReport = AppInstallReport & {
   versionName?: unknown
   // A heartbeat that reports no version may start the history from the stored version
   useStoredVersion?: boolean
-  // Package name from the request header; kept on a new entry only
-  appPackage?: string
+  // Package name from the request header. null: the app sent none, so it runs
+  // the original package. Absent: the package is not known from this request.
+  appPackage?: string | null
 }
 
 export type AppVersionHistoryDevice = {
@@ -139,6 +143,16 @@ function entryKey(entry: Partial<AppVersionHistoryEntry>): string {
   return `${entry.versionCode}|${entry.versionName ?? ''}|${installer}`
 }
 
+function packageOf(entry: { appPackage?: string | null } | undefined): string {
+  return entry?.appPackage || ORIGINAL_APP_PACKAGE
+}
+
+// The key holds no package, so an entry of another app can leave it the same.
+// This makes a write that was decided before that entry match nothing.
+function noNewerEntry(last: Partial<AppVersionHistoryEntry>) {
+  return { 'appVersionHistory.firstSeenAt': { $not: { $gt: last.firstSeenAt } } }
+}
+
 /** Decides what one request does to the device's app version history; seen means the main write sets appVersionLastSeenAt. */
 export function appVersionHistoryChange(
   device: AppVersionHistoryDevice,
@@ -171,18 +185,29 @@ export function appVersionHistoryChange(
     seeded = true
   }
 
-  // No installer field keeps the installer of the current key
+  const history = device.appVersionHistory ?? []
+  const last = history[history.length - 1]
+  const previous = history[history.length - 2]
+  const samePackage = (entry: typeof last) =>
+    report.appPackage === undefined || packageOf(entry) === packageOf(report)
+  const packageChanged = storedKey !== undefined && !!last && !samePackage(last)
+
+  // No installer field keeps the installer of the current key, unless it
+  // belongs to another app
   const installerReported = report.installerPackage !== undefined
   const storedInstaller =
-    storedKey !== undefined ? installerOfKey(storedKey) : NO_INSTALLER_FIELD
+    storedKey !== undefined && !packageChanged
+      ? installerOfKey(storedKey)
+      : NO_INSTALLER_FIELD
   const installer = installerReported ? report.installerPackage : storedInstaller
   const key = `${versionCode}|${versionName ?? ''}|${installer}`
 
-  if (key === storedKey) return { kind: 'none', seen: true }
+  if (key === storedKey && !packageChanged) return { kind: 'none', seen: true }
 
   const filter = {
     _id: device._id,
     appVersionKey: storedKey !== undefined ? storedKey : { $exists: false },
+    ...(packageChanged && key === storedKey && noNewerEntry(last)),
   }
   const installSource =
     installer === NO_INSTALLER_FIELD ? 'unknown' : installSourceFor(installer)
@@ -196,13 +221,10 @@ export function appVersionHistoryChange(
       }),
   }
 
-  const history = device.appVersionHistory ?? []
-  const last = history[history.length - 1]
-  const previous = history[history.length - 2]
-
   // The installer of the newest version arrives after the version itself
   if (
     installerReported &&
+    !packageChanged &&
     storedKey !== undefined &&
     storedInstaller === NO_INSTALLER_FIELD &&
     last?.installSource === 'unknown' &&
@@ -220,7 +242,7 @@ export function appVersionHistoryChange(
       kind: 'complete',
       seen: true,
       fields,
-      filter,
+      filter: { ...filter, ...noNewerEntry(last) },
       update: [{ $set: { appVersionHistory: patchNewest(patch), ...deviceSet(fields, installerReported, now) } }],
     }
   }
@@ -229,6 +251,7 @@ export function appVersionHistoryChange(
     storedKey !== undefined &&
     previous &&
     entryKey(previous) === key &&
+    samePackage(previous) &&
     isWithin(last?.firstSeenAt, now, APP_VERSION_FLAP_WINDOW_MS)
   ) {
     return { kind: 'flap', seen: false }
@@ -239,6 +262,7 @@ export function appVersionHistoryChange(
     ...(versionName !== undefined && { versionName }),
     installSource,
     ...(installer !== NO_INSTALLER_FIELD && { installerPackage: installer }),
+    // Not known counts as none: the update call of older builds names no package
     ...(report.appPackage && { appPackage: report.appPackage }),
     ...(report.appLastUpdateTime && { installedAt: report.appLastUpdateTime }),
     firstSeenAt: now,
@@ -264,7 +288,7 @@ export function appVersionHistoryChange(
               -MAX_APP_VERSION_HISTORY,
             ],
           },
-          ...deviceSet(fields, installerReported, now),
+          ...deviceSet(fields, installerReported || packageChanged, now),
         },
       },
     ],
@@ -291,7 +315,7 @@ function patchNewest(patch: Record<string, unknown>) {
 
 function deviceSet(
   fields: AppVersionFields,
-  installerReported: boolean,
+  newInstall: boolean,
   now: Date,
 ): Record<string, unknown> {
   const set: Record<string, unknown> = {
@@ -301,9 +325,11 @@ function deviceSet(
   }
   if (fields.installerPackage !== undefined) {
     set.installerPackage = { $literal: fields.installerPackage }
+  } else if (newInstall) {
+    set.installerPackage = '$$REMOVE'
   }
-  // A reported install replaces the initiating package of the previous one
-  if (installerReported) {
+  // A new install replaces the initiating package of the previous one
+  if (newInstall) {
     set.initiatingPackage =
       fields.initiatingPackage !== undefined
         ? { $literal: fields.initiatingPackage }
