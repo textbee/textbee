@@ -105,7 +105,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 
 ## Quick start
 
-You need an Android phone (Android 7.0 or newer) with a SIM card. The app is distributed as an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme), not through the Play Store.
+You need an Android phone (Android 7.0 or newer) with a SIM card. The app is an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
 
 1. Create an account at [textbee.dev](https://textbee.dev?ref=gh-readme).
 2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
@@ -630,9 +630,9 @@ Yes. Register as many devices as your plan allows and pass `deviceId` to choose 
 </details>
 
 <details>
-<summary><b>Is the app on the Play Store?</b></summary>
+<summary><b>How do I install the Android app?</b></summary>
 
-No. Download the APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme). The app needs SMS permissions that the Play Store restricts for this kind of app.
+Download the APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) and open it on your phone. The page shows each install step. If Android greys out the SMS permission, see the [SMS permission guide](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
 
 </details>
 
