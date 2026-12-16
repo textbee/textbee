@@ -178,6 +178,40 @@ describe('Templates page', () => {
     }
   )
 
+  it.each([
+    ['free', 'To add a new one, upgrade your plan or delete 3.', true],
+    [
+      'custom-acme',
+      'To add a new one, delete 3 or contact support@textbee.dev for a higher limit.',
+      false,
+    ],
+  ])(
+    'over the limit on the %s plan says the templates still work and how many to delete',
+    async (planName, next, upgrade) => {
+      onTemplateLimit(3, planName)
+      serveList(many(5))
+      render(<MessageTemplates />, { wrapper: TestProviders })
+      const text = `Your plan allows up to 3 templates and you have 5. They all still work. ${next}`
+      expect(await screen.findByText(text)).toBeTruthy()
+      expect(Boolean(screen.queryByRole('link', { name: 'Upgrade plan' }))).toBe(upgrade)
+
+      await userEvent.click(screen.getByRole('button', { name: /New template/ }))
+      const dialog = await screen.findByRole('dialog')
+      expect(await within(dialog).findByText(text)).toBeTruthy()
+    }
+  )
+
+  it('with a limit of 0 does not suggest deleting templates', async () => {
+    onTemplateLimit(0)
+    serveList(many(2))
+    render(<MessageTemplates />, { wrapper: TestProviders })
+    expect(
+      await screen.findByText(
+        'Your plan allows up to 0 templates and you have 2. They all still work. To add one, upgrade your plan.'
+      )
+    ).toBeTruthy()
+  })
+
   it('at the plan limit keeps New template on and offers an upgrade', async () => {
     onTemplateLimit(1)
     serveList([template()])
