@@ -1,7 +1,7 @@
 /**
  * Renders every mail template to HTML you can open in a browser.
  *
- * Mirrors what MailerModule actually does at send time, including the
+ * Mirrors what MailSender does at send time, including the
  * inline-css pass, so what you see here is what lands in the inbox. Without
  * this the only way to review an email was to send one.
  *
@@ -121,7 +121,7 @@ async function main() {
   for (const name of names) {
     const context = { currentYear: YEAR, ...(SAMPLES[name] ?? {}) }
     const html = renderTemplate(name, context)
-    // The adapter inlines CSS before sending, so the preview must too.
+    // MailSender inlines CSS before sending, so the preview must too.
     const inlined = await inlineCss(html, { url: ' ' })
     fs.writeFileSync(path.join(OUT_DIR, `${name}.html`), inlined)
     rendered.push(name)
