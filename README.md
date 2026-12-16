@@ -682,8 +682,10 @@ Contributions are welcome: bug fixes, features, docs, and translations. Look for
 ### Run it locally
 
 ```bash
-# API (needs MongoDB; the Docker Compose file starts one). Set JWT_SECRET in .env before the start
-cd api && cp .env.example .env && pnpm install && pnpm start:dev
+# API (needs MongoDB; the Docker Compose file starts one)
+cd api && cp .env.example .env
+# Set JWT_SECRET in .env, then:
+pnpm install && pnpm start:dev
 
 # Web dashboard
 cd web && cp .env.example .env && pnpm install && pnpm dev
