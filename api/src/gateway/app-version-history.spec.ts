@@ -268,6 +268,94 @@ describe('appVersionHistoryChange', () => {
       expect(change.kind).toBe('append')
       expect(change.entry).not.toHaveProperty('appPackage')
     })
+
+    describe('that changes while the version stays the same', () => {
+      const OTHER = 'com.example.app'
+      const same = { versionCode: 22, versionName: '2.10.0', installerPackage: PLAY }
+      const on = (...history: Record<string, unknown>[]) => ({
+        _id: 'd1',
+        createdAt: createdLongAgo,
+        appVersionKey: KEY_22,
+        appVersionHistory: history as any[],
+      })
+      const original = entry(22, '2.10.0', createdLongAgo)
+
+      it('adds an entry, once for requests at the same time', () => {
+        const change: any = appVersionHistoryChange(on(original), { ...same, appPackage: OTHER }, now)
+        expect(change.kind).toBe('append')
+        expect(change.entry).toMatchObject({ versionCode: 22, appPackage: OTHER, firstSeenAt: now })
+        expect(change.fields.appVersionKey).toBe(KEY_22)
+        expect(change.filter).toEqual({
+          _id: 'd1',
+          appVersionKey: KEY_22,
+          'appVersionHistory.firstSeenAt': { $not: { $gt: createdLongAgo } },
+        })
+      })
+
+      it('adds an entry when the app names no package any more', () => {
+        const change: any = appVersionHistoryChange(
+          on({ ...original, appPackage: OTHER }),
+          { ...same, appPackage: null },
+          now,
+        )
+        expect(change.kind).toBe('append')
+        expect(change.entry).not.toHaveProperty('appPackage')
+      })
+
+      it('reads no package as the original one', () => {
+        for (const [stored, sent] of [
+          [undefined, 'com.vernu.sms'],
+          ['com.vernu.sms', null],
+          [undefined, null],
+        ]) {
+          expect(
+            appVersionHistoryChange(on({ ...original, appPackage: stored }), { ...same, appPackage: sent }, now),
+          ).toEqual({ kind: 'none', seen: true })
+        }
+      })
+
+      it('adds nothing when the request does not tell the package', () => {
+        expect(
+          appVersionHistoryChange(on({ ...original, appPackage: OTHER }), same, now),
+        ).toEqual({ kind: 'none', seen: true })
+      })
+
+      it('adds nothing to a device without stored entries', () => {
+        expect(
+          appVersionHistoryChange(on(), { ...same, appPackage: OTHER }, now),
+        ).toEqual({ kind: 'none', seen: true })
+      })
+
+      it('counts a return to the previous package within a day', () => {
+        const recent = { ...entry(22, '2.10.0', new Date(now.getTime() - 60 * 1000)), appPackage: OTHER }
+        expect(
+          appVersionHistoryChange(on(original, recent), { ...same, appPackage: null }, now),
+        ).toEqual({ kind: 'flap', seen: false })
+      })
+
+      it('is not a return when only the version before is the same', () => {
+        const change: any = appVersionHistoryChange(
+          {
+            ...on(entry(21, '2.9.0', createdLongAgo), entry(22, '2.10.0', new Date(now.getTime() - 60 * 1000))),
+          },
+          { versionCode: 21, versionName: '2.9.0', installerPackage: PLAY, appPackage: OTHER },
+          now,
+        )
+        expect(change.kind).toBe('append')
+      })
+
+      it('adds an entry instead of completing the one of the other package', () => {
+        const change = appVersionHistoryChange(
+          {
+            ...on({ versionCode: 22, versionName: '2.10.0', installSource: 'unknown', firstSeenAt: createdLongAgo, seeded: false }),
+            appVersionKey: '22|2.10.0|~',
+          },
+          { ...same, appPackage: OTHER },
+          now,
+        )
+        expect(change.kind).toBe('append')
+      })
+    })
   })
 
   describe('a request without an installer field', () => {
