@@ -494,16 +494,19 @@ The complete guide, with every environment variable explained, is at [textbee.de
 ```bash
 git clone https://github.com/textbee/textbee.git
 cd textbee
+cp .env.example .env
 cp api/.env.example api/.env
 cp web/.env.example web/.env
 ```
 
-Fill in both `.env` files. The ones that matter first:
+Fill in the three `.env` files. The ones that matter first:
 
 | File | Variable | Value |
 |---|---|---|
-| `api/.env` | `MONGO_URI`, `MONGO_ROOT_USER`, `MONGO_ROOT_PASS` | Change the default user and password. The example URI already points at the `textbee-db` container |
-| `api/.env` | `JWT_SECRET` | A long random string |
+| `.env` | `MONGO_ROOT_USER`, `MONGO_ROOT_PASS` | The login of the MongoDB container. Set your own before the first start. Use letters and digits |
+| `api/.env` | `MONGO_URI` | The same user and password as in `.env`. The example URI already points at the `textbee-db` container |
+| `api/.env` | `JWT_SECRET` | Required. A long random string: run `openssl rand -hex 32` |
+| `api/.env`, `web/.env` | `CLOUDFLARE_TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Your own [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) keys. The example keys are for testing only |
 | `api/.env` | `APP_PUBLIC_URL` | The public URL of your dashboard. Used in emails and redirects. `FRONTEND_URL` is the older name and still works when `APP_PUBLIC_URL` is unset |
 | `api/.env` | `API_PUBLIC_URL` | The public URL of your API. Used in email links. Set it whenever `EMAIL_LINK_SECRET` is set, or unsubscribe links point to the hosted API |
 | `api/.env` | `EMAIL_LINK_SECRET` | A long random string that signs unsubscribe and checkout links in emails |
@@ -519,7 +522,25 @@ Then start everything:
 docker compose up -d
 ```
 
-This builds the API and web images from source and starts them with MongoDB, Redis, and an optional Mongo Express admin UI. The dashboard listens on port 3000 and the API on port 3001. Stop with `docker compose down`.
+This builds the API and web images from source and starts them with MongoDB and Redis. The dashboard listens on port 3000 and the API on port 3001. MongoDB (27018) and Redis (6379) accept connections only from the server itself. Stop with `docker compose down`.
+
+To browse the database, start the optional Mongo Express admin UI:
+
+```bash
+docker compose up -d --scale mongo-express=1
+```
+
+Open `http://localhost:8081` on the server and log in with `MONGO_ROOT_USER` and `MONGO_ROOT_PASS`. The next plain `docker compose up -d` stops it. To reach a local-only port from your computer, use an SSH tunnel: `ssh -L 8081:localhost:8081 your-server`.
+
+### Update an existing setup
+
+1. Run `git pull`. Compare the `.env.example` files with your `.env` files and add new variables. If the repository root has no `.env` file, copy `.env.example` and enter the MongoDB login that your database already has.
+2. Check `JWT_SECRET` in `api/.env`. The API does not start when it is empty or still has an example value. After you change it, users log in again. API keys and connected phones keep working. If phone sign-in is on and `DEVICE_LINK_SECRET` is empty, each phone shows a warning at its next sign-in.
+3. Run `docker compose up -d --build`.
+
+The update keeps your data and your MongoDB login. A changed `MONGO_ROOT_PASS` does not change the password of a database that already exists.
+
+If other machines connect to MongoDB, Redis or Mongo Express on your server, use an SSH tunnel for them after the update.
 
 ### Run without Docker
 
@@ -662,7 +683,9 @@ Contributions are welcome: bug fixes, features, docs, and translations. Look for
 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
-cd api && cp .env.example .env && pnpm install && pnpm start:dev
+cd api && cp .env.example .env
+# Set JWT_SECRET in .env, then:
+pnpm install && pnpm start:dev
 
 # Web dashboard
 cd web && cp .env.example .env && pnpm install && pnpm dev
@@ -688,7 +711,7 @@ textbee is built and maintained by [Nuver Labs](https://nuverlabs.com/?utm_sourc
 
 ## Security
 
-Do not open a public issue for a vulnerability. Email [contact@textbee.dev](mailto:contact@textbee.dev) with the details. See [SECURITY.md](SECURITY.md).
+Do not open a public issue for a vulnerability. [Report it privately on GitHub](https://github.com/textbee/textbee/security/advisories/new) or email [contact@textbee.dev](mailto:contact@textbee.dev). See [SECURITY.md](SECURITY.md).
 
 ## License
 

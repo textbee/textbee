@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/textbee/textbee/security/advisories/new
+    about: Please report vulnerabilities here, not in a public issue. Only you and the maintainers can see the report.
+  - name: Ask a question
+    url: https://textbee.dev/discord
+    about: Get help with setup and usage on Discord.

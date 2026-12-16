@@ -7,3 +7,6 @@
 .omc/
 # Rendered email previews (pnpm preview:emails)
 api/tmp/
+
+# Docker Compose settings
+/.env
