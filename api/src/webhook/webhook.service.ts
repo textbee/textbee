@@ -14,6 +14,7 @@ import {
 import axios from 'axios'
 import * as http from 'http'
 import * as https from 'https'
+import { Readable } from 'stream'
 import { lookup as dnsLookup } from 'dns'
 import { BlockList, isIP, LookupFunction } from 'net'
 import { Cron } from '@nestjs/schedule'
@@ -37,6 +38,83 @@ import { MonitoredJob, pingJob } from '../common/job-monitor'
 
 // Longer than the 60 second delivery timeout cap, so an attempt in flight keeps its claim.
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
+
+// Stored response body length. Reading 4 bytes per char always fills it from UTF-8.
+const RESPONSE_BODY_MAX_CHARS = 1000
+const RESPONSE_BODY_MAX_BYTES = 4 * RESPONSE_BODY_MAX_CHARS
+
+const isReadable = (data: unknown): data is Readable =>
+  !!data &&
+  typeof (data as Readable).on === 'function' &&
+  typeof (data as Readable).destroy === 'function'
+
+// Reads the start of a response body, then closes the stream. Rejects when the signal aborts first.
+function readBodyHead(
+  stream: Readable,
+  signal: AbortSignal,
+  timeoutMessage: string,
+): Promise<{ text: string; complete: boolean }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let done = false
+
+    const finish = (error?: Error, complete = false) => {
+      if (done) return
+      done = true
+      stream.off('data', onData)
+      stream.off('end', onEnd)
+      stream.off('error', onError)
+      signal.removeEventListener('abort', onAbort)
+      // Late errors from the closed stream must not crash the process.
+      stream.on('error', () => undefined)
+      stream.destroy()
+      if (error) return reject(error)
+      const head = Buffer.concat(chunks).subarray(0, RESPONSE_BODY_MAX_BYTES)
+      resolve({ text: head.toString('utf8'), complete })
+    }
+    const onData = (chunk: Buffer | string) => {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      chunks.push(buffer)
+      size += buffer.length
+      if (size >= RESPONSE_BODY_MAX_BYTES) finish()
+    }
+    const onEnd = () => finish(undefined, true)
+    const onError = (error: Error) => finish(error)
+    const onAbort = () => finish(new Error(timeoutMessage))
+
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort)
+    stream.on('data', onData)
+    stream.on('end', onEnd)
+    stream.on('error', onError)
+  })
+}
+
+// Same text a fully buffered axios response stored: JSON is re-serialized, other text kept as is.
+async function responseBodyText(
+  data: unknown,
+  signal: AbortSignal,
+  timeoutMessage: string,
+  isError: boolean,
+): Promise<string> {
+  const serialize = (value: unknown) => {
+    if (typeof value === 'string') {
+      return value.substring(0, RESPONSE_BODY_MAX_CHARS)
+    }
+    const json = JSON.stringify(isError ? value || {} : value) ?? ''
+    return json.substring(0, RESPONSE_BODY_MAX_CHARS)
+  }
+  if (!isReadable(data)) return serialize(data)
+
+  const { text, complete } = await readBodyHead(data, signal, timeoutMessage)
+  if (!complete || text === '') return serialize(text)
+  try {
+    return serialize(JSON.parse(text))
+  } catch {
+    return serialize(text)
+  }
+}
 
 const MAX_WEBHOOK_DEVICES = 50
 const OBJECT_ID = /^[0-9a-f]{24}$/i
@@ -1049,6 +1127,10 @@ export class WebhookService {
       Math.max(10000, parseInt(process.env.WEBHOOK_DELIVERY_TIMEOUT_MS ?? '30000', 10) || 30000),
     )
 
+    // axios timeout only limits idle time, so cap the whole attempt, body read included.
+    const deadline = AbortSignal.timeout(deliveryTimeoutMs)
+    const timeoutMessage = `timeout of ${deliveryTimeoutMs}ms exceeded`
+
     try {
       // IP-literal hosts skip the agent lookup, so re-check them here.
       this.validateDeliveryUrl(deliveryUrl)
@@ -1063,6 +1145,9 @@ export class WebhookService {
         // Send the signed string as is, without re-serializing it.
         transformRequest: [(data) => data],
         timeout: deliveryTimeoutMs,
+        signal: deadline,
+        // Stream the body so only its first bytes are read, never the whole of it.
+        responseType: 'stream',
         maxRedirects: 5,
         // Redirects to IP literals skip the agent lookup, so check each hop here.
         beforeRedirect: (options: { hostname?: string }) => {
@@ -1075,10 +1160,13 @@ export class WebhookService {
         httpsAgent: this.deliveryHttpsAgent,
       })
 
+      responseBody = await responseBodyText(
+        response.data,
+        deadline,
+        timeoutMessage,
+        false,
+      )
       httpStatusCode = response.status
-      responseBody = typeof response.data === 'string' 
-        ? response.data.substring(0, 1000)
-        : JSON.stringify(response.data).substring(0, 1000)
 
       webhookNotification.deliveryAttemptCount += 1
       webhookNotification.lastDeliveryAttemptAt = now
@@ -1101,9 +1189,13 @@ export class WebhookService {
       // Classify error type
       if (e.response?.status) {
         httpStatusCode = e.response.status
-        responseBody = typeof e.response.data === 'string'
-          ? e.response.data.substring(0, 1000)
-          : JSON.stringify(e.response.data || {}).substring(0, 1000)
+        // The status decides the outcome, so a body that fails to arrive stores as empty.
+        responseBody = await responseBodyText(
+          e.response.data,
+          deadline,
+          timeoutMessage,
+          true,
+        ).catch(() => '')
 
         // 3xx (redirect not followed) and 4xx are non-retryable, 5xx are retryable
         if (e.response.status < 500) {
@@ -1114,7 +1206,8 @@ export class WebhookService {
       } else {
         // Network/timeout errors are retryable
         errorType = 'retryable'
-        responseBody = e.message?.substring(0, 1000)
+        const message = deadline.aborted ? timeoutMessage : e.message
+        responseBody = message?.substring(0, 1000)
       }
 
       webhookNotification.deliveryAttemptCount += 1
