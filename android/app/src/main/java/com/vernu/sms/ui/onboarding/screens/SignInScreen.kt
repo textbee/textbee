@@ -346,7 +346,8 @@ private fun CopyCodeButton(code: String, modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = if (copied) "Copied" else "Copy code",
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            // Screen readers say "Copied", but not the change back
+            modifier = Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite }
         )
     }
 }
