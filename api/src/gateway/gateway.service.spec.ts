@@ -1369,6 +1369,31 @@ describe('GatewayService', () => {
         ).toBeInstanceOf(Date)
       })
 
+      it('takes no package in the call as not known, not as the original one', async () => {
+        mockDeviceModel.findById.mockResolvedValue({
+          ...trackedDevice,
+          appPackage: 'com.example.app',
+          appVersionHistory: [
+            {
+              versionCode: 21,
+              versionName: '2.9.0',
+              installSource: 'play_store',
+              installerPackage: 'com.android.vending',
+              appPackage: 'com.example.app',
+              firstSeenAt: new Date('2026-01-01T00:00:00.000Z'),
+              seeded: false,
+            },
+          ],
+        })
+        await service.updateDevice(mockDeviceId, {
+          appVersionCode: 21,
+          appVersionName: '2.9.0',
+          installerPackage: 'com.android.vending',
+        } as any)
+
+        expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
+      })
+
       it('leaves the history alone for an update without a version', async () => {
         await service.updateDevice(mockDeviceId, { name: 'Office phone' } as any)
 
@@ -6581,6 +6606,32 @@ describe('GatewayService', () => {
         // The load and the reload for the reply, as before
         expect(mockDeviceModel.findById).toHaveBeenCalledTimes(2)
         expect(heartbeatUpdate().appVersionLastSeenAt).toEqual(result.lastHeartbeat)
+      })
+
+      it('records a move back to a build that names no package', async () => {
+        mockDeviceModel.findById.mockResolvedValue({
+          ...trackedDevice,
+          appPackage: 'com.example.app',
+          appVersionHistory: [
+            {
+              versionCode: 22,
+              versionName: '2.10.0',
+              installSource: 'play_store',
+              installerPackage: PLAY,
+              appPackage: 'com.example.app',
+              firstSeenAt: new Date('2026-01-01T00:00:00.000Z'),
+              seeded: false,
+            },
+          ],
+        })
+        mockDeviceModel.updateOne.mockResolvedValueOnce({ matchedCount: 1, modifiedCount: 1 })
+
+        await service.heartbeat(deviceId, sameBuild as any)
+
+        expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+        const update = mockDeviceModel.updateOne.mock.calls[0][1]
+        const appended = update[0].$set.appVersionHistory.$slice[0].$concatArrays[1][0].$literal
+        expect(appended).not.toHaveProperty('appPackage')
       })
 
       it('records a new version in one update before the heartbeat write', async () => {
