@@ -19,7 +19,7 @@ const compiled = new Map<string, handlebars.TemplateDelegate>()
 const getEnv = () => {
   if (env) return env
   const created = handlebars.create()
-  // Matches the mailer adapter, which registers this helper on construction.
+  // Matches MailSender, which registers this helper on construction.
   created.registerHelper('concat', (...args: any[]) => {
     args.pop()
     return args.join('')
