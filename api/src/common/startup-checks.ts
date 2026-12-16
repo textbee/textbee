@@ -13,16 +13,24 @@ type Env = Record<string, string | undefined>
 
 export type StartupChecks = { errors: string[]; warnings: string[] }
 
-// `docker run --env-file` keeps an inline comment as part of the value
-const withoutComment = (value: string | undefined): string =>
-  (value ?? '').split(/\s#/)[0].trim()
+// `docker run --env-file` keeps quotes and inline comments as part of the value.
+// A secret may start with #, so only "# " counts as a comment there.
+const plainValue = (raw: string | undefined): string => {
+  const value = (raw ?? '').trim()
+  if (/^#(\s|$)/.test(value)) return ''
+  return value
+    .split(/\s#/)[0]
+    .trim()
+    .replace(/^(["'])(.*)\1$/, '$2')
+    .trim()
+}
 
 /** Errors stop the API at boot. Warnings are only logged. */
 export function runStartupChecks(env: Env): StartupChecks {
   const errors: string[] = []
   const warnings: string[] = []
 
-  const jwtSecret = withoutComment(env.JWT_SECRET)
+  const jwtSecret = plainValue(env.JWT_SECRET)
   if (!jwtSecret) {
     errors.push(
       'JWT_SECRET is not set. Set it to a random value, for example the output of: openssl rand -hex 32',
@@ -38,10 +46,10 @@ export function runStartupChecks(env: Env): StartupChecks {
   }
 
   if (
-    TURNSTILE_TEST_SECRET.test(env.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim() ?? '')
+    TURNSTILE_TEST_SECRET.test(plainValue(env.CLOUDFLARE_TURNSTILE_SECRET_KEY))
   ) {
     warnings.push(
-      'CLOUDFLARE_TURNSTILE_SECRET_KEY is a Cloudflare test key, so the bot check does not work. Use your own key on a public server.',
+      'CLOUDFLARE_TURNSTILE_SECRET_KEY is a Cloudflare test key, which gives every request the same result. Use your own key on a public server.',
     )
   }
 
@@ -55,7 +63,7 @@ export function runStartupChecks(env: Env): StartupChecks {
 }
 
 const parseProxyHops = (raw: string | undefined): number | undefined => {
-  const value = withoutComment(raw)
+  const value = plainValue(raw)
   if (value === '') return DEFAULT_PROXY_HOPS
   return /^\d{1,2}$/.test(value) ? Number(value) : undefined
 }

@@ -96,8 +96,8 @@ async function bootstrap() {
     express.text({ type: () => true, limit: '256kb' }),
   )
   app.useBodyParser('json', { limit: '2mb' });
-  // The app runs behind a reverse proxy, so without this req.ip is the proxy's
-  // loopback address for every request. That makes rate limiting see one client
+  // The app usually runs behind one reverse proxy (TRUST_PROXY_HOPS changes
+  // that), so without this req.ip is the proxy's loopback address for every request. That makes rate limiting see one client
   // and gives conversion reporting a single useless IP for everyone.
   app.set('trust proxy', trustProxyHops(process.env))
   // Browser clients can only read response headers that are listed here.

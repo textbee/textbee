@@ -24,11 +24,24 @@ describe('runStartupChecks', () => {
     'changeme',
     'change-me-to-a-long-random-string',
     'secret # change this to a secure random string',
+    '"secret"',
+    "'changeme' # note",
+    '""',
   ])('stops on JWT_SECRET %p', (JWT_SECRET) => {
     const { errors } = runStartupChecks({ JWT_SECRET })
     expect(errors).toHaveLength(1)
     expect(errors[0]).toContain('openssl rand -hex 32')
   })
+
+  it.each(['#' + STRONG, `${STRONG} # note`, `"${STRONG}"`])(
+    'accepts the long secret %p',
+    (JWT_SECRET) => {
+      expect(runStartupChecks({ JWT_SECRET })).toEqual({
+        errors: [],
+        warnings: [],
+      })
+    },
+  )
 
   it('only warns about a short secret, and does not print it', () => {
     const { errors, warnings } = runStartupChecks({ JWT_SECRET: 'my-own-one' })
@@ -72,6 +85,7 @@ describe('trustProxyHops', () => {
     ['0', 0],
     ['2', 2],
     [' 2 ', 2],
+    ['2 # note', 2],
   ])('reads %p as %p without a warning', (TRUST_PROXY_HOPS, hops) => {
     expect(trustProxyHops({ TRUST_PROXY_HOPS })).toBe(hops)
     expect(

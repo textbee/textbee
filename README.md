@@ -534,8 +534,8 @@ Open `http://localhost:8081` on the server and log in with `MONGO_ROOT_USER` and
 
 ### Update an existing setup
 
-1. Run `git pull`. Compare the `.env.example` files with your `.env` files and add new variables.
-2. Check `JWT_SECRET` in `api/.env`. The API does not start when it is empty or still has an example value. After you change it, users log in again. API keys and connected phones keep working.
+1. Run `git pull`. Compare the `.env.example` files with your `.env` files and add new variables. If the repository root has no `.env` file, copy `.env.example` and enter the MongoDB login that your database already has.
+2. Check `JWT_SECRET` in `api/.env`. The API does not start when it is empty or still has an example value. After you change it, users log in again. API keys and connected phones keep working. If phone sign-in is on and `DEVICE_LINK_SECRET` is empty, each phone shows a warning at its next sign-in.
 3. Run `docker compose up -d --build`.
 
 The update keeps your data and your MongoDB login. A changed `MONGO_ROOT_PASS` does not change the password of a database that already exists.
