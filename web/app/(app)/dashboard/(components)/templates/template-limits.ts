@@ -44,7 +44,9 @@ export function templateCountLabel(count: number, limit: number | undefined) {
 
 /**
  * Why a new template cannot be saved, and what to do instead. Upgrade
- * wording only when a bigger self-serve plan exists.
+ * wording only when a bigger self-serve plan exists. An account over the
+ * limit after a plan change keeps its templates, so the text says so and
+ * names how many to delete before a new one fits.
  */
 export function limitReachedText(
   count: number,
@@ -54,6 +56,19 @@ export function limitReachedText(
   const { cap, planLimit } = templateCap(limit)
   if (!planLimit) return LIMIT_REACHED_TEXT
   const allows = `Your plan allows up to ${cap} ${templatesWord(cap)} and you have ${count}.`
+  // With a limit of 0, deleting never makes room
+  if (cap === 0) {
+    const works = count ? ' They all still work.' : ''
+    return canUpgrade
+      ? `${allows}${works} To add one, upgrade your plan.`
+      : `${allows}${works} To add one, contact support@textbee.dev for a higher limit.`
+  }
+  if (count > cap) {
+    const toDelete = count - cap + 1
+    return canUpgrade
+      ? `${allows} They all still work. To add a new one, upgrade your plan or delete ${toDelete}.`
+      : `${allows} They all still work. To add a new one, delete ${toDelete} or contact support@textbee.dev for a higher limit.`
+  }
   return canUpgrade
     ? `${allows} Upgrade your plan to save more, or delete one you no longer need.`
     : `${allows} Delete a template or contact support@textbee.dev for a higher limit.`
