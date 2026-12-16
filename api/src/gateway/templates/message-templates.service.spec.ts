@@ -185,6 +185,45 @@ describe('MessageTemplatesService', () => {
       )
     })
 
+    it.each([
+      [
+        'with an upgrade',
+        true,
+        'To add a new one, delete 3, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+      ],
+      [
+        'with no bigger plan',
+        false,
+        'To add a new one, delete 3 or contact support@textbee.dev for a higher limit.',
+      ],
+    ])(
+      'over the limit after a plan change, %s, says the templates still work and how many to delete',
+      async (_case, canUpgrade, next) => {
+        billing.templateUpgradeAvailable.mockResolvedValue(canUpgrade)
+        planLimit(3)
+        for (let i = 0; i < 5; i++) {
+          model.seed({ user: user._id, name: `T${i}`, body: 'Hi' })
+        }
+        expect(
+          await failure(service.create(user, { name: 'New', body: 'Hi' })),
+        ).toEqual({
+          status: 400,
+          body: {
+            message: `Your plan allows up to 3 templates and you have 5. They all still work. ${next}`,
+            hasReachedLimit: true,
+            templateLimit: 3,
+            templateCount: 5,
+          },
+        })
+
+        // Deleting that many is enough for a new one
+        model.rows.splice(0, 3)
+        await expect(
+          service.create(user, { name: 'New', body: 'Hi' }),
+        ).resolves.toBeDefined()
+      },
+    )
+
     it('uses an explicit plan limit above the cap exactly as set', async () => {
       planLimit(MAX_TEMPLATES + 500)
       for (let i = 0; i < MAX_TEMPLATES; i++) {

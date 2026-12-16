@@ -91,11 +91,17 @@ export function limitReachedError(
 ) {
   const templates = `template${limit === 1 ? '' : 's'}`
   const allows = `Your plan allows up to ${limit} ${templates} and you have ${count}.`
+  // Over the limit after a plan change: the saved templates still work, and
+  // a new one needs room, so name how many to delete.
+  const makeRoom =
+    count > limit
+      ? `They all still work. To add a new one, delete ${count - limit + 1}`
+      : 'Delete one'
   const message = !planLimit
     ? `You have reached the maximum of ${limit.toLocaleString('en-US')} ${templates}. Delete a template or contact support@textbee.dev.`
     : canUpgrade
-      ? `${allows} Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.`
-      : `${allows} Delete one or contact support@textbee.dev for a higher limit.`
+      ? `${allows} ${makeRoom}, upgrade your plan, or contact support@textbee.dev for a higher limit.`
+      : `${allows} ${makeRoom} or contact support@textbee.dev for a higher limit.`
   return new HttpException(
     {
       message,
@@ -275,7 +281,10 @@ export class MessageTemplatesService {
       // race can fail both creates but never keeps one over the limit.
       const after = await this.templateModel.countDocuments({ user: user._id })
       if (after > cap) {
-        await this.templateModel.deleteOne({ _id: template._id, user: user._id })
+        await this.templateModel.deleteOne({
+          _id: template._id,
+          user: user._id,
+        })
         const count = await this.templateModel.countDocuments({
           user: user._id,
         })
@@ -283,7 +292,8 @@ export class MessageTemplatesService {
       }
       return { data: presentTemplate(template) }
     } catch (e) {
-      if (isDuplicateKey(e)) fail(TEMPLATE_ERRORS.nameTaken, HttpStatus.CONFLICT)
+      if (isDuplicateKey(e))
+        fail(TEMPLATE_ERRORS.nameTaken, HttpStatus.CONFLICT)
       throw e
     }
   }
@@ -322,7 +332,8 @@ export class MessageTemplatesService {
       if (!updated) fail(TEMPLATE_ERRORS.notFound, HttpStatus.NOT_FOUND)
       return { data: presentTemplate(updated) }
     } catch (e) {
-      if (isDuplicateKey(e)) fail(TEMPLATE_ERRORS.nameTaken, HttpStatus.CONFLICT)
+      if (isDuplicateKey(e))
+        fail(TEMPLATE_ERRORS.nameTaken, HttpStatus.CONFLICT)
       throw e
     }
   }
