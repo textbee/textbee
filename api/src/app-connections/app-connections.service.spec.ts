@@ -601,11 +601,16 @@ describe('app connections', () => {
       expect(res.status).toBe(200)
       expect(res.headers['cache-control']).toBe('no-store')
       expect(Object.keys(res.body).sort()).toEqual([
+        'account',
         'apiKey',
         'keyId',
         'status',
       ])
       expect(res.body.status).toBe('approved')
+      expect(res.body.account).toEqual({
+        id: String(userA._id),
+        email: userA.email,
+      })
       expect(res.body.apiKey).toMatch(/^txb_[A-Za-z0-9]{32}$/)
 
       expect(apiKeys.rows).toHaveLength(1)

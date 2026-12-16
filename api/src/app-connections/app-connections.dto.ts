@@ -258,6 +258,23 @@ export class CollectAppConnectionDTO {
   approvalSecret: string
 }
 
+export class ConnectedAccountDTO {
+  @ApiProperty({
+    type: String,
+    description: 'The id of the account.',
+    example: '6751c2ab3d4e5f6a7b8c9d0f',
+  })
+  id: string
+
+  @ApiPropertyOptional({
+    type: String,
+    format: 'email',
+    description: 'The email address of the account.',
+    example: 'ada@example.com',
+  })
+  email?: string
+}
+
 // The answer to POST /auth/app-connections/:id/collect
 export class AppConnectionCollectedDTO {
   @ApiProperty({
@@ -284,6 +301,13 @@ export class AppConnectionCollectedDTO {
     example: '6751c2ab3d4e5f6a7b8c9d0e',
   })
   keyId?: string
+
+  @ApiPropertyOptional({
+    type: ConnectedAccountDTO,
+    description:
+      'Only when approved. The account that allowed the app, so the app can show who is connected.',
+  })
+  account?: ConnectedAccountDTO
 }
 
 // The body of every error answer of these routes

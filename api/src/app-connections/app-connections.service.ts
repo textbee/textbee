@@ -405,6 +405,7 @@ export class AppConnectionsService implements OnModuleInit {
       status: 'approved' as const,
       apiKey: key.apiKey,
       keyId: String(key.id),
+      account: { id: String(user._id), email: user.email },
     }
   }
 
