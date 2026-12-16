@@ -134,7 +134,7 @@ export class MessageTemplatesController {
           type: 'string',
           description: 'What went wrong.',
           example:
-            'Your plan allows up to 1 template and you have 1. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+            'Your plan allows up to 3 templates and you have 3. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
         },
         hasReachedLimit: {
           type: 'boolean',
@@ -144,12 +144,12 @@ export class MessageTemplatesController {
         templateLimit: {
           type: 'integer',
           description: `Templates the account can hold. ${MAX_TEMPLATES} when the plan sets no limit.`,
-          example: 1,
+          example: 3,
         },
         templateCount: {
           type: 'integer',
           description: 'Templates the account holds now.',
-          example: 1,
+          example: 3,
         },
       },
       required: ['message'],
