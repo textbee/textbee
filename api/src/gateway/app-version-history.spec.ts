@@ -302,6 +302,27 @@ describe('appVersionHistoryChange', () => {
         expect(change.entry).not.toHaveProperty('appPackage')
       })
 
+      it('does not give the installer of one app to the other', () => {
+        const change: any = appVersionHistoryChange(
+          on({ ...original, appPackage: OTHER }),
+          { versionCode: 21, versionName: '2.9.0', appPackage: null },
+          now,
+        )
+        expect(change.entry).toEqual({
+          versionCode: 21,
+          versionName: '2.9.0',
+          installSource: 'unknown',
+          firstSeenAt: now,
+          seeded: false,
+        })
+        expect(change.fields.appVersionKey).toBe('21|2.9.0|~')
+        expect(change.update[0].$set).toMatchObject({
+          installSource: { $literal: 'unknown' },
+          installerPackage: '$$REMOVE',
+          initiatingPackage: '$$REMOVE',
+        })
+      })
+
       it('reads no package as the original one', () => {
         for (const [stored, sent] of [
           [undefined, 'com.vernu.sms'],
