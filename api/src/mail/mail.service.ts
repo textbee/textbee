@@ -83,7 +83,7 @@ export class MailService {
   private readonly logger = new Logger(MailService.name)
 
   constructor(
-    private readonly mailerService: MailSender,
+    private readonly mailSender: MailSender,
     @InjectModel(SentEmail.name)
     private readonly sentEmailModel: Model<SentEmailDocument>,
     private readonly emailTemplates: EmailTemplatesService,
@@ -176,7 +176,7 @@ export class MailService {
 
     const result: SendResult = { sentAt: new Date() }
     try {
-      result.info = await this.mailerService.sendMail(options)
+      result.info = await this.mailSender.sendMail(options)
     } catch (e) {
       result.error = e?.message ?? String(e)
       this.logger.error(
@@ -237,7 +237,7 @@ export class MailService {
     }
     const result: SendResult = { sentAt: new Date() }
     try {
-      result.info = await this.mailerService.sendMail(sendMailOptions)
+      result.info = await this.mailSender.sendMail(sendMailOptions)
     } catch (e) {
       result.error = e?.message ?? String(e)
       this.logger.error(
@@ -270,7 +270,7 @@ export class MailService {
 
     const result: SendResult = { sentAt: new Date() }
     try {
-      result.info = await this.mailerService.sendMail(sendMailOptions)
+      result.info = await this.mailSender.sendMail(sendMailOptions)
     } catch (e) {
       result.error = e?.message ?? String(e)
       this.logger.error(
