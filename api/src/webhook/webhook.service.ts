@@ -1191,7 +1191,9 @@ export class WebhookService {
       )
     } catch (e) {
       const errorMessage =
-        !e.response && deadline.aborted ? timeoutMessage : e.message
+        !e.response && deadline.aborted && axios.isCancel(e)
+          ? timeoutMessage
+          : e.message
       // Classify error type
       if (e.response?.status) {
         httpStatusCode = e.response.status
