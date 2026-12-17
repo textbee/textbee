@@ -15,7 +15,7 @@ export class CreateWebhookDto {
     type: String,
     required: true,
     description:
-      'URL textbee POSTs events to. Must be http or https and publicly reachable. Private and loopback hosts are rejected.',
+      'URL textbee POSTs events to. Must be http or https and publicly reachable. Private and loopback hosts, and the address of the textbee API itself, are rejected.',
     example: 'https://example.com/textbee/webhook',
   })
   deliveryUrl: string
@@ -70,7 +70,7 @@ export class UpdateWebhookDto {
     type: String,
     required: false,
     description:
-      'New delivery URL. Same rules as on create: http or https, no private or loopback hosts.',
+      'New delivery URL. Same rules as on create: http or https, no private or loopback hosts, not the textbee API itself.',
     example: 'https://example.com/textbee/webhook',
   })
   deliveryUrl: string
