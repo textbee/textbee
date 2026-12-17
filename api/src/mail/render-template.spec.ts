@@ -1,4 +1,5 @@
-import { renderTemplate } from './render-template'
+import { MailSender } from './mail-sender'
+import { layoutContext, renderTemplate } from './render-template'
 
 describe('email layout links', () => {
   const env = { ...process.env }
@@ -38,5 +39,29 @@ describe('webhook paused email', () => {
     const html = render({ isOwnApi: true })
     expect(html).toContain("is textbee's own address")
     expect(html).not.toContain('Fix the endpoint')
+  })
+})
+
+describe('webhook auto-disable admin summary', () => {
+  it('lists the host of each webhook', async () => {
+    const html = await new MailSender().render(
+      'webhook-auto-disable-admin-summary',
+      {
+        ...layoutContext(),
+        title: 'Webhook auto-disable summary',
+        runAt: '2026-12-17T04:00:00.000Z',
+        count: 1,
+        rows: [
+          {
+            id: 'ws_1',
+            deliveryHost: 'hooks.example.com',
+            failed: 88,
+            total: 90,
+            failureRate: 98,
+          },
+        ],
+      },
+    )
+    expect(html).toContain('hooks.example.com')
   })
 })

@@ -22,7 +22,8 @@ export const isN8nTestUrl = (deliveryUrl: string): boolean =>
 
 /**
  * True for the address of this API, which cannot receive webhooks. On a custom
- * API_PUBLIC_URL only /api/ counts, since other tools can share that host.
+ * API_PUBLIC_URL only /api/v1 and the like count, since other tools can share
+ * that host.
  */
 export const isOwnApiUrl = (deliveryUrl: string): boolean => {
   const url = parse(deliveryUrl)
@@ -30,6 +31,6 @@ export const isOwnApiUrl = (deliveryUrl: string): boolean => {
   if (url.hostname === HOSTED_API_HOST) return true
   return (
     url.host === parse(apiPublicUrl())?.host &&
-    /^\/api(\/|$)/.test(url.pathname)
+    /^\/api\/v\d+(\/|$)/.test(url.pathname)
   )
 }

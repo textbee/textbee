@@ -1543,7 +1543,7 @@ export class WebhookService {
       try {
         await this.mailService.sendEmailFromTemplate({
           to: user.email,
-          subject: 'Your webhook was paused – textbee',
+          subject: 'Your webhook was paused: textbee',
           template: 'webhook-subscription-disabled',
           context: {
             name: firstName(user.name),
@@ -1580,7 +1580,7 @@ export class WebhookService {
       try {
         await this.mailService.sendEmailFromTemplate({
           to: adminEmail,
-          subject: `Webhook auto-disable: ${disabledInThisRun.length} subscription(s) – ${runAt.slice(0, 10)}`,
+          subject: `Webhook auto-disable: ${disabledInThisRun.length} subscription(s), ${runAt.slice(0, 10)}`,
           template: 'webhook-auto-disable-admin-summary',
           context: {
             title: 'Webhook auto-disable summary',

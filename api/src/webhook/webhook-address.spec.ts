@@ -45,7 +45,8 @@ describe('isOwnApiUrl', () => {
 
   it.each([
     ['https://sms.example.com/api/v1/webhooks', true],
-    ['https://sms.example.com/api', true],
+    ['https://sms.example.com/api/v1', true],
+    ['https://sms.example.com/api/hooks/textbee', false],
     ['https://sms.example.com/webhook/abc', false],
     ['https://sms.example.com/apiary', false],
     ['https://sms.example.com:5678/api/v1', false],
