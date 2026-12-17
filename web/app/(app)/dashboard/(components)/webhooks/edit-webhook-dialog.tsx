@@ -19,6 +19,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 
+import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import * as z from 'zod'
@@ -29,6 +30,8 @@ import { useToast } from '@/hooks/use-toast'
 import { useUpdateWebhook } from '@/lib/api'
 import { apiErrorMessage } from '@/lib/utils/errorHandler'
 import { WebhookDeviceField } from './webhook-device-field'
+import { WebhookUrlField } from './webhook-url-field'
+import { deliveryUrlSchema } from '@/lib/webhook-url'
 import {
   Popover,
   PopoverContent,
@@ -42,12 +45,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
-const formSchema = z.object({
+const buildFormSchema = (savedUrl: string) => z.object({
   name: z
     .string()
     .max(64, { message: 'Name must be 64 characters or fewer' })
     .optional(),
-  deliveryUrl: z.string().url({ message: 'Please enter a valid URL' }),
+  deliveryUrl: deliveryUrlSchema(savedUrl),
   events: z.array(z.string()).min(1, { message: 'Select at least one event' }),
   // Empty means every device.
   deviceIds: z.array(z.string()),
@@ -58,8 +61,8 @@ const formSchema = z.object({
 // isActive is `.default(true)`, so zod's input type has it optional while the
 // output type has it guaranteed. The form holds the input shape; the submit
 // handler receives the output shape.
-type WebhookFormInput = z.input<typeof formSchema>
-type WebhookFormValues = z.output<typeof formSchema>
+type WebhookFormInput = z.input<ReturnType<typeof buildFormSchema>>
+type WebhookFormValues = z.output<ReturnType<typeof buildFormSchema>>
 
 interface EditWebhookDialogProps {
   open: boolean
@@ -75,7 +78,7 @@ export function EditWebhookDialog({
   const { toast } = useToast()
 
   const form = useForm<WebhookFormInput, unknown, WebhookFormValues>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(buildFormSchema(webhook.deliveryUrl)),
     values: {
       name: webhook.name ?? '',
       deliveryUrl: webhook.deliveryUrl,
@@ -86,6 +89,11 @@ export function EditWebhookDialog({
     },
   })
 
+  // The form outlives the dialog, so drop the edits of a cancelled visit.
+  useEffect(() => {
+    if (open) form.reset()
+  }, [open, form])
+
   const { mutate: updateWebhook, isPending } = useUpdateWebhook(webhook._id)
 
   const onSubmit = (values: WebhookFormValues) => {
@@ -95,6 +103,8 @@ export function EditWebhookDialog({
     }
     updateWebhook(payload, {
       onSuccess: () => {
+        // A quick reopen can come before the reloaded webhook
+        form.reset(values)
         toast({
           title: 'Success',
           description: 'Webhook updated successfully',
@@ -155,26 +165,7 @@ export function EditWebhookDialog({
                 </FormItem>
               )}
             />
-            <FormField
-              control={form.control}
-              name='deliveryUrl'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Delivery URL</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder='https://api.example.com/webhooks'
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    The URL where webhook notifications will be sent via POST
-                    requests
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            <WebhookUrlField control={form.control} name='deliveryUrl' />
             <FormField
               control={form.control}
               name='signingSecret'

@@ -261,6 +261,60 @@ describe('WebhookService', () => {
     })
   })
 
+  describe('own API address', () => {
+    const ownUrl = 'https://api.textbee.dev/api/v1/gateway/send-sms'
+    const user = { _id: 'user_1' }
+    const update = async (stored: string, updateWebhookDto: any) => {
+      const { service, webhookSubscriptionModel } = build()
+      const doc: any = {
+        deliveryUrl: stored,
+        isActive: true,
+        save: jest.fn().mockResolvedValue(undefined),
+      }
+      webhookSubscriptionModel.findOne.mockResolvedValue(doc)
+      await service.update({ user, webhookId: 'wh_1', updateWebhookDto })
+      return doc
+    }
+
+    it('is refused on create', async () => {
+      const { service, webhookSubscriptionModel } = build()
+      webhookSubscriptionModel.countDocuments.mockResolvedValue(0)
+
+      await expect(
+        service.create({
+          user,
+          createWebhookDto: {
+            events: [WebhookEvent.MESSAGE_RECEIVED],
+            deliveryUrl: ownUrl,
+            signingSecret: 'a'.repeat(20),
+          },
+        }),
+      ).rejects.toThrow("This is textbee's own address")
+      expect(webhookSubscriptionModel.create).not.toHaveBeenCalled()
+    })
+
+    it('is refused when an update changes the address to it', async () => {
+      await expect(
+        update('https://example.com/hook', { deliveryUrl: ownUrl }),
+      ).rejects.toThrow("This is textbee's own address")
+    })
+
+    it('does not stop other edits of a webhook that already has it', async () => {
+      const doc = await update(ownUrl, { deliveryUrl: ownUrl, isActive: false })
+
+      expect(doc.save).toHaveBeenCalled()
+      expect(doc.isActive).toBe(false)
+    })
+
+    it('can be replaced', async () => {
+      const doc = await update(ownUrl, {
+        deliveryUrl: 'https://example.com/hook',
+      })
+
+      expect(doc.deliveryUrl).toBe('https://example.com/hook')
+    })
+  })
+
   describe('device filter', () => {
     const user = { _id: '507f1f77bcf86cd799439011' }
     const d1 = '664a9b8cd0e1f2a3b4c5d6e8'
