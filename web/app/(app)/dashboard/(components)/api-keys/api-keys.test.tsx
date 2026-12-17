@@ -332,7 +332,7 @@ describe('ApiKeys connected apps', () => {
     expect(
       await screen.findByRole('status', { name: 'What connected apps can do' })
     ).toHaveTextContent(
-      'AI assistants, CRMs and other tools. They can send SMS, read your messages, and add or change templates and webhooks. They cannot change your account, billing or API keys.'
+      'AI assistants, CRMs and other tools. They can send SMS, read your messages, pause or cancel bulk sends, manage templates, and add or change webhooks. They cannot change your account, billing or API keys.'
     )
   })
 
@@ -358,7 +358,7 @@ describe('ApiKeys connected apps', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect Claude?' })
     expect(dialog).toHaveTextContent(
-      'Claude can no longer use your account. Webhooks it added keep running. You can delete them under Webhooks.'
+      'Claude can no longer use your account. Webhooks it added keep running and can still send it your incoming messages. You can delete them under Webhooks.'
     )
     expect(within(dialog).getByRole('link', { name: 'Webhooks' })).toHaveAttribute(
       'href',
@@ -376,7 +376,7 @@ describe('ApiKeys connected apps', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Cline"?' })
     expect(dialog).toHaveTextContent(
-      '"Cline" can no longer use your account. Webhooks it added keep running.'
+      '"Cline" can no longer use your account. Webhooks it added keep running and can still send it your incoming messages.'
     )
   })
 })
