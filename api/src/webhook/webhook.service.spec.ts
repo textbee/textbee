@@ -261,6 +261,60 @@ describe('WebhookService', () => {
     })
   })
 
+  describe('own API address', () => {
+    const ownUrl = 'https://api.textbee.dev/api/v1/gateway/send-sms'
+    const user = { _id: 'user_1' }
+    const update = async (stored: string, updateWebhookDto: any) => {
+      const { service, webhookSubscriptionModel } = build()
+      const doc: any = {
+        deliveryUrl: stored,
+        isActive: true,
+        save: jest.fn().mockResolvedValue(undefined),
+      }
+      webhookSubscriptionModel.findOne.mockResolvedValue(doc)
+      await service.update({ user, webhookId: 'wh_1', updateWebhookDto })
+      return doc
+    }
+
+    it('is refused on create', async () => {
+      const { service, webhookSubscriptionModel } = build()
+      webhookSubscriptionModel.countDocuments.mockResolvedValue(0)
+
+      await expect(
+        service.create({
+          user,
+          createWebhookDto: {
+            events: [WebhookEvent.MESSAGE_RECEIVED],
+            deliveryUrl: ownUrl,
+            signingSecret: 'a'.repeat(20),
+          },
+        }),
+      ).rejects.toThrow("This is textbee's own address")
+      expect(webhookSubscriptionModel.create).not.toHaveBeenCalled()
+    })
+
+    it('is refused when an update changes the address to it', async () => {
+      await expect(
+        update('https://example.com/hook', { deliveryUrl: ownUrl }),
+      ).rejects.toThrow("This is textbee's own address")
+    })
+
+    it('does not stop other edits of a webhook that already has it', async () => {
+      const doc = await update(ownUrl, { deliveryUrl: ownUrl, isActive: false })
+
+      expect(doc.save).toHaveBeenCalled()
+      expect(doc.isActive).toBe(false)
+    })
+
+    it('can be replaced', async () => {
+      const doc = await update(ownUrl, {
+        deliveryUrl: 'https://example.com/hook',
+      })
+
+      expect(doc.deliveryUrl).toBe('https://example.com/hook')
+    })
+  })
+
   describe('device filter', () => {
     const user = { _id: '507f1f77bcf86cd799439011' }
     const d1 = '664a9b8cd0e1f2a3b4c5d6e8'
@@ -1430,22 +1484,20 @@ describe('WebhookService payload error text', () => {
 })
 
 describe('WebhookService auto-disable email', () => {
-  const appUrl = process.env.APP_PUBLIC_URL
-  const adminEmail = process.env.ADMIN_EMAIL
+  const env = { ...process.env }
 
   afterEach(() => {
-    if (appUrl === undefined) delete process.env.APP_PUBLIC_URL
-    else process.env.APP_PUBLIC_URL = appUrl
-    if (adminEmail !== undefined) process.env.ADMIN_EMAIL = adminEmail
+    process.env = { ...env }
   })
 
-  it('links the button to the webhooks page', async () => {
-    process.env.APP_PUBLIC_URL = 'https://app.example.com'
-    delete process.env.ADMIN_EMAIL
+  // Runs the job for one failing webhook and returns the mails it sent
+  const run = async (subscription: Record<string, unknown> = {}) => {
     const sendEmailFromTemplate = jest.fn().mockResolvedValue(undefined)
     const service = new WebhookService(
       {
-        find: jest.fn().mockResolvedValue([{ _id: 'ws_1', user: 'u1' }]),
+        find: jest
+          .fn()
+          .mockResolvedValue([{ _id: 'ws_1', user: 'u1', ...subscription }]),
         updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
       } as any,
       {
@@ -1466,11 +1518,48 @@ describe('WebhookService auto-disable email', () => {
     )
 
     await (service as any).disableSubscriptionsWithHighFailureRate()
+    return sendEmailFromTemplate.mock.calls
+  }
 
-    expect(sendEmailFromTemplate).toHaveBeenCalledTimes(1)
-    expect(sendEmailFromTemplate.mock.calls[0][0].context.ctaUrl).toBe(
+  it('links the button to the webhooks page', async () => {
+    process.env.APP_PUBLIC_URL = 'https://app.example.com'
+    delete process.env.ADMIN_EMAIL
+
+    const mails = await run()
+
+    expect(mails).toHaveLength(1)
+    expect(mails[0][0].context.ctaUrl).toBe(
       'https://app.example.com/dashboard/webhooks',
     )
+  })
+
+  it('names only the host in both emails', async () => {
+    process.env.ADMIN_EMAIL = 'admin@example.com'
+
+    const mails = await run({
+      deliveryUrl: 'https://u:userinfo@hooks.example.com/in/pathpart?k=querypart',
+    })
+
+    expect(mails.map(([mail]) => mail.template)).toEqual([
+      'webhook-subscription-disabled',
+      'webhook-auto-disable-admin-summary',
+    ])
+    expect(mails[0][0].context.deliveryHost).toBe('hooks.example.com')
+    expect(mails[0][1].redactContextKeys).toEqual(['deliveryHost'])
+    expect(mails[1][0].context.rows[0].deliveryHost).toBe('hooks.example.com')
+    expect(JSON.stringify(mails)).not.toMatch(/userinfo|pathpart|querypart/)
+  })
+
+  it.each([
+    ['https://n8n.example.com/webhook-test/a', true, false],
+    ['https://api.textbee.dev/api/v1/webhooks', false, true],
+    ['https://example.com/hook', false, false],
+  ])('tells the template what is wrong with %s', async (url, n8n, own) => {
+    delete process.env.ADMIN_EMAIL
+
+    const [[mail]] = await run({ deliveryUrl: url })
+
+    expect(mail.context).toMatchObject({ isN8nTest: n8n, isOwnApi: own })
   })
 })
 

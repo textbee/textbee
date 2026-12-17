@@ -7,6 +7,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose'
 import { WebhookEvent } from './webhook-event.enum'
 import { deviceEventPayload } from './device-event-payload'
+import { deliveryHost, isN8nTestUrl, isOwnApiUrl } from './webhook-address'
 import {
   WebhookNotification,
   WebhookNotificationDocument,
@@ -217,8 +218,8 @@ for (const [address, prefix] of [
 }
 
 /**
- * Endpoints can carry a token in the query or in userinfo, so the admin summary
- * only ever shows origin and path.
+ * Endpoints can carry a token in the query or in userinfo, so the emails about
+ * webhooks of connected apps only ever show origin and path.
  */
 export const redactDeliveryUrl = (deliveryUrl: string): string => {
   if (!deliveryUrl) {
@@ -494,6 +495,7 @@ export class WebhookService {
       createWebhookDto
 
     this.validateDeliveryUrl(deliveryUrl)
+    this.refuseOwnApiUrl(deliveryUrl)
 
     // validate signing secret
     if (!signingSecret || signingSecret.length < 20) {
@@ -599,6 +601,11 @@ export class WebhookService {
 
     if (updateWebhookDto.hasOwnProperty('deliveryUrl')) {
       this.validateDeliveryUrl(updateWebhookDto.deliveryUrl)
+      // The dashboard sends every field, so an address that did not change
+      // must not stop other edits
+      if (updateWebhookDto.deliveryUrl !== webhookSubscription.deliveryUrl) {
+        this.refuseOwnApiUrl(updateWebhookDto.deliveryUrl)
+      }
       webhookSubscription.deliveryUrl = updateWebhookDto.deliveryUrl
     }
 
@@ -720,6 +727,16 @@ export class WebhookService {
     if (this.isPrivateOrLoopbackHost(parsed.hostname)) {
       throw new HttpException(
         'Delivery URL host is not allowed',
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+  }
+
+  // Only for a new address. Saved webhooks keep the checks made at delivery.
+  private refuseOwnApiUrl(deliveryUrl: string): void {
+    if (isOwnApiUrl(deliveryUrl)) {
+      throw new HttpException(
+        "This is textbee's own address. Enter the address of the app or tool that should receive your messages.",
         HttpStatus.BAD_REQUEST,
       )
     }
@@ -1542,13 +1559,15 @@ export class WebhookService {
       try {
         await this.mailService.sendEmailFromTemplate({
           to: user.email,
-          subject: 'Your webhook was paused – textbee',
+          subject: 'Your webhook was paused: textbee',
           template: 'webhook-subscription-disabled',
           context: {
             name: firstName(user.name),
             title: 'Your webhook was paused',
             subscriptionName: subscription.name ?? '',
-            deliveryUrl: subscription.deliveryUrl ?? '',
+            deliveryHost: deliveryHost(subscription.deliveryUrl),
+            isN8nTest: isN8nTestUrl(subscription.deliveryUrl),
+            isOwnApi: isOwnApiUrl(subscription.deliveryUrl),
             failureCount,
             successCount,
             totalAttempts,
@@ -1561,7 +1580,7 @@ export class WebhookService {
           userId: user._id,
           category: 'webhook',
           meta: { webhookSubscriptionId: subscription._id },
-          redactContextKeys: ['deliveryUrl'],
+          redactContextKeys: ['deliveryHost'],
         })
       } catch (e) {
         console.log(
@@ -1577,7 +1596,7 @@ export class WebhookService {
       try {
         await this.mailService.sendEmailFromTemplate({
           to: adminEmail,
-          subject: `Webhook auto-disable: ${disabledInThisRun.length} subscription(s) – ${runAt.slice(0, 10)}`,
+          subject: `Webhook auto-disable: ${disabledInThisRun.length} subscription(s), ${runAt.slice(0, 10)}`,
           template: 'webhook-auto-disable-admin-summary',
           context: {
             title: 'Webhook auto-disable summary',
@@ -1585,7 +1604,7 @@ export class WebhookService {
             count: disabledInThisRun.length,
             rows: disabledInThisRun.map((d) => ({
               id: d.subscriptionId,
-              deliveryUrl: redactDeliveryUrl(d.deliveryUrl),
+              deliveryHost: deliveryHost(d.deliveryUrl),
               failed: d.failureCount,
               total: d.totalAttempts,
               failureRate: d.failureRatePercent,

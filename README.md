@@ -508,7 +508,7 @@ Fill in the three `.env` files. The ones that matter first:
 | `api/.env` | `JWT_SECRET` | Required. A long random string: run `openssl rand -hex 32` |
 | `api/.env`, `web/.env` | `CLOUDFLARE_TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Your own [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) keys. The example keys are for testing only |
 | `api/.env` | `APP_PUBLIC_URL` | The public URL of your dashboard. Used in emails and redirects. `FRONTEND_URL` is the older name and still works when `APP_PUBLIC_URL` is unset |
-| `api/.env` | `API_PUBLIC_URL` | The public URL of your API. Used in email links. Set it whenever `EMAIL_LINK_SECRET` is set, or unsubscribe links point to the hosted API |
+| `api/.env` | `API_PUBLIC_URL` | The public URL of your API. Used in email links, and to spot webhooks that point back at your API. Set it whenever `EMAIL_LINK_SECRET` is set, or unsubscribe links point to the hosted API |
 | `api/.env` | `EMAIL_LINK_SECRET` | A long random string that signs unsubscribe and checkout links in emails |
 | `api/.env` | `FIREBASE_*` | Fields from your Firebase service account JSON |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Your SMTP server |
