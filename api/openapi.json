@@ -1665,7 +1665,7 @@
             "description": "Missing, invalid, or revoked API key."
           },
           "403": {
-            "description": "A connected AI app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE."
+            "description": "A connected app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE."
           },
           "404": {
             "description": "No webhook subscription with that id on your account."
@@ -4391,7 +4391,7 @@
             "enum": [
               "app"
             ],
-            "description": "Who created the subscription. app is an AI app you connected."
+            "description": "Who created the subscription. app is an app you connected."
           },
           "name": {
             "type": "string",
@@ -4467,18 +4467,18 @@
           },
           "deliveryUrl": {
             "type": "string",
-            "description": "URL events are POSTed to. A connected AI app gets only the origin (scheme, host and port) of a webhook it did not add, with deliveryUrlHidden set."
+            "description": "URL events are POSTed to. A connected app gets only the origin (scheme, host and port) of a webhook it did not add, with deliveryUrlHidden set."
           },
           "deliveryUrlHidden": {
             "type": "boolean",
-            "description": "True when deliveryUrl shows only the origin, because the caller is a connected AI app and did not add this webhook. Absent otherwise."
+            "description": "True when deliveryUrl shows only the origin, because the caller is a connected app and did not add this webhook. Absent otherwise."
           },
           "signingSecret": {
             "type": "string",
-            "description": "Secret used to sign deliveries. Not returned to keys of connected AI apps: such an app keeps the secret it sent when it created the webhook."
+            "description": "Secret used to sign deliveries. Not returned to keys of connected apps: such an app keeps the secret it sent when it created the webhook."
           },
           "createdBy": {
-            "description": "Present when a connected AI app created the subscription. Absent for subscriptions made in the dashboard or with your own API keys.",
+            "description": "Present when a connected app created the subscription. Absent for subscriptions made in the dashboard or with your own API keys.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/WebhookCreatorDTO"

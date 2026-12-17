@@ -267,7 +267,7 @@ export class WebhookController {
   @ApiResponse({
     status: 403,
     description:
-      'A connected AI app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE.',
+      'A connected app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE.',
   })
   @ApiResponse(WEBHOOK_NOT_FOUND_RESPONSE)
   @ApiResponse({

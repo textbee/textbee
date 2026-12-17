@@ -297,7 +297,7 @@ describe('ApiKeys connected apps', () => {
     render(<ApiKeys />)
 
     const group = screen.getByRole('group', { name: 'Connected apps' })
-    expect(within(group).getByText('AI apps you allowed to send SMS for you.')).toBeInTheDocument()
+    expect(within(group).getByText('Apps you allowed to use your account.')).toBeInTheDocument()
     expect(within(group).getByText('Claude')).toBeInTheDocument()
     expect(within(group).getByText('Verified')).toBeInTheDocument()
     expect(within(group).getByText(/Last used/)).toHaveTextContent('Last used 2 hours ago')
@@ -324,6 +324,18 @@ describe('ApiKeys connected apps', () => {
     expect(screen.getByText('API Keys').querySelector('span')).toHaveTextContent('0')
   })
 
+  it('says what connected apps can do behind the info button', async () => {
+    apiKeys = [claude]
+    const user = userEvent.setup()
+    render(<ApiKeys />)
+    await user.click(screen.getByRole('button', { name: 'What connected apps can do' }))
+    expect(
+      await screen.findByRole('status', { name: 'What connected apps can do' })
+    ).toHaveTextContent(
+      'AI assistants, CRMs and other tools. They can send SMS, read your messages, and add or change templates and webhooks. They cannot change your account, billing or API keys.'
+    )
+  })
+
   it('counts own keys only in the header', () => {
     apiKeys = [own, claude, cline]
     render(<ApiKeys />)
@@ -346,7 +358,7 @@ describe('ApiKeys connected apps', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect Claude?' })
     expect(dialog).toHaveTextContent(
-      'Claude can no longer send SMS or read your messages. Webhooks it added keep running. You can delete them under Webhooks.'
+      'Claude can no longer use your account. Webhooks it added keep running. You can delete them under Webhooks.'
     )
     expect(within(dialog).getByRole('link', { name: 'Webhooks' })).toHaveAttribute(
       'href',
@@ -364,7 +376,7 @@ describe('ApiKeys connected apps', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Cline"?' })
     expect(dialog).toHaveTextContent(
-      '"Cline" can no longer send SMS or read your messages. Webhooks it added keep running.'
+      '"Cline" can no longer use your account. Webhooks it added keep running.'
     )
   })
 })
