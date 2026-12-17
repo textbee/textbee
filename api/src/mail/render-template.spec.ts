@@ -13,3 +13,30 @@ describe('email layout links', () => {
     expect(html).not.toContain('https://app.textbee.dev/dashboard')
   })
 })
+
+describe('webhook paused email', () => {
+  const render = (context: Record<string, unknown>) =>
+    renderTemplate('webhook-subscription-disabled', {
+      name: 'Sam',
+      deliveryHost: 'hooks.example.com',
+      ...context,
+    }).replace(/\s+/g, ' ')
+
+  it('shows the host and the general advice', () => {
+    const html = render({})
+    expect(html).toContain('hooks.example.com')
+    expect(html).toContain('Fix the endpoint, then switch the webhook back on')
+  })
+
+  it('explains an n8n test address', () => {
+    const html = render({ isN8nTest: true })
+    expect(html).toContain('looks like an n8n test address')
+    expect(html).not.toContain('Fix the endpoint')
+  })
+
+  it("explains textbee's own address", () => {
+    const html = render({ isOwnApi: true })
+    expect(html).toContain("is textbee's own address")
+    expect(html).not.toContain('Fix the endpoint')
+  })
+})

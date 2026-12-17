@@ -7,6 +7,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose'
 import { WebhookEvent } from './webhook-event.enum'
 import { deviceEventPayload } from './device-event-payload'
+import { deliveryHost, isN8nTestUrl, isOwnApiUrl } from './webhook-address'
 import {
   WebhookNotification,
   WebhookNotificationDocument,
@@ -217,8 +218,8 @@ for (const [address, prefix] of [
 }
 
 /**
- * Endpoints can carry a token in the query or in userinfo, so the admin summary
- * only ever shows origin and path.
+ * Endpoints can carry a token in the query or in userinfo, so the emails about
+ * webhooks of connected apps only ever show origin and path.
  */
 export const redactDeliveryUrl = (deliveryUrl: string): string => {
   if (!deliveryUrl) {
@@ -1548,7 +1549,9 @@ export class WebhookService {
             name: firstName(user.name),
             title: 'Your webhook was paused',
             subscriptionName: subscription.name ?? '',
-            deliveryUrl: subscription.deliveryUrl ?? '',
+            deliveryHost: deliveryHost(subscription.deliveryUrl),
+            isN8nTest: isN8nTestUrl(subscription.deliveryUrl),
+            isOwnApi: isOwnApiUrl(subscription.deliveryUrl),
             failureCount,
             successCount,
             totalAttempts,
@@ -1561,7 +1564,7 @@ export class WebhookService {
           userId: user._id,
           category: 'webhook',
           meta: { webhookSubscriptionId: subscription._id },
-          redactContextKeys: ['deliveryUrl'],
+          redactContextKeys: ['deliveryHost'],
         })
       } catch (e) {
         console.log(
@@ -1585,7 +1588,7 @@ export class WebhookService {
             count: disabledInThisRun.length,
             rows: disabledInThisRun.map((d) => ({
               id: d.subscriptionId,
-              deliveryUrl: redactDeliveryUrl(d.deliveryUrl),
+              deliveryHost: deliveryHost(d.deliveryUrl),
               failed: d.failureCount,
               total: d.totalAttempts,
               failureRate: d.failureRatePercent,
