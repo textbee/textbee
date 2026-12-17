@@ -15,6 +15,7 @@ describe('AppConnectionsController', () => {
     view: jest.fn().mockResolvedValue({ status: 'pending' }),
     decide: jest.fn().mockResolvedValue({ status: 'approved' }),
     collect: jest.fn().mockResolvedValue({ status: 'denied' }),
+    revokeOlder: jest.fn().mockResolvedValue({ revoked: 1 }),
   }
   const controller = new AppConnectionsController(service as any)
   const proto = AppConnectionsController.prototype
@@ -24,6 +25,7 @@ describe('AppConnectionsController', () => {
     proto.approve,
     proto.deny,
     proto.collect,
+    proto.revokeOlder,
   ]
   const user = { _id: 'u1' }
 
@@ -43,6 +45,11 @@ describe('AppConnectionsController', () => {
       status: 'denied',
     })
     expect(service.collect).toHaveBeenCalledWith('id', { b: 2 })
+    const apiKey = { _id: 'k1' }
+    await expect(controller.revokeOlder({ user, apiKey })).resolves.toEqual({
+      revoked: 1,
+    })
+    expect(service.revokeOlder).toHaveBeenCalledWith(user, apiKey)
   })
 
   it('puts the service secret on create and collect only', () => {
@@ -51,6 +58,9 @@ describe('AppConnectionsController', () => {
     ])
     expect(Reflect.getMetadata(GUARDS_METADATA, proto.collect)).toEqual([
       ServiceSecretGuard,
+    ])
+    expect(Reflect.getMetadata(GUARDS_METADATA, proto.revokeOlder)).toEqual([
+      AuthGuard,
     ])
     for (const handler of [proto.view, proto.approve, proto.deny]) {
       expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
@@ -69,7 +79,12 @@ describe('AppConnectionsController', () => {
     expect(
       Reflect.getMetadata(HTTP_CODE_METADATA, proto.create),
     ).toBeUndefined()
-    for (const handler of [proto.approve, proto.deny, proto.collect]) {
+    for (const handler of [
+      proto.approve,
+      proto.deny,
+      proto.collect,
+      proto.revokeOlder,
+    ]) {
       expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBe(200)
     }
   })

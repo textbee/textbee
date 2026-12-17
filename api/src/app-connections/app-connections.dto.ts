@@ -310,12 +310,22 @@ export class AppConnectionCollectedDTO {
   account?: ConnectedAccountDTO
 }
 
+// The answer to POST /auth/app-connections/revoke-older
+export class AppConnectionsRevokedDTO {
+  @ApiProperty({
+    type: Number,
+    description: 'How many older keys of this app stopped working.',
+    example: 1,
+  })
+  revoked: number
+}
+
 // The body of every error answer of these routes
 export class AppConnectionErrorDTO {
   @ApiProperty({
     type: String,
     description:
-      'A fixed code: invalid_request, unauthorized, app_connections_off, not_found, other_account, expired, used, pending, account_blocked.',
+      'A fixed code: invalid_request, unauthorized, app_connections_off, not_found, other_account, expired, used, pending, account_blocked, app_key_required.',
     example: 'expired',
   })
   error: string

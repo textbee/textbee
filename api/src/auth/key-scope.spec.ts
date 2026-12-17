@@ -117,6 +117,7 @@ describe('appConnectionKeyAllows', () => {
         'GET /webhooks/:webhookId',
         'POST /webhooks',
         'PATCH /webhooks/:webhookId',
+        'POST /auth/app-connections/revoke-older',
       ].sort(),
     )
   })

@@ -22,7 +22,7 @@ import {
 } from './app-connections.service'
 import { AppConnectionCleanupTask } from './tasks/app-connection-cleanup.task'
 
-// The five routes through the real router, guards and error filter, on
+// The six routes through the real router, guards and error filter, on
 // in-memory collections with the real AuthService key methods. Only the
 // dashboard login is a stand-in: a Bearer token names the user.
 
@@ -118,8 +118,16 @@ describe('app connections', () => {
       .useValue({
         canActivate: (context: ExecutionContext) => {
           const req = context.switchToHttp().getRequest()
-          req.user =
-            users[String(req.headers.authorization).replace('Bearer ', '')]
+          const presented = req.headers['x-api-key']
+          const key = apiKeys.rows.find(
+            (row) => row.hashedApiKeySha256 === sha256(String(presented)),
+          )
+          if (key && !key.revokedAt) req.apiKey = key
+          req.user = presented
+            ? Object.values(users).find(
+                (user) => String(user._id) === String(req.apiKey?.user),
+              )
+            : users[String(req.headers.authorization).replace('Bearer ', '')]
           if (!req.user)
             throw new HttpException(
               { error: 'Unauthorized', code: 'AUTH_INVALID' },
@@ -201,6 +209,64 @@ describe('app connections', () => {
     return { ...created, approval: approvalOf(decided.body.returnUrl) }
   }
   const unusedSecret = 'x'.repeat(43)
+
+  describe('revoke older keys', () => {
+    const revokeOlder = (headers: Row) =>
+      http().post('/api/v1/auth/app-connections/revoke-older').set(headers)
+    const connect = async (clientKey: string, user = 'a') => {
+      const request = await allowed(validBody({ clientKey }), user)
+      const res = await collect(
+        request.id,
+        request.collectToken,
+        request.approval,
+      )
+      const row = apiKeys.rows.find(
+        (entry) => String(entry._id) === res.body.keyId,
+      )
+      // In order, whatever the clock says
+      row.createdAt = new Date(1_700_000_000_000 + apiKeys.rows.length * 1000)
+      return { key: res.body.apiKey as string, row }
+    }
+    const CRM = 'c'.repeat(24)
+    const OTHER = 'd'.repeat(24)
+
+    it('ends the older keys of the same app and account, and no other key', async () => {
+      const first = await connect(CRM)
+      const second = await connect(CRM)
+      const otherApp = await connect(OTHER)
+      const otherUser = await connect(CRM, 'b')
+      const own = {
+        _id: new Types.ObjectId(),
+        user: userA._id,
+        createdAt: new Date(0),
+      }
+      apiKeys.rows.push(own)
+      const current = await connect(CRM)
+      const newer = await connect(CRM)
+
+      const res = await revokeOlder({ 'x-api-key': current.key })
+      expect(res.status).toBe(200)
+      expect(res.body).toEqual({ revoked: 2 })
+      expect(res.headers['cache-control']).toBe('no-store')
+      expect(first.row.revokedAt).toBeInstanceOf(Date)
+      expect(second.row.revokedAt).toBeInstanceOf(Date)
+      for (const kept of [otherApp.row, otherUser.row, own, current.row]) {
+        expect((kept as Row).revokedAt).toBeUndefined()
+      }
+      // A later connect does its own clean-up
+      expect(newer.row.revokedAt).toBeUndefined()
+
+      const again = await revokeOlder({ 'x-api-key': current.key })
+      expect(again.body).toEqual({ revoked: 0 })
+      expect((await revokeOlder({ 'x-api-key': first.key })).status).toBe(401)
+    })
+
+    it('refuses a caller that is not a connected app', async () => {
+      const res = await revokeOlder({ authorization: 'Bearer a' })
+      expect(res.status).toBe(403)
+      expect(res.body).toEqual({ error: 'app_key_required' })
+    })
+  })
 
   describe('create', () => {
     it('answers 503 app_connections_off while the secret is not set', async () => {

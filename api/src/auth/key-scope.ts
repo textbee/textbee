@@ -44,6 +44,8 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'GET /webhooks/:webhookId',
   'POST /webhooks',
   'PATCH /webhooks/:webhookId',
+  // Ends only older keys of the same app on the same account
+  'POST /auth/app-connections/revoke-older',
 ])
 
 // Routes a phone sign-in key may call, besides the routes of its own device

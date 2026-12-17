@@ -18,6 +18,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiResponse,
+  ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger'
 import { AuthGuard } from '../auth/guards/auth.guard'
@@ -30,6 +31,7 @@ import {
   AppConnectionCreatedDTO,
   AppConnectionDecisionDTO,
   AppConnectionErrorDTO,
+  AppConnectionsRevokedDTO,
   AppConnectionViewDTO,
   CollectAppConnectionDTO,
   CreateAppConnectionDTO,
@@ -89,6 +91,27 @@ export class AppConnectionsController {
   @Post('/app-connections')
   async create(@Body() body: unknown): Promise<AppConnectionCreatedDTO> {
     return this.appConnections.create(body)
+  }
+
+  @ApiOperation({
+    summary: 'Revoke the older keys of an app',
+    description:
+      'Called by a connected app with its new key, after it stored that key. Revokes the live keys that earlier connects of the same app made on the same account. Keys of other apps, keys made in the dashboard and newer keys stay. Safe to repeat.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The older keys are revoked.',
+    type: AppConnectionsRevokedDTO,
+  })
+  @errorResponse(401, 'The key is missing, wrong or revoked: unauthorized.')
+  @errorResponse(403, 'The caller is not a connected app: app_key_required.')
+  @ApiSecurity('x-api-key')
+  @UseGuards(AuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @Post('/app-connections/revoke-older')
+  async revokeOlder(@Request() req): Promise<AppConnectionsRevokedDTO> {
+    return this.appConnections.revokeOlder(req.user, req.apiKey)
   }
 
   @ApiOperation({
