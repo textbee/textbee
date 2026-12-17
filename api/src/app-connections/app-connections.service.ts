@@ -411,8 +411,8 @@ export class AppConnectionsService implements OnModuleInit {
 
   /**
    * Revokes the keys that earlier connects of the same app made on this
-   * account. The app calls this with its new key once it has stored it. An app
-   * that runs in several places does not call it, so its other keys stay.
+   * account. Our service that holds the new key calls this once it has stored
+   * it. An app that runs in several places keeps its keys: nobody calls it.
    */
   async revokeOlder(user: AccountUser, apiKey?: ApiKey) {
     if (apiKey?.source !== APP_CONNECTION_KEY_SOURCE || !apiKey.appConnection) {

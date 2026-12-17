@@ -44,7 +44,8 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'GET /webhooks/:webhookId',
   'POST /webhooks',
   'PATCH /webhooks/:webhookId',
-  // Ends only older keys of the same app on the same account
+  // Ends only older keys of the same app on the same account, and needs the
+  // service secret too
   'POST /auth/app-connections/revoke-older',
 ])
 

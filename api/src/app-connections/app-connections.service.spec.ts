@@ -212,7 +212,9 @@ describe('app connections', () => {
 
   describe('revoke older keys', () => {
     const revokeOlder = (headers: Row) =>
-      http().post('/api/v1/auth/app-connections/revoke-older').set(headers)
+      http()
+        .post('/api/v1/auth/app-connections/revoke-older')
+        .set({ 'x-textbee-service-secret': SECRET, ...headers })
     const connect = async (clientKey: string, user = 'a') => {
       const request = await allowed(validBody({ clientKey }), user)
       const res = await collect(
@@ -259,6 +261,23 @@ describe('app connections', () => {
       const again = await revokeOlder({ 'x-api-key': current.key })
       expect(again.body).toEqual({ revoked: 0 })
       expect((await revokeOlder({ 'x-api-key': first.key })).status).toBe(401)
+    })
+
+    it('refuses a key without the service secret', async () => {
+      const first = await connect(CRM)
+      const current = await connect(CRM)
+      const withKey = () =>
+        http()
+          .post('/api/v1/auth/app-connections/revoke-older')
+          .set('x-api-key', current.key)
+      for (const res of [
+        await withKey(),
+        await withKey().set('x-textbee-service-secret', 'wrong'),
+      ]) {
+        expect(res.status).toBe(401)
+        expect(res.body).toEqual({ error: 'unauthorized' })
+      }
+      expect(first.row.revokedAt).toBeUndefined()
     })
 
     it('refuses a caller that is not a connected app', async () => {

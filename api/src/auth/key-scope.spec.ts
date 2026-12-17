@@ -285,9 +285,13 @@ describe('sign-in key scope on every route', () => {
     }
   }
 
+  // One route needs the key of an app and the service secret
+  const SECRET = 's'.repeat(40)
+  const secretBefore = process.env.APP_CONNECTIONS_SERVICE_SECRET
   let app: INestApplication
 
   beforeAll(async () => {
+    process.env.APP_CONNECTIONS_SERVICE_SECRET = SECRET
     const providers = new Map<unknown, unknown>()
     for (const controller of CONTROLLERS) {
       for (const type of Reflect.getMetadata('design:paramtypes', controller) ?? []) {
@@ -348,6 +352,8 @@ describe('sign-in key scope on every route', () => {
   })
 
   afterAll(async () => {
+    if (secretBefore === undefined) delete process.env.APP_CONNECTIONS_SERVICE_SECRET
+    else process.env.APP_CONNECTIONS_SERVICE_SECRET = secretBefore
     await app?.close()
   })
 
@@ -361,6 +367,7 @@ describe('sign-in key scope on every route', () => {
     (request(app.getHttpServer()) as any)
       [method.toLowerCase()](`/api/v1${path}`)
       .set('x-api-key', key)
+      .set('x-textbee-service-secret', SECRET)
       .send({})
 
   it('finds the routes of the app contract', () => {

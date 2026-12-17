@@ -12,9 +12,9 @@ import {
 } from '../service-secret'
 
 /**
- * Lets through only the hosted MCP server, by its shared secret. Without a
- * secret in the env the routes answer 503: that is the off switch of app
- * connections.
+ * Lets through only the services of textbee, such as the hosted MCP server, by
+ * their shared secret. Without a secret in the env the routes answer 503: that
+ * is the off switch of app connections.
  */
 @Injectable()
 export class ServiceSecretGuard implements CanActivate {

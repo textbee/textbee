@@ -49,7 +49,7 @@ const SERVICE_SECRET = {
   name: SERVICE_SECRET_HEADER,
   required: true,
   description:
-    'The secret this API shares with the hosted MCP server. Only the hosted MCP server calls this route.',
+    'The secret this API shares with the services of textbee, such as the hosted MCP server. Only they call this route.',
 } as const
 
 const errorResponse = (status: number, description: string) =>
@@ -96,17 +96,28 @@ export class AppConnectionsController {
   @ApiOperation({
     summary: 'Revoke the older keys of an app',
     description:
-      'Called by a connected app with its new key, after it stored that key. Revokes the live keys that earlier connects of the same app made on the same account. Keys of other apps, keys made in the dashboard and newer keys stay. Safe to repeat.',
+      'Called by a service of textbee that holds the key of a connected app, with the new key, after it stored that key. The key alone is not enough. Revokes the live keys that earlier connects of the same app made on the same account. Keys of other apps, keys made in the dashboard and newer keys stay. Safe to repeat.',
   })
+  @ApiHeader(SERVICE_SECRET)
   @ApiResponse({
     status: 200,
     description: 'The older keys are revoked.',
     type: AppConnectionsRevokedDTO,
   })
-  @errorResponse(401, 'The key is missing, wrong or revoked: unauthorized.')
-  @errorResponse(403, 'The caller is not a connected app: app_key_required, or code KEY_SCOPE for a phone sign-in key.')
+  @errorResponse(
+    401,
+    'The service secret or the key is missing or wrong, or the key is revoked: unauthorized.',
+  )
+  @errorResponse(
+    403,
+    'The caller is not a connected app: app_key_required, or code KEY_SCOPE for a phone sign-in key.',
+  )
+  @errorResponse(
+    503,
+    'App connections are off on this server: app_connections_off.',
+  )
   @ApiSecurity('x-api-key')
-  @UseGuards(AuthGuard)
+  @UseGuards(ServiceSecretGuard, AuthGuard)
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   @Post('/app-connections/revoke-older')

@@ -52,7 +52,7 @@ describe('AppConnectionsController', () => {
     expect(service.revokeOlder).toHaveBeenCalledWith(user, apiKey)
   })
 
-  it('puts the service secret on create and collect only', () => {
+  it('puts the service secret on the routes that only a service calls', () => {
     expect(Reflect.getMetadata(GUARDS_METADATA, proto.create)).toEqual([
       ServiceSecretGuard,
     ])
@@ -60,6 +60,7 @@ describe('AppConnectionsController', () => {
       ServiceSecretGuard,
     ])
     expect(Reflect.getMetadata(GUARDS_METADATA, proto.revokeOlder)).toEqual([
+      ServiceSecretGuard,
       AuthGuard,
     ])
     for (const handler of [proto.view, proto.approve, proto.deny]) {
@@ -101,7 +102,7 @@ describe('AppConnectionsController', () => {
         expect(response.description).toBeTruthy()
       }
     }
-    for (const handler of [proto.create, proto.collect]) {
+    for (const handler of [proto.create, proto.collect, proto.revokeOlder]) {
       const parameters = Reflect.getMetadata(DECORATORS.API_PARAMETERS, handler)
       expect(parameters).toContainEqual(
         expect.objectContaining({
