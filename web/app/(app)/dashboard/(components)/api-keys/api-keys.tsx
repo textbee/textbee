@@ -708,7 +708,7 @@ export default function ApiKeys() {
                       line='Apps you allowed to use your account.'
                       hint={{
                         label: 'What connected apps can do',
-                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and add or change templates and webhooks. They cannot change your account, billing or API keys.',
+                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates, and add or change webhooks. They cannot change your account, billing or API keys.',
                       }}
                     />
                     {appKeys.map(appRow)}
@@ -788,8 +788,8 @@ export default function ApiKeys() {
                 {appTarget && (
                   <>
                     {connectedAppLabelStart(appTarget)} can no longer use your
-                    account. Webhooks it added keep running. You can delete them
-                    under{' '}
+                    account. Webhooks it added keep running and can still send it
+                    your incoming messages. You can delete them under{' '}
                     <a
                       href={Routes.webhooks}
                       className='font-medium text-primary underline-offset-4 hover:underline'
