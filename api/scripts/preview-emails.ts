@@ -35,7 +35,7 @@ const SAMPLES: Record<string, Record<string, any>> = {
     name: 'Alex',
     title: 'A webhook was turned off',
     subscriptionName: 'Order updates',
-    deliveryUrl: 'https://example.com/hooks/textbee',
+    deliveryHost: 'example.com',
     failureCount: 42,
     ctaLabel: 'Review webhooks',
     ctaUrl: 'https://app.textbee.dev/dashboard/webhooks',
@@ -47,7 +47,7 @@ const SAMPLES: Record<string, Record<string, any>> = {
     rows: [
       {
         id: '66f1a2b3c4d5e6f708192a3b',
-        deliveryUrl: 'https://example.com/hooks/one',
+        deliveryHost: 'example.com',
         failed: 120,
         success: 3,
         total: 123,
@@ -55,7 +55,7 @@ const SAMPLES: Record<string, Record<string, any>> = {
       },
       {
         id: '66f1a2b3c4d5e6f708192a3c',
-        deliveryUrl: 'https://example.org/webhook',
+        deliveryHost: 'example.org',
         failed: 88,
         success: 0,
         total: 88,
