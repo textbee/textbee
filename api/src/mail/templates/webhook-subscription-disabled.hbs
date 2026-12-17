@@ -12,7 +12,7 @@
       <div style='margin:2px 0 12px 0; color:#111827;'>{{subscriptionName}}</div>
     {{/if}}
     <div style='font:13px/1.4 Arial, Helvetica, sans-serif; color:#6b7280;'>Endpoint</div>
-    <div style='margin:2px 0 12px 0; word-break:break-all; color:#111827;'>{{deliveryUrl}}</div>
+    <div style='margin:2px 0 12px 0; word-break:break-all; color:#111827;'>{{deliveryHost}}</div>
     {{#if totalAttempts}}
       <div style='font:13px/1.4 Arial, Helvetica, sans-serif; color:#6b7280;'>Last {{lookbackDays}} days</div>
       <div style='margin-top:2px; color:#111827;'>
@@ -22,7 +22,18 @@
   {{/email-note}}
 
   <p style='margin:20px 0 0 0;'>
-    Fix the endpoint, then switch the webhook back on in the dashboard.
+    {{#if isN8nTest}}
+      The address looks like an n8n test address. It only works while you are
+      testing in the n8n editor. Edit the webhook in the dashboard, use the
+      production address, then switch it back on.
+    {{else if isOwnApi}}
+      The address is textbee's own address, so it cannot receive your messages.
+      Edit the webhook in the dashboard and enter the address of the app or tool
+      that should receive them, then switch it back on.
+    {{else}}
+      Fix the endpoint, then switch the webhook back on in the dashboard. You can
+      see its full address there.
+    {{/if}}
   </p>
 
   {{> email-button}}

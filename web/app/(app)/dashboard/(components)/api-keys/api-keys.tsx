@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   BadgeCheck,
   ChevronRight,
+  Info,
   Plug,
   Smartphone,
 } from 'lucide-react'
@@ -50,6 +51,7 @@ import { shortDate } from '@/lib/device-link'
 import { Skeleton } from '@/components/ui/skeleton'
 import EmptyState from '@/components/shared/empty-state'
 import ErrorState from '@/components/shared/error-state'
+import { HintPopover } from '@/components/shared/hint-popover'
 import RelativeTime from '@/components/shared/relative-time'
 import GenerateApiKey, {
   type GenerateApiKeyHandle,
@@ -124,12 +126,15 @@ function GroupHeading({
   title,
   phoneTitle,
   line,
+  hint,
 }: {
   id: string
   title: string
   // A shorter title for phones; none when the title fits
   phoneTitle?: string
   line: string
+  // More detail behind an info button next to the line
+  hint?: { label: string; text: string }
 }) {
   return (
     <div className='px-2 pt-2 max-md:px-3.5 max-md:py-3'>
@@ -143,7 +148,19 @@ function GroupHeading({
           title
         )}
       </h3>
-      <p className='text-xs text-muted-foreground'>{line}</p>
+      <div className='flex items-center gap-1.5'>
+        <p className='text-xs text-muted-foreground'>{line}</p>
+        {hint && (
+          <HintPopover
+            hint={hint.text}
+            contentLabel={hint.label}
+            triggerLabel={hint.label}
+            className='text-muted-foreground hover:text-foreground'
+          >
+            <Info aria-hidden className='h-3.5 w-3.5' />
+          </HintPopover>
+        )}
+      </div>
     </div>
   )
 }
@@ -688,7 +705,11 @@ export default function ApiKeys() {
                     <GroupHeading
                       id={appGroupId}
                       title='Connected apps'
-                      line='AI apps you allowed to send SMS for you.'
+                      line='Apps you allowed to use your account.'
+                      hint={{
+                        label: 'What connected apps can do',
+                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates, and add or change webhooks. They cannot change your account, billing or API keys.',
+                      }}
                     />
                     {appKeys.map(appRow)}
                   </div>
@@ -751,7 +772,7 @@ export default function ApiKeys() {
           </DialogContent>
         </Dialog>
 
-        {/* Disconnect an AI app */}
+        {/* Disconnect a connected app */}
         <Dialog
           open={!!appTarget}
           onOpenChange={(open) => {
@@ -766,9 +787,9 @@ export default function ApiKeys() {
               <DialogDescription className='break-words [overflow-wrap:anywhere]'>
                 {appTarget && (
                   <>
-                    {connectedAppLabelStart(appTarget)} can no longer send SMS or
-                    read your messages. Webhooks it added keep running. You can
-                    delete them under{' '}
+                    {connectedAppLabelStart(appTarget)} can no longer use your
+                    account. Webhooks it added keep running and can still send it
+                    your incoming messages. You can delete them under{' '}
                     <a
                       href={Routes.webhooks}
                       className='font-medium text-primary underline-offset-4 hover:underline'

@@ -15,7 +15,7 @@ export class CreateWebhookDto {
     type: String,
     required: true,
     description:
-      'URL textbee POSTs events to. Must be http or https and publicly reachable. Private and loopback hosts are rejected.',
+      'URL textbee POSTs events to. Must be http or https and publicly reachable. Private and loopback hosts, and the address of the textbee API itself, are rejected.',
     example: 'https://example.com/textbee/webhook',
   })
   deliveryUrl: string
@@ -70,7 +70,7 @@ export class UpdateWebhookDto {
     type: String,
     required: false,
     description:
-      'New delivery URL. Same rules as on create: http or https, no private or loopback hosts.',
+      'New delivery URL. Same rules as on create: http or https, no private or loopback hosts, not the textbee API itself.',
     example: 'https://example.com/textbee/webhook',
   })
   deliveryUrl: string
@@ -119,7 +119,7 @@ export class WebhookCreatorDTO {
   @ApiProperty({
     type: String,
     enum: ['app'],
-    description: 'Who created the subscription. app is an AI app you connected.',
+    description: 'Who created the subscription. app is an app you connected.',
   })
   kind: 'app'
 
@@ -170,7 +170,7 @@ export class WebhookSubscriptionDTO {
   @ApiProperty({
     type: String,
     description:
-      'URL events are POSTed to. A connected AI app gets only the origin (scheme, host and port) of a webhook it did not add, with deliveryUrlHidden set.',
+      'URL events are POSTed to. A connected app gets only the origin (scheme, host and port) of a webhook it did not add, with deliveryUrlHidden set.',
   })
   deliveryUrl: string
 
@@ -178,7 +178,7 @@ export class WebhookSubscriptionDTO {
     type: Boolean,
     required: false,
     description:
-      'True when deliveryUrl shows only the origin, because the caller is a connected AI app and did not add this webhook. Absent otherwise.',
+      'True when deliveryUrl shows only the origin, because the caller is a connected app and did not add this webhook. Absent otherwise.',
   })
   deliveryUrlHidden?: boolean
 
@@ -186,7 +186,7 @@ export class WebhookSubscriptionDTO {
     type: String,
     required: false,
     description:
-      'Secret used to sign deliveries. Not returned to keys of connected AI apps: such an app keeps the secret it sent when it created the webhook.',
+      'Secret used to sign deliveries. Not returned to keys of connected apps: such an app keeps the secret it sent when it created the webhook.',
   })
   signingSecret?: string
 
@@ -194,7 +194,7 @@ export class WebhookSubscriptionDTO {
     type: WebhookCreatorDTO,
     required: false,
     description:
-      'Present when a connected AI app created the subscription. Absent for subscriptions made in the dashboard or with your own API keys.',
+      'Present when a connected app created the subscription. Absent for subscriptions made in the dashboard or with your own API keys.',
   })
   createdBy?: WebhookCreatorDTO
 
