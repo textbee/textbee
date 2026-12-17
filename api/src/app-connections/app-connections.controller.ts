@@ -104,7 +104,7 @@ export class AppConnectionsController {
     type: AppConnectionsRevokedDTO,
   })
   @errorResponse(401, 'The key is missing, wrong or revoked: unauthorized.')
-  @errorResponse(403, 'The caller is not a connected app: app_key_required.')
+  @errorResponse(403, 'The caller is not a connected app: app_key_required, or code KEY_SCOPE for a phone sign-in key.')
   @ApiSecurity('x-api-key')
   @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)
