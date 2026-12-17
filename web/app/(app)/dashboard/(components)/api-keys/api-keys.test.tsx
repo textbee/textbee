@@ -332,7 +332,7 @@ describe('ApiKeys connected apps', () => {
     expect(
       await screen.findByRole('status', { name: 'What connected apps can do' })
     ).toHaveTextContent(
-      'AI assistants, CRMs and other tools. They can send SMS, read your messages, pause or cancel bulk sends, manage templates, and add or change webhooks. They cannot change your account, billing or API keys.'
+      'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates, and add or change webhooks. They cannot change your account, billing or API keys.'
     )
   })
 
