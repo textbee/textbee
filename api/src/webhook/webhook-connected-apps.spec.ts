@@ -276,6 +276,18 @@ describe('webhooks of connected apps', () => {
       }
     })
 
+    it('stays when the app sends the address that the user set', async () => {
+      const key = connect('ck-a')
+      const webhook = await add(key)
+      await setAddress(webhook, OWN_SERVER)
+      await controller.updateWebhook(request(key), String(webhook._id), {
+        name: 'Orders',
+        deliveryUrl: OWN_SERVER,
+      } as any)
+      expect(webhook.name).toBe('Orders')
+      expect(webhook.appDeliveryUrl).toBe(ZAP_URL)
+    })
+
     it('is not stored when the address does not change', async () => {
       const webhook = await add(connect('ck-a'))
       await setAddress(webhook, webhook.deliveryUrl)
@@ -584,6 +596,28 @@ describe('webhooks of connected apps', () => {
       await expect(zapierWebhooks.removeIfDisconnected(userId)).resolves.toBe(0)
       expect(webhook.deletedAt).toBeNull()
       expect(queue.addZapierHookEndedJob).not.toHaveBeenCalled()
+    })
+
+    it('keeps a webhook whose address changes after it was read', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined)
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const [moved, same] = [await add(key), await add(key)]
+      key.revokedAt = new Date()
+      const exists = apiKeys.exists.bind(apiKeys)
+      jest.spyOn(apiKeys, 'exists').mockImplementationOnce(async (filter) => {
+        await setAddress(moved, OWN_SERVER)
+        return exists(filter)
+      })
+
+      await expect(zapierWebhooks.removeIfDisconnected(userId)).resolves.toBe(1)
+      expect(moved).toMatchObject({ deletedAt: null, isActive: true })
+      expect(same.deletedAt).toBeInstanceOf(Date)
+      expect(queue.addZapierHookEndedJob.mock.calls).toEqual([
+        [String(same._id), ZAP_URL],
+      ])
+      warn.mockRestore()
     })
 
     it('deletes a webhook whose first address the user put back', async () => {

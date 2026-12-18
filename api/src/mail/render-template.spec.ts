@@ -36,9 +36,11 @@ describe('webhook paused email', () => {
   })
 
   it('sends the owner of a Zapier webhook to Zapier', () => {
-    const html = render({ isZapier: true, preheader: 'Turn the Zap on again.' })
-    expect(html).toContain('Open Zapier and turn the Zap on again.')
-    expect(html).toContain('Turn the Zap on again.')
+    const html = render({ isZapier: true, preheader: 'Check the Zap.' })
+    expect(html).toContain(
+      'In Zapier, check that the Zap is on. If it is on already, turn it off and on again.',
+    )
+    expect(html).toContain('Check the Zap.')
     expect(html).not.toContain('Fix the endpoint')
     expect(html).not.toContain('switch the webhook back on in the dashboard.')
   })
