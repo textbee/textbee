@@ -104,7 +104,8 @@ export class AppConnectionCreatedDTO {
     format: 'uri',
     description:
       'The dashboard page where the user signs in and allows the app.',
-    example: 'https://app.textbee.dev/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw&ref=connect-claude',
+    example:
+      'https://app.textbee.dev/connect-app?id=q3Jx0sV8n2LwYbE5aT7cKw&ref=connect-claude',
   })
   approveUrl: string
 
