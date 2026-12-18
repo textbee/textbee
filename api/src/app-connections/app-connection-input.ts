@@ -213,6 +213,21 @@ export function connectionKeyName(connection: NamedConnection): string {
   )
 }
 
+const REF_MAX = 40
+
+/** The ref value of the connect link, such as connect-claude. */
+export function connectionRef(connection: NamedConnection): string {
+  const name = hasKnownName(connection)
+    ? connection.appName
+    : connection.claimedName || connection.appName
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, REF_MAX)
+    .replace(/^-+|-+$/g, '')
+  return slug ? `connect-${slug}` : 'connect'
+}
+
 /**
  * The key name for the email. A name textbee does not know gets spaces in
  * place of dots and slashes, so it cannot read as a web address or a link.
