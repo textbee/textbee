@@ -206,6 +206,14 @@ export class WebhookSubscriptionDTO {
   })
   isZapier?: boolean
 
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      "True when textbee's app for Zapier added the subscription and someone else changed its address since. It keeps running after Zapier is disconnected. Absent otherwise.",
+  })
+  zapierAddressChanged?: boolean
+
   @ApiProperty({ type: Number, description: 'Deliveries that succeeded.' })
   successfulDeliveryCount: number
 

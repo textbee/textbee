@@ -867,7 +867,7 @@ describe('WebhookService', () => {
         $project: {
           'webhookSubscriptionData.signingSecret': 0,
           'webhookSubscriptionData.createdByClientKey': 0,
-          'webhookSubscriptionData.addressChangedByOther': 0,
+          'webhookSubscriptionData.appDeliveryUrl': 0,
           deviceRef: 0,
         },
       })
@@ -1242,7 +1242,6 @@ describe('WebhookService', () => {
         expect(deletes[0][0]).toEqual({
           _id: 'ws_1',
           deliveryUrl: 'https://hooks.zapier.com/hooks/standard/1/a/',
-          addressChangedByOther: { $ne: true },
           deletedAt: null,
         })
         expect(deletes[0][1].$set.isActive).toBe(false)
@@ -1264,7 +1263,10 @@ describe('WebhookService', () => {
         ['made with a key, and no stored clientKey', { createdByApiKey: 'key_1' }],
         [
           'of an app whose address someone else set',
-          { createdByClientKey: ZAPIER_CLIENT_KEY, addressChangedByOther: true },
+          {
+            createdByClientKey: ZAPIER_CLIENT_KEY,
+            appDeliveryUrl: 'https://hooks.zapier.com/hooks/standard/1/a/',
+          },
         ],
       ])('retries and keeps a webhook %s, as any 4xx', async (_name, fields) => {
         const first = await deliver410(fields)
@@ -1731,7 +1733,7 @@ describe('WebhookService auto-disable email', () => {
     await run({
       deliveryUrl,
       createdByClientKey: ZAPIER_CLIENT_KEY,
-      addressChangedByOther: true,
+      appDeliveryUrl: 'https://hooks.zapier.com/hooks/standard/1/app/',
     })
     expect(addZapierHookEndedJob).not.toHaveBeenCalled()
 

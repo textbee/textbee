@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { isAppAddressChanged } from '../webhook/webhook-address'
 
 /** The clientKey that the sign-in of textbee's app for Zapier sends. */
 export const ZAPIER_CLIENT_KEY = createHash('sha256')
@@ -21,9 +22,9 @@ export function isZapierHookUrl(deliveryUrl: unknown): boolean {
 /** A webhook that the Zapier app added, at the address the app gave it. */
 export const isZapierWebhook = (webhook: {
   createdByClientKey?: string
-  addressChangedByOther?: boolean
+  appDeliveryUrl?: string
   deliveryUrl?: string
 }): boolean =>
   webhook.createdByClientKey === ZAPIER_CLIENT_KEY &&
-  !webhook.addressChangedByOther &&
+  !isAppAddressChanged(webhook) &&
   isZapierHookUrl(webhook.deliveryUrl)

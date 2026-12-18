@@ -16,6 +16,13 @@ export const deliveryHost = (deliveryUrl: string): string => {
   return parse(deliveryUrl)?.host || '[unparseable url]'
 }
 
+/** Whether someone else changed the address that the connected app gave its webhook. */
+export const isAppAddressChanged = (webhook: {
+  deliveryUrl?: string
+  appDeliveryUrl?: string
+}): boolean =>
+  !!webhook.appDeliveryUrl && webhook.appDeliveryUrl !== webhook.deliveryUrl
+
 /** n8n serves test webhooks under /webhook-test/, and only while its editor listens. */
 export const isN8nTestUrl = (deliveryUrl: string): boolean =>
   parse(deliveryUrl)?.pathname.includes('/webhook-test/') ?? false
