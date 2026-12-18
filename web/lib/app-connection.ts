@@ -24,7 +24,9 @@ export function selfHostedConnectUrl(id: string): string | undefined {
   const base = process.env.SELF_HOSTED_CONNECT_URL?.trim()
   if (!base || !URL.canParse(base)) return undefined
   const url = new URL(base)
-  if (url.protocol !== 'https:' && url.hostname !== 'localhost') return undefined
+  // http only for a server on the developer's own computer
+  const local = url.protocol === 'http:' && url.hostname === 'localhost'
+  if (url.protocol !== 'https:' && !local) return undefined
   url.searchParams.set('id', id)
   return url.toString()
 }

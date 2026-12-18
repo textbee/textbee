@@ -404,7 +404,7 @@ describe('app connections', () => {
       expect(res.body.id).toMatch(/^[A-Za-z0-9_-]{22}$/)
       expect(res.body.collectToken).toMatch(/^[A-Za-z0-9_-]{43}$/)
       expect(res.body.approveUrl).toBe(
-        `https://app.textbee.dev/connect-app?id=${res.body.id}`,
+        `https://app.textbee.dev/connect-app?id=${res.body.id}&ref=connect-cursor`,
       )
       const expiresAt = new Date(res.body.expiresAt).getTime()
       expect(expiresAt - before).toBeGreaterThanOrEqual(CONNECT_WINDOW_MS)

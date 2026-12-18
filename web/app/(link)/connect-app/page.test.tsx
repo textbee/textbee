@@ -54,7 +54,7 @@ describe('connect page on the server', () => {
     expect((await renderPage({ id: ID })).props.selfHostedUrl).toBe(href)
   })
 
-  it.each(['', 'not a url', 'http://mcp.example.com/x', 'javascript:alert(1)'])(
+  it.each(['', 'not a url', 'http://mcp.example.com/x', 'javascript:alert(1)', 'ftp://localhost/x'])(
     'shows no self-hosted link for the value "%s"',
     async (value) => {
       vi.stubEnv('SELF_HOSTED_CONNECT_URL', value)
