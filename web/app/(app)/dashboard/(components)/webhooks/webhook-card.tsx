@@ -133,8 +133,8 @@ export function WebhookCard({
             )}
             {webhook.isZapier && !webhook.isActive && (
               <span className='text-xs text-muted-foreground'>
-                This webhook ended in Zapier. Turn the Zap on again in Zapier,
-                not here.
+                This webhook has ended. To use the Zap again, turn it on in
+                Zapier, not here. If it is on already, turn it off and on again.
               </span>
             )}
           </div>
@@ -166,6 +166,7 @@ export function WebhookCard({
             <DeleteWebhookButton
               webhookId={webhook._id ?? ''}
               webhookLabel={webhook.name?.trim() || webhook.deliveryUrl}
+              turnsOffZap={webhook.isZapier && webhook.isActive}
               onDeleted={onDeleted}
             />
           </div>
