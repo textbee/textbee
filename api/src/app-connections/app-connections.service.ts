@@ -24,6 +24,7 @@ import { MailService } from '../mail/mail.service'
 import { UsersService } from '../users/users.service'
 import {
   connectionKeyName,
+  connectionRef,
   emailKeyName,
   idleDays,
   isPublicId,
@@ -149,7 +150,7 @@ export class AppConnectionsService implements OnModuleInit {
       return {
         id: publicId,
         collectToken,
-        approveUrl: `${appPublicUrl()}/connect-app?id=${publicId}`,
+        approveUrl: `${appPublicUrl()}/connect-app?id=${publicId}&ref=${connectionRef(parsed.value)}`,
         expiresAt: expiresAt.toISOString(),
       }
     }
