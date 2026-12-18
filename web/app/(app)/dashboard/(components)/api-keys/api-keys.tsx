@@ -36,6 +36,7 @@ import {
   useDeleteApiKey,
   useRenameApiKey,
   useRevokeApiKey,
+  useWebhooks,
 } from '@/lib/api'
 import {
   APP_CONNECTION_KEY_SOURCE,
@@ -317,6 +318,12 @@ export default function ApiKeys() {
   const hasOtherZapierKey = appKeys.some(
     (k) => k.app?.isZapier && !k.revokedAt && k._id !== appTarget?._id
   )
+  const { data: webhooks } = useWebhooks({
+    enabled: appKeys.some((k) => k.app?.isZapier),
+  })
+  // Disconnect does not end these. Until the list is here, say it to be safe.
+  const keepsChangedWebhooks =
+    !webhooks || webhooks.some((w) => w.zapierAddressChanged && w.isActive)
   const ownKeys =
     apiKeys?.filter((k: ApiKeyRow) => !isSignInKey(k) && !isAppKey(k)) ?? []
   // Without a device or app key the list stays as it always was, with no groups
@@ -800,6 +807,8 @@ export default function ApiKeys() {
                   <>
                     {connectedAppLabelStart(appTarget)} can no longer use your
                     account. Zaps that start from textbee stop.
+                    {keepsChangedWebhooks &&
+                      ' Webhooks whose address you changed keep running.'}
                   </>
                 )}
                 {appTarget && !appTarget.app?.isZapier && (
