@@ -69,6 +69,20 @@ export function LinkIcon({ children }: { children: ReactNode }) {
 }
 
 // The small grey lines at the bottom: the safety reminder and the account
+// A quiet link under the main buttons, for the few who need another way
+export function LinkOther({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <p className='text-center text-sm'>
+      <a
+        href={href}
+        className='rounded-sm text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+      >
+        {children}
+      </a>
+    </p>
+  )
+}
+
 export function LinkFoot({ children }: { children: ReactNode }) {
   return (
     <div className='space-y-1 text-center text-xs leading-5 text-muted-foreground'>{children}</div>

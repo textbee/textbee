@@ -39,6 +39,7 @@ import {
   LinkFoot,
   LinkHead,
   LinkIcon,
+  LinkOther,
   mainButtonClass,
 } from '../(components)/link-card'
 import { TEXT } from './text'
@@ -73,10 +74,13 @@ function sessionEnded(error: unknown): boolean {
 export default function ConnectAppPanel({
   id,
   sessionEmail,
+  selfHostedUrl,
 }: {
   // Null when the address holds no valid request id
   id: string | null
   sessionEmail: string
+  // Where to connect a self-hosted server instead, while that is on
+  selfHostedUrl?: string
 }) {
   const [view, setView] = useState<View>(
     id ? { kind: 'loading' } : { kind: 'ended', reason: 'not_found', data: null }
@@ -336,6 +340,7 @@ export default function ConnectAppPanel({
           busy={busy}
           switching={switching}
           actionError={actionError}
+          selfHostedUrl={selfHostedUrl}
           head={head}
           onDecide={(decision) => void decide(decision, view.data)}
           onSwitch={() => void switchAccount()}
@@ -350,6 +355,7 @@ function Pending({
   busy,
   switching,
   actionError,
+  selfHostedUrl,
   head,
   onDecide,
   onSwitch,
@@ -359,6 +365,7 @@ function Pending({
   busy: 'approve' | 'deny' | null
   switching: boolean
   actionError: string | null
+  selfHostedUrl?: string
   head: (Icon: LucideIcon, title: ReactNode, text?: ReactNode) => ReactNode
   onDecide: (decision: 'approve' | 'deny') => void
   onSwitch: () => void
@@ -485,6 +492,8 @@ function Pending({
           {TEXT.cancel}
         </Button>
       </div>
+
+      {selfHostedUrl && <LinkOther href={selfHostedUrl}>{TEXT.selfHosted}</LinkOther>}
 
       <LinkFoot>
         <p className='break-words [overflow-wrap:anywhere]'>{TEXT.finePrint(data)}</p>

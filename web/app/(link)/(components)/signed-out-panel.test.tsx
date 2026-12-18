@@ -54,6 +54,25 @@ describe('link page while signed out', () => {
     window.sessionStorage.clear()
   })
 
+  it('shows another way on only when the page has one', () => {
+    const { unmount } = render(panelFor('/link-device'))
+    expect(screen.getAllByRole('link')).toHaveLength(2)
+    unmount()
+    render(
+      <SignedOutPanel
+        title={TITLE}
+        returnTo='/connect-app'
+        framedText={FRAMED}
+        icon={<svg />}
+        other={{ href: 'https://mcp.example.com/x', label: 'Use a self-hosted server' }}
+      />
+    )
+    expect(screen.getByRole('link', { name: 'Use a self-hosted server' })).toHaveAttribute(
+      'href',
+      'https://mcp.example.com/x'
+    )
+  })
+
   it('shows only a short text inside a frame', async () => {
     const top = vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window)
     try {

@@ -15,6 +15,20 @@ export function cleanConnectionId(value: unknown): string | undefined {
   return typeof value === 'string' && CONNECTION_ID.test(value) ? value : undefined
 }
 
+/**
+ * The page of the hosted MCP server that connects a self-hosted textbee server
+ * to the app of this request, or undefined while SELF_HOSTED_CONNECT_URL is not
+ * set. Server only.
+ */
+export function selfHostedConnectUrl(id: string): string | undefined {
+  const base = process.env.SELF_HOSTED_CONNECT_URL?.trim()
+  if (!base || !URL.canParse(base)) return undefined
+  const url = new URL(base)
+  if (url.protocol !== 'https:' && url.hostname !== 'localhost') return undefined
+  url.searchParams.set('id', id)
+  return url.toString()
+}
+
 export interface AppConnectionAccount {
   email: string
   emailVerified: boolean

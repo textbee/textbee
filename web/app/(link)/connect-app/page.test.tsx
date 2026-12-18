@@ -1,5 +1,5 @@
 import { Plug } from 'lucide-react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import SignedOutPanel from '../(components)/signed-out-panel'
 import ConnectAppPanel from './connect-app-panel'
@@ -18,6 +18,7 @@ async function renderPage(params: Record<string, string | string[]>) {
 }
 
 beforeEach(() => getServerSession.mockReset())
+afterEach(() => vi.unstubAllEnvs())
 
 describe('connect page on the server', () => {
   it('asks a signed-out visitor to sign in and come back with the id only', async () => {
@@ -40,6 +41,27 @@ describe('connect page on the server', () => {
     // Keyed by the id, so another request never reuses the shown one
     expect(page.key).toBe(ID)
   })
+
+  it('links to the self-hosted page with the id, signed in or not', async () => {
+    vi.stubEnv('SELF_HOSTED_CONNECT_URL', 'https://mcp.example.com/oauth/self-hosted')
+    const href = `https://mcp.example.com/oauth/self-hosted?id=${ID}`
+    getServerSession.mockResolvedValue(null)
+    expect((await renderPage({ id: ID })).props.other).toEqual({
+      href,
+      label: 'Use a self-hosted server',
+    })
+    getServerSession.mockResolvedValue({ user: { email: 'sam@example.com' } })
+    expect((await renderPage({ id: ID })).props.selfHostedUrl).toBe(href)
+  })
+
+  it.each(['', 'not a url', 'http://mcp.example.com/x', 'javascript:alert(1)'])(
+    'shows no self-hosted link for the value "%s"',
+    async (value) => {
+      vi.stubEnv('SELF_HOSTED_CONNECT_URL', value)
+      getServerSession.mockResolvedValue(null)
+      expect((await renderPage({ id: ID })).props.other).toBeUndefined()
+    }
+  )
 
   it.each([
     ['no id', {}],

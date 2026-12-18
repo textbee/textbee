@@ -41,6 +41,7 @@ export const TEXT = {
   useAnotherAccount: 'Use another account',
   allow: 'Allow',
   cancel: 'Cancel',
+  selfHosted: 'Use a self-hosted server',
   finePrint: (view: Named) =>
     `Only continue if you started this from ${appLabel(view)} in this browser. You can disconnect it at any time under API Keys, Connected apps.`,
   approvedTitle: (view: Named) => `${appLabelStart(view)} is connected`,
