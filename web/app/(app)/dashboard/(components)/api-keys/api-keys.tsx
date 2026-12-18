@@ -708,7 +708,7 @@ export default function ApiKeys() {
                       line='Apps you allowed to use your account.'
                       hint={{
                         label: 'What connected apps can do',
-                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates, and add or change webhooks. They cannot change your account, billing or API keys.',
+                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates. They can add or change webhooks, and delete the ones they added. They cannot change your account, billing or API keys.',
                       }}
                     />
                     {appKeys.map(appRow)}
@@ -785,7 +785,13 @@ export default function ApiKeys() {
                 Disconnect {appTarget ? connectedAppLabel(appTarget) : ''}?
               </DialogTitle>
               <DialogDescription className='break-words [overflow-wrap:anywhere]'>
-                {appTarget && (
+                {appTarget?.app?.isZapier && (
+                  <>
+                    {connectedAppLabelStart(appTarget)} can no longer use your
+                    account. Zaps that start from textbee stop.
+                  </>
+                )}
+                {appTarget && !appTarget.app?.isZapier && (
                   <>
                     {connectedAppLabelStart(appTarget)} can no longer use your
                     account. Webhooks it added keep running and can still send it
