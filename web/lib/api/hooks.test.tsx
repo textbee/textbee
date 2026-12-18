@@ -77,8 +77,9 @@ describe('data hooks', () => {
     )
   })
 
-  // A device that used the revoked key must show it without a reload.
-  it('useRevokeApiKey refreshes the device list', async () => {
+  // A device that used the revoked key must show it without a reload, and so
+  // must the webhooks that end with a disconnected app.
+  it('useRevokeApiKey refreshes the device and webhook lists', async () => {
     server.use(
       http.post(`${API_BASE_URL}${ApiEndpoints.auth.revokeApiKey('key_1')}`, () =>
         HttpResponse.json({ message: 'API Key Revoked' })
@@ -88,6 +89,7 @@ describe('data hooks', () => {
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     })
     queryClient.setQueryData(queryKeys.devices, { data: mockDevices })
+    queryClient.setQueryData(queryKeys.webhooks, { data: [] })
 
     const { result } = renderHook(() => useRevokeApiKey(), {
       wrapper: ({ children }) => (
@@ -97,5 +99,6 @@ describe('data hooks', () => {
     await act(() => result.current.mutateAsync('key_1'))
 
     expect(queryClient.getQueryState(queryKeys.devices)?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(queryKeys.webhooks)?.isInvalidated).toBe(true)
   })
 })
