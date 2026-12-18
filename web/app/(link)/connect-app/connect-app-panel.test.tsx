@@ -87,6 +87,25 @@ afterEach(() => {
 })
 
 describe('connect page, pending', () => {
+  it('shows the self-hosted link under the buttons only when it has an address', async () => {
+    mockApi()
+    const { unmount } = renderPanel()
+    await screen.findByRole('button', { name: 'Allow' })
+    expect(screen.queryByRole('link', { name: 'Use a self-hosted server' })).toBeNull()
+    unmount()
+
+    const href = `https://mcp.example.com/oauth/self-hosted?id=${ID}`
+    renderWithProviders(
+      <ConnectAppPanel id={ID} sessionEmail='sam@example.com' selfHostedUrl={href} />
+    )
+    const link = await screen.findByRole('link', { name: 'Use a self-hosted server' })
+    expect(link).toHaveAttribute('href', href)
+    expect(
+      screen.getByRole('button', { name: 'Cancel' }).compareDocumentPosition(link) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
   it('shows a known app with the Verified tag, what it can do and the way back', async () => {
     const calls = mockApi()
     renderPanel()

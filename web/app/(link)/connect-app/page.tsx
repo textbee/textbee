@@ -2,7 +2,7 @@ import { getServerSession, Session } from 'next-auth'
 import { Plug } from 'lucide-react'
 import { authOptions } from '@/lib/auth'
 import { Routes } from '@/config/routes'
-import { cleanConnectionId } from '@/lib/app-connection'
+import { cleanConnectionId, selfHostedConnectUrl } from '@/lib/app-connection'
 import SignedOutPanel from '../(components)/signed-out-panel'
 import ConnectAppPanel from './connect-app-panel'
 import { TEXT } from './text'
@@ -23,6 +23,7 @@ export default async function ConnectAppPage({
   // A link without a valid id needs no sign-in to say so
   if (!id) return <ConnectAppPanel id={null} sessionEmail='' />
 
+  const selfHostedUrl = selfHostedConnectUrl(id)
   const session: Session | null = await getServerSession(authOptions as any)
   if (!session?.user) {
     return (
@@ -31,10 +32,18 @@ export default async function ConnectAppPage({
         returnTo={`${Routes.connectApp}?id=${id}`}
         framedText={TEXT.framed}
         icon={<Plug strokeWidth={1.5} />}
+        other={selfHostedUrl ? { href: selfHostedUrl, label: TEXT.selfHosted } : undefined}
       />
     )
   }
 
   // A new id mounts a new panel, so a decision always goes to the request shown
-  return <ConnectAppPanel key={id} id={id} sessionEmail={session.user.email ?? ''} />
+  return (
+    <ConnectAppPanel
+      key={id}
+      id={id}
+      sessionEmail={session.user.email ?? ''}
+      selfHostedUrl={selfHostedUrl}
+    />
+  )
 }
