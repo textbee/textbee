@@ -7,7 +7,12 @@ import {
 import { InjectModel } from '@nestjs/mongoose'
 import { WebhookEvent } from './webhook-event.enum'
 import { deviceEventPayload } from './device-event-payload'
-import { deliveryHost, isN8nTestUrl, isOwnApiUrl } from './webhook-address'
+import {
+  deliveryHost,
+  isAppAddressChanged,
+  isN8nTestUrl,
+  isOwnApiUrl,
+} from './webhook-address'
 import {
   WebhookNotification,
   WebhookNotificationDocument,
@@ -146,7 +151,7 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i
 export const NOTIFICATION_SECRET_FIELDS = {
   'webhookSubscriptionData.signingSecret': 0,
   'webhookSubscriptionData.createdByClientKey': 0,
-  'webhookSubscriptionData.addressChangedByOther': 0,
+  'webhookSubscriptionData.appDeliveryUrl': 0,
   deviceRef: 0,
 } as const
 
@@ -613,7 +618,7 @@ export class WebhookService {
       isActive: webhookSubscription.isActive,
       deliveryUrl: webhookSubscription.deliveryUrl,
       createdByClientKey: webhookSubscription.createdByClientKey,
-      addressChangedByOther: webhookSubscription.addressChangedByOther,
+      appDeliveryUrl: webhookSubscription.appDeliveryUrl,
     }
 
     if (updateWebhookDto.hasOwnProperty('isActive')) {
@@ -640,8 +645,10 @@ export class WebhookService {
       if (updateWebhookDto.deliveryUrl !== webhookSubscription.deliveryUrl) {
         this.refuseOwnApiUrl(updateWebhookDto.deliveryUrl)
         if (webhookSubscription.createdByClientKey) {
-          webhookSubscription.addressChangedByOther =
-            callerClientKey !== webhookSubscription.createdByClientKey
+          webhookSubscription.appDeliveryUrl ??= before.deliveryUrl
+          if (callerClientKey === webhookSubscription.createdByClientKey) {
+            webhookSubscription.appDeliveryUrl = undefined
+          }
         }
       }
       webhookSubscription.deliveryUrl = updateWebhookDto.deliveryUrl
@@ -712,11 +719,14 @@ export class WebhookService {
   async remove({
     user,
     webhookId,
+    deliveryUrl,
     callerClientKey,
     beforeDelete,
   }: {
     user: { _id: any }
     webhookId: string
+    // When set, a webhook that has another address by now is not deleted
+    deliveryUrl?: string
     // The clientKey of the connected app that makes the delete, if one does
     callerClientKey?: string
     // Checks the stored webhook, and throws to refuse the delete
@@ -730,6 +740,7 @@ export class WebhookService {
         _id: webhookId,
         user: user._id,
         deletedAt: null,
+        ...(deliveryUrl !== undefined && { deliveryUrl }),
       },
       {
         $set: { deletedAt: new Date(), isActive: false },
@@ -759,7 +770,7 @@ export class WebhookService {
       _id?: unknown
       deliveryUrl?: string
       createdByClientKey?: string
-      addressChangedByOther?: boolean
+      appDeliveryUrl?: string
     },
     callerClientKey?: string,
   ): void {
@@ -816,7 +827,7 @@ export class WebhookService {
   private async removeGoneAppWebhook(
     webhook: WebhookSubscriptionDocument,
   ): Promise<boolean> {
-    if (!webhook.createdByClientKey || webhook.addressChangedByOther) {
+    if (!webhook.createdByClientKey || isAppAddressChanged(webhook)) {
       return false
     }
     try {
@@ -825,7 +836,6 @@ export class WebhookService {
           _id: webhook._id,
           // The address may have changed since the delivery was sent
           deliveryUrl: webhook.deliveryUrl,
-          addressChangedByOther: { $ne: true },
           deletedAt: null,
         },
         {
@@ -1732,7 +1742,7 @@ export class WebhookService {
             name: firstName(user.name),
             title: 'Your webhook was paused',
             preheader: isZapier
-              ? 'Repeated delivery failures, so we turned it off. Turn the Zap on again in Zapier.'
+              ? 'Repeated delivery failures, so we turned it off. Check the Zap in Zapier.'
               : 'Repeated delivery failures, so we turned it off. Re-enable it when the endpoint is fixed.',
             subscriptionName: subscription.name ?? '',
             deliveryHost: deliveryHost(subscription.deliveryUrl),

@@ -50,7 +50,7 @@ export class ZapierWebhooksService {
             createdByClientKey: ZAPIER_CLIENT_KEY,
             deletedAt: null,
           },
-          '_id deliveryUrl createdByClientKey addressChangedByOther',
+          '_id deliveryUrl createdByClientKey appDeliveryUrl',
         )
         .lean()
     ).filter(isZapierWebhook)
@@ -62,6 +62,8 @@ export class ZapierWebhooksService {
         await this.webhookService.remove({
           user: { _id: userId },
           webhookId: String(webhook._id),
+          // The owner may have saved another address since the read
+          deliveryUrl: webhook.deliveryUrl,
         })
         removed++
       } catch (error) {

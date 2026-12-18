@@ -20,6 +20,7 @@ const mockedAxios = axios as jest.Mocked<typeof axios>
 // services, on in-memory collections. Only the queue and the mail are mocks.
 
 const ZAP_URL = 'https://hooks.zapier.com/hooks/standard/1/abc/'
+const NEW_ZAP_URL = 'https://hooks.zapier.com/hooks/standard/2/def/'
 const OWN_SERVER = 'https://example.com/hook'
 const SECRET = 'a-signing-secret-of-enough-length'
 
@@ -266,26 +267,40 @@ describe('webhooks of connected apps', () => {
       for (const other of [undefined, ownKey(), connect('ck-b')]) {
         const webhook = await add(key)
         await setAddress(webhook, OWN_SERVER, other)
-        expect(webhook.addressChangedByOther).toBe(true)
+        expect(webhook.appDeliveryUrl).toBe(ZAP_URL)
+        await setAddress(webhook, 'https://example.com/other', other)
+        expect(webhook.appDeliveryUrl).toBe(ZAP_URL)
         // The app sets it again, after a reconnect
-        await setAddress(webhook, ZAP_URL, connect('ck-a'))
-        expect(webhook.addressChangedByOther).toBe(false)
+        await setAddress(webhook, NEW_ZAP_URL, connect('ck-a'))
+        expect(webhook.appDeliveryUrl).toBeUndefined()
       }
     })
 
-    it('stays as it is when the address does not change', async () => {
+    it('stays when the app sends the address that the user set', async () => {
+      const key = connect('ck-a')
+      const webhook = await add(key)
+      await setAddress(webhook, OWN_SERVER)
+      await controller.updateWebhook(request(key), String(webhook._id), {
+        name: 'Orders',
+        deliveryUrl: OWN_SERVER,
+      } as any)
+      expect(webhook.name).toBe('Orders')
+      expect(webhook.appDeliveryUrl).toBe(ZAP_URL)
+    })
+
+    it('is not stored when the address does not change', async () => {
       const webhook = await add(connect('ck-a'))
       await setAddress(webhook, webhook.deliveryUrl)
-      expect(webhook.addressChangedByOther).toBeUndefined()
+      expect(webhook.appDeliveryUrl).toBeUndefined()
     })
 
     it('is not stored on a webhook that no app added', async () => {
       const webhook = await add()
       await setAddress(webhook, OWN_SERVER)
-      expect(webhook.addressChangedByOther).toBeUndefined()
+      expect(webhook.appDeliveryUrl).toBeUndefined()
     })
 
-    it('is not returned, and takes isZapier away', async () => {
+    it('is never returned, and decides isZapier and zapierAddressChanged', async () => {
       const key = connect(ZAPIER_CLIENT_KEY)
       const webhook = await add(key)
       const other = await add(connect('ck-b'))
@@ -293,14 +308,27 @@ describe('webhooks of connected apps', () => {
       const find = async (row: Row) =>
         (await list()).find((item) => String(item._id) === String(row._id))
       expect(await find(webhook)).toMatchObject({ isZapier: true })
-      expect(await find(other)).not.toHaveProperty('isZapier')
+      expect(await find(webhook)).not.toHaveProperty('zapierAddressChanged')
 
       const { data } = await setAddress(
         webhook,
         'https://hooks.zapier.com/hooks/catch/1/own/',
       )
-      expect(data).not.toHaveProperty('addressChangedByOther')
-      expect(await find(webhook)).not.toHaveProperty('isZapier')
+      await setAddress(other, OWN_SERVER)
+      const changed = await find(webhook)
+      expect(changed).toMatchObject({ zapierAddressChanged: true })
+      expect(changed).not.toHaveProperty('isZapier')
+      for (const item of [data, changed, await find(other)]) {
+        expect(item).not.toHaveProperty('appDeliveryUrl')
+      }
+      expect(await find(other)).not.toHaveProperty('isZapier')
+      expect(await find(other)).not.toHaveProperty('zapierAddressChanged')
+
+      await setAddress(webhook, ZAP_URL)
+      const back = await find(webhook)
+      expect(back).toMatchObject({ isZapier: true })
+      expect(back).not.toHaveProperty('zapierAddressChanged')
+      expect(back).not.toHaveProperty('appDeliveryUrl')
     })
   })
 
@@ -343,6 +371,13 @@ describe('webhooks of connected apps', () => {
       expect(webhook.isActive).toBe(true)
 
       await setAddress(webhook, ZAP_URL, key)
+      await expect(answer410(webhook)).resolves.toBe(true)
+    })
+
+    it('deletes the webhook after the user put the first address back', async () => {
+      const webhook = await add(connect(ZAPIER_CLIENT_KEY))
+      await setAddress(webhook, OWN_SERVER)
+      await setAddress(webhook, ZAP_URL)
       await expect(answer410(webhook)).resolves.toBe(true)
     })
 
@@ -561,6 +596,38 @@ describe('webhooks of connected apps', () => {
       await expect(zapierWebhooks.removeIfDisconnected(userId)).resolves.toBe(0)
       expect(webhook.deletedAt).toBeNull()
       expect(queue.addZapierHookEndedJob).not.toHaveBeenCalled()
+    })
+
+    it('keeps a webhook whose address changes after it was read', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined)
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const [moved, same] = [await add(key), await add(key)]
+      key.revokedAt = new Date()
+      const exists = apiKeys.exists.bind(apiKeys)
+      jest.spyOn(apiKeys, 'exists').mockImplementationOnce(async (filter) => {
+        await setAddress(moved, OWN_SERVER)
+        return exists(filter)
+      })
+
+      await expect(zapierWebhooks.removeIfDisconnected(userId)).resolves.toBe(1)
+      expect(moved).toMatchObject({ deletedAt: null, isActive: true })
+      expect(same.deletedAt).toBeInstanceOf(Date)
+      expect(queue.addZapierHookEndedJob.mock.calls).toEqual([
+        [String(same._id), ZAP_URL],
+      ])
+      warn.mockRestore()
+    })
+
+    it('deletes a webhook whose first address the user put back', async () => {
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const webhook = await add(key)
+      await setAddress(webhook, OWN_SERVER)
+      await setAddress(webhook, ZAP_URL)
+      key.revokedAt = new Date()
+      await expect(zapierWebhooks.removeIfDisconnected(userId)).resolves.toBe(1)
+      expect(queue.addZapierHookEndedJob).toHaveBeenCalledTimes(1)
     })
 
     it('goes on with the other accounts when one fails, and logs no account data', async () => {
