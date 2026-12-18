@@ -3,6 +3,7 @@ import {
   DEFAULT_RETURN_URL,
   allowedReturnUrls,
   connectionKeyName,
+  connectionRef,
   emailKeyName,
   idleDays,
   isPublicId,
@@ -146,6 +147,35 @@ describe('app connection input', () => {
       parseCollectBody({ ...secrets, collectToken: { $ne: '' } }),
     ).toBeNull()
     expect(parseCollectBody(null)).toBeNull()
+  })
+
+  describe('connectionRef', () => {
+    const ref = (appName: string, rest = {}) =>
+      connectionRef({ appName, nameConfirmed: true, kind: 'known', ...rest })
+
+    it('uses the known name', () => {
+      expect(ref('Claude')).toBe('connect-claude')
+      expect(ref('VS Code')).toBe('connect-vs-code')
+    })
+
+    it('uses the own name of an app textbee does not know', () => {
+      expect(
+        ref('127.0.0.1', {
+          nameConfirmed: false,
+          claimedName: 'Claude Code (textbee)',
+          kind: 'app',
+        }),
+      ).toBe('connect-claude-code-textbee')
+      expect(
+        ref('librechat.example.com', { nameConfirmed: false, kind: 'web' }),
+      ).toBe('connect-librechat-example-com')
+    })
+
+    it('is safe in a link for any name', () => {
+      expect(ref('a&ref=x#"<b>')).toBe('connect-a-ref-x-b')
+      expect(ref('\u{1F41D}')).toBe('connect')
+      expect(ref('x'.repeat(100))).toBe(`connect-${'x'.repeat(40)}`)
+    })
   })
 
   describe('connectionKeyName', () => {
