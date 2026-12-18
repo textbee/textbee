@@ -297,6 +297,8 @@ export interface WebhookSubscription {
   deviceIds?: string[]
   isActive?: boolean
   createdAt?: string
+  // Added by textbee's app for Zapier, at an address someone else set since
+  zapierAddressChanged?: boolean
 }
 
 // ---------- dashboard notifications ----------

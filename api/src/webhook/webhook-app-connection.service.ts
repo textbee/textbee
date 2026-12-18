@@ -9,7 +9,7 @@ import {
 import { MailService } from '../mail/mail.service'
 import { appPublicUrl } from '../mail/email-links'
 import { redactDeliveryUrl } from './webhook.service'
-import { deliveryHost } from './webhook-address'
+import { deliveryHost, isAppAddressChanged } from './webhook-address'
 import {
   WebhookSubscription,
   WebhookSubscriptionDocument,
@@ -19,7 +19,10 @@ import {
   AppConnectionDocument,
 } from '../app-connections/schemas/app-connection.schema'
 import { emailKeyName } from '../app-connections/app-connection-input'
-import { isZapierWebhook } from '../app-connections/zapier-app'
+import {
+  isZapierWebhook,
+  ZAPIER_CLIENT_KEY,
+} from '../app-connections/zapier-app'
 
 // Version 2 adds the timestamped X-Textbee-Signature header to deliveries.
 export const WEBHOOK_SIGNATURE_VERSION = 2
@@ -140,7 +143,7 @@ export class WebhookAppConnectionService {
     return items.map((webhook) => {
       const { createdByApiKey, signingSecret, ...item } = webhook
       delete item.createdByClientKey
-      delete item.addressChangedByOther
+      delete item.appDeliveryUrl
       const creator = createdByApiKey
         ? creators.get(String(createdByApiKey))
         : undefined
@@ -154,6 +157,8 @@ export class WebhookAppConnectionService {
         ...(!appCaller && signingSecret !== undefined && { signingSecret }),
         ...(creator && { createdBy: { kind: 'app', name: creator.name } }),
         ...(isZapierWebhook(webhook) && { isZapier: true }),
+        ...(webhook.createdByClientKey === ZAPIER_CLIENT_KEY &&
+          isAppAddressChanged(webhook) && { zapierAddressChanged: true }),
         signatureVersion: WEBHOOK_SIGNATURE_VERSION,
       }
     })

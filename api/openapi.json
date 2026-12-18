@@ -4607,6 +4607,10 @@
             "type": "boolean",
             "description": "True when textbee's app for Zapier added the subscription and set its address. Once it is off, turning it on again does not restart the Zap: turn on the Zap in Zapier. Absent otherwise."
           },
+          "zapierAddressChanged": {
+            "type": "boolean",
+            "description": "True when textbee's app for Zapier added the subscription and someone else changed its address since. It keeps running after Zapier is disconnected. Absent otherwise."
+          },
           "successfulDeliveryCount": {
             "type": "number",
             "description": "Deliveries that succeeded."
