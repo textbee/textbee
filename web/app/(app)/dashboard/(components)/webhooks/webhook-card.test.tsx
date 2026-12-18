@@ -93,6 +93,25 @@ describe('WebhookCard added by', () => {
   })
 })
 
+describe('WebhookCard Zapier hint', () => {
+  const HINT = 'This webhook ended in Zapier. Turn the Zap on again in Zapier, not here.'
+
+  it('sends the user to Zapier when a Zapier webhook is off', () => {
+    renderWithProviders(
+      <WebhookCard webhook={{ ...webhook, isZapier: true, isActive: false }} onEdit={() => {}} />,
+    )
+    expect(screen.getByText(HINT)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['a Zapier webhook that is on', { isZapier: true }],
+    ['any other webhook that is off', { isActive: false }],
+  ])('shows no hint for %s', (_name, fields) => {
+    renderWithProviders(<WebhookCard webhook={{ ...webhook, ...fields }} onEdit={() => {}} />)
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument()
+  })
+})
+
 describe('deviceSelectionLabel', () => {
   it('reads empty as every device', () => {
     expect(deviceSelectionLabel([], [PIXEL])).toBe('All devices')

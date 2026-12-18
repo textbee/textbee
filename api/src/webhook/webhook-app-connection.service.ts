@@ -19,6 +19,7 @@ import {
   AppConnectionDocument,
 } from '../app-connections/schemas/app-connection.schema'
 import { emailKeyName } from '../app-connections/app-connection-input'
+import { isZapierWebhook } from '../app-connections/zapier-app'
 
 // Version 2 adds the timestamped X-Textbee-Signature header to deliveries.
 export const WEBHOOK_SIGNATURE_VERSION = 2
@@ -152,6 +153,7 @@ export class WebhookAppConnectionService {
         }),
         ...(!appCaller && signingSecret !== undefined && { signingSecret }),
         ...(creator && { createdBy: { kind: 'app', name: creator.name } }),
+        ...(isZapierWebhook(webhook) && { isZapier: true }),
         signatureVersion: WEBHOOK_SIGNATURE_VERSION,
       }
     })

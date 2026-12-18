@@ -285,6 +285,23 @@ describe('webhooks of connected apps', () => {
       expect(webhook.addressChangedByOther).toBeUndefined()
     })
 
+    it('is not returned, and takes isZapier away', async () => {
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const webhook = await add(key)
+      const other = await add(connect('ck-b'))
+      const list = async () => (await controller.getWebhooks(request())).data
+      const find = async (row: Row) =>
+        (await list()).find((item) => String(item._id) === String(row._id))
+      expect(await find(webhook)).toMatchObject({ isZapier: true })
+      expect(await find(other)).not.toHaveProperty('isZapier')
+
+      const { data } = await setAddress(
+        webhook,
+        'https://hooks.zapier.com/hooks/catch/1/own/',
+      )
+      expect(data).not.toHaveProperty('addressChangedByOther')
+      expect(await find(webhook)).not.toHaveProperty('isZapier')
+    })
   })
 
   describe('a 410 from the address', () => {

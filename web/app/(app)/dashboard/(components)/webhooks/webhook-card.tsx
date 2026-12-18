@@ -131,6 +131,12 @@ export function WebhookCard({
                 Added by {addedBy}
               </span>
             )}
+            {webhook.isZapier && !webhook.isActive && (
+              <span className='text-xs text-muted-foreground'>
+                This webhook ended in Zapier. Turn the Zap on again in Zapier,
+                not here.
+              </span>
+            )}
           </div>
 
           <div

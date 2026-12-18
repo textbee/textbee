@@ -46,6 +46,7 @@ import {
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
 
 const ZAPIER_HOOK_ENDED_TIMEOUT_MS = 10 * 1000
+const ZAPIER_ZAPS_URL = 'https://zapier.com/app/zaps'
 
 const MAX_DELIVERY_ATTEMPTS = 10
 // A 3xx, or a 4xx other than 429
@@ -1719,6 +1720,7 @@ export class WebhookService {
         continue
       }
 
+      const isZapier = isZapierWebhook(subscription)
       try {
         await this.mailService.sendEmailFromTemplate({
           to: user.email,
@@ -1727,17 +1729,23 @@ export class WebhookService {
           context: {
             name: firstName(user.name),
             title: 'Your webhook was paused',
+            preheader: isZapier
+              ? 'Repeated delivery failures, so we turned it off. Turn the Zap on again in Zapier.'
+              : 'Repeated delivery failures, so we turned it off. Re-enable it when the endpoint is fixed.',
             subscriptionName: subscription.name ?? '',
             deliveryHost: deliveryHost(subscription.deliveryUrl),
             isN8nTest: isN8nTestUrl(subscription.deliveryUrl),
             isOwnApi: isOwnApiUrl(subscription.deliveryUrl),
+            isZapier,
             failureCount,
             successCount,
             totalAttempts,
             failureRatePercent,
             lookbackDays,
-            ctaUrl: `${ctaUrlBase}/dashboard/webhooks`,
-            ctaLabel: 'Re-enable in dashboard',
+            ctaUrl: isZapier
+              ? ZAPIER_ZAPS_URL
+              : `${ctaUrlBase}/dashboard/webhooks`,
+            ctaLabel: isZapier ? 'Open your Zaps' : 'Re-enable in dashboard',
           },
         }, {
           userId: user._id,

@@ -1739,6 +1739,32 @@ describe('WebhookService auto-disable email', () => {
     expect(addZapierHookEndedJob.mock.calls).toEqual([['ws_1', deliveryUrl]])
   })
 
+  it('sends the owner of a Zapier webhook to Zapier, and nobody else', async () => {
+    process.env.APP_PUBLIC_URL = 'https://app.example.com'
+    delete process.env.ADMIN_EMAIL
+    const deliveryUrl = 'https://hooks.zapier.com/hooks/standard/1/abc/'
+
+    const [[zapier]] = await run({
+      deliveryUrl,
+      createdByClientKey: ZAPIER_CLIENT_KEY,
+    })
+    expect(zapier.context).toMatchObject({
+      isZapier: true,
+      ctaUrl: 'https://zapier.com/app/zaps',
+      ctaLabel: 'Open your Zaps',
+    })
+    expect(zapier.context.preheader).toContain('in Zapier')
+
+    // "Webhooks by Zapier", which the user added without the app
+    const [[own]] = await run({ deliveryUrl })
+    expect(own.context).toMatchObject({
+      isZapier: false,
+      ctaUrl: 'https://app.example.com/dashboard/webhooks',
+      ctaLabel: 'Re-enable in dashboard',
+    })
+    expect(own.context.preheader).not.toContain('Zapier')
+  })
+
   it('names only the host in both emails', async () => {
     process.env.ADMIN_EMAIL = 'admin@example.com'
 

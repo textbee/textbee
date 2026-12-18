@@ -35,6 +35,14 @@ describe('webhook paused email', () => {
     expect(html).not.toContain('Fix the endpoint')
   })
 
+  it('sends the owner of a Zapier webhook to Zapier', () => {
+    const html = render({ isZapier: true, preheader: 'Turn the Zap on again.' })
+    expect(html).toContain('Open Zapier and turn the Zap on again.')
+    expect(html).toContain('Turn the Zap on again.')
+    expect(html).not.toContain('Fix the endpoint')
+    expect(html).not.toContain('switch the webhook back on in the dashboard.')
+  })
+
   it("explains textbee's own address", () => {
     const html = render({ isOwnApi: true })
     expect(html).toContain("is textbee's own address")
