@@ -1,4 +1,5 @@
 import { HttpException } from '@nestjs/common'
+import { ZAPIER_CLIENT_KEY } from '../app-connections/zapier-app'
 import * as bcrypt from 'bcryptjs'
 import { createHash, randomUUID } from 'crypto'
 import axios from 'axios'
@@ -946,6 +947,7 @@ describe('AuthService', () => {
         confirmed: false,
         kind: 'app',
         returnHost: 'anysphere.cursor-mcp',
+        isZapier: false,
       })
       expect(lost.app).toBeNull()
       const [filter, projection] = appConnectionModel.find.mock.calls[0]
@@ -953,6 +955,29 @@ describe('AuthService', () => {
       expect(projection).not.toContain('collectTokenSha256')
       expect(apiKeyModel.find.mock.calls[0][1]).toContain('-appConnection')
       for (const key of [handMade, app, lost]) expect(key).not.toHaveProperty('appConnection')
+    })
+
+    it('marks the Zapier app by its clientKey, never by its name', async () => {
+      const zapierKey = stored({
+        _id: otherKeyId,
+        apiKey: 'txb_def******',
+        source: 'app-connection',
+      })
+      const { service, appConnectionModel } = setup([], [zapierKey])
+      const isZapier = async (clientKey: string) => {
+        appConnectionModel.find = jest.fn().mockReturnValue({
+          lean: jest
+            .fn()
+            .mockResolvedValue([{ apiKey: otherKeyId, appName: 'Zapier', clientKey }]),
+        })
+        const [key] = asJson(
+          await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all'),
+        )
+        expect(key.app).not.toHaveProperty('clientKey')
+        return key.app.isZapier
+      }
+      await expect(isZapier(ZAPIER_CLIENT_KEY)).resolves.toBe(true)
+      await expect(isZapier('another-client-key')).resolves.toBe(false)
     })
 
     it('skips the app query when no key is an app connection key', async () => {

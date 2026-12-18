@@ -621,6 +621,43 @@ export class ApiKeyDeviceDTO {
   lastHeartbeat: Date
 }
 
+export class ConnectedAppDTO {
+  @ApiProperty({
+    type: String,
+    description: 'Name of the app.',
+    example: 'Claude',
+  })
+  name: string
+
+  @ApiProperty({
+    type: Boolean,
+    description: 'True only when textbee knows who the app is.',
+  })
+  confirmed: boolean
+
+  @ApiProperty({
+    type: String,
+    enum: ['known', 'web', 'local', 'app'],
+    description:
+      'known: textbee knows the app. web: an https app textbee does not know. local: an address on your computer. app: a desktop app.',
+  })
+  kind: string
+
+  @ApiProperty({
+    type: String,
+    description: 'Host or address scheme the app returns to after you allow it.',
+    example: 'claude.ai',
+  })
+  returnHost: string
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'True for the textbee app for Zapier. When its last key ends, the webhooks it added on hooks.zapier.com are deleted.',
+  })
+  isZapier: boolean
+}
+
 export class ApiKeyDTO {
   @ApiProperty({ type: String, description: 'Key id.' })
   _id: string
@@ -668,6 +705,15 @@ export class ApiKeyDTO {
       'Devices whose textbee app last used this key and sent a heartbeat in the last 7 days, most recent first. These devices stop working when the key is revoked. Present on active keys only.',
   })
   devices?: ApiKeyDeviceDTO[]
+
+  @ApiProperty({
+    type: ConnectedAppDTO,
+    required: false,
+    nullable: true,
+    description:
+      'The app a connected app key was made for. null when the record of the connection is gone. Absent on other keys.',
+  })
+  app?: ConnectedAppDTO | null
 
   @ApiProperty({ type: Date, description: 'When the key was created.' })
   createdAt: Date

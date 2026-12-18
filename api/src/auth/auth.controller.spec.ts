@@ -1,3 +1,4 @@
+import { ZapierWebhooksService } from '../webhook/zapier-webhooks.service'
 import { HttpStatus, RequestMethod } from '@nestjs/common'
 import {
   GUARDS_METADATA,
@@ -143,7 +144,14 @@ describe('AuthController who-am-i', () => {
 
 describe('AuthController revoke', () => {
   const disconnectRevokedSignInKey = jest.fn()
-  const moduleRef = { get: jest.fn().mockReturnValue({ disconnectRevokedSignInKey }) }
+  const removeIfDisconnected = jest.fn()
+  const moduleRef = {
+    get: jest.fn((token) =>
+      token === ZapierWebhooksService
+        ? { removeIfDisconnected }
+        : { disconnectRevokedSignInKey },
+    ),
+  }
   const revokeApiKey = jest.fn()
   const controller = new AuthController(
     { revokeApiKey } as any,
@@ -155,6 +163,7 @@ describe('AuthController revoke', () => {
 
   beforeEach(() => {
     disconnectRevokedSignInKey.mockReset().mockResolvedValue(undefined)
+    removeIfDisconnected.mockReset().mockResolvedValue(0)
     revokeApiKey.mockReset()
   })
 
@@ -171,6 +180,28 @@ describe('AuthController revoke', () => {
     revokeApiKey.mockResolvedValue({ _id: 'key_1' })
     await controller.revokeApiKey({ id: 'key_1' })
     expect(disconnectRevokedSignInKey).not.toHaveBeenCalled()
+    expect(removeIfDisconnected).not.toHaveBeenCalled()
+  })
+
+  it('ends the Zapier webhooks of the key owner after a connected app is disconnected', async () => {
+    revokeApiKey.mockResolvedValue({ _id: 'key_3', source: 'app-connection', user: 'user_1' })
+    await controller.revokeApiKey({ id: 'key_3' })
+    expect(removeIfDisconnected.mock.calls).toEqual([['user_1']])
+    expect(disconnectRevokedSignInKey).not.toHaveBeenCalled()
+  })
+
+  it('answers 200 and logs when ending the Zapier webhooks fails', async () => {
+    revokeApiKey.mockResolvedValue({ _id: 'key_3', source: 'app-connection', user: 'user_1' })
+    removeIfDisconnected.mockRejectedValue(new Error('database down'))
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    await expect(controller.revokeApiKey({ id: 'key_3' })).resolves.toEqual({
+      message: 'API Key Revoked',
+    })
+    expect(log).toHaveBeenCalledWith(
+      'failed to delete the webhooks of a disconnected app',
+      expect.any(Error),
+    )
+    log.mockRestore()
   })
 
   it('runs the disconnect again for a sign-in key that was revoked already, so a retry heals a failed one', async () => {

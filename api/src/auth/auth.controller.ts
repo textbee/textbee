@@ -52,9 +52,13 @@ import { UsersService } from '../users/users.service'
 import { CanModifyApiKey } from './guards/can-modify-api-key.guard'
 import { LoginSessionGuard } from './guards/login-session.guard'
 import { EmailCorrectionService } from './email-correction.service'
-import { DEVICE_LINK_KEY_SOURCE } from './schemas/api-key.schema'
+import {
+  APP_CONNECTION_KEY_SOURCE,
+  DEVICE_LINK_KEY_SOURCE,
+} from './schemas/api-key.schema'
 import { ModuleRef } from '@nestjs/core'
 import { GatewayService } from '../gateway/gateway.service'
+import { ZapierWebhooksService } from '../webhook/zapier-webhooks.service'
 
 const API_KEY_ID_PARAM = {
   name: 'id',
@@ -321,7 +325,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Revoke an API key',
     description:
-      'Stops the key working immediately while keeping it in the list. Use this when a key may have leaked. For a key made by signing in from the textbee app, the server also tries to disconnect its device: the device is turned off, loses its push address, and its waiting messages fail, unless another working key is in use by that device. The answer confirms the revoke of the key only. The device step is best effort; revoking the key again tries it again.',
+      'Stops the key working immediately while keeping it in the list. Use this when a key may have leaked. For a key made by signing in from the textbee app, the server also tries to disconnect its device: the device is turned off, loses its push address, and its waiting messages fail, unless another working key is in use by that device. The answer confirms the revoke of the key only. The device step is best effort; revoking the key again tries it again. When the last key of the connected Zapier app ends, the webhooks that app added on hooks.zapier.com are deleted too. Webhooks of other connected apps stay.',
   })
   @ApiParam(API_KEY_ID_PARAM)
   @ApiResponse({
@@ -347,6 +351,15 @@ export class AuthController {
           .disconnectRevokedSignInKey(apiKey)
       } catch (error) {
         console.error('failed to disconnect the device of a revoked sign-in key', error)
+      }
+    }
+    if (apiKey.source === APP_CONNECTION_KEY_SOURCE) {
+      try {
+        await this.moduleRef
+          .get(ZapierWebhooksService, { strict: false })
+          .removeIfDisconnected(apiKey.user)
+      } catch (error) {
+        console.error('failed to delete the webhooks of a disconnected app', error)
       }
     }
     return { message: 'API Key Revoked' }
