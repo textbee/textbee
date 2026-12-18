@@ -4730,7 +4730,7 @@
               "delivered",
               "failed"
             ],
-            "description": "Delivery state. Retrying means textbee will try again. Failed means it gave up: after 10 attempts, after 3 for a 3xx or a 4xx other than 429, or at once when the subscription ended."
+            "description": "Delivery state. Retrying means textbee will try again. Failed means it gave up: after 3 attempts for a 3xx or a 4xx other than 429, after 7 for a 429, or at once when the subscription ended. After a 5xx, a timeout or a network error the 9th attempt is the last, and the state changes to failed about 30 days after it."
           },
           "deliveryUrl": {
             "type": "string",
