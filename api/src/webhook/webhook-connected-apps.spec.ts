@@ -446,6 +446,36 @@ describe('webhooks of connected apps', () => {
       expect(queue.addZapierHookEndedJob).not.toHaveBeenCalled()
     })
 
+    it('goes on with the other accounts when one fails, and logs no account data', async () => {
+      const error = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined)
+      jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+      const added: Row[] = []
+      for (const user of [userId, otherUserId]) {
+        added.push(
+          webhooks.seed({
+            user,
+            createdByClientKey: ZAPIER_CLIENT_KEY,
+            deliveryUrl: ZAP_URL,
+            isActive: true,
+            deletedAt: null,
+          }),
+        )
+      }
+      jest.spyOn(connections, 'find').mockImplementationOnce(() => {
+        throw new Error(`no answer for ${userId}`)
+      })
+
+      await zapierWebhooks.removeDisconnected()
+
+      expect(added[0].deletedAt).toBeNull()
+      expect(added[1].deletedAt).toBeInstanceOf(Date)
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0][0])).not.toContain(String(userId))
+      jest.restoreAllMocks()
+    })
+
     it('is repeated each night for accounts where it did not finish', async () => {
       const log = jest
         .spyOn(Logger.prototype, 'log')
