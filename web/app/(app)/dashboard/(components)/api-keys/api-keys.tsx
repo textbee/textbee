@@ -313,6 +313,10 @@ export default function ApiKeys() {
 
   const phoneKeys = apiKeys?.filter(isSignInKey) ?? []
   const appKeys = apiKeys?.filter(isAppKey) ?? []
+  // Every reconnect adds a key, and the Zapier webhooks end with the last one
+  const hasOtherZapierKey = appKeys.some(
+    (k) => k.app?.isZapier && !k.revokedAt && k._id !== appTarget?._id
+  )
   const ownKeys =
     apiKeys?.filter((k: ApiKeyRow) => !isSignInKey(k) && !isAppKey(k)) ?? []
   // Without a device or app key the list stays as it always was, with no groups
@@ -785,7 +789,14 @@ export default function ApiKeys() {
                 Disconnect {appTarget ? connectedAppLabel(appTarget) : ''}?
               </DialogTitle>
               <DialogDescription className='break-words [overflow-wrap:anywhere]'>
-                {appTarget?.app?.isZapier && (
+                {appTarget?.app?.isZapier && hasOtherZapierKey && (
+                  <>
+                    This connection can no longer use your account. Zaps that
+                    start from textbee keep running until you disconnect every
+                    Zapier connection.
+                  </>
+                )}
+                {appTarget?.app?.isZapier && !hasOtherZapierKey && (
                   <>
                     {connectedAppLabelStart(appTarget)} can no longer use your
                     account. Zaps that start from textbee stop.

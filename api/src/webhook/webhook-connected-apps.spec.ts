@@ -1,4 +1,5 @@
 import { HttpException, Logger } from '@nestjs/common'
+import axios from 'axios'
 import { createHash } from 'crypto'
 import { Types } from 'mongoose'
 import { InMemoryModel, Row } from '../../test/in-memory-model'
@@ -11,6 +12,9 @@ import {
 import { WebhookController } from './webhook.controller'
 import { WebhookService } from './webhook.service'
 import { ZapierWebhooksService } from './zapier-webhooks.service'
+
+jest.mock('axios')
+const mockedAxios = axios as jest.Mocked<typeof axios>
 
 // The webhook rules of connected apps through the real controller and
 // services, on in-memory collections. Only the queue and the mail are mocks.
@@ -47,6 +51,8 @@ describe('webhooks of connected apps', () => {
   let queue: { addZapierHookEndedJob: jest.Mock }
   let sendTemplated: jest.Mock
   let controller: WebhookController
+  let webhookService: WebhookService
+  let notification: Row
   let zapierWebhooks: ZapierWebhooksService
 
   beforeEach(() => {
@@ -55,15 +61,14 @@ describe('webhooks of connected apps', () => {
     connections = new InMemoryModel()
     queue = { addZapierHookEndedJob: jest.fn().mockResolvedValue(undefined) }
     sendTemplated = jest.fn().mockResolvedValue('sent')
-    const webhookService = new WebhookService(
+    webhookService = new WebhookService(
       webhooks as any,
-      {} as any, // webhookNotificationModel
+      { findOneAndUpdate: async () => notification } as any,
       queue as any,
       {} as any, // mailService
       {} as any, // usersService
       { getUserLimits: async () => ({ webhookLimit: -1 }) } as any,
       {} as any, // deviceModel
-      apiKeys as any,
     )
     controller = new WebhookController(
       webhookService,
@@ -122,6 +127,10 @@ describe('webhooks of connected apps', () => {
   }
   const remove = (webhook: Row, apiKey?: Row, user = userId) =>
     controller.deleteWebhook(request(apiKey, user), String(webhook._id))
+  const setAddress = (webhook: Row, deliveryUrl: string, apiKey?: Row) =>
+    controller.updateWebhook(request(apiKey), String(webhook._id), {
+      deliveryUrl,
+    } as any)
   const refusal = async (call: Promise<unknown>) => {
     const error = await call.then(
       () => null,
@@ -246,6 +255,104 @@ describe('webhooks of connected apps', () => {
         await expect(remove(webhook, apiKey)).resolves.toEqual({
           data: { success: true },
         })
+        expect(webhook.deletedAt).toBeInstanceOf(Date)
+      }
+    })
+  })
+
+  describe('who set the address', () => {
+    it('is stored when anyone but the app that added the webhook changes it', async () => {
+      const key = connect('ck-a')
+      for (const other of [undefined, ownKey(), connect('ck-b')]) {
+        const webhook = await add(key)
+        await setAddress(webhook, OWN_SERVER, other)
+        expect(webhook.addressChangedByOther).toBe(true)
+        // The app sets it again, after a reconnect
+        await setAddress(webhook, ZAP_URL, connect('ck-a'))
+        expect(webhook.addressChangedByOther).toBe(false)
+      }
+    })
+
+    it('stays as it is when the address does not change', async () => {
+      const webhook = await add(connect('ck-a'))
+      await setAddress(webhook, webhook.deliveryUrl)
+      expect(webhook.addressChangedByOther).toBeUndefined()
+    })
+
+    it('is not stored on a webhook that no app added', async () => {
+      const webhook = await add()
+      await setAddress(webhook, OWN_SERVER)
+      expect(webhook.addressChangedByOther).toBeUndefined()
+    })
+
+    it('is not returned, and takes isZapier away', async () => {
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const webhook = await add(key)
+      const other = await add(connect('ck-b'))
+      const list = async () => (await controller.getWebhooks(request())).data
+      const find = async (row: Row) =>
+        (await list()).find((item) => String(item._id) === String(row._id))
+      expect(await find(webhook)).toMatchObject({ isZapier: true })
+      expect(await find(other)).not.toHaveProperty('isZapier')
+
+      const { data } = await setAddress(
+        webhook,
+        'https://hooks.zapier.com/hooks/catch/1/own/',
+      )
+      expect(data).not.toHaveProperty('addressChangedByOther')
+      expect(await find(webhook)).not.toHaveProperty('isZapier')
+    })
+  })
+
+  describe('a 410 from the address', () => {
+    const answer410 = async (webhook: Row) => {
+      jest.spyOn(console, 'log').mockImplementationOnce(() => undefined)
+      mockedAxios.post.mockRejectedValueOnce({
+        response: { status: 410, data: '' },
+      })
+      notification = {
+        _id: 'n1',
+        webhookSubscription: webhook._id,
+        payload: {},
+        deliveryAttemptCount: 0,
+        save: async () => undefined,
+      }
+      await webhookService.attemptWebhookDelivery('n1')
+      return !!webhook.deletedAt
+    }
+
+    it('deletes the webhook when the address never changed', async () => {
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const webhook = await add(key)
+      await expect(answer410(webhook)).resolves.toBe(true)
+
+      // The dashboard sends the same address with every other edit
+      const renamed = await add(key)
+      await controller.updateWebhook(request(), String(renamed._id), {
+        name: 'Orders',
+        deliveryUrl: renamed.deliveryUrl,
+      } as any)
+      await expect(answer410(renamed)).resolves.toBe(true)
+    })
+
+    it('keeps the webhook after the user changed the address, until the app sets it', async () => {
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const webhook = await add(key)
+      await setAddress(webhook, OWN_SERVER)
+      await expect(answer410(webhook)).resolves.toBe(false)
+      expect(webhook.isActive).toBe(true)
+
+      await setAddress(webhook, ZAP_URL, key)
+      await expect(answer410(webhook)).resolves.toBe(true)
+    })
+
+    it('does not change what Zapier can delete itself', async () => {
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const same = await add(key)
+      const moved = await add(key)
+      await setAddress(moved, OWN_SERVER)
+      for (const webhook of [same, moved]) {
+        await expect(remove(webhook, key)).resolves.toBeDefined()
         expect(webhook.deletedAt).toBeInstanceOf(Date)
       }
     })
@@ -444,6 +551,46 @@ describe('webhooks of connected apps', () => {
       await expect(zapierWebhooks.removeIfDisconnected(userId)).resolves.toBe(0)
       for (const webhook of kept) expect(webhook.deletedAt).toBeNull()
       expect(queue.addZapierHookEndedJob).not.toHaveBeenCalled()
+    })
+
+    it('keeps a webhook whose address the user changed to another Zapier hook', async () => {
+      const key = connect(ZAPIER_CLIENT_KEY)
+      const webhook = await add(key)
+      await setAddress(webhook, 'https://hooks.zapier.com/hooks/catch/1/own/')
+      key.revokedAt = new Date()
+      await expect(zapierWebhooks.removeIfDisconnected(userId)).resolves.toBe(0)
+      expect(webhook.deletedAt).toBeNull()
+      expect(queue.addZapierHookEndedJob).not.toHaveBeenCalled()
+    })
+
+    it('goes on with the other accounts when one fails, and logs no account data', async () => {
+      const error = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined)
+      jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+      const added: Row[] = []
+      for (const user of [userId, otherUserId]) {
+        added.push(
+          webhooks.seed({
+            user,
+            createdByClientKey: ZAPIER_CLIENT_KEY,
+            deliveryUrl: ZAP_URL,
+            isActive: true,
+            deletedAt: null,
+          }),
+        )
+      }
+      jest.spyOn(connections, 'find').mockImplementationOnce(() => {
+        throw new Error(`no answer for ${userId}`)
+      })
+
+      await zapierWebhooks.removeDisconnected()
+
+      expect(added[0].deletedAt).toBeNull()
+      expect(added[1].deletedAt).toBeInstanceOf(Date)
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0][0])).not.toContain(String(userId))
+      jest.restoreAllMocks()
     })
 
     it('is repeated each night for accounts where it did not finish', async () => {

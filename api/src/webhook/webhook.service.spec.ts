@@ -37,7 +37,6 @@ const build = () => {
       .mockImplementation(async (filter) => filter._id.$in.length),
   }
 
-  const apiKeyModel: any = { exists: jest.fn().mockResolvedValue(null) }
   const webhookQueueService: any = {
     addZapierHookEndedJob: jest.fn().mockResolvedValue(undefined),
   }
@@ -50,7 +49,6 @@ const build = () => {
     {} as any, // usersService
     billingService,
     deviceModel,
-    apiKeyModel,
   )
 
   return {
@@ -59,7 +57,6 @@ const build = () => {
     webhookNotificationModel,
     billingService,
     deviceModel,
-    apiKeyModel,
     webhookQueueService,
   }
 }
@@ -654,7 +651,6 @@ describe('WebhookService', () => {
           {} as any,
           {} as any,
           {} as any,
-          {} as any, // apiKeyModel
         )
         await service.deliverNotification({
           sms,
@@ -871,6 +867,7 @@ describe('WebhookService', () => {
         $project: {
           'webhookSubscriptionData.signingSecret': 0,
           'webhookSubscriptionData.createdByClientKey': 0,
+          'webhookSubscriptionData.addressChangedByOther': 0,
           deviceRef: 0,
         },
       })
@@ -1192,9 +1189,12 @@ describe('WebhookService', () => {
 
     it.each([
       [2, false],
-      [9, true],
+      [5, false],
+      [6, true],
+      // Retried under the older limit of 10
+      [8, true],
     ])(
-      'retries a 429 like a 5xx, on any webhook (attempts before: %i, aborted: %s)',
+      'retries a 429 until the 7th attempt, on any webhook (attempts before: %i, aborted: %s)',
       async (before, aborted) => {
         const { service, webhookSubscriptionModel, webhookNotificationModel } = build()
         const notif = { ...notification(), deliveryAttemptCount: before }
@@ -1213,7 +1213,7 @@ describe('WebhookService', () => {
     describe('410', () => {
       const deliver410 = async (
         subscription: Record<string, unknown>,
-        { matchedCount = 1, creatorIsApp = false, before = 0 } = {},
+        { matchedCount = 1, before = 0 } = {},
       ) => {
         const built = build()
         const notif = { ...notification(), deliveryAttemptCount: before }
@@ -1222,7 +1222,6 @@ describe('WebhookService', () => {
           activeSubscription(subscription),
         )
         built.webhookSubscriptionModel.updateOne.mockResolvedValue({ matchedCount })
-        built.apiKeyModel.exists.mockResolvedValue(creatorIsApp ? { _id: 'k' } : null)
         mockedAxios.post.mockRejectedValue({ response: { status: 410, data: '' } })
         await built.service.attemptWebhookDelivery('wn_1')
         const deletes = built.webhookSubscriptionModel.updateOne.mock.calls.filter(
@@ -1243,9 +1242,14 @@ describe('WebhookService', () => {
         expect(deletes[0][0]).toEqual({
           _id: 'ws_1',
           deliveryUrl: 'https://hooks.zapier.com/hooks/standard/1/a/',
+          addressChangedByOther: { $ne: true },
           deletedAt: null,
         })
         expect(deletes[0][1].$set.isActive).toBe(false)
+        expect(deletes[0][1].$push.notes).toEqual({
+          at: expect.any(Date),
+          text: 'Deleted: the address answered 410 (gone).',
+        })
         // Zapier said it is gone, so it needs no call
         expect(webhookQueueService.addZapierHookEndedJob).not.toHaveBeenCalled()
       })
@@ -1255,21 +1259,13 @@ describe('WebhookService', () => {
         expect(deletes).toHaveLength(1)
       })
 
-      it('finds the app of a webhook made before the clientKey was stored by its key', async () => {
-        const { deletes, apiKeyModel } = await deliver410(
-          { createdByApiKey: 'key_1' },
-          { creatorIsApp: true },
-        )
-        expect(deletes).toHaveLength(1)
-        expect(apiKeyModel.exists).toHaveBeenCalledWith({
-          _id: 'key_1',
-          source: 'app-connection',
-        })
-      })
-
       it.each([
         ['made in the dashboard', {}],
-        ['made with an API key the user made', { createdByApiKey: 'key_own' }],
+        ['made with a key, and no stored clientKey', { createdByApiKey: 'key_1' }],
+        [
+          'of an app whose address someone else set',
+          { createdByClientKey: ZAPIER_CLIENT_KEY, addressChangedByOther: true },
+        ],
       ])('retries and keeps a webhook %s, as any 4xx', async (_name, fields) => {
         const first = await deliver410(fields)
         expect(first.deletes).toHaveLength(0)
@@ -1436,7 +1432,6 @@ describe('WebhookService repeated reports', () => {
       {} as any,
       {} as any,
       {} as any,
-      {} as any, // apiKeyModel
     )
     return { service, webhookNotificationModel }
   }
@@ -1490,7 +1485,6 @@ describe('WebhookService repeated reports', () => {
       {} as any,
       {} as any,
       {} as any,
-      {} as any, // apiKeyModel
     )
     jest.spyOn(console, 'log').mockImplementation(() => undefined)
 
@@ -1541,7 +1535,6 @@ describe('WebhookService message payload', () => {
       {} as any,
       {} as any,
       {} as any,
-      {} as any, // apiKeyModel
     )
     const payloadFor = async (sms: Record<string, unknown>, event: string) => {
       await service.deliverNotification({ sms, user: { _id: 'u1' }, event })
@@ -1635,7 +1628,6 @@ describe('WebhookService payload error text', () => {
       {} as any,
       {} as any,
       {} as any,
-      {} as any, // apiKeyModel
     )
     await service.deliverNotification({ sms, user: { _id: 'u1' }, event: 'MESSAGE_FAILED' })
     return webhookNotificationModel.create.mock.calls[0][0].payload
@@ -1726,7 +1718,6 @@ describe('WebhookService auto-disable email', () => {
       } as any,
       {} as any,
       {} as any,
-      {} as any, // apiKeyModel
     )
 
     await (service as any).disableSubscriptionsWithHighFailureRate()
@@ -1756,10 +1747,41 @@ describe('WebhookService auto-disable email', () => {
       deliveryUrl: 'https://example.com/hook',
       createdByClientKey: ZAPIER_CLIENT_KEY,
     })
+    await run({
+      deliveryUrl,
+      createdByClientKey: ZAPIER_CLIENT_KEY,
+      addressChangedByOther: true,
+    })
     expect(addZapierHookEndedJob).not.toHaveBeenCalled()
 
     await run({ deliveryUrl, createdByClientKey: ZAPIER_CLIENT_KEY })
     expect(addZapierHookEndedJob.mock.calls).toEqual([['ws_1', deliveryUrl]])
+  })
+
+  it('sends the owner of a Zapier webhook to Zapier, and nobody else', async () => {
+    process.env.APP_PUBLIC_URL = 'https://app.example.com'
+    delete process.env.ADMIN_EMAIL
+    const deliveryUrl = 'https://hooks.zapier.com/hooks/standard/1/abc/'
+
+    const [[zapier]] = await run({
+      deliveryUrl,
+      createdByClientKey: ZAPIER_CLIENT_KEY,
+    })
+    expect(zapier.context).toMatchObject({
+      isZapier: true,
+      ctaUrl: 'https://zapier.com/app/zaps',
+      ctaLabel: 'Open your Zaps',
+    })
+    expect(zapier.context.preheader).toContain('in Zapier')
+
+    // "Webhooks by Zapier", which the user added without the app
+    const [[own]] = await run({ deliveryUrl })
+    expect(own.context).toMatchObject({
+      isZapier: false,
+      ctaUrl: 'https://app.example.com/dashboard/webhooks',
+      ctaLabel: 'Re-enable in dashboard',
+    })
+    expect(own.context.preheader).not.toContain('Zapier')
   })
 
   it('names only the host in both emails', async () => {
@@ -1818,7 +1840,6 @@ describe('WebhookService.deliverDeviceEvent', () => {
       {} as any,
       {} as any,
       {} as any,
-      {} as any, // apiKeyModel
     )
     return {
       service,

@@ -50,7 +50,7 @@ export class ZapierWebhooksService {
             createdByClientKey: ZAPIER_CLIENT_KEY,
             deletedAt: null,
           },
-          '_id deliveryUrl createdByClientKey',
+          '_id deliveryUrl createdByClientKey addressChangedByOther',
         )
         .lean()
     ).filter(isZapierWebhook)
@@ -97,7 +97,14 @@ export class ZapierWebhooksService {
       })
       let removed = 0
       for (const userId of userIds) {
-        removed += await this.removeIfDisconnected(userId)
+        try {
+          removed += await this.removeIfDisconnected(userId)
+        } catch (error) {
+          // No message: it can hold data of the account
+          this.logger.error(
+            `Zapier webhook clean-up failed for one account: ${error?.name}`,
+          )
+        }
       }
       if (removed > 0) {
         this.logger.log(

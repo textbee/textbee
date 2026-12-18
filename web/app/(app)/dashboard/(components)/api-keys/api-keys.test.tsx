@@ -399,6 +399,42 @@ describe('ApiKeys connected apps', () => {
     expect(await dialogText()).toHaveTextContent('Webhooks it added keep running')
   })
 
+  it('says that Zaps keep running while another Zapier key is live', async () => {
+    const app = (_id: string, isZapier: boolean, over: Partial<ApiKey> = {}) =>
+      key({
+        ...over,
+        _id,
+        name: 'Zapier',
+        source: 'app-connection',
+        app: { name: 'Zapier', confirmed: true, kind: 'known', returnHost: 'zapier.com', isZapier },
+      })
+    const user = userEvent.setup()
+    const dialogText = async () => {
+      await user.click(screen.getAllByRole('button', { name: 'Disconnect' })[0])
+      return screen.findByRole('dialog', { name: 'Disconnect Zapier?' })
+    }
+
+    apiKeys = [own, app('app_3', true), app('app_4', true)]
+    const first = render(<ApiKeys />)
+    const dialog = await dialogText()
+    expect(dialog).toHaveTextContent(
+      'This connection can no longer use your account. Zaps that start from textbee keep running until you disconnect every Zapier connection.'
+    )
+    expect(dialog).not.toHaveTextContent('Zaps that start from textbee stop.')
+    first.unmount()
+
+    // A revoked key does not keep the Zaps running
+    apiKeys = [own, app('app_3', true), app('app_4', true, { revokedAt: ago(1) })]
+    const second = render(<ApiKeys />)
+    expect(await dialogText()).toHaveTextContent('Zaps that start from textbee stop.')
+    second.unmount()
+
+    // Nor does the key of another app
+    apiKeys = [own, app('app_3', true), claude, app('app_5', false)]
+    render(<ApiKeys />)
+    expect(await dialogText()).toHaveTextContent('Zaps that start from textbee stop.')
+  })
+
   it('quotes a name textbee cannot vouch for in the dialog', async () => {
     apiKeys = [own, cline]
     const user = userEvent.setup()
