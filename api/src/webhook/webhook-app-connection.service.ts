@@ -9,11 +9,17 @@ import {
 import { MailService } from '../mail/mail.service'
 import { appPublicUrl } from '../mail/email-links'
 import { redactDeliveryUrl } from './webhook.service'
+import { deliveryHost } from './webhook-address'
+import {
+  WebhookSubscription,
+  WebhookSubscriptionDocument,
+} from './schemas/webhook-subscription.schema'
 import {
   AppConnection,
   AppConnectionDocument,
 } from '../app-connections/schemas/app-connection.schema'
 import { emailKeyName } from '../app-connections/app-connection-input'
+import { isZapierWebhook } from '../app-connections/zapier-app'
 
 // Version 2 adds the timestamped X-Textbee-Signature header to deliveries.
 export const WEBHOOK_SIGNATURE_VERSION = 2
@@ -37,14 +43,19 @@ export const SECRET_CHANGE_REFUSED =
   'Connected apps can change the signing secret only on webhooks they added.'
 export const TURN_ON_REFUSED =
   'Connected apps can turn on only webhooks they added.'
+export const DELETE_REFUSED =
+  'Connected apps can delete only webhooks they added.'
 
 type CreatorKey = { name: string; appConnection?: unknown }
 
 const keyScope = (error: string) =>
   new HttpException({ error, code: 'KEY_SCOPE' }, HttpStatus.FORBIDDEN)
 
-// Whether the caller's app added a webhook, given the key that created it
-type OwnsWebhook = (createdByApiKey: unknown) => boolean
+// Whether the caller's app added this webhook
+type OwnsWebhook = (webhook: {
+  createdByApiKey?: unknown
+  createdByClientKey?: string
+}) => boolean
 
 // Scheme, host and port only
 function originOf(deliveryUrl: unknown): string {
@@ -67,7 +78,8 @@ const plain = (subscription: any): Record<string, any> =>
 /**
  * Webhook rules that apply only to keys of connected apps: the signing
  * secret is never returned to them, the owner gets an email when one adds a
- * webhook or changes its address, and webhooks they made name the app.
+ * webhook on a new host or changes an address, they delete only webhooks they
+ * added, and webhooks they made name the app.
  * Dashboard sessions and every other key see no change.
  */
 @Injectable()
@@ -79,7 +91,32 @@ export class WebhookAppConnectionService {
     @InjectModel(AppConnection.name)
     private appConnectionModel: Model<AppConnectionDocument>,
     private readonly mailService: MailService,
+    @InjectModel(WebhookSubscription.name)
+    private webhookSubscriptionModel: Model<WebhookSubscriptionDocument>,
   ) {}
+
+  /**
+   * The clientKey of the connected app that made this request. Undefined for
+   * every other caller, and for an app whose connection record is gone.
+   */
+  async callerClientKey(
+    apiKey: RequestKey,
+    userId: unknown,
+  ): Promise<string | undefined> {
+    if (!isAppConnectionKey(apiKey)) return undefined
+    const connection = await this.appConnectionModel
+      .findOne(
+        {
+          user: userId as any,
+          ...(apiKey.appConnection
+            ? { _id: apiKey.appConnection }
+            : { apiKey: apiKey._id }),
+        },
+        'clientKey',
+      )
+      .lean()
+    return connection?.clientKey || undefined
+  }
 
   /**
    * The subscriptions as the API returns them to this caller. A connected
@@ -100,11 +137,14 @@ export class WebhookAppConnectionService {
     const owns = appCaller
       ? await this.ownership(apiKey, userId, creators)
       : () => false
-    return items.map(({ createdByApiKey, signingSecret, ...item }) => {
+    return items.map((webhook) => {
+      const { createdByApiKey, signingSecret, ...item } = webhook
+      delete item.createdByClientKey
+      delete item.addressChangedByOther
       const creator = createdByApiKey
         ? creators.get(String(createdByApiKey))
         : undefined
-      const hideUrl = appCaller && !owns(createdByApiKey)
+      const hideUrl = appCaller && !owns(webhook)
       return {
         ...item,
         ...(hideUrl && {
@@ -113,6 +153,7 @@ export class WebhookAppConnectionService {
         }),
         ...(!appCaller && signingSecret !== undefined && { signingSecret }),
         ...(creator && { createdBy: { kind: 'app', name: creator.name } }),
+        ...(isZapierWebhook(webhook) && { isZapier: true }),
         signatureVersion: WEBHOOK_SIGNATURE_VERSION,
       }
     })
@@ -142,7 +183,7 @@ export class WebhookAppConnectionService {
     const item = plain(subscription)
     const creators = await this.creatorKeys(userId, [item.createdByApiKey])
     const owns = await this.ownership(apiKey, userId, creators)
-    if (owns(item.createdByApiKey)) return undefined
+    if (owns(item)) return undefined
     const has = (field: string) =>
       Object.prototype.hasOwnProperty.call(update ?? {}, field)
     if (has('signingSecret')) throw keyScope(SECRET_CHANGE_REFUSED)
@@ -155,10 +196,65 @@ export class WebhookAppConnectionService {
     return undefined
   }
 
-  /** Tells the owner that a connected app added a webhook. Never throws. */
+  /** Refuses a connected app that deletes a webhook it did not add. */
+  async assertMayDelete(
+    apiKey: RequestKey,
+    userId: unknown,
+    subscription: any,
+  ): Promise<void> {
+    if (!isAppConnectionKey(apiKey)) return
+    const item = plain(subscription)
+    const creators = await this.creatorKeys(userId, [item.createdByApiKey])
+    const owns = await this.ownership(apiKey, userId, creators)
+    if (!owns(item)) throw keyScope(DELETE_REFUSED)
+  }
+
+  /**
+   * Tells the owner that a connected app added its first webhook on a host.
+   * Never throws.
+   */
   async notifyAdded(userId: unknown, apiKey: RequestKey, subscription: any) {
     if (!isAppConnectionKey(apiKey)) return
+    if (await this.addedToHostBefore(userId, apiKey, subscription)) return
     await this.send(WEBHOOK_ADDED_EMAIL, userId, apiKey, subscription)
+  }
+
+  // Deleted webhooks count too. Only older ids count, so of two webhooks added
+  // at the same moment one still sends the email. A failed lookup answers
+  // false: an extra email is better than a missing one.
+  private async addedToHostBefore(
+    userId: unknown,
+    apiKey: RequestKey,
+    subscription: any,
+  ): Promise<boolean> {
+    try {
+      const { _id, deliveryUrl } = plain(subscription)
+      const older = await this.webhookSubscriptionModel
+        .find(
+          {
+            user: userId as any,
+            _id: { $lt: _id },
+            createdByApiKey: { $ne: null },
+          },
+          'deliveryUrl createdByApiKey createdByClientKey',
+        )
+        .lean()
+      const host = deliveryHost(deliveryUrl)
+      const sameHost = older.filter(
+        (webhook) => deliveryHost(webhook.deliveryUrl) === host,
+      )
+      if (sameHost.length === 0) return false
+      const creators = await this.creatorKeys(
+        userId,
+        sameHost.map((webhook) => webhook.createdByApiKey),
+      )
+      return sameHost.some(await this.ownership(apiKey, userId, creators))
+    } catch (error) {
+      this.logger.error(
+        `webhook host lookup failed: ${error?.message ?? error}`,
+      )
+      return false
+    }
   }
 
   /** Tells the owner that a connected app changed a webhook address. Never throws. */
@@ -222,11 +318,12 @@ export class WebhookAppConnectionService {
   }
 
   /**
-   * Which creator keys belong to the caller's app. The same app is the
-   * caller's own key, a key of the same app connection, or a key of another
-   * connection of this account with the same non-empty clientKey: each
-   * connect makes a new connection, and clientKey (the hash of the app's
-   * client id) is what stays the same across reconnects.
+   * Which webhooks belong to the caller's app: those with the app's clientKey,
+   * the hash of its client id, which stays the same across reconnects. A
+   * webhook made before it stored that is matched by the key that created it:
+   * the caller's own key, a key of the same app connection, or a key of
+   * another connection of this account with the same non-empty clientKey. That
+   * match ends when the creator key is deleted.
    */
   private async ownership(
     apiKey: RequestKey,
@@ -278,7 +375,10 @@ export class WebhookAppConnectionService {
       }
     }
 
-    return (createdByApiKey) => {
+    return ({ createdByApiKey, createdByClientKey }) => {
+      if (createdByClientKey && createdByClientKey === callerClientKey) {
+        return true
+      }
       if (!createdByApiKey) return false
       if (
         apiKey?._id != null &&

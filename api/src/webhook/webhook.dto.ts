@@ -1,5 +1,5 @@
 import { ApiProperty, getSchemaPath } from '@nestjs/swagger'
-import { PaginationMetaDTO } from '../gateway/gateway.dto'
+import { PaginationMetaDTO, SimUsedDTO } from '../gateway/gateway.dto'
 import { WebhookEvent } from './webhook-event.enum'
 
 export class CreateWebhookDto {
@@ -33,7 +33,7 @@ export class CreateWebhookDto {
     isArray: true,
     enum: WebhookEvent,
     description:
-      'Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.',
+      'Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. The body of the other events is MessageEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.',
     example: [WebhookEvent.MESSAGE_RECEIVED],
   })
   events: WebhookEvent[]
@@ -198,6 +198,14 @@ export class WebhookSubscriptionDTO {
   })
   createdBy?: WebhookCreatorDTO
 
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      "True when textbee's app for Zapier added the subscription and set its address. Once it is off, turning it on again does not restart the Zap: turn on the Zap in Zapier. Absent otherwise.",
+  })
+  isZapier?: boolean
+
   @ApiProperty({ type: Number, description: 'Deliveries that succeeded.' })
   successfulDeliveryCount: number
 
@@ -295,11 +303,11 @@ export class WebhookNotificationDTO {
   @ApiProperty({
     // By name: the class is declared further down
     anyOf: [
-      { type: 'object', additionalProperties: true },
+      { $ref: getSchemaPath('MessageEventPayloadDTO') },
       { $ref: getSchemaPath('DeviceEventPayloadDTO') },
     ],
     description:
-      'Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO.',
+      'Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO, for every other event that of MessageEventPayloadDTO.',
   })
   payload: object
 
@@ -307,7 +315,7 @@ export class WebhookNotificationDTO {
     type: String,
     enum: ['pending', 'retrying', 'delivered', 'failed'],
     description:
-      'Delivery state. Retrying means textbee will try again, failed means it gave up after 10 attempts.',
+      'Delivery state. Retrying means textbee will try again. Failed means it gave up: after 3 attempts for a 3xx or a 4xx other than 429, after 7 for a 429, or at once when the subscription ended. After a 5xx, a timeout or a network error the 9th attempt is the last, and the state changes to failed about 30 days after it.',
   })
   computedStatus: string
 
@@ -356,7 +364,8 @@ export class WebhookNotificationDTO {
     type: String,
     required: false,
     enum: ['retryable', 'non-retryable'],
-    description: 'Whether the failure is worth retrying.',
+    description:
+      'Whether the failure is worth retrying. Network errors, timeouts, 429 and 5xx are retryable.',
   })
   errorType?: string
 
@@ -402,6 +411,165 @@ export class WebhookNotificationListResponseDTO {
     description: 'Delivery records with pagination.',
   })
   data: WebhookNotificationPageDTO
+}
+
+export class MessageEventPayloadDTO {
+  @ApiProperty({ type: String, description: 'Id of the message.' })
+  smsId: string
+
+  @ApiProperty({ type: String, description: 'Text of the message.' })
+  message: string
+
+  @ApiProperty({
+    type: String,
+    description: 'Id of the device that received or sent the message.',
+  })
+  deviceId: string
+
+  @ApiProperty({
+    type: String,
+    description: 'Subscription this delivery is for.',
+  })
+  webhookSubscriptionId: string
+
+  @ApiProperty({
+    enum: [
+      'MESSAGE_RECEIVED',
+      'MESSAGE_SENT',
+      'MESSAGE_DELIVERED',
+      'MESSAGE_FAILED',
+      'UNKNOWN_STATE',
+    ],
+    description: 'The event.',
+  })
+  webhookEvent: string
+
+  @ApiProperty({
+    type: String,
+    description: 'Unique per delivery. A retry of the same delivery keeps it.',
+  })
+  idempotencyKey: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The other party in one standard form: the sender of a received message, the recipient of a sent one. A phone number in E.164 (+15555550123) when it can be read with the SIM country, a short code as digits (8080), a sender name in lower case (mybank), else the digits only. Absent on messages stored before this field existed.',
+    example: '+15555550123',
+  })
+  contactNumber?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Sender as the device reported it. MESSAGE_RECEIVED only.',
+  })
+  sender?: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    required: false,
+    description: 'When the message was received. MESSAGE_RECEIVED only.',
+  })
+  receivedAt?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Recipient as given in the send request. Absent on MESSAGE_RECEIVED.',
+  })
+  recipient?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Id of the batch the message was sent in. Absent on MESSAGE_RECEIVED.',
+  })
+  smsBatchId?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Status of the message when the event was created. Absent on MESSAGE_RECEIVED.',
+    example: 'sent',
+  })
+  status?: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    required: false,
+    description:
+      'When the message was sent. MESSAGE_SENT and MESSAGE_DELIVERED only.',
+  })
+  sentAt?: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    required: false,
+    description: 'When the message was delivered. MESSAGE_DELIVERED only.',
+  })
+  deliveredAt?: string
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    required: false,
+    description: 'When the message failed. MESSAGE_FAILED only.',
+  })
+  failedAt?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Error code of the failure. MESSAGE_FAILED only.',
+  })
+  errorCode?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Stable name of errorCode, when textbee knows the code. MESSAGE_FAILED only.',
+    example: 'PERMISSION_DENIED',
+  })
+  errorName?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'What happened and how to fix it. MESSAGE_FAILED only.',
+  })
+  errorMessage?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The text the device reported, when it differs from errorMessage. MESSAGE_FAILED only.',
+  })
+  deviceMessage?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Link to the docs section that explains errorCode. MESSAGE_FAILED only.',
+  })
+  docsUrl?: string
+
+  @ApiProperty({
+    type: SimUsedDTO,
+    required: false,
+    description:
+      'SIM that received or sent the message. Absent until the device reports it.',
+  })
+  simUsed?: SimUsedDTO
 }
 
 export class DeviceEventPayloadDTO {

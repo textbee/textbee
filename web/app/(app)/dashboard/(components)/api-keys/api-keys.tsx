@@ -313,6 +313,10 @@ export default function ApiKeys() {
 
   const phoneKeys = apiKeys?.filter(isSignInKey) ?? []
   const appKeys = apiKeys?.filter(isAppKey) ?? []
+  // Every reconnect adds a key, and the Zapier webhooks end with the last one
+  const hasOtherZapierKey = appKeys.some(
+    (k) => k.app?.isZapier && !k.revokedAt && k._id !== appTarget?._id
+  )
   const ownKeys =
     apiKeys?.filter((k: ApiKeyRow) => !isSignInKey(k) && !isAppKey(k)) ?? []
   // Without a device or app key the list stays as it always was, with no groups
@@ -708,7 +712,7 @@ export default function ApiKeys() {
                       line='Apps you allowed to use your account.'
                       hint={{
                         label: 'What connected apps can do',
-                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates, and add or change webhooks. They cannot change your account, billing or API keys.',
+                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates. They can add or change webhooks, and delete the ones they added. They cannot change your account, billing or API keys.',
                       }}
                     />
                     {appKeys.map(appRow)}
@@ -785,7 +789,20 @@ export default function ApiKeys() {
                 Disconnect {appTarget ? connectedAppLabel(appTarget) : ''}?
               </DialogTitle>
               <DialogDescription className='break-words [overflow-wrap:anywhere]'>
-                {appTarget && (
+                {appTarget?.app?.isZapier && hasOtherZapierKey && (
+                  <>
+                    This connection can no longer use your account. Zaps that
+                    start from textbee keep running until you disconnect every
+                    Zapier connection.
+                  </>
+                )}
+                {appTarget?.app?.isZapier && !hasOtherZapierKey && (
+                  <>
+                    {connectedAppLabelStart(appTarget)} can no longer use your
+                    account. Zaps that start from textbee stop.
+                  </>
+                )}
+                {appTarget && !appTarget.app?.isZapier && (
                   <>
                     {connectedAppLabelStart(appTarget)} can no longer use your
                     account. Webhooks it added keep running and can still send it

@@ -18,6 +18,7 @@ import {
   AppConnection,
   AppConnectionDocument,
 } from '../app-connections/schemas/app-connection.schema'
+import { ZAPIER_CLIENT_KEY } from '../app-connections/zapier-app'
 import {
   ApiKeyTombstone,
   ApiKeyTombstoneDocument,
@@ -64,6 +65,7 @@ export type ConnectionKeyApp = {
   confirmed: boolean
   kind: string
   returnHost: string
+  isZapier: boolean
 }
 
 export const API_KEY_PREFIX = 'txb_'
@@ -1193,7 +1195,7 @@ export class AuthService {
     const connections = await this.appConnectionModel
       .find(
         { user: currentUser._id, apiKey: { $in: ids } },
-        'apiKey appName nameConfirmed kind returnHost',
+        'apiKey appName nameConfirmed kind returnHost clientKey',
       )
       .lean()
     return new Map<string, ConnectionKeyApp>(
@@ -1204,6 +1206,7 @@ export class AuthService {
           confirmed: connection.nameConfirmed === true,
           kind: connection.kind,
           returnHost: connection.returnHost,
+          isZapier: connection.clientKey === ZAPIER_CLIENT_KEY,
         },
       ]),
     )

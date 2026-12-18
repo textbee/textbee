@@ -26,7 +26,7 @@ export const TEXT = {
     'See account totals',
     'See your plan and usage',
     'Add, change and delete message templates',
-    'Add and change webhooks',
+    'Add and change webhooks, and delete the ones it added',
   ],
   cannotDo: 'It cannot start bulk sends or change your account, billing or API keys.',
   warning: (host: string) =>

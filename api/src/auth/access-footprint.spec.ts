@@ -84,6 +84,7 @@ describe('classifyClient', () => {
     ['textbee-mcp-remote/1.4.0 textbee-mcp/0.2.2 textbee-js/0.6.1', 'textbee-mcp-remote'],
     ['textbee-mcp/0.2.2 textbee-js/0.6.1', 'textbee-mcp'],
     ['textbee-n8n/1.3.0', 'textbee-n8n'],
+    ['textbee-zapier/1.0.0', 'textbee-zapier'],
   ])('names %s', (sdkClient, label) => {
     expect(classifyClient({ sdkClient })).toBe(label)
   })

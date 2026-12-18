@@ -36,9 +36,27 @@ import {
   defaultWebhookLimit,
 } from '../billing/billing.service'
 import { MonitoredJob, pingJob } from '../common/job-monitor'
+import {
+  isZapierHookUrl,
+  isZapierWebhook,
+  ZAPIER_CLIENT_KEY,
+} from '../app-connections/zapier-app'
 
 // Longer than the 60 second delivery timeout cap, so an attempt in flight keeps its claim.
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
+
+const ZAPIER_HOOK_ENDED_TIMEOUT_MS = 10 * 1000
+const ZAPIER_ZAPS_URL = 'https://zapier.com/app/zaps'
+
+const MAX_DELIVERY_ATTEMPTS = 10
+// A 3xx, or a 4xx other than 429
+const MAX_REFUSED_ATTEMPTS = 3
+// A 429 ends after about 1.3 days. The 10th attempt comes after the 30 days
+// that the retry sweep and the auto-disable job look back, so a webhook that
+// always answers 429 would never be paused.
+const MAX_RATE_LIMITED_ATTEMPTS = 7
+
+const GONE_NOTE = 'Deleted: the address answered 410 (gone).'
 
 // Stored response body length. Reading 4 bytes per char always fills it from UTF-8.
 const RESPONSE_BODY_MAX_CHARS = 1000
@@ -127,6 +145,8 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i
 // expose. Drop them from the response.
 export const NOTIFICATION_SECRET_FIELDS = {
   'webhookSubscriptionData.signingSecret': 0,
+  'webhookSubscriptionData.createdByClientKey': 0,
+  'webhookSubscriptionData.addressChangedByOther': 0,
   deviceRef: 0,
 } as const
 
@@ -486,10 +506,12 @@ export class WebhookService {
     user,
     createWebhookDto,
     createdByApiKey,
+    createdByClientKey,
   }: {
     user: any
     createWebhookDto: any
     createdByApiKey?: Types.ObjectId
+    createdByClientKey?: string
   }) {
     const { name, events, deliveryUrl, signingSecret, deviceIds } =
       createWebhookDto
@@ -546,6 +568,7 @@ export class WebhookService {
       signingSecret,
       deviceIds: subscriptionDeviceIds,
       ...(createdByApiKey && { createdByApiKey }),
+      ...(createdByClientKey && { createdByClientKey }),
     })
 
     return webhookSubscription
@@ -555,11 +578,14 @@ export class WebhookService {
     user,
     webhookId,
     updateWebhookDto,
+    callerClientKey,
     beforeChange,
   }: {
     user: any
     webhookId: string
     updateWebhookDto: any
+    // The clientKey of the connected app that makes the change, if one does
+    callerClientKey?: string
     // Checks the stored webhook this update writes over. It may return
     // fields that must still hold when the change is saved.
     beforeChange?: (
@@ -580,6 +606,14 @@ export class WebhookService {
     if (mustStillHold) {
       // Added to the save filter, so a concurrent change fails the save
       webhookSubscription.$where = { ...mustStillHold }
+    }
+
+    const before = {
+      _id: webhookSubscription._id,
+      isActive: webhookSubscription.isActive,
+      deliveryUrl: webhookSubscription.deliveryUrl,
+      createdByClientKey: webhookSubscription.createdByClientKey,
+      addressChangedByOther: webhookSubscription.addressChangedByOther,
     }
 
     if (updateWebhookDto.hasOwnProperty('isActive')) {
@@ -605,6 +639,10 @@ export class WebhookService {
       // must not stop other edits
       if (updateWebhookDto.deliveryUrl !== webhookSubscription.deliveryUrl) {
         this.refuseOwnApiUrl(updateWebhookDto.deliveryUrl)
+        if (webhookSubscription.createdByClientKey) {
+          webhookSubscription.addressChangedByOther =
+            callerClientKey !== webhookSubscription.createdByClientKey
+        }
       }
       webhookSubscription.deliveryUrl = updateWebhookDto.deliveryUrl
     }
@@ -664,11 +702,30 @@ export class WebhookService {
       throw error
     }
 
+    if (before.isActive === true && webhookSubscription.isActive !== true) {
+      this.tellZapierHookEnded(before, callerClientKey)
+    }
+
     return webhookSubscription
   }
 
-  async remove({ user, webhookId }) {
-    const result = await this.webhookSubscriptionModel.updateOne(
+  async remove({
+    user,
+    webhookId,
+    callerClientKey,
+    beforeDelete,
+  }: {
+    user: { _id: any }
+    webhookId: string
+    // The clientKey of the connected app that makes the delete, if one does
+    callerClientKey?: string
+    // Checks the stored webhook, and throws to refuse the delete
+    beforeDelete?: (current: any) => Promise<void>
+  }) {
+    if (beforeDelete) {
+      await beforeDelete(await this.findOne({ user, webhookId }))
+    }
+    const removed = await this.webhookSubscriptionModel.findOneAndUpdate(
       {
         _id: webhookId,
         user: user._id,
@@ -677,13 +734,113 @@ export class WebhookService {
       {
         $set: { deletedAt: new Date(), isActive: false },
       },
+      { returnDocument: 'before' },
     )
 
-    if (result.matchedCount === 0) {
+    if (!removed) {
       throw new HttpException('Subscription not found', HttpStatus.NOT_FOUND)
     }
 
+    // A webhook that was off already ended for Zapier when it was turned off
+    if (removed.isActive === true) {
+      this.tellZapierHookEnded(removed, callerClientKey)
+    }
+
     return { success: true }
+  }
+
+  /**
+   * Queues the call that tells Zapier one of its webhooks ended here, so
+   * Zapier pauses the Zap. Skipped when Zapier ended it itself. Never throws
+   * and is never awaited: neither Zapier nor the queue may hold up a request.
+   */
+  private tellZapierHookEnded(
+    webhook: {
+      _id?: unknown
+      deliveryUrl?: string
+      createdByClientKey?: string
+      addressChangedByOther?: boolean
+    },
+    callerClientKey?: string,
+  ): void {
+    if (callerClientKey === ZAPIER_CLIENT_KEY || !isZapierWebhook(webhook)) {
+      return
+    }
+    this.webhookQueueService
+      .addZapierHookEndedJob(String(webhook._id), webhook.deliveryUrl)
+      .catch((error) =>
+        console.error(
+          `Could not queue the end of Zapier webhook ${webhook._id}:`,
+          error?.message,
+        ),
+      )
+  }
+
+  /** One DELETE to the hook address, with no retry and no redirect. Never throws. */
+  async sendZapierHookEnded(
+    webhookId: string,
+    deliveryUrl: string,
+  ): Promise<void> {
+    if (!isZapierHookUrl(deliveryUrl)) return
+    try {
+      const response = await axios.delete(deliveryUrl, {
+        timeout: ZAPIER_HOOK_ENDED_TIMEOUT_MS,
+        // axios timeout only limits idle time, so cap the whole call
+        signal: AbortSignal.timeout(ZAPIER_HOOK_ENDED_TIMEOUT_MS),
+        responseType: 'stream',
+        maxRedirects: 0,
+        validateStatus: () => true,
+        proxy: false,
+        httpAgent: this.deliveryHttpAgent,
+        httpsAgent: this.deliveryHttpsAgent,
+      })
+      if (isReadable(response.data)) {
+        response.data.on('error', () => undefined)
+        response.data.destroy()
+      }
+      if (response.status >= 400) {
+        console.log(
+          `Zapier answered ${response.status} to the end of webhook ${webhookId}`,
+        )
+      }
+    } catch (error) {
+      console.log(
+        `Could not tell Zapier that webhook ${webhookId} ended: ${error?.message}`,
+      )
+    }
+  }
+
+  // Deletes a webhook after a 410 from an address that the app which added it
+  // also set. False when it stays. A webhook without createdByClientKey stays:
+  // nothing tells who set its address.
+  private async removeGoneAppWebhook(
+    webhook: WebhookSubscriptionDocument,
+  ): Promise<boolean> {
+    if (!webhook.createdByClientKey || webhook.addressChangedByOther) {
+      return false
+    }
+    try {
+      const result = await this.webhookSubscriptionModel.updateOne(
+        {
+          _id: webhook._id,
+          // The address may have changed since the delivery was sent
+          deliveryUrl: webhook.deliveryUrl,
+          addressChangedByOther: { $ne: true },
+          deletedAt: null,
+        },
+        {
+          $set: { deletedAt: new Date(), isActive: false },
+          $push: { notes: { at: new Date(), text: GONE_NOTE } },
+        },
+      )
+      return result.matchedCount > 0
+    } catch (error) {
+      console.error(
+        `Could not delete webhook ${webhook._id} after a 410:`,
+        error?.message,
+      )
+      return false
+    }
   }
 
   private normalizeName(name?: string): string | undefined {
@@ -884,6 +1041,8 @@ export class WebhookService {
       webhookSubscriptionId: subscription._id,
       webhookEvent: event,
       idempotencyKey,
+      // Absent on messages stored before the field existed
+      ...(sms.contactNumber && { contactNumber: sms.contactNumber }),
     }
 
     switch (event) {
@@ -1222,8 +1381,9 @@ export class WebhookService {
           true,
         ).catch(() => '')
 
-        // 3xx (redirect not followed) and 4xx are non-retryable, 5xx are retryable
-        if (e.response.status < 500) {
+        // 3xx (redirect not followed) and 4xx are non-retryable, except 429
+        // (too many requests). 5xx are retryable.
+        if (e.response.status < 500 && e.response.status !== 429) {
           errorType = 'non-retryable'
         } else {
           errorType = 'retryable'
@@ -1240,17 +1400,22 @@ export class WebhookService {
       webhookNotification.responseBody = responseBody
       webhookNotification.errorType = errorType
 
-      // For 4xx errors, mark as abandoned after 3rd attempt
-      if (errorType === 'non-retryable' && webhookNotification.deliveryAttemptCount >= 3) {
-        webhookNotification.deliveryAttemptAbortedAt = now
-        webhookNotification.nextDeliveryAttemptAt = undefined
-      } else if (webhookNotification.deliveryAttemptCount < 10) {
-        // Retryable errors, and 4xx before the 3rd attempt, schedule the next attempt
+      // 410 from an address that a connected app set means the app is done
+      // with the webhook: no retry.
+      const gone =
+        httpStatusCode === 410 &&
+        (await this.removeGoneAppWebhook(webhookSubscription))
+      const maxAttempts =
+        errorType === 'non-retryable'
+          ? MAX_REFUSED_ATTEMPTS
+          : httpStatusCode === 429
+            ? MAX_RATE_LIMITED_ATTEMPTS
+            : MAX_DELIVERY_ATTEMPTS
+      if (!gone && webhookNotification.deliveryAttemptCount < maxAttempts) {
         webhookNotification.nextDeliveryAttemptAt = this.getNextDeliveryAttemptAt(
           webhookNotification.deliveryAttemptCount,
         )
       } else {
-        // Max attempts reached
         webhookNotification.deliveryAttemptAbortedAt = now
         webhookNotification.nextDeliveryAttemptAt = undefined
       }
@@ -1526,6 +1691,7 @@ export class WebhookService {
       if (result.modifiedCount === 0) {
         continue
       }
+      this.tellZapierHookEnded(subscription)
 
       const user = await this.usersService.findOne({
         _id: subscription.user,
@@ -1556,6 +1722,7 @@ export class WebhookService {
         continue
       }
 
+      const isZapier = isZapierWebhook(subscription)
       try {
         await this.mailService.sendEmailFromTemplate({
           to: user.email,
@@ -1564,17 +1731,23 @@ export class WebhookService {
           context: {
             name: firstName(user.name),
             title: 'Your webhook was paused',
+            preheader: isZapier
+              ? 'Repeated delivery failures, so we turned it off. Turn the Zap on again in Zapier.'
+              : 'Repeated delivery failures, so we turned it off. Re-enable it when the endpoint is fixed.',
             subscriptionName: subscription.name ?? '',
             deliveryHost: deliveryHost(subscription.deliveryUrl),
             isN8nTest: isN8nTestUrl(subscription.deliveryUrl),
             isOwnApi: isOwnApiUrl(subscription.deliveryUrl),
+            isZapier,
             failureCount,
             successCount,
             totalAttempts,
             failureRatePercent,
             lookbackDays,
-            ctaUrl: `${ctaUrlBase}/dashboard/webhooks`,
-            ctaLabel: 'Re-enable in dashboard',
+            ctaUrl: isZapier
+              ? ZAPIER_ZAPS_URL
+              : `${ctaUrlBase}/dashboard/webhooks`,
+            ctaLabel: isZapier ? 'Open your Zaps' : 'Re-enable in dashboard',
           },
         }, {
           userId: user._id,

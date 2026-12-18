@@ -1410,7 +1410,7 @@
         ]
       },
       "post": {
-        "description": "textbee POSTs the events you pick to your delivery URL and signs each request with your signing secret. Each attempt carries `X-Textbee-Timestamp` (unix seconds) and `X-Textbee-Signature` in the form `t=<timestamp>,v1=<signature>`, where the signature is the hex HMAC-SHA256 of `<timestamp>.<raw body>` keyed with your signing secret. To verify, read t and v1 from `X-Textbee-Signature`, compute the HMAC over `<t>.<raw body>`, compare it to v1 in constant time, and reject the request if t is more than 300 seconds from your current time. Check freshness against the signed t, never against `X-Textbee-Timestamp` alone. The older `X-Signature` header (hex HMAC-SHA256 of the raw body) is still sent. Failed deliveries are retried up to 10 times with a fresh timestamp each time, and a subscription that keeps failing is paused.",
+        "description": "textbee POSTs the events you pick to your delivery URL and signs each request with your signing secret. Each attempt carries `X-Textbee-Timestamp` (unix seconds) and `X-Textbee-Signature` in the form `t=<timestamp>,v1=<signature>`, where the signature is the hex HMAC-SHA256 of `<timestamp>.<raw body>` keyed with your signing secret. To verify, read t and v1 from `X-Textbee-Signature`, compute the HMAC over `<t>.<raw body>`, compare it to v1 in constant time, and reject the request if t is more than 300 seconds from your current time. Check freshness against the signed t, never against `X-Textbee-Timestamp` alone. The older `X-Signature` header (hex HMAC-SHA256 of the raw body) is still sent. Failed deliveries are retried with a fresh timestamp each time. After a 3xx or a 4xx other than 429, textbee stops at the 3rd attempt. After a 429 it stops at the 7th attempt, after about a day. After a 5xx, a timeout or a network error it makes up to 9 attempts over about 11 days. A 410 answer on a subscription that a connected app added stops it at once and deletes the subscription, unless someone else changed the delivery URL. A subscription that keeps failing is paused.",
         "operationId": "WebhookController_createWebhook_v1",
         "parameters": [],
         "requestBody": {
@@ -1685,7 +1685,7 @@
         ]
       },
       "delete": {
-        "description": "Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications.",
+        "description": "Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications. A connected app can delete only subscriptions it added.",
         "operationId": "WebhookController_deleteWebhook_v1",
         "parameters": [
           {
@@ -1711,6 +1711,9 @@
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
+          },
+          "403": {
+            "description": "A connected app tried to delete a webhook it did not add. code is KEY_SCOPE."
           },
           "404": {
             "description": "No webhook subscription with that id on your account."
@@ -4383,6 +4386,121 @@
           "idempotencyKey"
         ]
       },
+      "MessageEventPayloadDTO": {
+        "type": "object",
+        "properties": {
+          "smsId": {
+            "type": "string",
+            "description": "Id of the message."
+          },
+          "message": {
+            "type": "string",
+            "description": "Text of the message."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Id of the device that received or sent the message."
+          },
+          "webhookSubscriptionId": {
+            "type": "string",
+            "description": "Subscription this delivery is for."
+          },
+          "webhookEvent": {
+            "type": "string",
+            "enum": [
+              "MESSAGE_RECEIVED",
+              "MESSAGE_SENT",
+              "MESSAGE_DELIVERED",
+              "MESSAGE_FAILED",
+              "UNKNOWN_STATE"
+            ],
+            "description": "The event."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Unique per delivery. A retry of the same delivery keeps it."
+          },
+          "contactNumber": {
+            "type": "string",
+            "description": "The other party in one standard form: the sender of a received message, the recipient of a sent one. A phone number in E.164 (+15555550123) when it can be read with the SIM country, a short code as digits (8080), a sender name in lower case (mybank), else the digits only. Absent on messages stored before this field existed.",
+            "example": "+15555550123"
+          },
+          "sender": {
+            "type": "string",
+            "description": "Sender as the device reported it. MESSAGE_RECEIVED only."
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was received. MESSAGE_RECEIVED only."
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Recipient as given in the send request. Absent on MESSAGE_RECEIVED."
+          },
+          "smsBatchId": {
+            "type": "string",
+            "description": "Id of the batch the message was sent in. Absent on MESSAGE_RECEIVED."
+          },
+          "status": {
+            "type": "string",
+            "description": "Status of the message when the event was created. Absent on MESSAGE_RECEIVED.",
+            "example": "sent"
+          },
+          "sentAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was sent. MESSAGE_SENT and MESSAGE_DELIVERED only."
+          },
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was delivered. MESSAGE_DELIVERED only."
+          },
+          "failedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message failed. MESSAGE_FAILED only."
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "Error code of the failure. MESSAGE_FAILED only."
+          },
+          "errorName": {
+            "type": "string",
+            "description": "Stable name of errorCode, when textbee knows the code. MESSAGE_FAILED only.",
+            "example": "PERMISSION_DENIED"
+          },
+          "errorMessage": {
+            "type": "string",
+            "description": "What happened and how to fix it. MESSAGE_FAILED only."
+          },
+          "deviceMessage": {
+            "type": "string",
+            "description": "The text the device reported, when it differs from errorMessage. MESSAGE_FAILED only."
+          },
+          "docsUrl": {
+            "type": "string",
+            "description": "Link to the docs section that explains errorCode. MESSAGE_FAILED only."
+          },
+          "simUsed": {
+            "description": "SIM that received or sent the message. Absent until the device reports it.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SimUsedDTO"
+              }
+            ]
+          }
+        },
+        "required": [
+          "smsId",
+          "message",
+          "deviceId",
+          "webhookSubscriptionId",
+          "webhookEvent",
+          "idempotencyKey"
+        ]
+      },
       "WebhookCreatorDTO": {
         "type": "object",
         "properties": {
@@ -4484,6 +4602,10 @@
                 "$ref": "#/components/schemas/WebhookCreatorDTO"
               }
             ]
+          },
+          "isZapier": {
+            "type": "boolean",
+            "description": "True when textbee's app for Zapier added the subscription and set its address. Once it is off, turning it on again does not restart the Zap: turn on the Zap in Zapier. Absent otherwise."
           },
           "successfulDeliveryCount": {
             "type": "number",
@@ -4592,14 +4714,13 @@
           "payload": {
             "anyOf": [
               {
-                "type": "object",
-                "additionalProperties": true
+                "$ref": "#/components/schemas/MessageEventPayloadDTO"
               },
               {
                 "$ref": "#/components/schemas/DeviceEventPayloadDTO"
               }
             ],
-            "description": "Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO."
+            "description": "Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO, for every other event that of MessageEventPayloadDTO."
           },
           "computedStatus": {
             "type": "string",
@@ -4609,7 +4730,7 @@
               "delivered",
               "failed"
             ],
-            "description": "Delivery state. Retrying means textbee will try again, failed means it gave up after 10 attempts."
+            "description": "Delivery state. Retrying means textbee will try again. Failed means it gave up: after 3 attempts for a 3xx or a 4xx other than 429, after 7 for a 429, or at once when the subscription ended. After a 5xx, a timeout or a network error the 9th attempt is the last, and the state changes to failed about 30 days after it."
           },
           "deliveryUrl": {
             "type": "string",
@@ -4645,7 +4766,7 @@
               "retryable",
               "non-retryable"
             ],
-            "description": "Whether the failure is worth retrying."
+            "description": "Whether the failure is worth retrying. Network errors, timeouts, 429 and 5xx are retryable."
           },
           "httpStatusCode": {
             "type": "number",
@@ -4750,7 +4871,7 @@
           },
           "events": {
             "type": "array",
-            "description": "Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.",
+            "description": "Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. The body of the other events is MessageEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.",
             "example": [
               "MESSAGE_RECEIVED"
             ],

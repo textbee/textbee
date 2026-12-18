@@ -7,6 +7,10 @@ import { ApiKey, ApiKeySchema } from '../auth/schemas/api-key.schema'
 import { Device, DeviceSchema } from '../gateway/schemas/device.schema'
 import { MailModule } from '../mail/mail.module'
 import { UsersModule } from '../users/users.module'
+import {
+  WebhookSubscription,
+  WebhookSubscriptionSchema,
+} from '../webhook/schemas/webhook-subscription.schema'
 import { AppConnectionsController } from './app-connections.controller'
 import { AppConnectionsService } from './app-connections.service'
 import {
@@ -21,6 +25,7 @@ import { AppConnectionCleanupTask } from './tasks/app-connection-cleanup.task'
       { name: AppConnection.name, schema: AppConnectionSchema },
       { name: Device.name, schema: DeviceSchema },
       { name: ApiKey.name, schema: ApiKeySchema },
+      { name: WebhookSubscription.name, schema: WebhookSubscriptionSchema },
     ]),
     AuthModule,
     UsersModule,

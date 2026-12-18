@@ -34,6 +34,8 @@ const SAMPLES: Record<string, Record<string, any>> = {
   'webhook-subscription-disabled': {
     name: 'Alex',
     title: 'A webhook was turned off',
+    preheader:
+      'Repeated delivery failures, so we turned it off. Re-enable it when the endpoint is fixed.',
     subscriptionName: 'Order updates',
     deliveryHost: 'example.com',
     failureCount: 42,

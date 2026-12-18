@@ -122,7 +122,7 @@ describe('connect page, pending', () => {
       'See account totals',
       'See your plan and usage',
       'Add, change and delete message templates',
-      'Add and change webhooks',
+      'Add and change webhooks, and delete the ones it added',
     ]) {
       expect(screen.getByText(line)).toBeInTheDocument()
     }

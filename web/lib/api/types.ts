@@ -157,6 +157,8 @@ export interface ConnectedApp {
   kind: AppConnectionKind | string
   // The host or address scheme the app returns to
   returnHost: string
+  // textbee's app for Zapier: the webhooks it added end with its last key
+  isZapier?: boolean
 }
 
 export interface LinkedDevice {
