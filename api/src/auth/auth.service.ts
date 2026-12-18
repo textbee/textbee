@@ -900,6 +900,26 @@ export class AuthService {
     )
   }
 
+  /** Revokes the live keys that these app connections made before keepId. Returns how many. */
+  async revokeOlderAppConnectionKeys(
+    userId: Types.ObjectId,
+    appConnectionIds: Types.ObjectId[],
+    keepId: Types.ObjectId,
+  ): Promise<number> {
+    const older = await this.liveOlderThan(keepId)
+    if (!older || appConnectionIds.length === 0) return 0
+    const result = await this.apiKeyModel.updateMany(
+      {
+        user: userId,
+        source: APP_CONNECTION_KEY_SOURCE,
+        appConnection: { $in: appConnectionIds },
+        ...older,
+      },
+      { $set: { revokedAt: new Date() } },
+    )
+    return result.modifiedCount ?? 0
+  }
+
   /** Revokes the live keys of a sign-in request made before keepId. */
   async revokeOtherLinkKeys(
     deviceLinkId: Types.ObjectId,

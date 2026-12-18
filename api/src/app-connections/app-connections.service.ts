@@ -405,7 +405,32 @@ export class AppConnectionsService implements OnModuleInit {
       status: 'approved' as const,
       apiKey: key.apiKey,
       keyId: String(key.id),
+      account: { id: String(user._id), email: user.email },
     }
+  }
+
+  /**
+   * Revokes the keys that earlier connects of the same app made on this
+   * account. Our service that holds the new key calls this once it has stored
+   * it. An app that runs in several places keeps its keys: nobody calls it.
+   */
+  async revokeOlder(user: AccountUser, apiKey?: ApiKey) {
+    if (apiKey?.source !== APP_CONNECTION_KEY_SOURCE || !apiKey.appConnection) {
+      throw fail(HttpStatus.FORBIDDEN, { error: 'app_key_required' })
+    }
+    const own = await this.appConnectionModel
+      .findOne({ _id: apiKey.appConnection, user: user._id }, 'clientKey')
+      .lean()
+    if (!own?.clientKey) return { revoked: 0 }
+    const connections = await this.appConnectionModel
+      .find({ user: user._id, clientKey: own.clientKey }, '_id')
+      .lean()
+    const revoked = await this.authService.revokeOlderAppConnectionKeys(
+      user._id,
+      connections.map((connection) => connection._id as Types.ObjectId),
+      apiKey._id,
+    )
+    return { revoked }
   }
 
   private async sendEmail(connection: AppConnection, now: Date) {
