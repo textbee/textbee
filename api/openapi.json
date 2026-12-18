@@ -4386,6 +4386,121 @@
           "idempotencyKey"
         ]
       },
+      "MessageEventPayloadDTO": {
+        "type": "object",
+        "properties": {
+          "smsId": {
+            "type": "string",
+            "description": "Id of the message."
+          },
+          "message": {
+            "type": "string",
+            "description": "Text of the message."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Id of the device that received or sent the message."
+          },
+          "webhookSubscriptionId": {
+            "type": "string",
+            "description": "Subscription this delivery is for."
+          },
+          "webhookEvent": {
+            "type": "string",
+            "enum": [
+              "MESSAGE_RECEIVED",
+              "MESSAGE_SENT",
+              "MESSAGE_DELIVERED",
+              "MESSAGE_FAILED",
+              "UNKNOWN_STATE"
+            ],
+            "description": "The event."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Unique per delivery. A retry of the same delivery keeps it."
+          },
+          "contactNumber": {
+            "type": "string",
+            "description": "The other party in one standard form: the sender of a received message, the recipient of a sent one. A phone number in E.164 (+15555550123) when it can be read with the SIM country, a short code as digits (8080), a sender name in lower case (mybank), else the digits only. Absent on messages stored before this field existed.",
+            "example": "+15555550123"
+          },
+          "sender": {
+            "type": "string",
+            "description": "Sender as the device reported it. MESSAGE_RECEIVED only."
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was received. MESSAGE_RECEIVED only."
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Recipient as given in the send request. Absent on MESSAGE_RECEIVED."
+          },
+          "smsBatchId": {
+            "type": "string",
+            "description": "Id of the batch the message was sent in. Absent on MESSAGE_RECEIVED."
+          },
+          "status": {
+            "type": "string",
+            "description": "Status of the message when the event was created. Absent on MESSAGE_RECEIVED.",
+            "example": "sent"
+          },
+          "sentAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was sent. MESSAGE_SENT and MESSAGE_DELIVERED only."
+          },
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was delivered. MESSAGE_DELIVERED only."
+          },
+          "failedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message failed. MESSAGE_FAILED only."
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "Error code of the failure. MESSAGE_FAILED only."
+          },
+          "errorName": {
+            "type": "string",
+            "description": "Stable name of errorCode, when textbee knows the code. MESSAGE_FAILED only.",
+            "example": "PERMISSION_DENIED"
+          },
+          "errorMessage": {
+            "type": "string",
+            "description": "What happened and how to fix it. MESSAGE_FAILED only."
+          },
+          "deviceMessage": {
+            "type": "string",
+            "description": "The text the device reported, when it differs from errorMessage. MESSAGE_FAILED only."
+          },
+          "docsUrl": {
+            "type": "string",
+            "description": "Link to the docs section that explains errorCode. MESSAGE_FAILED only."
+          },
+          "simUsed": {
+            "description": "SIM that received or sent the message. Absent until the device reports it.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SimUsedDTO"
+              }
+            ]
+          }
+        },
+        "required": [
+          "smsId",
+          "message",
+          "deviceId",
+          "webhookSubscriptionId",
+          "webhookEvent",
+          "idempotencyKey"
+        ]
+      },
       "WebhookCreatorDTO": {
         "type": "object",
         "properties": {
@@ -4595,14 +4710,13 @@
           "payload": {
             "anyOf": [
               {
-                "type": "object",
-                "additionalProperties": true
+                "$ref": "#/components/schemas/MessageEventPayloadDTO"
               },
               {
                 "$ref": "#/components/schemas/DeviceEventPayloadDTO"
               }
             ],
-            "description": "Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO."
+            "description": "Exact JSON body textbee POSTed to your endpoint. For DEVICE_OFFLINE and DEVICE_ONLINE it has the shape of DeviceEventPayloadDTO, for every other event that of MessageEventPayloadDTO."
           },
           "computedStatus": {
             "type": "string",
@@ -4612,7 +4726,7 @@
               "delivered",
               "failed"
             ],
-            "description": "Delivery state. Retrying means textbee will try again, failed means it gave up after 10 attempts."
+            "description": "Delivery state. Retrying means textbee will try again. Failed means it gave up: after 10 attempts, after 3 for a 3xx or a 4xx other than 429, or at once when the subscription ended."
           },
           "deliveryUrl": {
             "type": "string",
@@ -4648,7 +4762,7 @@
               "retryable",
               "non-retryable"
             ],
-            "description": "Whether the failure is worth retrying."
+            "description": "Whether the failure is worth retrying. Network errors, timeouts, 429 and 5xx are retryable."
           },
           "httpStatusCode": {
             "type": "number",
@@ -4753,7 +4867,7 @@
           },
           "events": {
             "type": "array",
-            "description": "Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.",
+            "description": "Events to deliver. At least one is required. DEVICE_OFFLINE and DEVICE_ONLINE report a device that stopped or started sending heartbeats again; their body is DeviceEventPayloadDTO. The body of the other events is MessageEventPayloadDTO. DEVICE_ONLINE does not follow in every case: not when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read lastHeartbeat in the device list to see whether a device reports again.",
             "example": [
               "MESSAGE_RECEIVED"
             ],

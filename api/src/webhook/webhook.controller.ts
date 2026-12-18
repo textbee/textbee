@@ -24,6 +24,7 @@ import {
 import {
   CreateWebhookDto,
   DeviceEventPayloadDTO,
+  MessageEventPayloadDTO,
   UpdateWebhookDto,
   WebhookDeletedResponseDTO,
   WebhookListResponseDTO,
@@ -55,7 +56,7 @@ const WEBHOOK_NOT_FOUND_RESPONSE = {
 } as const
 
 @ApiTags('webhooks')
-@ApiExtraModels(DeviceEventPayloadDTO)
+@ApiExtraModels(DeviceEventPayloadDTO, MessageEventPayloadDTO)
 @ApiBearerAuth()
 @ApiSecurity('x-api-key')
 @Controller('webhooks')
