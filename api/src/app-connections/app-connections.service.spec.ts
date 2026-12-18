@@ -49,6 +49,7 @@ describe('app connections', () => {
   let connections: InMemoryModel
   let devices: InMemoryModel
   let apiKeys: InMemoryModel
+  let webhooks: InMemoryModel
   let service: AppConnectionsService
   let sendTemplated: jest.Mock
   const users: Record<string, Row> = {}
@@ -73,6 +74,7 @@ describe('app connections', () => {
     connections = new InMemoryModel(['publicId'])
     devices = new InMemoryModel()
     apiKeys = new InMemoryModel()
+    webhooks = new InMemoryModel()
     sendTemplated = jest.fn().mockResolvedValue('sent')
     const none = {} as any
     const auth = new AuthService(
@@ -105,6 +107,7 @@ describe('app connections', () => {
           return user ? { ...user } : null
         }),
       } as any,
+      webhooks as any,
     )
     const moduleRef = await Test.createTestingModule({
       controllers: [AppConnectionsController],
@@ -159,6 +162,7 @@ describe('app connections', () => {
     connections.rows = []
     devices.rows = []
     apiKeys.rows = []
+    webhooks.rows = []
     sendTemplated.mockReset().mockResolvedValue('sent')
   })
 
@@ -1123,7 +1127,7 @@ describe('app connections', () => {
       )
       expect(find).toHaveBeenCalledTimes(3)
       for (const call of find.mock.calls)
-        expect(call[2]).toEqual({ limit: CLEANUP_BATCH_SIZE })
+        expect(call[2]).toEqual({ sort: { _id: 1 }, limit: CLEANUP_BATCH_SIZE })
       for (const call of updateMany.mock.calls) {
         expect((call[0] as Row)._id.$in.length).toBeLessThanOrEqual(
           CLEANUP_BATCH_SIZE,
@@ -1132,6 +1136,84 @@ describe('app connections', () => {
       }
       find.mockRestore()
       updateMany.mockRestore()
+    })
+
+    describe('an app with a live webhook', () => {
+      const connect = (clientKey: string, fields: Row = {}) => {
+        const connection = connections.seed({
+          publicId: `p${Math.random()}`,
+          status: 'collected',
+          user: userA._id,
+          clientKey,
+          ...fields,
+        })
+        return appKey({
+          createdAt: daysAgo(100),
+          appConnection: connection._id,
+          user: connection.user,
+        })
+      }
+      const hook = (fields: Row) =>
+        webhooks.seed({ user: userA._id, isActive: true, deletedAt: null, ...fields })
+
+      it('keeps every key of the same app, and no other key', async () => {
+        const creator = connect('ck-a')
+        const reconnected = connect('ck-a')
+        const otherApp = connect('ck-b')
+        const otherAccount = connect('ck-a', { user: userB._id })
+        hook({ createdByApiKey: creator._id, createdByClientKey: 'ck-a' })
+
+        await expect(service.revokeIdleKeys()).resolves.toBe(2)
+        expect(creator.revokedAt).toBeUndefined()
+        expect(reconnected.revokedAt).toBeUndefined()
+        expect(otherApp.revokedAt).toBeInstanceOf(Date)
+        expect(otherAccount.revokedAt).toBeInstanceOf(Date)
+      })
+
+      it('keeps the key when the key that added the webhook was deleted', async () => {
+        const current = connect('ck-a')
+        hook({ createdByApiKey: new Types.ObjectId(), createdByClientKey: 'ck-a' })
+        await expect(service.revokeIdleKeys()).resolves.toBe(0)
+        expect(current.revokedAt).toBeUndefined()
+      })
+
+      it('finds the app of a webhook without a stored clientKey by its creator key', async () => {
+        const creator = connect('ck-a')
+        creator.revokedAt = daysAgo(50)
+        const reconnected = connect('ck-a')
+        const otherApp = connect('ck-b')
+        hook({ createdByApiKey: creator._id })
+
+        await expect(service.revokeIdleKeys()).resolves.toBe(1)
+        expect(reconnected.revokedAt).toBeUndefined()
+        expect(otherApp.revokedAt).toBeInstanceOf(Date)
+      })
+
+      it.each([
+        ['paused', { isActive: false }],
+        ['deleted', { isActive: false, deletedAt: new Date() }],
+      ])('ends the key when the webhook is %s', async (_name, state) => {
+        const key = connect('ck-a')
+        hook({ createdByApiKey: key._id, createdByClientKey: 'ck-a', ...state })
+        await expect(service.revokeIdleKeys()).resolves.toBe(1)
+        expect(key.revokedAt).toBeInstanceOf(Date)
+      })
+
+      it('ends the key when the only webhooks are the user\'s own', async () => {
+        const key = connect('ck-a')
+        hook({})
+        hook({ createdByApiKey: apiKeys.seed({ user: userA._id })._id })
+        await expect(service.revokeIdleKeys()).resolves.toBe(1)
+        expect(key.revokedAt).toBeInstanceOf(Date)
+      })
+
+      it('goes past a full batch of kept keys', async () => {
+        for (let i = 0; i < CLEANUP_BATCH_SIZE; i++) connect('ck-a')
+        hook({ createdByApiKey: new Types.ObjectId(), createdByClientKey: 'ck-a' })
+        const last = connect('ck-b')
+        await expect(service.revokeIdleKeys()).resolves.toBe(1)
+        expect(last.revokedAt).toBeInstanceOf(Date)
+      })
     })
 
     it('revokes live app keys older than a day whose request was never stored as collected', async () => {

@@ -23,6 +23,10 @@ import { appPublicUrl } from '../mail/email-links'
 import { MailService } from '../mail/mail.service'
 import { UsersService } from '../users/users.service'
 import {
+  WebhookSubscription,
+  WebhookSubscriptionDocument,
+} from '../webhook/schemas/webhook-subscription.schema'
+import {
   connectionKeyName,
   connectionRef,
   emailKeyName,
@@ -72,6 +76,12 @@ type AccountUser = {
   accountDeletionRequestedAt?: Date
 }
 
+type IdleKey = {
+  _id: Types.ObjectId
+  user: Types.ObjectId
+  appConnection?: Types.ObjectId
+}
+
 type RequestLike = { ip?: string; headers?: Record<string, any> }
 
 type Decision = 'approved' | 'denied'
@@ -110,6 +120,8 @@ export class AppConnectionsService implements OnModuleInit {
     private readonly authService: AuthService,
     private readonly mailService: MailService,
     private readonly usersService: UsersService,
+    @InjectModel(WebhookSubscription.name)
+    private readonly webhookSubscriptionModel: Model<WebhookSubscriptionDocument>,
   ) {}
 
   onModuleInit() {
@@ -450,8 +462,9 @@ export class AppConnectionsService implements OnModuleInit {
   }
 
   /**
-   * Revokes the live app connection keys not used for the idle limit. Only
-   * these keys: keys made in the dashboard are never touched.
+   * Revokes the live app connection keys not used for the idle limit, except
+   * those of an app with a live webhook on the account: such an app can work
+   * without ever calling the API. Keys made in the dashboard are never touched.
    */
   async revokeIdleKeys(now = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - idleDays() * DAY_MS)
@@ -464,22 +477,105 @@ export class AppConnectionsService implements OnModuleInit {
       ],
     }
     let revoked = 0
+    let after: Types.ObjectId | undefined
     for (let batch = 0; batch < CLEANUP_MAX_BATCHES; batch++) {
-      const ids = (
-        await this.apiKeyModel
-          .find(idle, '_id', { limit: CLEANUP_BATCH_SIZE })
-          .lean()
-      ).map((key) => key._id)
-      if (ids.length === 0) break
-      // The same filter again: a key used meanwhile stays live
-      const result = await this.apiKeyModel.updateMany(
-        { ...idle, _id: { $in: ids } },
-        { $set: { revokedAt: now } },
-      )
-      revoked += result.modifiedCount ?? 0
-      if (ids.length < CLEANUP_BATCH_SIZE) break
+      const keys = await this.apiKeyModel
+        .find(
+          { ...idle, ...(after && { _id: { $gt: after } }) },
+          '_id user appConnection',
+          { sort: { _id: 1 }, limit: CLEANUP_BATCH_SIZE },
+        )
+        .lean()
+      if (keys.length === 0) break
+      after = keys[keys.length - 1]._id as Types.ObjectId
+      const kept = await this.keysWithLiveWebhook(keys as IdleKey[])
+      const ids = keys
+        .map((key) => key._id)
+        .filter((id) => !kept.has(String(id)))
+      if (ids.length > 0) {
+        // The same filter again: a key used meanwhile stays live
+        const result = await this.apiKeyModel.updateMany(
+          { ...idle, _id: { $in: ids } },
+          { $set: { revokedAt: now } },
+        )
+        revoked += result.modifiedCount ?? 0
+      }
+      if (keys.length < CLEANUP_BATCH_SIZE) break
     }
     return revoked
+  }
+
+  // The ids among these keys whose app has a webhook that is on. The same app
+  // means the same clientKey on the same account. A webhook without a stored
+  // clientKey gets it from the key that created it, while that key exists.
+  private async keysWithLiveWebhook(keys: IdleKey[]): Promise<Set<string>> {
+    const webhooks = await this.webhookSubscriptionModel
+      .find(
+        {
+          user: { $in: keys.map((key) => key.user) } as any,
+          isActive: true,
+          deletedAt: null,
+          createdByApiKey: { $ne: null },
+        },
+        'user createdByApiKey createdByClientKey',
+      )
+      .lean()
+    if (webhooks.length === 0) return new Set()
+
+    const olderWebhooks = webhooks.filter((row) => !row.createdByClientKey)
+    const creators = olderWebhooks.length
+      ? await this.apiKeyModel
+          .find(
+            {
+              _id: { $in: olderWebhooks.map((row) => row.createdByApiKey) },
+              source: APP_CONNECTION_KEY_SOURCE,
+            },
+            '_id appConnection',
+          )
+          .lean()
+      : []
+    const connections = await this.appConnectionModel
+      .find(
+        {
+          _id: {
+            $in: [...keys, ...creators]
+              .map((key) => key.appConnection)
+              .filter((id): id is Types.ObjectId => !!id),
+          },
+        },
+        '_id clientKey',
+      )
+      .lean()
+    const clientKeys = new Map(
+      connections.map((row) => [String(row._id), row.clientKey]),
+    )
+    const creatorClientKeys = new Map(
+      creators.map((key) => [
+        String(key._id),
+        clientKeys.get(String(key.appConnection)),
+      ]),
+    )
+
+    const creatorIds = new Set<string>()
+    const liveApps = new Set<string>()
+    for (const row of webhooks) {
+      const creatorId = String(row.createdByApiKey)
+      creatorIds.add(creatorId)
+      const clientKey =
+        row.createdByClientKey || creatorClientKeys.get(creatorId)
+      if (clientKey) liveApps.add(`${row.user} ${clientKey}`)
+    }
+    return new Set(
+      keys
+        .filter(
+          (key) =>
+            creatorIds.has(String(key._id)) ||
+            liveApps.has(
+              `${key.user} ${clientKeys.get(String(key.appConnection))}`,
+            ),
+        )
+        .map((key) => String(key._id)),
+    )
   }
 
   /**
