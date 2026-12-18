@@ -9,6 +9,7 @@ import {
 } from './webhook.service'
 import { DEVICE_HIDDEN_FIELDS } from '../gateway/schemas/device.schema'
 import { WebhookEvent } from './webhook-event.enum'
+import { ZAPIER_CLIENT_KEY } from '../app-connections/zapier-app'
 import mongoose, { Types } from 'mongoose'
 
 jest.mock('axios')
@@ -36,10 +37,14 @@ const build = () => {
       .mockImplementation(async (filter) => filter._id.$in.length),
   }
 
+  const webhookQueueService: any = {
+    addZapierHookEndedJob: jest.fn().mockResolvedValue(undefined),
+  }
+
   const service = new WebhookService(
     webhookSubscriptionModel,
     webhookNotificationModel,
-    {} as any, // webhookQueueService
+    webhookQueueService,
     {} as any, // mailService
     {} as any, // usersService
     billingService,
@@ -52,6 +57,7 @@ const build = () => {
     webhookNotificationModel,
     billingService,
     deviceModel,
+    webhookQueueService,
   }
 }
 
@@ -680,6 +686,56 @@ describe('WebhookService', () => {
     })
   })
 
+  describe('sendZapierHookEnded', () => {
+    const url = 'https://hooks.zapier.com/hooks/standard/1/abc/'
+    let log: jest.SpyInstance
+    beforeEach(() => {
+      log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+    })
+    afterEach(() => log.mockRestore())
+
+    it('sends one DELETE through the guarded agents, with a timeout and no redirect', async () => {
+      const { service } = build()
+      mockedAxios.delete.mockResolvedValue({ status: 200, data: '' })
+      await service.sendZapierHookEnded('ws_1', url)
+
+      expect(mockedAxios.delete).toHaveBeenCalledTimes(1)
+      const [sentTo, config] = mockedAxios.delete.mock.calls[0] as any
+      expect(sentTo).toBe(url)
+      expect(config).toMatchObject({ timeout: 10000, maxRedirects: 0, proxy: false })
+      expect(config.signal).toBeInstanceOf(AbortSignal)
+      expect(config.httpAgent).toBe((service as any).deliveryHttpAgent)
+      expect(config.httpsAgent).toBe((service as any).deliveryHttpsAgent)
+    })
+
+    it.each([
+      'http://hooks.zapier.com/hooks/standard/1/abc/',
+      'https://hooks.zapier.com:8443/a',
+      'https://hooks.zapier.com.example.com/a',
+      'https://hooks.zapier.com@example.com/a',
+      'https://evil-hooks.zapier.com/a',
+      'https://a.hooks.zapier.com/a',
+      'https://zapier.com/a',
+      'https://example.com/hooks.zapier.com',
+      'not a url',
+    ])('sends nothing to %s', async (other) => {
+      const { service } = build()
+      await service.sendZapierHookEnded('ws_1', other)
+      expect(mockedAxios.delete).not.toHaveBeenCalled()
+    })
+
+    it('does not throw or repeat when Zapier fails, and logs no address', async () => {
+      const { service } = build()
+      mockedAxios.delete.mockRejectedValueOnce(new Error('timeout'))
+      await service.sendZapierHookEnded('ws_1', url)
+      mockedAxios.delete.mockResolvedValueOnce({ status: 500, data: '' })
+      await service.sendZapierHookEnded('ws_1', url)
+      expect(mockedAxios.delete).toHaveBeenCalledTimes(2)
+      expect(log).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(log.mock.calls)).not.toContain('abc')
+    })
+  })
+
   describe('webhook subscription limit', () => {
     const createDto = {
       name: 'w',
@@ -808,7 +864,11 @@ describe('WebhookService', () => {
 
       const pipeline = webhookNotificationModel.aggregate.mock.calls[0][0]
       expect(pipeline[pipeline.length - 1]).toEqual({
-        $project: { 'webhookSubscriptionData.signingSecret': 0, deviceRef: 0 },
+        $project: {
+          'webhookSubscriptionData.signingSecret': 0,
+          'webhookSubscriptionData.createdByClientKey': 0,
+          deviceRef: 0,
+        },
       })
     })
 
@@ -1490,6 +1550,8 @@ describe('WebhookService auto-disable email', () => {
     process.env = { ...env }
   })
 
+  const addZapierHookEndedJob = jest.fn().mockResolvedValue(undefined)
+
   // Runs the job for one failing webhook and returns the mails it sent
   const run = async (subscription: Record<string, unknown> = {}) => {
     const sendEmailFromTemplate = jest.fn().mockResolvedValue(undefined)
@@ -1506,7 +1568,7 @@ describe('WebhookService auto-disable email', () => {
           .mockResolvedValueOnce([{ _id: 'ws_1', count: 1000 }])
           .mockResolvedValueOnce([]),
       } as any,
-      {} as any,
+      { addZapierHookEndedJob } as any,
       { sendEmailFromTemplate } as any,
       {
         findOne: jest
@@ -1531,6 +1593,23 @@ describe('WebhookService auto-disable email', () => {
     expect(mails[0][0].context.ctaUrl).toBe(
       'https://app.example.com/dashboard/webhooks',
     )
+  })
+
+  it('tells Zapier about a paused webhook of its app, and nobody else', async () => {
+    delete process.env.ADMIN_EMAIL
+    addZapierHookEndedJob.mockClear()
+    const deliveryUrl = 'https://hooks.zapier.com/hooks/standard/1/abc/'
+
+    await run({ deliveryUrl })
+    await run({ deliveryUrl, createdByClientKey: 'ck-claude' })
+    await run({
+      deliveryUrl: 'https://example.com/hook',
+      createdByClientKey: ZAPIER_CLIENT_KEY,
+    })
+    expect(addZapierHookEndedJob).not.toHaveBeenCalled()
+
+    await run({ deliveryUrl, createdByClientKey: ZAPIER_CLIENT_KEY })
+    expect(addZapierHookEndedJob.mock.calls).toEqual([['ws_1', deliveryUrl]])
   })
 
   it('names only the host in both emails', async () => {

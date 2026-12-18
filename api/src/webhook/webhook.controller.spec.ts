@@ -202,6 +202,8 @@ describe('WebhookController', () => {
         apiKeyModel,
         appConnectionModel,
         mailService,
+        // No older webhooks: see webhook-connected-apps.spec.ts
+        { find: () => ({ lean: async () => [] }) } as any,
       ),
     )
   })
@@ -710,7 +712,7 @@ describe('WebhookController', () => {
       expect(mailService.sendTemplated.mock.calls[0][0].vars.appName).toBe(
         'claude.ai',
       )
-      expect(appConnectionModel.findOne.mock.calls[0][0]).toEqual({
+      expect(appConnectionModel.findOne.mock.calls.at(-1)[0]).toEqual({
         _id: claudeConnection,
       })
     })
@@ -720,7 +722,7 @@ describe('WebhookController', () => {
       await controller.createWebhook(req(keyWithoutConnection), {} as any)
       await flush()
       expect(appConnection).toBe(claudeConnection)
-      expect(appConnectionModel.findOne.mock.calls[0][0]).toEqual({
+      expect(appConnectionModel.findOne.mock.calls.at(-1)[0]).toEqual({
         apiKey: appKey._id,
       })
     })

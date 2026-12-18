@@ -1685,7 +1685,7 @@
         ]
       },
       "delete": {
-        "description": "Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications.",
+        "description": "Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications. A connected app can delete only subscriptions it added.",
         "operationId": "WebhookController_deleteWebhook_v1",
         "parameters": [
           {
@@ -1711,6 +1711,9 @@
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
+          },
+          "403": {
+            "description": "A connected app tried to delete a webhook it did not add. code is KEY_SCOPE."
           },
           "404": {
             "description": "No webhook subscription with that id on your account."

@@ -38,12 +38,14 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'POST /gateway/templates',
   'PATCH /gateway/templates/:id',
   'DELETE /gateway/templates/:id',
-  // The secret is hidden from these keys and the owner gets an email when
-  // one adds a webhook or changes its address. DELETE stays out.
+  // The secret is hidden from these keys, and the owner gets an email when
+  // one adds a webhook on a new host or changes an address. DELETE works only
+  // on webhooks the same app added; the webhook controller checks that.
   'GET /webhooks',
   'GET /webhooks/:webhookId',
   'POST /webhooks',
   'PATCH /webhooks/:webhookId',
+  'DELETE /webhooks/:webhookId',
   // Ends only older keys of the same app on the same account, and needs the
   // service secret too
   'POST /auth/app-connections/revoke-older',

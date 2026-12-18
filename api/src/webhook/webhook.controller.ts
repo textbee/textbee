@@ -236,6 +236,10 @@ export class WebhookController {
       user: req.user,
       createWebhookDto,
       createdByApiKey: req.apiKey?._id,
+      createdByClientKey: await this.appConnections.callerClientKey(
+        req.apiKey,
+        req.user._id,
+      ),
     })
     this.appConnections.notifyAdded(req.user._id, req.apiKey, data)
     return {
@@ -291,6 +295,10 @@ export class WebhookController {
       webhookId,
       updateWebhookDto,
       ...(appConnection && {
+        callerClientKey: await this.appConnections.callerClientKey(
+          req.apiKey,
+          req.user._id,
+        ),
         beforeChange: (current: any) => {
           previousUrl = current.deliveryUrl
           return this.appConnections.assertMayUpdate(
@@ -321,7 +329,7 @@ export class WebhookController {
   @ApiOperation({
     summary: 'Delete a webhook subscription',
     description:
-      'Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications.',
+      'Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications. A connected app can delete only subscriptions it added.',
   })
   @ApiParam(WEBHOOK_ID_PARAM)
   @ApiResponse({
@@ -330,6 +338,11 @@ export class WebhookController {
     type: WebhookDeletedResponseDTO,
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description:
+      'A connected app tried to delete a webhook it did not add. code is KEY_SCOPE.',
+  })
   @ApiResponse(WEBHOOK_NOT_FOUND_RESPONSE)
   @Delete(':webhookId')
   @UseGuards(AuthGuard)
@@ -340,6 +353,18 @@ export class WebhookController {
     const data = await this.webhookService.remove({
       user: req.user,
       webhookId,
+      ...(isAppConnectionKey(req.apiKey) && {
+        callerClientKey: await this.appConnections.callerClientKey(
+          req.apiKey,
+          req.user._id,
+        ),
+        beforeDelete: (current: any) =>
+          this.appConnections.assertMayDelete(
+            req.apiKey,
+            req.user._id,
+            current,
+          ),
+      }),
     })
     return { data }
   }

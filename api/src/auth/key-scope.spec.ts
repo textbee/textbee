@@ -117,6 +117,7 @@ describe('appConnectionKeyAllows', () => {
         'GET /webhooks/:webhookId',
         'POST /webhooks',
         'PATCH /webhooks/:webhookId',
+        'DELETE /webhooks/:webhookId',
         'POST /auth/app-connections/revoke-older',
       ].sort(),
     )
@@ -143,6 +144,7 @@ describe('appConnectionKeyAllows', () => {
     ['GET', '/webhooks/:webhookId'],
     ['POST', '/webhooks'],
     ['PATCH', '/webhooks/:webhookId'],
+    ['DELETE', '/webhooks/:webhookId'],
   ])('lets %s %s through', (method, path) => {
     expect(appConnectionKeyAllows(req(method, path))).toBe(true)
     expect(appConnectionKeyAllows(req(method.toLowerCase(), path))).toBe(true)
@@ -155,7 +157,6 @@ describe('appConnectionKeyAllows', () => {
     ['POST', '/auth/api-keys/:id/revoke'],
     ['GET', '/billing/current-subscription'],
     ['GET', '/auth/who-am-i'],
-    ['DELETE', '/webhooks/:webhookId'],
     ['GET', '/webhooks/notifications'],
     ['GET', '/gateway/devices/:id'],
     ['PATCH', '/gateway/devices/:id'],
@@ -452,6 +453,7 @@ describe('sign-in key scope on every route', () => {
     ['GET', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
     ['POST', '/webhooks'],
     ['PATCH', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
+    ['DELETE', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff'],
   ])('lets an app connection key call %s %s', async (method, path) => {
     const res = await call(method, path, 'txb_app')
     expect(res.status).toBeLessThan(400)
@@ -495,17 +497,11 @@ describe('sign-in key scope on every route', () => {
     expect([res.status, res.body]).toEqual([403, APP_CONNECTION_SCOPE_ERROR])
   })
 
-  it('refuses an app connection key on DELETE /webhooks/:webhookId', async () => {
-    const res = await call('DELETE', '/webhooks/665f1c2ab3d4e5f6a7b8c9ff', 'txb_app')
-    expect([res.status, res.body]).toEqual([403, APP_CONNECTION_SCOPE_ERROR])
-  })
-
   it('refuses an app connection key on the account, key, billing and device routes', async () => {
     for (const [method, path] of [
       ['POST', '/auth/api-keys'],
       ['GET', '/billing/current-subscription'],
       ['GET', '/auth/who-am-i'],
-      ['DELETE', `/webhooks/665f1c2ab3d4e5f6a7b8c9ff`],
       ['GET', '/webhooks/notifications'],
       ['GET', `/gateway/devices/${LINKED}`],
       ['POST', `/gateway/devices/${LINKED}/send-sms`],

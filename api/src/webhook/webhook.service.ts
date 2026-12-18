@@ -36,9 +36,16 @@ import {
   defaultWebhookLimit,
 } from '../billing/billing.service'
 import { MonitoredJob, pingJob } from '../common/job-monitor'
+import {
+  isZapierHookUrl,
+  isZapierWebhook,
+  ZAPIER_CLIENT_KEY,
+} from '../app-connections/zapier-app'
 
 // Longer than the 60 second delivery timeout cap, so an attempt in flight keeps its claim.
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
+
+const ZAPIER_HOOK_ENDED_TIMEOUT_MS = 10 * 1000
 
 // Stored response body length. Reading 4 bytes per char always fills it from UTF-8.
 const RESPONSE_BODY_MAX_CHARS = 1000
@@ -127,6 +134,7 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i
 // expose. Drop them from the response.
 export const NOTIFICATION_SECRET_FIELDS = {
   'webhookSubscriptionData.signingSecret': 0,
+  'webhookSubscriptionData.createdByClientKey': 0,
   deviceRef: 0,
 } as const
 
@@ -486,10 +494,12 @@ export class WebhookService {
     user,
     createWebhookDto,
     createdByApiKey,
+    createdByClientKey,
   }: {
     user: any
     createWebhookDto: any
     createdByApiKey?: Types.ObjectId
+    createdByClientKey?: string
   }) {
     const { name, events, deliveryUrl, signingSecret, deviceIds } =
       createWebhookDto
@@ -546,6 +556,7 @@ export class WebhookService {
       signingSecret,
       deviceIds: subscriptionDeviceIds,
       ...(createdByApiKey && { createdByApiKey }),
+      ...(createdByClientKey && { createdByClientKey }),
     })
 
     return webhookSubscription
@@ -555,11 +566,14 @@ export class WebhookService {
     user,
     webhookId,
     updateWebhookDto,
+    callerClientKey,
     beforeChange,
   }: {
     user: any
     webhookId: string
     updateWebhookDto: any
+    // The clientKey of the connected app that makes the change, if one does
+    callerClientKey?: string
     // Checks the stored webhook this update writes over. It may return
     // fields that must still hold when the change is saved.
     beforeChange?: (
@@ -580,6 +594,13 @@ export class WebhookService {
     if (mustStillHold) {
       // Added to the save filter, so a concurrent change fails the save
       webhookSubscription.$where = { ...mustStillHold }
+    }
+
+    const before = {
+      _id: webhookSubscription._id,
+      isActive: webhookSubscription.isActive,
+      deliveryUrl: webhookSubscription.deliveryUrl,
+      createdByClientKey: webhookSubscription.createdByClientKey,
     }
 
     if (updateWebhookDto.hasOwnProperty('isActive')) {
@@ -664,11 +685,30 @@ export class WebhookService {
       throw error
     }
 
+    if (before.isActive === true && webhookSubscription.isActive !== true) {
+      this.tellZapierHookEnded(before, callerClientKey)
+    }
+
     return webhookSubscription
   }
 
-  async remove({ user, webhookId }) {
-    const result = await this.webhookSubscriptionModel.updateOne(
+  async remove({
+    user,
+    webhookId,
+    callerClientKey,
+    beforeDelete,
+  }: {
+    user: { _id: any }
+    webhookId: string
+    // The clientKey of the connected app that makes the delete, if one does
+    callerClientKey?: string
+    // Checks the stored webhook, and throws to refuse the delete
+    beforeDelete?: (current: any) => Promise<void>
+  }) {
+    if (beforeDelete) {
+      await beforeDelete(await this.findOne({ user, webhookId }))
+    }
+    const removed = await this.webhookSubscriptionModel.findOneAndUpdate(
       {
         _id: webhookId,
         user: user._id,
@@ -677,13 +717,79 @@ export class WebhookService {
       {
         $set: { deletedAt: new Date(), isActive: false },
       },
+      { returnDocument: 'before' },
     )
 
-    if (result.matchedCount === 0) {
+    if (!removed) {
       throw new HttpException('Subscription not found', HttpStatus.NOT_FOUND)
     }
 
+    // A webhook that was off already ended for Zapier when it was turned off
+    if (removed.isActive === true) {
+      this.tellZapierHookEnded(removed, callerClientKey)
+    }
+
     return { success: true }
+  }
+
+  /**
+   * Queues the call that tells Zapier one of its webhooks ended here, so
+   * Zapier pauses the Zap. Skipped when Zapier ended it itself. Never throws
+   * and is never awaited: neither Zapier nor the queue may hold up a request.
+   */
+  private tellZapierHookEnded(
+    webhook: {
+      _id?: unknown
+      deliveryUrl?: string
+      createdByClientKey?: string
+    },
+    callerClientKey?: string,
+  ): void {
+    if (callerClientKey === ZAPIER_CLIENT_KEY || !isZapierWebhook(webhook)) {
+      return
+    }
+    this.webhookQueueService
+      .addZapierHookEndedJob(String(webhook._id), webhook.deliveryUrl)
+      .catch((error) =>
+        console.error(
+          `Could not queue the end of Zapier webhook ${webhook._id}:`,
+          error?.message,
+        ),
+      )
+  }
+
+  /** One DELETE to the hook address, with no retry and no redirect. Never throws. */
+  async sendZapierHookEnded(
+    webhookId: string,
+    deliveryUrl: string,
+  ): Promise<void> {
+    if (!isZapierHookUrl(deliveryUrl)) return
+    try {
+      const response = await axios.delete(deliveryUrl, {
+        timeout: ZAPIER_HOOK_ENDED_TIMEOUT_MS,
+        // axios timeout only limits idle time, so cap the whole call
+        signal: AbortSignal.timeout(ZAPIER_HOOK_ENDED_TIMEOUT_MS),
+        responseType: 'stream',
+        maxRedirects: 0,
+        validateStatus: () => true,
+        proxy: false,
+        httpAgent: this.deliveryHttpAgent,
+        httpsAgent: this.deliveryHttpsAgent,
+      })
+      if (isReadable(response.data)) {
+        response.data.on('error', () => undefined)
+        response.data.destroy()
+      }
+      if (response.status >= 400) {
+        console.log(
+          `Zapier answered ${response.status} to the end of webhook ${webhookId}`,
+        )
+      }
+    } catch (error) {
+      console.log(
+        `Could not tell Zapier that webhook ${webhookId} ended: ${error?.message}`,
+      )
+    }
   }
 
   private normalizeName(name?: string): string | undefined {
@@ -1526,6 +1632,7 @@ export class WebhookService {
       if (result.modifiedCount === 0) {
         continue
       }
+      this.tellZapierHookEnded(subscription)
 
       const user = await this.usersService.findOne({
         _id: subscription.user,
