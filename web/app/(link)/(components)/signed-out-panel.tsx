@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Routes } from '@/config/routes'
 import { takeTypedCode, useIsFramed } from '@/lib/device-link'
-import { LinkCard, LinkHead, LinkTopBar, mainButtonClass } from './link-card'
+import { LinkCard, LinkHead, LinkOther, LinkTopBar, mainButtonClass } from './link-card'
 
 // The signed-out state of a sign-in return page: log in or sign up, then
 // come back to returnTo.
@@ -14,6 +14,7 @@ export default function SignedOutPanel({
   framedText,
   clearTypedCode = false,
   icon,
+  other,
 }: {
   title: string
   returnTo: string
@@ -23,6 +24,8 @@ export default function SignedOutPanel({
   clearTypedCode?: boolean
   // Says what the page connects: a phone or an app
   icon: ReactNode
+  // A way on that needs no textbee account
+  other?: { href: string; label: string }
 }) {
   const framed = useIsFramed()
 
@@ -53,6 +56,7 @@ export default function SignedOutPanel({
             <a href={`${Routes.register}?redirect=${back}`}>Create account</a>
           </Button>
         </div>
+        {other && <LinkOther href={other.href}>{other.label}</LinkOther>}
       </div>
     </LinkCard>
   )
