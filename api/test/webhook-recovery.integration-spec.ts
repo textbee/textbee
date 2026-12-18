@@ -58,6 +58,7 @@ describe('Webhook retry recovery with MongoDB', () => {
       {} as any, // usersService
       {} as any, // billingService
       {} as any, // deviceModel
+      {} as any, // apiKeyModel
     )
   })
 

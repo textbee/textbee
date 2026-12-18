@@ -37,6 +37,11 @@ import {
 } from '../billing/billing.service'
 import { MonitoredJob, pingJob } from '../common/job-monitor'
 import {
+  ApiKey,
+  ApiKeyDocument,
+  APP_CONNECTION_KEY_SOURCE,
+} from '../auth/schemas/api-key.schema'
+import {
   isZapierHookUrl,
   isZapierWebhook,
   ZAPIER_CLIENT_KEY,
@@ -254,6 +259,8 @@ export class WebhookService {
     private billingService: BillingService,
     @InjectModel(Device.name)
     private deviceModel: Model<DeviceDocument>,
+    @InjectModel(ApiKey.name)
+    private apiKeyModel: Model<ApiKeyDocument>,
   ) {}
 
   // A webhook can be limited to some devices; none means every device. Every
@@ -789,6 +796,44 @@ export class WebhookService {
       console.log(
         `Could not tell Zapier that webhook ${webhookId} ended: ${error?.message}`,
       )
+    }
+  }
+
+  // Whether a connected app added the webhook. One made before
+  // createdByClientKey existed counts while the key that made it exists.
+  private async addedByApp(
+    webhook: WebhookSubscriptionDocument,
+  ): Promise<boolean> {
+    if (webhook.createdByClientKey) return true
+    if (!webhook.createdByApiKey) return false
+    return !!(await this.apiKeyModel.exists({
+      _id: webhook.createdByApiKey,
+      source: APP_CONNECTION_KEY_SOURCE,
+    }))
+  }
+
+  // Deletes a webhook whose app answered 410, unless its address changed
+  // since the delivery was sent. False when it stays.
+  private async removeGoneAppWebhook(
+    webhook: WebhookSubscriptionDocument,
+  ): Promise<boolean> {
+    try {
+      if (!(await this.addedByApp(webhook))) return false
+      const result = await this.webhookSubscriptionModel.updateOne(
+        {
+          _id: webhook._id,
+          deliveryUrl: webhook.deliveryUrl,
+          deletedAt: null,
+        },
+        { $set: { deletedAt: new Date(), isActive: false } },
+      )
+      return result.matchedCount > 0
+    } catch (error) {
+      console.error(
+        `Could not delete webhook ${webhook._id} after a 410:`,
+        error?.message,
+      )
+      return false
     }
   }
 
@@ -1328,8 +1373,9 @@ export class WebhookService {
           true,
         ).catch(() => '')
 
-        // 3xx (redirect not followed) and 4xx are non-retryable, 5xx are retryable
-        if (e.response.status < 500) {
+        // 3xx (redirect not followed) and 4xx are non-retryable, except 429
+        // (too many requests). 5xx are retryable.
+        if (e.response.status < 500 && e.response.status !== 429) {
           errorType = 'non-retryable'
         } else {
           errorType = 'retryable'
@@ -1346,8 +1392,16 @@ export class WebhookService {
       webhookNotification.responseBody = responseBody
       webhookNotification.errorType = errorType
 
-      // For 4xx errors, mark as abandoned after 3rd attempt
-      if (errorType === 'non-retryable' && webhookNotification.deliveryAttemptCount >= 3) {
+      // 410 from a webhook that a connected app added means the app is done
+      // with it: no retry. Other 4xx errors are abandoned after the 3rd attempt.
+      const gone =
+        httpStatusCode === 410 &&
+        (await this.removeGoneAppWebhook(webhookSubscription))
+      if (
+        gone ||
+        (errorType === 'non-retryable' &&
+          webhookNotification.deliveryAttemptCount >= 3)
+      ) {
         webhookNotification.deliveryAttemptAbortedAt = now
         webhookNotification.nextDeliveryAttemptAt = undefined
       } else if (webhookNotification.deliveryAttemptCount < 10) {

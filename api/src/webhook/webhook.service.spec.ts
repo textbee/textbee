@@ -37,6 +37,7 @@ const build = () => {
       .mockImplementation(async (filter) => filter._id.$in.length),
   }
 
+  const apiKeyModel: any = { exists: jest.fn().mockResolvedValue(null) }
   const webhookQueueService: any = {
     addZapierHookEndedJob: jest.fn().mockResolvedValue(undefined),
   }
@@ -49,6 +50,7 @@ const build = () => {
     {} as any, // usersService
     billingService,
     deviceModel,
+    apiKeyModel,
   )
 
   return {
@@ -57,6 +59,7 @@ const build = () => {
     webhookNotificationModel,
     billingService,
     deviceModel,
+    apiKeyModel,
     webhookQueueService,
   }
 }
@@ -651,6 +654,7 @@ describe('WebhookService', () => {
           {} as any,
           {} as any,
           {} as any,
+          {} as any, // apiKeyModel
         )
         await service.deliverNotification({
           sms,
@@ -1186,6 +1190,128 @@ describe('WebhookService', () => {
       },
     )
 
+    it.each([
+      [2, false],
+      [9, true],
+    ])(
+      'retries a 429 like a 5xx, on any webhook (attempts before: %i, aborted: %s)',
+      async (before, aborted) => {
+        const { service, webhookSubscriptionModel, webhookNotificationModel } = build()
+        const notif = { ...notification(), deliveryAttemptCount: before }
+        webhookNotificationModel.findOneAndUpdate.mockResolvedValue(notif)
+        webhookSubscriptionModel.findById.mockResolvedValue(activeSubscription())
+        mockedAxios.post.mockRejectedValue({ response: { status: 429, data: '' } })
+
+        await service.attemptWebhookDelivery('wn_1')
+
+        expect(notif.errorType).toBe('retryable')
+        expect(!!notif.deliveryAttemptAbortedAt).toBe(aborted)
+        expect(!!notif.nextDeliveryAttemptAt).toBe(!aborted)
+      },
+    )
+
+    describe('410', () => {
+      const deliver410 = async (
+        subscription: Record<string, unknown>,
+        { matchedCount = 1, creatorIsApp = false, before = 0 } = {},
+      ) => {
+        const built = build()
+        const notif = { ...notification(), deliveryAttemptCount: before }
+        built.webhookNotificationModel.findOneAndUpdate.mockResolvedValue(notif)
+        built.webhookSubscriptionModel.findById.mockResolvedValue(
+          activeSubscription(subscription),
+        )
+        built.webhookSubscriptionModel.updateOne.mockResolvedValue({ matchedCount })
+        built.apiKeyModel.exists.mockResolvedValue(creatorIsApp ? { _id: 'k' } : null)
+        mockedAxios.post.mockRejectedValue({ response: { status: 410, data: '' } })
+        await built.service.attemptWebhookDelivery('wn_1')
+        const deletes = built.webhookSubscriptionModel.updateOne.mock.calls.filter(
+          ([, update]: any) => update.$set?.deletedAt,
+        )
+        return { ...built, notif, deletes }
+      }
+
+      it('stops at once and deletes a webhook that a connected app added', async () => {
+        const { notif, deletes, webhookQueueService } = await deliver410({
+          createdByClientKey: ZAPIER_CLIENT_KEY,
+          deliveryUrl: 'https://hooks.zapier.com/hooks/standard/1/a/',
+        })
+        expect(notif.deliveryAttemptAbortedAt).toBeInstanceOf(Date)
+        expect(notif.nextDeliveryAttemptAt).toBeUndefined()
+        expect(notif.httpStatusCode).toBe(410)
+        expect(deletes).toHaveLength(1)
+        expect(deletes[0][0]).toEqual({
+          _id: 'ws_1',
+          deliveryUrl: 'https://hooks.zapier.com/hooks/standard/1/a/',
+          deletedAt: null,
+        })
+        expect(deletes[0][1].$set.isActive).toBe(false)
+        // Zapier said it is gone, so it needs no call
+        expect(webhookQueueService.addZapierHookEndedJob).not.toHaveBeenCalled()
+      })
+
+      it('does the same for any other connected app', async () => {
+        const { deletes } = await deliver410({ createdByClientKey: 'ck-claude' })
+        expect(deletes).toHaveLength(1)
+      })
+
+      it('finds the app of a webhook made before the clientKey was stored by its key', async () => {
+        const { deletes, apiKeyModel } = await deliver410(
+          { createdByApiKey: 'key_1' },
+          { creatorIsApp: true },
+        )
+        expect(deletes).toHaveLength(1)
+        expect(apiKeyModel.exists).toHaveBeenCalledWith({
+          _id: 'key_1',
+          source: 'app-connection',
+        })
+      })
+
+      it.each([
+        ['made in the dashboard', {}],
+        ['made with an API key the user made', { createdByApiKey: 'key_own' }],
+      ])('retries and keeps a webhook %s, as any 4xx', async (_name, fields) => {
+        const first = await deliver410(fields)
+        expect(first.deletes).toHaveLength(0)
+        expect(first.notif.deliveryAttemptAbortedAt).toBeUndefined()
+        expect(first.notif.nextDeliveryAttemptAt).toBeInstanceOf(Date)
+
+        const third = await deliver410(fields, { before: 2 })
+        expect(third.deletes).toHaveLength(0)
+        expect(third.notif.deliveryAttemptAbortedAt).toBeInstanceOf(Date)
+      })
+
+      it('keeps retrying when the address changed since the delivery was sent', async () => {
+        const { notif } = await deliver410(
+          { createdByClientKey: 'ck-claude' },
+          { matchedCount: 0 },
+        )
+        expect(notif.deliveryAttemptAbortedAt).toBeUndefined()
+        expect(notif.nextDeliveryAttemptAt).toBeInstanceOf(Date)
+      })
+
+      it('still records the attempt when the delete fails', async () => {
+        const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        const built = build()
+        const notif = notification()
+        built.webhookNotificationModel.findOneAndUpdate.mockResolvedValue(notif)
+        built.webhookSubscriptionModel.findById.mockResolvedValue(
+          activeSubscription({ createdByClientKey: 'ck-claude' }),
+        )
+        built.webhookSubscriptionModel.updateOne
+          .mockRejectedValueOnce(new Error('database down'))
+          .mockResolvedValue(undefined)
+        mockedAxios.post.mockRejectedValue({ response: { status: 410, data: '' } })
+
+        await built.service.attemptWebhookDelivery('wn_1')
+
+        expect(notif.deliveryAttemptCount).toBe(1)
+        expect(notif.nextDeliveryAttemptAt).toBeInstanceOf(Date)
+        expect(notif.save).toHaveBeenCalled()
+        error.mockRestore()
+      })
+    })
+
     it('still aborts a 5xx after the 10th attempt', async () => {
       const { service, webhookSubscriptionModel, webhookNotificationModel } = build()
       const notif = { ...notification(), deliveryAttemptCount: 9 }
@@ -1310,6 +1436,7 @@ describe('WebhookService repeated reports', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any, // apiKeyModel
     )
     return { service, webhookNotificationModel }
   }
@@ -1363,6 +1490,7 @@ describe('WebhookService repeated reports', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any, // apiKeyModel
     )
     jest.spyOn(console, 'log').mockImplementation(() => undefined)
 
@@ -1413,6 +1541,7 @@ describe('WebhookService payload simUsed', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any, // apiKeyModel
     )
     const payloadFor = async (sms: Record<string, unknown>, event: string) => {
       await service.deliverNotification({ sms, user: { _id: 'u1' }, event })
@@ -1487,6 +1616,7 @@ describe('WebhookService payload error text', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any, // apiKeyModel
     )
     await service.deliverNotification({ sms, user: { _id: 'u1' }, event: 'MESSAGE_FAILED' })
     return webhookNotificationModel.create.mock.calls[0][0].payload
@@ -1577,6 +1707,7 @@ describe('WebhookService auto-disable email', () => {
       } as any,
       {} as any,
       {} as any,
+      {} as any, // apiKeyModel
     )
 
     await (service as any).disableSubscriptionsWithHighFailureRate()
@@ -1668,6 +1799,7 @@ describe('WebhookService.deliverDeviceEvent', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any, // apiKeyModel
     )
     return {
       service,

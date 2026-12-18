@@ -80,6 +80,7 @@ const setup = () => {
     {} as any,
     {} as any,
     {} as any,
+    {} as any,
   )
   // The test server is on loopback, which the SSRF guard refuses.
   jest

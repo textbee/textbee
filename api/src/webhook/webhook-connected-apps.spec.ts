@@ -63,6 +63,7 @@ describe('webhooks of connected apps', () => {
       {} as any, // usersService
       { getUserLimits: async () => ({ webhookLimit: -1 }) } as any,
       {} as any, // deviceModel
+      apiKeys as any,
     )
     controller = new WebhookController(
       webhookService,
