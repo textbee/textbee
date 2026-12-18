@@ -18,10 +18,12 @@ export function isZapierHookUrl(deliveryUrl: unknown): boolean {
   }
 }
 
-/** A webhook that the Zapier app added and that still points at Zapier. */
+/** A webhook that the Zapier app added, at the address the app gave it. */
 export const isZapierWebhook = (webhook: {
   createdByClientKey?: string
+  addressChangedByOther?: boolean
   deliveryUrl?: string
 }): boolean =>
   webhook.createdByClientKey === ZAPIER_CLIENT_KEY &&
+  !webhook.addressChangedByOther &&
   isZapierHookUrl(webhook.deliveryUrl)

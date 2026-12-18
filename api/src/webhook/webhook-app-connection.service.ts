@@ -139,6 +139,7 @@ export class WebhookAppConnectionService {
     return items.map((webhook) => {
       const { createdByApiKey, signingSecret, ...item } = webhook
       delete item.createdByClientKey
+      delete item.addressChangedByOther
       const creator = createdByApiKey
         ? creators.get(String(createdByApiKey))
         : undefined

@@ -78,6 +78,11 @@ export class WebhookSubscription {
   // webhooks that no app created or that were made before this field existed.
   @Prop({ type: String })
   createdByClientKey?: string
+
+  // True while the address comes from anyone but the app that created the
+  // webhook, so that a 410 from it does not delete the webhook.
+  @Prop({ type: Boolean })
+  addressChangedByOther?: boolean
 }
 
 export const WebhookSubscriptionSchema =

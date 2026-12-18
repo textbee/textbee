@@ -50,7 +50,7 @@ export class ZapierWebhooksService {
             createdByClientKey: ZAPIER_CLIENT_KEY,
             deletedAt: null,
           },
-          '_id deliveryUrl createdByClientKey',
+          '_id deliveryUrl createdByClientKey addressChangedByOther',
         )
         .lean()
     ).filter(isZapierWebhook)

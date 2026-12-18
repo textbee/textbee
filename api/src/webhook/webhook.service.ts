@@ -37,11 +37,6 @@ import {
 } from '../billing/billing.service'
 import { MonitoredJob, pingJob } from '../common/job-monitor'
 import {
-  ApiKey,
-  ApiKeyDocument,
-  APP_CONNECTION_KEY_SOURCE,
-} from '../auth/schemas/api-key.schema'
-import {
   isZapierHookUrl,
   isZapierWebhook,
   ZAPIER_CLIENT_KEY,
@@ -51,6 +46,16 @@ import {
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
 
 const ZAPIER_HOOK_ENDED_TIMEOUT_MS = 10 * 1000
+
+const MAX_DELIVERY_ATTEMPTS = 10
+// A 3xx, or a 4xx other than 429
+const MAX_REFUSED_ATTEMPTS = 3
+// A 429 ends after about 1.3 days. The 10th attempt comes after the 30 days
+// that the retry sweep and the auto-disable job look back, so a webhook that
+// always answers 429 would never be paused.
+const MAX_RATE_LIMITED_ATTEMPTS = 7
+
+const GONE_NOTE = 'Deleted: the address answered 410 (gone).'
 
 // Stored response body length. Reading 4 bytes per char always fills it from UTF-8.
 const RESPONSE_BODY_MAX_CHARS = 1000
@@ -140,6 +145,7 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i
 export const NOTIFICATION_SECRET_FIELDS = {
   'webhookSubscriptionData.signingSecret': 0,
   'webhookSubscriptionData.createdByClientKey': 0,
+  'webhookSubscriptionData.addressChangedByOther': 0,
   deviceRef: 0,
 } as const
 
@@ -259,8 +265,6 @@ export class WebhookService {
     private billingService: BillingService,
     @InjectModel(Device.name)
     private deviceModel: Model<DeviceDocument>,
-    @InjectModel(ApiKey.name)
-    private apiKeyModel: Model<ApiKeyDocument>,
   ) {}
 
   // A webhook can be limited to some devices; none means every device. Every
@@ -608,6 +612,7 @@ export class WebhookService {
       isActive: webhookSubscription.isActive,
       deliveryUrl: webhookSubscription.deliveryUrl,
       createdByClientKey: webhookSubscription.createdByClientKey,
+      addressChangedByOther: webhookSubscription.addressChangedByOther,
     }
 
     if (updateWebhookDto.hasOwnProperty('isActive')) {
@@ -633,6 +638,10 @@ export class WebhookService {
       // must not stop other edits
       if (updateWebhookDto.deliveryUrl !== webhookSubscription.deliveryUrl) {
         this.refuseOwnApiUrl(updateWebhookDto.deliveryUrl)
+        if (webhookSubscription.createdByClientKey) {
+          webhookSubscription.addressChangedByOther =
+            callerClientKey !== webhookSubscription.createdByClientKey
+        }
       }
       webhookSubscription.deliveryUrl = updateWebhookDto.deliveryUrl
     }
@@ -749,6 +758,7 @@ export class WebhookService {
       _id?: unknown
       deliveryUrl?: string
       createdByClientKey?: string
+      addressChangedByOther?: boolean
     },
     callerClientKey?: string,
   ): void {
@@ -799,33 +809,28 @@ export class WebhookService {
     }
   }
 
-  // Whether a connected app added the webhook. One made before
-  // createdByClientKey existed counts while the key that made it exists.
-  private async addedByApp(
-    webhook: WebhookSubscriptionDocument,
-  ): Promise<boolean> {
-    if (webhook.createdByClientKey) return true
-    if (!webhook.createdByApiKey) return false
-    return !!(await this.apiKeyModel.exists({
-      _id: webhook.createdByApiKey,
-      source: APP_CONNECTION_KEY_SOURCE,
-    }))
-  }
-
-  // Deletes a webhook whose app answered 410, unless its address changed
-  // since the delivery was sent. False when it stays.
+  // Deletes a webhook after a 410 from an address that the app which added it
+  // also set. False when it stays. A webhook without createdByClientKey stays:
+  // nothing tells who set its address.
   private async removeGoneAppWebhook(
     webhook: WebhookSubscriptionDocument,
   ): Promise<boolean> {
+    if (!webhook.createdByClientKey || webhook.addressChangedByOther) {
+      return false
+    }
     try {
-      if (!(await this.addedByApp(webhook))) return false
       const result = await this.webhookSubscriptionModel.updateOne(
         {
           _id: webhook._id,
+          // The address may have changed since the delivery was sent
           deliveryUrl: webhook.deliveryUrl,
+          addressChangedByOther: { $ne: true },
           deletedAt: null,
         },
-        { $set: { deletedAt: new Date(), isActive: false } },
+        {
+          $set: { deletedAt: new Date(), isActive: false },
+          $push: { notes: { at: new Date(), text: GONE_NOTE } },
+        },
       )
       return result.matchedCount > 0
     } catch (error) {
@@ -1392,25 +1397,22 @@ export class WebhookService {
       webhookNotification.responseBody = responseBody
       webhookNotification.errorType = errorType
 
-      // 410 from a webhook that a connected app added means the app is done
-      // with it: no retry. Other 4xx errors are abandoned after the 3rd attempt.
+      // 410 from an address that a connected app set means the app is done
+      // with the webhook: no retry.
       const gone =
         httpStatusCode === 410 &&
         (await this.removeGoneAppWebhook(webhookSubscription))
-      if (
-        gone ||
-        (errorType === 'non-retryable' &&
-          webhookNotification.deliveryAttemptCount >= 3)
-      ) {
-        webhookNotification.deliveryAttemptAbortedAt = now
-        webhookNotification.nextDeliveryAttemptAt = undefined
-      } else if (webhookNotification.deliveryAttemptCount < 10) {
-        // Retryable errors, and 4xx before the 3rd attempt, schedule the next attempt
+      const maxAttempts =
+        errorType === 'non-retryable'
+          ? MAX_REFUSED_ATTEMPTS
+          : httpStatusCode === 429
+            ? MAX_RATE_LIMITED_ATTEMPTS
+            : MAX_DELIVERY_ATTEMPTS
+      if (!gone && webhookNotification.deliveryAttemptCount < maxAttempts) {
         webhookNotification.nextDeliveryAttemptAt = this.getNextDeliveryAttemptAt(
           webhookNotification.deliveryAttemptCount,
         )
       } else {
-        // Max attempts reached
         webhookNotification.deliveryAttemptAbortedAt = now
         webhookNotification.nextDeliveryAttemptAt = undefined
       }
