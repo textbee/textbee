@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Device } from '@/lib/api'
+import { groupMessagesByDay } from '../message-history/group'
 import type { SmsMessage } from '../message-history/types'
 import {
   conversationHref,
   newestCreatedAt,
   replyAddress,
   replyDefaults,
+  threadDeviceLabels,
   threadMessages,
   unreadBadge,
 } from './conversation-view'
@@ -110,5 +112,64 @@ describe('newestCreatedAt', () => {
       ])
     ).toBe('2026-12-14T10:05:00.000Z')
     expect(newestCreatedAt([message('m1')])).toBeUndefined()
+  })
+})
+
+describe('threadDeviceLabels', () => {
+  const office = { _id: 'a', name: 'Office phone', brand: 'samsung', model: 'SM-A515F' } as Device
+  const desk = { _id: 'b', brand: 'google', model: 'Pixel 8' } as Device
+  const at = (id: string, day: number, device?: Device) =>
+    message(id, { createdAt: new Date(2026, 8, day, 12).toISOString(), device })
+  const labels = (messages: SmsMessage[], devices: Device[]) =>
+    [...threadDeviceLabels(groupMessagesByDay(messages), devices)].map(([id, label]) => [
+      id,
+      label.text,
+    ])
+
+  it('labels the first message of a day and each change of device', () => {
+    const messages = [
+      at('m1', 1, office),
+      at('m2', 1, office),
+      at('m3', 1, desk),
+      at('m4', 1, desk),
+      at('m5', 1, office),
+      at('m6', 2, office),
+    ]
+    expect(labels(messages, [office, desk])).toEqual([
+      ['m1', 'Office phone'],
+      ['m3', 'google Pixel 8'],
+      ['m5', 'Office phone'],
+      ['m6', 'Office phone'],
+    ])
+  })
+
+  it('is empty with one device', () => {
+    expect(labels([at('m1', 1, office)], [office])).toEqual([])
+  })
+
+  it('uses the name in the device list, with brand and model in the full label', () => {
+    // Older API builds populate the message device without the custom name
+    const bare = { _id: 'a', brand: 'samsung', model: 'SM-A515F' } as Device
+    const found = threadDeviceLabels(groupMessagesByDay([at('m1', 1, bare)]), [office, desk])
+    expect(found.get('m1')).toEqual({
+      text: 'Office phone',
+      full: 'Office phone (samsung SM-A515F)',
+    })
+  })
+
+  it('falls back to the device on the message when it left the list', () => {
+    const removed = { _id: 'c', name: 'Old phone' } as Device
+    expect(labels([at('m1', 1, removed)], [office, desk])).toEqual([['m1', 'Old phone']])
+  })
+
+  it('skips messages without a device name', () => {
+    const nameless = { _id: 'd' } as Device
+    const messages = [
+      at('m1', 1),
+      at('m2', 1, office),
+      at('m3', 1, nameless),
+      at('m4', 1, office),
+    ]
+    expect(labels(messages, [office, desk])).toEqual([['m2', 'Office phone']])
   })
 })

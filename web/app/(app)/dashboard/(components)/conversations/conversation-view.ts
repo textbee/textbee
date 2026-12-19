@@ -1,6 +1,7 @@
 import type { Device } from '@/lib/api'
 import { hasLetters, isPlausiblePhone } from '@/lib/sms'
-import { messageDirection } from '../message-history/group'
+import { formatDeviceName } from '@/lib/utils'
+import { messageDirection, type MessageDay } from '../message-history/group'
 import type { SmsMessage } from '../message-history/types'
 
 export const CONVERSATIONS_PATH = '/dashboard/messaging/conversations'
@@ -34,6 +35,39 @@ export function threadMessages(
     }
   }
   return newestFirst.reverse()
+}
+
+export type DeviceLabel = {
+  // The custom name, or brand and model when there is none
+  text: string
+  // Name with brand and model, for the tooltip
+  full: string
+}
+
+/**
+ * Device labels of a thread, by the id of the message each one goes above: the
+ * first message of a day, and each message that used another device than the
+ * one before it. Empty for an account with one device.
+ */
+export function threadDeviceLabels(
+  days: MessageDay[],
+  devices: Device[]
+): Map<string, DeviceLabel> {
+  const labels = new Map<string, DeviceLabel>()
+  if (devices.length < 2) return labels
+  const byId = new Map(devices.map((device) => [device._id, device]))
+  for (const day of days) {
+    let current: string | undefined
+    for (const message of day.messages) {
+      // A removed device is only on the message
+      const device = byId.get(message.device?._id ?? '') ?? message.device
+      const full = device ? formatDeviceName(device) : ''
+      if (!device || !full || device._id === current) continue
+      current = device._id
+      labels.set(message._id, { text: device.name?.trim() || full, full })
+    }
+  }
+  return labels
 }
 
 /** The number a reply goes to, or null for a sender name that cannot receive SMS. */
