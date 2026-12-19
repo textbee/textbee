@@ -589,12 +589,12 @@ MongoDB can run on the same server or on [MongoDB Atlas](https://www.mongodb.com
 The app must point at your domain and your Firebase project.
 
 1. Place your `google-services.json` in `android/app/`.
-2. Replace every occurrence of `textbee.dev` in the Android project with your own domain.
-3. Build:
+2. Replace every occurrence of `textbee.dev` in the Android project with your own domain. Then set `API_BASE_URL` in the `prod` flavor of `android/app/build.gradle` to your API URL with a trailing slash, for example `https://sms.example.com/api/v1/`.
+3. Set the four release signing values (`TEXTBEE_KEYSTORE_PATH`, `TEXTBEE_KEYSTORE_PASSWORD`, `TEXTBEE_KEY_ALIAS`, `TEXTBEE_KEY_PASSWORD`) as environment variables or in `android/keystore.properties`, as described in [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md#release-signing).
+4. Build the production APK of the `direct` channel:
 
    ```bash
-   cd android
-   ./gradlew assembleRelease
+   (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
 Install the APK on the phone, then register it from your dashboard. Sign in with textbee is off on a self-hosted server until you set `DEVICE_LINKS_ENABLED=true` in `api/.env`, and `DEVICE_LINKS_IN_DASHBOARD=true` for the **Enter code** tab in the dashboard. Then restart the API so it reads the new values (with Docker Compose: `docker compose up -d --force-recreate textbee-api`). Update the API and the dashboard before or together with the app. While sign-in is off, the app opens the API key screens: click **Add device** in the dashboard and scan the QR code, or paste an API key in the app.
@@ -687,16 +687,17 @@ Contributions are welcome: bug fixes, features, docs, and translations. Look for
 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
-cd api && cp .env.example .env
-# Set JWT_SECRET in .env, then:
-pnpm install && pnpm start:dev
+(cd api && cp .env.example .env)
+# Set JWT_SECRET in api/.env. For the Docker Compose MongoDB, also change
+# textbee-db:27017 to localhost:27018 in MONGO_URI. Then:
+(cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard
-cd web && cp .env.example .env && pnpm install && pnpm dev
+(cd web && cp .env.example .env && pnpm install && pnpm dev)
 
 # Tests
-cd api && pnpm test
-cd web && pnpm test
+(cd api && pnpm test)
+(cd web && pnpm test)
 ```
 
 Open the Android project in Android Studio from the `android/` folder. It has `dev` and `prod` build variants, described in [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md).

@@ -591,12 +591,12 @@ O MongoDB pode rodar no mesmo servidor ou no [MongoDB Atlas](https://www.mongodb
 O app precisa apontar para seu domínio e para seu projeto Firebase.
 
 1. Coloque seu `google-services.json` em `android/app/`.
-2. Substitua todas as ocorrências de `textbee.dev` no projeto Android pelo seu próprio domínio.
-3. Compile:
+2. Substitua todas as ocorrências de `textbee.dev` no projeto Android pelo seu próprio domínio. Depois defina `API_BASE_URL` no flavor `prod` de `android/app/build.gradle` com a URL da sua API e uma barra no final, por exemplo `https://sms.example.com/api/v1/`.
+3. Defina os quatro valores de assinatura de release (`TEXTBEE_KEYSTORE_PATH`, `TEXTBEE_KEYSTORE_PASSWORD`, `TEXTBEE_KEY_ALIAS`, `TEXTBEE_KEY_PASSWORD`) como variáveis de ambiente ou em `android/keystore.properties`, conforme descrito em [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md#release-signing).
+4. Compile o APK de produção do canal direct:
 
    ```bash
-   cd android
-   ./gradlew assembleRelease
+   (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
 Instale o APK no celular e depois adicione o dispositivo pelo seu painel. O “Sign in with textbee” fica desativado em um servidor auto-hospedado até você definir `DEVICE_LINKS_ENABLED=true` em `api/.env`, e `DEVICE_LINKS_IN_DASHBOARD=true` para a aba **Enter code** no painel. Depois reinicie a API para que ela leia os novos valores (com Docker Compose: `docker compose up -d --force-recreate textbee-api`). Atualize a API e o painel antes do app ou junto com ele. Enquanto o login estiver desativado, o app abre as telas de chave de API: clique em **Add device** no painel e escaneie o código QR, ou cole uma chave de API no app.
@@ -689,16 +689,17 @@ Contribuições são bem-vindas: correções de bugs, funcionalidades, documenta
 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
-cd api && cp .env.example .env
-# Set JWT_SECRET in .env, then:
-pnpm install && pnpm start:dev
+(cd api && cp .env.example .env)
+# Set JWT_SECRET in api/.env. For the Docker Compose MongoDB, also change
+# textbee-db:27017 to localhost:27018 in MONGO_URI. Then:
+(cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard
-cd web && cp .env.example .env && pnpm install && pnpm dev
+(cd web && cp .env.example .env && pnpm install && pnpm dev)
 
 # Tests
-cd api && pnpm test
-cd web && pnpm test
+(cd api && pnpm test)
+(cd web && pnpm test)
 ```
 
 Abra o projeto Android no Android Studio a partir da pasta `android/`. Ele tem as variantes de build `dev` e `prod`, descritas em [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md).
