@@ -17,4 +17,26 @@
     <string name="sms_filters_edit_rule_title">Edit Rule</string>
     <string name="sms_filters_case_sensitive">Case sensitive</string>
     <string name="sms_filters_delete_rule">Delete rule</string>
+    <string name="sms_filters_phone_access_choose">Allow phone access to choose SIMs.</string>
+    <string name="sms_filters_phone_access_change">Receiving only from %1$s. Allow phone access to change this.</string>
+    <string name="sms_filters_allow_phone_access">Allow phone access</string>
+    <string name="sms_filters_open_settings">Open app settings</string>
+    <string name="sms_filters_receive_all_sims">Receive from all SIMs</string>
+    <string name="sms_filters_no_allowed_sim">No allowed SIM is in the phone. All SMS are blocked.</string>
+    <string name="sms_filters_keep_one_sim">Keep at least one SIM. To stop all SMS, turn off Receive SMS.</string>
+    <string name="sms_filters_sim">SIM %1$d</string>
+    <string name="sms_filters_sim_carrier">SIM %1$d · %2$s</string>
+    <string name="sms_filters_sim_not_in_phone">SIM %1$d (not in phone)</string>
+    <string name="sms_filters_pattern">Pattern</string>
+    <string name="sms_filters_filter_target">Filter Target</string>
+    <string name="sms_filters_target_sender">Sender</string>
+    <string name="sms_filters_target_message">Message</string>
+    <string name="sms_filters_target_both">Both</string>
+    <string name="sms_filters_match_type">Match Type</string>
+    <string name="sms_filters_match_exact">Exact</string>
+    <string name="sms_filters_match_starts_with">Starts with</string>
+    <string name="sms_filters_match_ends_with">Ends with</string>
+    <string name="sms_filters_match_contains">Contains</string>
+    <string name="sms_filters_save">Save</string>
+    <string name="sms_filters_cancel">Cancel</string>
 </resources>
