@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { ArrowLeft, MessagesSquare, RefreshCw } from 'lucide-react'
+import { ArrowLeft, MessagesSquare, RefreshCw, Smartphone } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CopyButton } from '@/components/shared/copy-button'
@@ -30,7 +31,9 @@ import {
   newestCreatedAt,
   replyAddress,
   replyDefaults,
+  threadDeviceLabels,
   threadMessages,
+  type DeviceLabel,
 } from './conversation-view'
 
 // Within this distance of the bottom, new messages keep the view pinned there
@@ -86,6 +89,7 @@ export default function ConversationThread({
     () => new Map(devices.map((device) => [device._id, device])),
     [devices]
   )
+  const deviceLabels = useMemo(() => threadDeviceLabels(days, devices), [days, devices])
   const address = replyAddress(contact)
   const defaults = useMemo(() => replyDefaults(messages, devices), [messages, devices])
   const readAt = newestCreatedAt(messages)
@@ -200,21 +204,40 @@ export default function ConversationThread({
                 </span>
               )}
             </div>
-            {days.map((day) => (
-              <section key={day.key} className='space-y-2'>
-                <h4 className='py-2 text-center text-xs font-medium text-muted-foreground'>
-                  {day.label}
-                </h4>
-                {day.messages.map((message) => (
-                  <Bubble
-                    key={message._id}
-                    message={message}
-                    device={devicesById.get(message.device?._id ?? '')}
-                    onSelect={setSelected}
-                  />
-                ))}
-              </section>
-            ))}
+            {days.map((day) => {
+              const dayDevice = deviceLabels.get(day.messages[0]?._id)
+              return (
+                <section key={day.key} className='space-y-2'>
+                  <h4 className='truncate px-8 py-2 text-center text-xs font-medium text-muted-foreground'>
+                    {day.label}
+                    {dayDevice && (
+                      <span className='font-normal'>
+                        {' · '}
+                        <DeviceName label={dayDevice} />
+                      </span>
+                    )}
+                  </h4>
+                  {day.messages.map((message, index) => {
+                    // The day heading shows the first one
+                    const switched = index > 0 && deviceLabels.get(message._id)
+                    return (
+                      <Fragment key={message._id}>
+                        {switched && (
+                          <p className='truncate px-8 py-2 text-center text-xs text-muted-foreground'>
+                            <DeviceName label={switched} />
+                          </p>
+                        )}
+                        <Bubble
+                          message={message}
+                          device={devicesById.get(message.device?._id ?? '')}
+                          onSelect={setSelected}
+                        />
+                      </Fragment>
+                    )
+                  })}
+                </section>
+              )
+            })}
           </>
         )}
       </div>
@@ -252,6 +275,16 @@ export default function ConversationThread({
 function statusText(status: string | undefined): string {
   const label = getStatusBadge(status).label
   return label.charAt(0).toUpperCase() + label.slice(1)
+}
+
+function DeviceName({ label }: { label: DeviceLabel }) {
+  return (
+    <span title={label.full}>
+      <Smartphone className='-mt-0.5 mr-1 inline h-3 w-3' aria-hidden />
+      <span className='sr-only'>Device: </span>
+      {label.text}
+    </span>
+  )
 }
 
 function Bubble({
