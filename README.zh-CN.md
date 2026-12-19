@@ -591,7 +591,7 @@ MongoDB 可以运行在同一台服务器上，也可以使用 [MongoDB Atlas](h
 应用必须指向你的域名和你的 Firebase 项目。
 
 1. 把你的 `google-services.json` 放到 `android/app/`。
-2. 把 Android 项目中所有的 `textbee.dev` 替换为你自己的域名。
+2. 把 Android 项目中所有的 `textbee.dev` 替换为你自己的域名。然后在 `android/app/build.gradle` 的 `prod` flavor 中，把 `API_BASE_URL` 设置为你的 API 地址，并以斜杠结尾，例如 `https://sms.example.com/api/v1/`。
 3. 按 [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md#release-signing) 的说明，将四个 release 签名值（`TEXTBEE_KEYSTORE_PATH`、`TEXTBEE_KEYSTORE_PASSWORD`、`TEXTBEE_KEY_ALIAS`、`TEXTBEE_KEY_PASSWORD`）设置为环境变量，或写入 `android/keystore.properties`。
 4. 构建 direct 渠道的生产版 APK：
 
@@ -690,7 +690,8 @@ Web 仪表盘是一个 Next.js 应用，它和你的代码调用的是同一套 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
 (cd api && cp .env.example .env)
-# Set JWT_SECRET in api/.env, then:
+# Set JWT_SECRET in api/.env. For the Docker Compose MongoDB, also change
+# textbee-db:27017 to localhost:27018 in MONGO_URI. Then:
 (cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard

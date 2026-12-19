@@ -592,9 +592,9 @@ MongoDB peut tourner sur le même serveur ou sur [MongoDB Atlas](https://www.mon
 L’app doit pointer vers votre domaine et votre projet Firebase.
 
 1. Placez votre `google-services.json` dans `android/app/`.
-2. Remplacez chaque occurrence de `textbee.dev` dans le projet Android par votre propre domaine.
+2. Remplacez chaque occurrence de `textbee.dev` dans le projet Android par votre propre domaine. Définissez ensuite `API_BASE_URL` dans le flavor `prod` de `android/app/build.gradle` avec l’URL de votre API, barre oblique finale comprise, par exemple `https://sms.example.com/api/v1/`.
 3. Définissez les quatre valeurs de signature de release (`TEXTBEE_KEYSTORE_PATH`, `TEXTBEE_KEYSTORE_PASSWORD`, `TEXTBEE_KEY_ALIAS`, `TEXTBEE_KEY_PASSWORD`) dans des variables d’environnement ou dans `android/keystore.properties`, comme décrit dans [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md#release-signing).
-4. Compilez l’APK de production pour le canal direct :
+4. Compilez l’APK de production pour le canal direct :
 
    ```bash
    (cd android && ./gradlew assembleProdDirectRelease)
@@ -691,7 +691,8 @@ Les contributions sont les bienvenues : corrections de bugs, fonctionnalités, 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
 (cd api && cp .env.example .env)
-# Set JWT_SECRET in api/.env, then:
+# Set JWT_SECRET in api/.env. For the Docker Compose MongoDB, also change
+# textbee-db:27017 to localhost:27018 in MONGO_URI. Then:
 (cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard
