@@ -13,8 +13,8 @@ The app now supports two build variants:
 | Feature | Dev | Prod |
 |---------|-----|------|
 | Package Name | `com.vernu.sms.dev` | `com.vernu.sms` |
-| App Name | "SMS Gateway (Dev)" | "SMS Gateway" |
-| API Base URL | `https://api-dev.textbee.dev/api/v1/` | `https://api.textbee.dev/api/v1/` |
+| App Name | "textbee.dev (Dev)" | "textbee.dev" |
+| API Base URL | `https://api.dev.textbee.dev/api/v1/` | `https://api.textbee.dev/api/v1/` |
 | Firebase Config | `app/src/dev/google-services.json` | `app/src/prod/google-services.json` |
 | Version Suffix | `-dev` appended | No suffix |
 
@@ -35,13 +35,13 @@ The app now supports two build variants:
 ### 2. API Configuration
 
 The API base URLs are now configured via build variants:
-- **Dev**: `https://api-dev.textbee.dev/api/v1/`
+- **Dev**: `https://api.dev.textbee.dev/api/v1/`
 - **Prod**: `https://api.textbee.dev/api/v1/`
 
 To change the dev API URL, edit the `buildConfigField` in `app/build.gradle`:
 ```gradle
 dev {
-    buildConfigField "String", "API_BASE_URL", '"https://api-dev.textbee.dev/api/v1/"'
+    buildConfigField "String", "API_BASE_URL", '"https://api.dev.textbee.dev/api/v1/"'
 }
 ```
 
@@ -132,8 +132,8 @@ Each command must print `Signer #1 certificate SHA-256 digest: 280d3c30...af733`
 ## Installation
 
 Both variants can be installed simultaneously on the same device since they have different package names:
-- Dev app will show as "SMS Gateway (Dev)"
-- Prod app will show as "SMS Gateway"
+- Dev app will show as "textbee.dev (Dev)"
+- Prod app will show as "textbee.dev"
 
 ## Environment Detection
 
