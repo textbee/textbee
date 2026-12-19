@@ -21,12 +21,14 @@ import { useToast } from '@/hooks/use-toast'
 interface DeleteWebhookButtonProps {
   webhookId: string
   webhookLabel?: string
+  turnsOffZap?: boolean
   onDeleted?: () => void
 }
 
 export function DeleteWebhookButton({
   webhookId,
   webhookLabel,
+  turnsOffZap = false,
   onDeleted,
 }: DeleteWebhookButtonProps) {
   const [open, setOpen] = useState(false)
@@ -71,6 +73,8 @@ export function DeleteWebhookButton({
               : 'Are you sure you want to delete this webhook? '}
             New events will no longer be delivered to this endpoint. Past
             delivery history will be preserved.
+            {turnsOffZap &&
+              ' This also turns off the Zap. To use it again, turn the Zap on in Zapier.'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

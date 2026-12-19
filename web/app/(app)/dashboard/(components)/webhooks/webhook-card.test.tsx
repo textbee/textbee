@@ -93,6 +93,45 @@ describe('WebhookCard added by', () => {
   })
 })
 
+describe('WebhookCard Zapier hint', () => {
+  const HINT =
+    'This webhook has ended. To use the Zap again, turn it on in Zapier, not here. If it is on already, turn it off and on again.'
+
+  it('sends the user to Zapier when a Zapier webhook is off', () => {
+    renderWithProviders(
+      <WebhookCard webhook={{ ...webhook, isZapier: true, isActive: false }} onEdit={() => {}} />,
+    )
+    expect(screen.getByText(HINT)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['a Zapier webhook that is on', { isZapier: true }],
+    ['any other webhook that is off', { isActive: false }],
+  ])('shows no hint for %s', (_name, fields) => {
+    renderWithProviders(<WebhookCard webhook={{ ...webhook, ...fields }} onEdit={() => {}} />)
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument()
+  })
+})
+
+describe('WebhookCard delete dialog', () => {
+  const ZAP_TEXT =
+    'This also turns off the Zap. To use it again, turn the Zap on in Zapier.'
+
+  // The API leaves isZapier out once someone else changed the address
+  it.each([
+    ['a Zapier webhook', { isZapier: true }, true],
+    ['a Zapier webhook that already ended', { isZapier: true, isActive: false }, false],
+    ['any other webhook', {}, false],
+  ])('says what happens to the Zap: %s', async (_name, fields, shown) => {
+    renderWithProviders(<WebhookCard webhook={{ ...webhook, ...fields }} onEdit={() => {}} />)
+    await user.click(screen.getAllByRole('button').at(-1)!)
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete Webhook' })
+    expect(dialog).toHaveTextContent('Past delivery history will be preserved.')
+    if (shown) expect(dialog).toHaveTextContent(`preserved. ${ZAP_TEXT}`)
+    else expect(dialog).not.toHaveTextContent('Zap')
+  })
+})
+
 describe('deviceSelectionLabel', () => {
   it('reads empty as every device', () => {
     expect(deviceSelectionLabel([], [PIXEL])).toBe('All devices')

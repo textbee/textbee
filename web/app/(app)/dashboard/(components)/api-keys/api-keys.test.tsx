@@ -3,13 +3,14 @@ import { forwardRef } from 'react'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ApiKeys from './api-keys'
-import type { ApiKey } from '@/lib/api/types'
+import type { ApiKey, WebhookSubscription } from '@/lib/api/types'
 import { shortDate } from '@/lib/device-link'
 
 const HOUR_MS = 60 * 60 * 1000
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR_MS).toISOString()
 
 let apiKeys: ApiKey[] = []
+let webhooks: WebhookSubscription[] | undefined = []
 const { refetch, revokeApiKey, toast } = vi.hoisted(() => ({
   refetch: vi.fn(),
   revokeApiKey: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock('@/lib/api', () => ({
   useRevokeApiKey: () => ({ mutate: revokeApiKey, isPending: false }),
   useDeleteApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useRenameApiKey: () => ({ mutate: vi.fn(), isPending: false }),
+  useWebhooks: () => ({ data: webhooks }),
 }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('./generate-api-key', () => {
@@ -49,6 +51,7 @@ const openRevokeDialog = async () => {
 }
 
 beforeEach(() => {
+  webhooks = []
   refetch.mockReset()
   refetch.mockResolvedValue({ isError: false })
   revokeApiKey.mockReset()
@@ -332,7 +335,7 @@ describe('ApiKeys connected apps', () => {
     expect(
       await screen.findByRole('status', { name: 'What connected apps can do' })
     ).toHaveTextContent(
-      'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates, and add or change webhooks. They cannot change your account, billing or API keys.'
+      'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates. They can add or change webhooks, and delete the ones they added. They cannot change your account, billing or API keys.'
     )
   })
 
@@ -367,6 +370,97 @@ describe('ApiKeys connected apps', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
     expect(revokeApiKey).toHaveBeenCalledWith('app_1', expect.any(Object))
     expect(toast).toHaveBeenCalledWith({ title: 'Claude disconnected' })
+  })
+
+  it('says that Zaps stop, and not that webhooks keep running, for the Zapier app only', async () => {
+    const zapier = (isZapier: boolean) =>
+      key({
+        _id: 'app_3',
+        name: 'Zapier',
+        source: 'app-connection',
+        app: { name: 'Zapier', confirmed: true, kind: 'known', returnHost: 'zapier.com', isZapier },
+      })
+    const user = userEvent.setup()
+    const dialogText = async () => {
+      await user.click(screen.getByRole('button', { name: 'Disconnect' }))
+      return screen.findByRole('dialog', { name: 'Disconnect Zapier?' })
+    }
+
+    apiKeys = [own, zapier(true)]
+    const { unmount } = render(<ApiKeys />)
+    const dialog = await dialogText()
+    expect(dialog).toHaveTextContent(
+      'Zapier can no longer use your account. Zaps that start from textbee stop.'
+    )
+    expect(dialog).not.toHaveTextContent('keep running')
+    expect(within(dialog).queryByRole('link', { name: 'Webhooks' })).not.toBeInTheDocument()
+    unmount()
+
+    // Another app with the same name
+    apiKeys = [own, zapier(false)]
+    render(<ApiKeys />)
+    expect(await dialogText()).toHaveTextContent('Webhooks it added keep running')
+  })
+
+  const CHANGED = 'Webhooks whose address you changed keep running.'
+  const changed = { _id: 'w1', isActive: true, zapierAddressChanged: true }
+  it.each<[string, WebhookSubscription[] | undefined, boolean]>([
+    ['the user changed the address of a Zapier webhook', [changed], true],
+    ['the webhooks are not loaded', undefined, true],
+    ['that webhook is off', [{ ...changed, isActive: false }], false],
+    ['no address changed', [{ _id: 'w2', isActive: true }], false],
+  ])('names the webhooks that keep running when %s', async (_name, list, shown) => {
+    webhooks = list
+    apiKeys = [
+      key({
+        _id: 'app_3',
+        name: 'Zapier',
+        source: 'app-connection',
+        app: { name: 'Zapier', confirmed: true, kind: 'known', returnHost: 'zapier.com', isZapier: true },
+      }),
+    ]
+    render(<ApiKeys />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Disconnect' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect Zapier?' })
+    const stops = 'Zapier can no longer use your account. Zaps that start from textbee stop.'
+    expect(dialog).toHaveTextContent(shown ? `${stops} ${CHANGED}` : stops)
+    if (!shown) expect(dialog).not.toHaveTextContent(CHANGED)
+  })
+
+  it('says that Zaps keep running while another Zapier key is live', async () => {
+    const app = (_id: string, isZapier: boolean, over: Partial<ApiKey> = {}) =>
+      key({
+        ...over,
+        _id,
+        name: 'Zapier',
+        source: 'app-connection',
+        app: { name: 'Zapier', confirmed: true, kind: 'known', returnHost: 'zapier.com', isZapier },
+      })
+    const user = userEvent.setup()
+    const dialogText = async () => {
+      await user.click(screen.getAllByRole('button', { name: 'Disconnect' })[0])
+      return screen.findByRole('dialog', { name: 'Disconnect Zapier?' })
+    }
+
+    apiKeys = [own, app('app_3', true), app('app_4', true)]
+    const first = render(<ApiKeys />)
+    const dialog = await dialogText()
+    expect(dialog).toHaveTextContent(
+      'This connection can no longer use your account. Zaps that start from textbee keep running until you disconnect every Zapier connection.'
+    )
+    expect(dialog).not.toHaveTextContent('Zaps that start from textbee stop.')
+    first.unmount()
+
+    // A revoked key does not keep the Zaps running
+    apiKeys = [own, app('app_3', true), app('app_4', true, { revokedAt: ago(1) })]
+    const second = render(<ApiKeys />)
+    expect(await dialogText()).toHaveTextContent('Zaps that start from textbee stop.')
+    second.unmount()
+
+    // Nor does the key of another app
+    apiKeys = [own, app('app_3', true), claude, app('app_5', false)]
+    render(<ApiKeys />)
+    expect(await dialogText()).toHaveTextContent('Zaps that start from textbee stop.')
   })
 
   it('quotes a name textbee cannot vouch for in the dialog', async () => {

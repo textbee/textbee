@@ -19,6 +19,7 @@ import { BillingModule } from '../billing/billing.module'
 import { WebhookQueueService } from './queue/webhook-queue.service'
 import { WebhookQueueProcessor } from './queue/webhook-queue.processor'
 import { WebhookAppConnectionService } from './webhook-app-connection.service'
+import { ZapierWebhooksService } from './zapier-webhooks.service'
 import { ApiKey, ApiKeySchema } from '../auth/schemas/api-key.schema'
 import {
   AppConnection,
@@ -62,6 +63,7 @@ import {
     WebhookQueueService,
     WebhookQueueProcessor,
     WebhookAppConnectionService,
+    ZapierWebhooksService,
   ],
   exports: [MongooseModule, WebhookService],
 })

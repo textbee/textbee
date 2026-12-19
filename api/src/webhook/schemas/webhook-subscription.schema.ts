@@ -72,6 +72,17 @@ export class WebhookSubscription {
   // dashboard session and on webhooks made before this field existed.
   @Prop({ type: SchemaTypes.ObjectId })
   createdByApiKey?: Types.ObjectId
+
+  // The clientKey of the connected app that created it. It stays the same
+  // when the app connects again and when its old key is deleted. Absent on
+  // webhooks that no app created or that were made before this field existed.
+  @Prop({ type: String })
+  createdByClientKey?: string
+
+  // The address the app that created the webhook gave it. Stored once someone
+  // else changes the address. Absent means it never changed.
+  @Prop({ type: String })
+  appDeliveryUrl?: string
 }
 
 export const WebhookSubscriptionSchema =

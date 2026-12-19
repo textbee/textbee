@@ -157,10 +157,24 @@ export function WebhookDocs() {
               <li>Process the request within 10 seconds</li>
             </ul>
             <p className='mt-2'>
-              If we don&apos;t receive a successful response, we&apos;ll retry the
-              delivery at increasing intervals: 3 minutes, 5 minutes, 30 minutes,
-              1 hour, 6 hours, 1 day, 3 days, 7 days, 30 days.
+              If we don&apos;t receive a successful response, we retry the
+              delivery. The waits between attempts are 3 minutes, 5 minutes,
+              30 minutes, 1 hour, 6 hours, 1 day, 3 days and 7 days. The answer
+              of your endpoint decides when we stop:
             </p>
+            <ul className='list-disc pl-6 space-y-1'>
+              <li>
+                5XX, a timeout or a network error: after 9 attempts, about 11
+                days
+              </li>
+              <li>429: after 7 attempts, about a day</li>
+              <li>Any other 4XX, or a 3XX: after 3 attempts</li>
+              <li>
+                410 on a webhook that a connected app added: at once, and we
+                delete the webhook. If you changed its URL, 410 counts as any
+                other 4XX.
+              </li>
+            </ul>
           </div>
         </AccordionContent>
       </AccordionItem>

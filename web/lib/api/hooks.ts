@@ -319,6 +319,8 @@ export function useRevokeApiKey() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeysAll })
       // Devices that used the key now show it as revoked.
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
+      // Disconnecting an app can also delete the webhooks it added.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.webhooks })
     },
   })
 }

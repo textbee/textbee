@@ -1,4 +1,4 @@
-{{#> email-layout title='We paused one of your webhooks' preheader='Repeated delivery failures, so we turned it off. Re-enable it when the endpoint is fixed.'}}
+{{#> email-layout title='We paused one of your webhooks' preheader=preheader}}
   <p style='margin:0 0 14px 0;'>Hi {{name}},</p>
 
   <p style='margin:0 0 4px 0;'>
@@ -22,7 +22,11 @@
   {{/email-note}}
 
   <p style='margin:20px 0 0 0;'>
-    {{#if isN8nTest}}
+    {{#if isZapier}}
+      This webhook started a Zap. Switching the webhook back on in the dashboard
+      does not restart the Zap. In Zapier, check that the Zap is on. If it is on
+      already, turn it off and on again.
+    {{else if isN8nTest}}
       The address looks like an n8n test address. It only works while you are
       testing in the n8n editor. Edit the webhook in the dashboard, use the
       production address, then switch it back on.
