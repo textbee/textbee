@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vernu.sms.R
 import com.vernu.sms.helpers.SMSFilterHelper
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.models.SMSFilterRule
@@ -56,10 +58,10 @@ fun SMSFilterScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("SMS Filters", fontWeight = FontWeight.SemiBold) },
+                title = { Text(stringResource(R.string.sms_filters_title), fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.Default.ArrowBack, contentDescription = stringResource(R.string.sms_filters_back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -72,7 +74,7 @@ fun SMSFilterScreen(
                 editingIndex = null
                 showDialog = true
             }) {
-                Icon(Icons.Default.Add, contentDescription = "Add rule")
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.sms_filters_add_rule))
             }
         }
     ) { padding ->
@@ -91,9 +93,9 @@ fun SMSFilterScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Enable SMS Filtering", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.sms_filters_enable), style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            "Filter incoming SMS by SIM and by the rules below",
+                            stringResource(R.string.sms_filters_enable_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -117,19 +119,19 @@ fun SMSFilterScreen(
                         AppFilterChip(
                             selected = config.mode == SMSFilterHelper.FilterMode.ALLOW_LIST,
                             onClick = { viewModel.setMode(SMSFilterHelper.FilterMode.ALLOW_LIST) },
-                            label = { Text("Allow List") }
+                            label = { Text(stringResource(R.string.sms_filters_allow_list)) }
                         )
                         AppFilterChip(
                             selected = config.mode == SMSFilterHelper.FilterMode.BLOCK_LIST,
                             onClick = { viewModel.setMode(SMSFilterHelper.FilterMode.BLOCK_LIST) },
-                            label = { Text("Block List") }
+                            label = { Text(stringResource(R.string.sms_filters_block_list)) }
                         )
                     }
                     Text(
                         text = if (config.mode == SMSFilterHelper.FilterMode.ALLOW_LIST)
-                            "Only SMS matching a rule will be forwarded"
+                            stringResource(R.string.sms_filters_allow_help)
                         else
-                            "SMS matching a rule will be blocked",
+                            stringResource(R.string.sms_filters_block_help),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
@@ -172,12 +174,12 @@ fun SMSFilterScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "No filter rules",
+                            stringResource(R.string.sms_filters_no_rules),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Tap + to add a rule",
+                            stringResource(R.string.sms_filters_tap_add),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -223,9 +225,9 @@ private fun SimFilterSection(
     onPermissionResult: () -> Unit
 ) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Receive from SIMs", style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.sms_filters_receive_sims), style = MaterialTheme.typography.bodyLarge)
         Text(
-            "SMS from an unticked SIM are blocked. SMS from an unknown SIM go through.",
+            stringResource(R.string.sms_filters_sim_help),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -254,9 +256,11 @@ private fun SimPermissionPrompt(
 
     Spacer(modifier = Modifier.height(8.dp))
     Text(
-        if (savedSlots.isEmpty()) "Allow phone access to choose SIMs."
-        else "Receiving only from ${savedSlots.joinToString(", ") { "SIM ${it + 1}" }}. " +
-            "Allow phone access to change this.",
+        if (savedSlots.isEmpty()) stringResource(R.string.sms_filters_phone_access_choose)
+        else stringResource(
+            R.string.sms_filters_phone_access_change,
+            savedSlots.map { stringResource(R.string.sms_filters_sim, it + 1) }.joinToString(", ")
+        ),
         style = MaterialTheme.typography.bodySmall
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -266,9 +270,14 @@ private fun SimPermissionPrompt(
             } else {
                 permissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
             }
-        }) { Text(if (permissionDenied) "Open app settings" else "Allow phone access") }
+        }) {
+            Text(
+                if (permissionDenied) stringResource(R.string.sms_filters_open_settings)
+                else stringResource(R.string.sms_filters_allow_phone_access)
+            )
+        }
         if (savedSlots.isNotEmpty()) {
-            TextButton(onClick = onAllowAll) { Text("Receive from all SIMs") }
+            TextButton(onClick = onAllowAll) { Text(stringResource(R.string.sms_filters_receive_all_sims)) }
         }
     }
 }
@@ -296,28 +305,25 @@ private fun SimList(
     // Also shown with no active SIM, where the last saved row cannot be unticked.
     if (savedSlots.isNotEmpty() && savedSlots.none { it in presentSlots }) {
         Text(
-            "No allowed SIM is in the phone. All SMS are blocked.",
+            stringResource(R.string.sms_filters_no_allowed_sim),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error
         )
-        TextButton(onClick = onAllowAll) { Text("Receive from all SIMs") }
+        TextButton(onClick = onAllowAll) { Text(stringResource(R.string.sms_filters_receive_all_sims)) }
     }
 }
 
 @Composable
 private fun SimRow(label: String, checked: Boolean, enabled: Boolean, onToggle: () -> Boolean) {
     val context = LocalContext.current
+    val keepOneSimMessage = stringResource(R.string.sms_filters_keep_one_sim)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .toggleable(value = checked, enabled = enabled, role = Role.Checkbox) {
                 if (!onToggle()) {
-                    Toast.makeText(
-                        context,
-                        "Keep at least one SIM. To stop all SMS, turn off Receive SMS.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(context, keepOneSimMessage, Toast.LENGTH_LONG).show()
                 }
             }
             .padding(vertical = 4.dp)
@@ -330,11 +336,31 @@ private fun SimRow(label: String, checked: Boolean, enabled: Boolean, onToggle: 
 }
 
 // "SIM 2 · Smart", "SIM 2", or "SIM 2 (not in phone)" for a saved slot.
+@Composable
 private fun simLabel(slot: Int, sim: FilterSimOption?): String = when {
-    sim == null -> "SIM ${slot + 1} (not in phone)"
-    sim.carrier != null -> "SIM ${slot + 1} · ${sim.carrier}"
-    else -> "SIM ${slot + 1}"
+    sim == null -> stringResource(R.string.sms_filters_sim_not_in_phone, slot + 1)
+    sim.carrier != null -> stringResource(R.string.sms_filters_sim_carrier, slot + 1, sim.carrier)
+    else -> stringResource(R.string.sms_filters_sim, slot + 1)
 }
+
+@Composable
+private fun matchTypeLabel(type: SMSFilterRule.MatchType): String = stringResource(
+    when (type) {
+        SMSFilterRule.MatchType.EXACT -> R.string.sms_filters_match_exact
+        SMSFilterRule.MatchType.STARTS_WITH -> R.string.sms_filters_match_starts_with
+        SMSFilterRule.MatchType.ENDS_WITH -> R.string.sms_filters_match_ends_with
+        SMSFilterRule.MatchType.CONTAINS -> R.string.sms_filters_match_contains
+    }
+)
+
+@Composable
+private fun filterTargetLabel(target: SMSFilterRule.FilterTarget): String = stringResource(
+    when (target) {
+        SMSFilterRule.FilterTarget.SENDER -> R.string.sms_filters_target_sender
+        SMSFilterRule.FilterTarget.MESSAGE -> R.string.sms_filters_target_message
+        SMSFilterRule.FilterTarget.BOTH -> R.string.sms_filters_target_both
+    }
+)
 
 @Composable
 private fun FilterRuleRow(
@@ -361,8 +387,7 @@ private fun FilterRuleRow(
                     onClick = {},
                     label = {
                         Text(
-                            rule.matchType?.name?.replace('_', ' ')
-                                ?.lowercase()?.replaceFirstChar { it.uppercaseChar() } ?: "",
+                            rule.matchType?.let { matchTypeLabel(it) } ?: "",
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -371,7 +396,7 @@ private fun FilterRuleRow(
                     onClick = {},
                     label = {
                         Text(
-                            rule.filterTarget.name.lowercase().replaceFirstChar { it.uppercaseChar() },
+                            filterTargetLabel(rule.filterTarget),
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -379,7 +404,7 @@ private fun FilterRuleRow(
                 if (rule.caseSensitive) {
                     AppSuggestionChip(
                         onClick = {},
-                        label = { Text("Case sensitive", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(stringResource(R.string.sms_filters_case_sensitive), style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -387,7 +412,7 @@ private fun FilterRuleRow(
         IconButton(onClick = onDelete) {
             Icon(
                 Icons.Default.Delete,
-                contentDescription = "Delete rule",
+                contentDescription = stringResource(R.string.sms_filters_delete_rule),
                 tint = MaterialTheme.colorScheme.error
             )
         }
@@ -414,13 +439,18 @@ private fun FilterRuleDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (rule == null) "Add Rule" else "Edit Rule") },
+        title = {
+            Text(
+                if (rule == null) stringResource(R.string.sms_filters_add_rule_title)
+                else stringResource(R.string.sms_filters_edit_rule_title)
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = pattern,
                     onValueChange = { pattern = it },
-                    label = { Text("Pattern") },
+                    label = { Text(stringResource(R.string.sms_filters_pattern)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -430,11 +460,10 @@ private fun FilterRuleDialog(
                     onExpandedChange = { filterTargetExpanded = !filterTargetExpanded }
                 ) {
                     OutlinedTextField(
-                        value = filterTarget.name.lowercase()
-                            .replaceFirstChar { it.uppercaseChar() },
+                        value = filterTargetLabel(filterTarget),
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Filter Target") },
+                        label = { Text(stringResource(R.string.sms_filters_filter_target)) },
                         trailingIcon = {
                             ExposedDropdownMenuDefaults.TrailingIcon(expanded = filterTargetExpanded)
                         },
@@ -446,9 +475,7 @@ private fun FilterRuleDialog(
                     ) {
                         SMSFilterRule.FilterTarget.values().forEach { target ->
                             DropdownMenuItem(
-                                text = {
-                                    Text(target.name.lowercase().replaceFirstChar { it.uppercaseChar() })
-                                },
+                                text = { Text(filterTargetLabel(target)) },
                                 onClick = {
                                     filterTarget = target
                                     filterTargetExpanded = false
@@ -463,11 +490,10 @@ private fun FilterRuleDialog(
                     onExpandedChange = { matchTypeExpanded = !matchTypeExpanded }
                 ) {
                     OutlinedTextField(
-                        value = matchType.name.replace('_', ' ').lowercase()
-                            .replaceFirstChar { it.uppercaseChar() },
+                        value = matchTypeLabel(matchType),
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Match Type") },
+                        label = { Text(stringResource(R.string.sms_filters_match_type)) },
                         trailingIcon = {
                             ExposedDropdownMenuDefaults.TrailingIcon(expanded = matchTypeExpanded)
                         },
@@ -479,12 +505,7 @@ private fun FilterRuleDialog(
                     ) {
                         SMSFilterRule.MatchType.values().forEach { type ->
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        type.name.replace('_', ' ').lowercase()
-                                            .replaceFirstChar { it.uppercaseChar() }
-                                    )
-                                },
+                                text = { Text(matchTypeLabel(type)) },
                                 onClick = {
                                     matchType = type
                                     matchTypeExpanded = false
@@ -499,7 +520,7 @@ private fun FilterRuleDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        "Case sensitive",
+                        stringResource(R.string.sms_filters_case_sensitive),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f)
                     )
@@ -513,10 +534,10 @@ private fun FilterRuleDialog(
                     onConfirm(SMSFilterRule(pattern.trim(), matchType, filterTarget, caseSensitive))
                 },
                 enabled = pattern.isNotBlank()
-            ) { Text("Save") }
+            ) { Text(stringResource(R.string.sms_filters_save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.sms_filters_cancel)) }
         }
     )
 }
