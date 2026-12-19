@@ -2,7 +2,7 @@ import { getServerSession, Session } from 'next-auth'
 import { Plug } from 'lucide-react'
 import { authOptions } from '@/lib/auth'
 import { Routes } from '@/config/routes'
-import { cleanConnectionId, selfHostedConnectUrl } from '@/lib/app-connection'
+import { cleanConnectionId, isZapierRef, selfHostedConnectUrl } from '@/lib/app-connection'
 import SignedOutPanel from '../(components)/signed-out-panel'
 import ConnectAppPanel from './connect-app-panel'
 import { TEXT } from './text'
@@ -23,7 +23,8 @@ export default async function ConnectAppPage({
   // A link without a valid id needs no sign-in to say so
   if (!id) return <ConnectAppPanel id={null} sessionEmail='' />
 
-  const selfHostedUrl = selfHostedConnectUrl(id)
+  const ref = Array.isArray(params.ref) ? params.ref[0] : params.ref
+  const selfHostedUrl = isZapierRef(ref) ? undefined : selfHostedConnectUrl(id)
   const session: Session | null = await getServerSession(authOptions as any)
   if (!session?.user) {
     return (

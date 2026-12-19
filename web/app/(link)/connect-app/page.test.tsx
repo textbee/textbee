@@ -54,6 +54,15 @@ describe('connect page on the server', () => {
     expect((await renderPage({ id: ID })).props.selfHostedUrl).toBe(href)
   })
 
+  it('shows no self-hosted link for Zapier, which works only with the cloud', async () => {
+    vi.stubEnv('SELF_HOSTED_CONNECT_URL', 'https://mcp.example.com/oauth/self-hosted')
+    const params = { id: ID, ref: 'connect-zapier' }
+    getServerSession.mockResolvedValue(null)
+    expect((await renderPage(params)).props.other).toBeUndefined()
+    getServerSession.mockResolvedValue({ user: { email: 'sam@example.com' } })
+    expect((await renderPage(params)).props.selfHostedUrl).toBeUndefined()
+  })
+
   it.each(['', 'not a url', 'http://mcp.example.com/x', 'javascript:alert(1)', 'ftp://localhost/x'])(
     'shows no self-hosted link for the value "%s"',
     async (value) => {

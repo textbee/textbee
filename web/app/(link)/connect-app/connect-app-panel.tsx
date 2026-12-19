@@ -24,6 +24,7 @@ import { signOutTo } from '@/lib/sign-out'
 import { isFramed, linkPageReturnPath, loadPage, useIsFramed } from '@/lib/device-link'
 import {
   connectionErrorOf,
+  isZapierConnection,
   nameLine,
   needsWarning,
   readView,
@@ -340,7 +341,7 @@ export default function ConnectAppPanel({
           busy={busy}
           switching={switching}
           actionError={actionError}
-          selfHostedUrl={selfHostedUrl}
+          selfHostedUrl={isZapierConnection(view.data) ? undefined : selfHostedUrl}
           head={head}
           onDecide={(decision) => void decide(decision, view.data)}
           onSwitch={() => void switchAccount()}

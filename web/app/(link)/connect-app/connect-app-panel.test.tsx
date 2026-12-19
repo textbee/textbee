@@ -106,6 +106,21 @@ describe('connect page, pending', () => {
     ).toBeTruthy()
   })
 
+  it('shows no self-hosted link for Zapier, also when the address has no ref', async () => {
+    mockApi({
+      get: () => HttpResponse.json(view({ appName: 'Zapier', returnHost: 'zapier.com' })),
+    })
+    renderWithProviders(
+      <ConnectAppPanel
+        id={ID}
+        sessionEmail='sam@example.com'
+        selfHostedUrl={`https://mcp.example.com/oauth/self-hosted?id=${ID}`}
+      />
+    )
+    await screen.findByRole('button', { name: 'Allow' })
+    expect(screen.queryByRole('link', { name: 'Use a self-hosted server' })).toBeNull()
+  })
+
   it('shows a known app with the Verified tag, what it can do and the way back', async () => {
     const calls = mockApi()
     renderPanel()
