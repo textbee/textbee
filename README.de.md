@@ -596,8 +596,7 @@ Die App muss auf Ihre Domain und Ihr Firebase-Projekt zeigen.
 4. Bauen Sie die Produktions-APK für den Direct-Kanal:
 
    ```bash
-   cd android
-   ./gradlew assembleProdDirectRelease
+   (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
 Installieren Sie die APK auf dem Smartphone und registrieren Sie es dann in Ihrem Dashboard. Sign in with textbee ist auf einem selbst gehosteten Server ausgeschaltet, bis Sie `DEVICE_LINKS_ENABLED=true` in `api/.env` setzen, und `DEVICE_LINKS_IN_DASHBOARD=true` für den Tab **Enter code** im Dashboard. Starten Sie dann die API neu, damit sie die neuen Werte liest (mit Docker Compose: `docker compose up -d --force-recreate textbee-api`). Aktualisieren Sie die API und das Dashboard vor der App oder zusammen mit ihr. Solange die Anmeldung ausgeschaltet ist, öffnet die App die Bildschirme für den API-Schlüssel: Klicken Sie im Dashboard auf **Add device** und scannen Sie den QR-Code, oder fügen Sie in der App einen API-Schlüssel ein.
@@ -691,7 +690,7 @@ Beiträge sind willkommen: Fehlerbehebungen, Funktionen, Dokumentation und Über
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
 (cd api && cp .env.example .env)
-# Set JWT_SECRET in .env, then:
+# Set JWT_SECRET in api/.env, then:
 (cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard

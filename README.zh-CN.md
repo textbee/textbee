@@ -596,8 +596,7 @@ MongoDB 可以运行在同一台服务器上，也可以使用 [MongoDB Atlas](h
 4. 构建 direct 渠道的生产版 APK：
 
    ```bash
-   cd android
-   ./gradlew assembleProdDirectRelease
+   (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
 在手机上安装 APK，然后在你的仪表盘中注册它。在自托管服务器上，Sign in with textbee 默认关闭，直到你在 `api/.env` 中设置 `DEVICE_LINKS_ENABLED=true`；要在仪表盘中显示 **Enter code** 标签页，还需设置 `DEVICE_LINKS_IN_DASHBOARD=true`。然后重启 API，让它读取新值（使用 Docker Compose 时：`docker compose up -d --force-recreate textbee-api`）。请先更新 API 和仪表盘，或与应用同时更新。登录功能关闭时，应用会打开 API 密钥相关页面：在仪表盘中点击 **Add device** 并扫描二维码，或在应用中粘贴 API 密钥。
@@ -691,7 +690,7 @@ Web 仪表盘是一个 Next.js 应用，它和你的代码调用的是同一套 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
 (cd api && cp .env.example .env)
-# Set JWT_SECRET in .env, then:
+# Set JWT_SECRET in api/.env, then:
 (cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard

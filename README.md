@@ -594,8 +594,7 @@ The app must point at your domain and your Firebase project.
 4. Build the production direct-release APK:
 
    ```bash
-   cd android
-   ./gradlew assembleProdDirectRelease
+   (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
 Install the APK on the phone, then register it from your dashboard. Sign in with textbee is off on a self-hosted server until you set `DEVICE_LINKS_ENABLED=true` in `api/.env`, and `DEVICE_LINKS_IN_DASHBOARD=true` for the **Enter code** tab in the dashboard. Then restart the API so it reads the new values (with Docker Compose: `docker compose up -d --force-recreate textbee-api`). Update the API and the dashboard before or together with the app. While sign-in is off, the app opens the API key screens: click **Add device** in the dashboard and scan the QR code, or paste an API key in the app.
@@ -689,7 +688,7 @@ Contributions are welcome: bug fixes, features, docs, and translations. Look for
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
 (cd api && cp .env.example .env)
-# Set JWT_SECRET in .env, then:
+# Set JWT_SECRET in api/.env, then:
 (cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard
