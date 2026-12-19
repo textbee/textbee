@@ -41,6 +41,14 @@ export class UsersService {
     return await this.userModel.findOne(params).select('+password')
   }
 
+  async isEmailVerificationWaived(userId: string | Types.ObjectId) {
+    const waived = await this.userModel.exists({
+      _id: userId,
+      emailVerificationWaivedAt: { $ne: null },
+    })
+    return Boolean(waived)
+  }
+
   async findAll() {
     return await this.userModel.find()
   }
@@ -182,6 +190,45 @@ export class UsersService {
     return await userToUpdate.save()
   }
 
+  /**
+   * Stores the keys that are sent, each true or false. productEmails is the
+   * same setting as the unsubscribe link in emails.
+   */
+  async updateNotificationPreferences(
+    userId: Types.ObjectId | string,
+    input: { deviceOfflineEmail?: unknown; productEmails?: unknown },
+  ): Promise<{ deviceOfflineEmail: boolean; productEmails: boolean }> {
+    const { deviceOfflineEmail, productEmails } = input ?? {}
+    const valid = (value: unknown) =>
+      value === undefined || typeof value === 'boolean'
+    if (
+      !valid(deviceOfflineEmail) ||
+      !valid(productEmails) ||
+      (deviceOfflineEmail === undefined && productEmails === undefined)
+    ) {
+      throw new HttpException(
+        { error: 'Send deviceOfflineEmail or productEmails, as true or false' },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+    const set: Record<string, unknown> = {}
+    if (typeof deviceOfflineEmail === 'boolean') {
+      set['notificationPreferences.deviceOfflineEmail'] = deviceOfflineEmail
+    }
+    if (typeof productEmails === 'boolean') {
+      set.emailPreferences = { productEmails, changedAt: new Date() }
+    }
+    const user = await this.userModel
+      .findOneAndUpdate({ _id: userId }, { $set: set }, { new: true })
+      .select('notificationPreferences emailPreferences')
+      .lean()
+    return {
+      deviceOfflineEmail:
+        user?.notificationPreferences?.deviceOfflineEmail !== false,
+      productEmails: user?.emailPreferences?.productEmails !== false,
+    }
+  }
+
   async updateOnboarding(input: UpdateOnboardingDTO, user: UserDocument) {
     const u = await this.findOne({ _id: user._id })
     if (!u) {
@@ -221,6 +268,17 @@ export class UsersService {
     }
 
     if (input.currentStepId) {
+      // No global ValidationPipe, so the service checks the id
+      if (
+        !ONBOARDING_STEP_ORDER.includes(
+          input.currentStepId as (typeof ONBOARDING_STEP_ORDER)[number],
+        )
+      ) {
+        throw new HttpException(
+          { error: 'Unknown step' },
+          HttpStatus.BAD_REQUEST,
+        )
+      }
       u.onboarding.currentStepId = input.currentStepId
     }
 

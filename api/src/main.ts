@@ -8,6 +8,8 @@ import { SwaggerModule } from '@nestjs/swagger'
 import * as express from 'express'
 import { NestExpressApplication } from '@nestjs/platform-express'
 import { applyApiConventions, buildSwaggerConfig } from './openapi/swagger-config'
+import { IDEMPOTENT_REPLAYED_HEADER } from './gateway/idempotency.interceptor'
+import { runStartupChecks, trustProxyHops } from './common/startup-checks'
 
 // Ensure crypto is available globally for @nestjs/schedule
 if (typeof globalThis.crypto === 'undefined') {
@@ -28,6 +30,14 @@ process.on('unhandledRejection', (reason: any, promise: Promise<any>) => {
 })
 
 async function bootstrap() {
+  const startupLogger = new Logger('StartupChecks')
+  const { errors, warnings } = runStartupChecks(process.env)
+  warnings.forEach((warning) => startupLogger.warn(warning))
+  if (errors.length > 0) {
+    errors.forEach((error) => startupLogger.error(error))
+    process.exit(1)
+  }
+
   const app: NestExpressApplication = await NestFactory.create(AppModule)
   const PORT = process.env.PORT || 3001
 
@@ -86,11 +96,12 @@ async function bootstrap() {
     express.text({ type: () => true, limit: '256kb' }),
   )
   app.useBodyParser('json', { limit: '2mb' });
-  // The app runs behind a reverse proxy, so without this req.ip is the proxy's
-  // loopback address for every request. That makes rate limiting see one client
+  // The app usually runs behind one reverse proxy (TRUST_PROXY_HOPS changes
+  // that), so without this req.ip is the proxy's loopback address for every request. That makes rate limiting see one client
   // and gives conversion reporting a single useless IP for everyone.
-  app.set('trust proxy', 1)
-  app.enableCors()
+  app.set('trust proxy', trustProxyHops(process.env))
+  // Browser clients can only read response headers that are listed here.
+  app.enableCors({ exposedHeaders: [IDEMPOTENT_REPLAYED_HEADER] })
   await app.listen(PORT)
 }
 bootstrap()

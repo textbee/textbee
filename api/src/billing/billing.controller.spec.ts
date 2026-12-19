@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing'
 import { BillingController } from './billing.controller'
 import { BillingService } from './billing.service'
 import { BillingNotificationsService } from './billing-notifications.service'
+import { BillingUsageService } from './billing-usage.service'
 import { AuthGuard } from '../auth/guards/auth.guard'
 
 describe('BillingController - handlePolarWebhook', () => {
@@ -59,6 +60,7 @@ describe('BillingController - handlePolarWebhook', () => {
           provide: BillingNotificationsService,
           useValue: mockBillingNotifications,
         },
+        { provide: BillingUsageService, useValue: { getUsage: jest.fn() } },
       ],
     })
       // The webhook route is unguarded, but the controller's other routes use
@@ -339,7 +341,7 @@ describe('BillingController - yearlySwitch', () => {
     const yearlySwitchRedirect = jest
       .fn()
       .mockResolvedValue('https://app.textbee.dev/checkout/pro?billingInterval=yearly')
-    const controller = new BillingController({ yearlySwitchRedirect } as any, {} as any)
+    const controller = new BillingController({ yearlySwitchRedirect } as any, {} as any, {} as any)
     const res = { set: jest.fn(), redirect: jest.fn() }
 
     await controller.yearlySwitch('tok', res as any)

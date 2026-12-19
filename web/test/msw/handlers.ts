@@ -47,6 +47,11 @@ export const handlers = [
   http.post(url(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
     dataEnvelope({})
   ),
+  // Today's production API has no phone sign-in routes; tests that need them
+  // override this
+  http.get(url(ApiEndpoints.auth.deviceLinkSettings()), () =>
+    HttpResponse.json({ message: 'Not Found', statusCode: 404 }, { status: 404 })
+  ),
   http.get(url(ApiEndpoints.auth.correctEmail()), () =>
     raw({ eligible: false, reason: 'verified' })
   ),
@@ -66,6 +71,9 @@ export const handlers = [
       deviceName: null,
       failedAt: null,
     })
+  ),
+  http.get(url(ApiEndpoints.gateway.messageTemplates()), () =>
+    raw({ data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 0 } })
   ),
   http.get(url(ApiEndpoints.gateway.getWebhooks()), () =>
     dataEnvelope(mockWebhooks)

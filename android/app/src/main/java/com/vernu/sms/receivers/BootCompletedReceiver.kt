@@ -7,7 +7,6 @@ import android.util.Log
 import com.vernu.sms.ApiManager
 import com.vernu.sms.AppConstants
 import com.vernu.sms.BuildConfig
-import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.dtos.RegisterDeviceInputDTO
 import com.vernu.sms.dtos.RegisterDeviceResponseDTO
 import com.vernu.sms.helpers.InstallSource
@@ -17,6 +16,7 @@ import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PullClient
 import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.services.KeepAlive
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
@@ -31,7 +31,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         Diagnostics.identify(context)
 
         // Checks the switch and the registration
-        TextbeeUtils.startStickyNotificationService(context)
+        KeepAlive.start(context)
 
         val deviceId = SharedPreferenceHelper.getSharedPreferenceString(
             context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""

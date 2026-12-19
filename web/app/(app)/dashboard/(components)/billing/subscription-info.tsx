@@ -464,8 +464,14 @@ export default function SubscriptionInfo() {
           </p>
         )}
 
+        {usage?.paymentHold && (
+          <p className='mt-3 text-xs text-warning'>
+            Your subscription payment failed, so your message limits are reduced.
+          </p>
+        )}
+
         <div className='mt-4 flex flex-wrap items-center gap-2'>
-          {billing.upgradeTier && (
+          {billing.upgradeTier && !billing.hasPaymentIssue && (
             <Button size='sm' asChild>
               <Link
                 href={checkoutPath(
@@ -481,17 +487,32 @@ export default function SubscriptionInfo() {
             </Button>
           )}
 
-          {billing.canManageBilling && (
-            <Button size='sm' variant='outline' asChild>
+          {billing.canManageBilling ? (
+            <Button
+              size='sm'
+              variant={billing.hasPaymentIssue ? 'default' : 'outline'}
+              asChild
+            >
               <Link
                 href={polarCustomerPortalRequestUrl(currentUser?.email)}
                 target='_blank'
                 rel='noopener noreferrer'
               >
-                {billing.isCanceling ? 'Renew subscription' : 'Manage subscription'}
+                {billing.hasPaymentIssue
+                  ? 'Update payment'
+                  : billing.isCanceling
+                    ? 'Renew subscription'
+                    : 'Manage subscription'}
                 <ExternalLink className='ml-1 h-3.5 w-3.5' aria-hidden />
               </Link>
             </Button>
+          ) : (
+            billing.tier?.id !== 'free' &&
+            !billing.isFree && (
+              <Button size='sm' variant='outline' asChild>
+                <a href='mailto:support@textbee.dev'>Contact support</a>
+              </Button>
+            )
           )}
 
           {/* Same label as the onboarding plan picker, pointing at the same

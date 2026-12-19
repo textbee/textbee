@@ -17,4 +17,14 @@ export class WebhookQueueService {
     // job options come from the queue defaults in webhook.module.ts
     await this.webhookQueue.add('deliver-webhook', { notificationId })
   }
+
+  /** Tells Zapier, from the worker, that one of its webhooks ended here. */
+  async addZapierHookEndedJob(webhookId: string, deliveryUrl: string) {
+    // The address works like a password, so the job does not stay in Redis
+    await this.webhookQueue.add(
+      'end-zapier-hook',
+      { webhookId, deliveryUrl },
+      { removeOnComplete: true, removeOnFail: true },
+    )
+  }
 }

@@ -2,7 +2,6 @@ package com.vernu.sms;
 
 import android.Manifest;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.telephony.ServiceState;
@@ -15,10 +14,6 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import com.google.firebase.crashlytics.FirebaseCrashlytics;
-import com.vernu.sms.services.StickyNotificationService;
-import com.vernu.sms.helpers.DeviceHealth;
-import com.vernu.sms.helpers.RegistrationChecks;
-import com.vernu.sms.helpers.SharedPreferenceHelper;
 import com.vernu.sms.dtos.SimInfoDTO;
 
 import java.util.ArrayList;
@@ -45,36 +40,6 @@ public class TextbeeUtils {
 
     }
 
-    public static void startStickyNotificationService(Context context) {
-        // Only on a connected phone whose user turned the sticky notification on
-        boolean registered = RegistrationChecks.hasRegistration(
-                SharedPreferenceHelper.getSharedPreferenceString(context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""),
-                SharedPreferenceHelper.getSharedPreferenceString(context, AppConstants.SHARED_PREFS_API_KEY_KEY, ""));
-        if (DeviceHealth.shouldStartSticky(DeviceHealth.evaluate(context), registered)) {
-            Intent notificationIntent = new Intent(context, StickyNotificationService.class);
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(notificationIntent);
-                } else {
-                    context.startService(notificationIntent);
-                }
-            } catch (Exception e) {
-                // Android 12 and newer refuse a start from the background
-                Log.w(TAG, "Could not start sticky notification service", e);
-                return;
-            }
-            Log.i(TAG, "Starting sticky notification service");
-        } else {
-            Log.i(TAG, "Sticky notification off or phone not connected, not starting service");
-        }
-    }
-
-    public static void stopStickyNotificationService(Context context) {
-        Intent notificationIntent = new Intent(context, StickyNotificationService.class);
-        context.stopService(notificationIntent);
-        Log.i(TAG, "Stopping sticky notification service");
-    }
-    
     /**
      * Log a non-fatal exception to Crashlytics with additional context information
      * 
@@ -150,16 +115,6 @@ public class TextbeeUtils {
             for (SubscriptionInfo subscriptionInfo : subscriptionInfoList) {
                 SimInfoDTO simInfo = new SimInfoDTO();
                 simInfo.setSubscriptionId(subscriptionInfo.getSubscriptionId());
-
-                // Get ICCID (may be null for eSIM)
-                try {
-                    String iccId = subscriptionInfo.getIccId();
-                    if (iccId != null && !iccId.isEmpty()) {
-                        simInfo.setIccId(iccId);
-                    }
-                } catch (Exception e) {
-                    Log.d(TAG, "Could not get ICCID for subscription " + subscriptionInfo.getSubscriptionId());
-                }
 
                 // Get Card ID
                 try {

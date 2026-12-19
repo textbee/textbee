@@ -27,6 +27,7 @@ import {
   EmailVerificationSchema,
 } from './schemas/email-verification.schema'
 import { AuthGuard } from './guards/auth.guard'
+import { LoginSessionGuard } from './guards/login-session.guard'
 import { OptionalAuthGuard } from './guards/optional-auth.guard'
 import { SentEmail, SentEmailSchema } from '../mail/schemas/sent-email.schema'
 import { User, UserSchema } from '../users/schemas/user.schema'
@@ -63,6 +64,10 @@ import {
   CheckoutAttempt,
   CheckoutAttemptSchema,
 } from '../billing/schemas/checkout-attempt.schema'
+import {
+  AppConnection,
+  AppConnectionSchema,
+} from '../app-connections/schemas/app-connection.schema'
 
 @Module({
   imports: [
@@ -100,6 +105,8 @@ import {
       { name: Subscription.name, schema: SubscriptionSchema },
       { name: CheckoutSession.name, schema: CheckoutSessionSchema },
       { name: CheckoutAttempt.name, schema: CheckoutAttemptSchema },
+      // Read for the app of each app connection key in the key list
+      { name: AppConnection.name, schema: AppConnectionSchema },
     ]),
     UsersModule,
     PassportModule,
@@ -119,6 +126,7 @@ import {
     JwtStrategy,
     AuthGuard,
     OptionalAuthGuard,
+    LoginSessionGuard,
     MongooseModule,
     VerificationReminderTask,
     EmailCorrectionService,

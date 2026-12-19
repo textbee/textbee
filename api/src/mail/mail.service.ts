@@ -1,7 +1,7 @@
-import { ISendMailOptions, MailerService } from '@nest-modules/mailer'
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model, Types } from 'mongoose'
+import { MailSender, SendMailOptions } from './mail-sender'
 import { layoutContext, renderTemplate } from './render-template'
 import { SentEmail, SentEmailDocument } from './schemas/sent-email.schema'
 import { User, UserDocument } from '../users/schemas/user.schema'
@@ -33,6 +33,8 @@ export interface TemplatedEmail {
   meta?: Record<string, any>
   /** Variables kept out of the stored copy, such as one-time links. */
   redactVars?: string[]
+  /** Checked on the account as read for this send; false skips as unsubscribed. */
+  wanted?: (user: any) => boolean
 }
 
 export type TemplatedResult = 'sent' | 'failed' | 'skipped'
@@ -43,7 +45,7 @@ const REDACTED = '[redacted]'
 const BARE_ADDRESS = /^[^\s<>@,"]+@[^\s<>@,"]+$/
 
 /** Keeps recipient addresses out of the logs while staying traceable. */
-const redactRecipient = (to: ISendMailOptions['to']): string => {
+const redactRecipient = (to: SendMailOptions['to']): string => {
   if (Array.isArray(to)) {
     return to.length === 1 ? redactRecipient(to[0]) : 'redacted'
   }
@@ -59,7 +61,7 @@ const redactRecipient = (to: ISendMailOptions['to']): string => {
   return `${local.slice(0, 2)}***@${domain}`
 }
 
-const toAddressList = (value: ISendMailOptions['to']): string[] => {
+const toAddressList = (value: SendMailOptions['to']): string[] => {
   if (!value) return []
   const list = Array.isArray(value) ? value : [value]
   return list
@@ -81,7 +83,7 @@ export class MailService {
   private readonly logger = new Logger(MailService.name)
 
   constructor(
-    private readonly mailerService: MailerService,
+    private readonly mailSender: MailSender,
     @InjectModel(SentEmail.name)
     private readonly sentEmailModel: Model<SentEmailDocument>,
     private readonly emailTemplates: EmailTemplatesService,
@@ -110,6 +112,7 @@ export class MailService {
     vars = {},
     meta = {},
     redactVars = [],
+    wanted,
   }: TemplatedEmail): Promise<TemplatedResult> {
     const template = this.emailTemplates.getDefault(key)
     if (!template) throw new Error(`Unknown email template: ${key}`)
@@ -121,7 +124,9 @@ export class MailService {
     const suppressed = address
       ? !!(await this.suppressionModel.exists({ email: address.toLowerCase() }))
       : false
-    const reason = skipReason(user, suppressed, key)
+    const reason =
+      skipReason(user, suppressed, key) ??
+      (wanted && !wanted(user) ? 'unsubscribed' : null)
     if (reason) {
       await this.saveSkip(address, reason, log)
       return 'skipped'
@@ -165,13 +170,13 @@ export class MailService {
     }
 
     const { from, replyTo } = this.senderAddresses(template.sender)
-    const options: ISendMailOptions = { to: address, subject, html, text, headers }
+    const options: SendMailOptions = { to: address, subject, html, text, headers }
     if (from) options.from = from
     if (replyTo) options.replyTo = replyTo
 
     const result: SendResult = { sentAt: new Date() }
     try {
-      result.info = await this.mailerService.sendMail(options)
+      result.info = await this.mailSender.sendMail(options)
     } catch (e) {
       result.error = e?.message ?? String(e)
       this.logger.error(
@@ -217,7 +222,7 @@ export class MailService {
   }
 
   async sendEmail({ to, subject, html, from }, log?: MailLogOptions) {
-    const sendMailOptions: ISendMailOptions = {
+    const sendMailOptions: SendMailOptions = {
       to,
       subject,
       html,
@@ -232,7 +237,7 @@ export class MailService {
     }
     const result: SendResult = { sentAt: new Date() }
     try {
-      result.info = await this.mailerService.sendMail(sendMailOptions)
+      result.info = await this.mailSender.sendMail(sendMailOptions)
     } catch (e) {
       result.error = e?.message ?? String(e)
       this.logger.error(
@@ -244,10 +249,10 @@ export class MailService {
   }
 
   async sendEmailFromTemplate(
-    { to, cc, subject, template, context, from }: ISendMailOptions,
+    { to, cc, subject, template, context, from }: SendMailOptions,
     log?: MailLogOptions,
   ) {
-    const sendMailOptions: ISendMailOptions = {
+    const sendMailOptions: SendMailOptions = {
       to,
       cc,
       subject,
@@ -265,7 +270,7 @@ export class MailService {
 
     const result: SendResult = { sentAt: new Date() }
     try {
-      result.info = await this.mailerService.sendMail(sendMailOptions)
+      result.info = await this.mailSender.sendMail(sendMailOptions)
     } catch (e) {
       result.error = e?.message ?? String(e)
       this.logger.error(
@@ -283,7 +288,7 @@ export class MailService {
   }
 
   private async saveResult(
-    options: ISendMailOptions,
+    options: SendMailOptions,
     { sentAt, info, error }: SendResult,
     log: MailLogOptions | undefined,
     renderHtml: () => string | null,

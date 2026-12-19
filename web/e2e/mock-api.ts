@@ -2,6 +2,7 @@ import type { Page, Route } from '@playwright/test'
 import {
   mockApiKeys,
   mockBillingPlans,
+  mockConversations,
   mockDevices,
   mockMessages,
   mockStats,
@@ -28,9 +29,78 @@ export type MockApiOverrides = {
   checkoutError?: string
 }
 
+// Bulk jobs keep their state for the page, so a started job can be paused
+// and cancelled.
+function bulkJobRoutes() {
+  const jobs = new Map<string, Record<string, unknown>>()
+  return (route: Route, path: string): Promise<void> | null => {
+    const method = route.request().method()
+    if (path === '/gateway/bulk-jobs' && method === 'POST') {
+      // Hex ids, so the history link carries a valid batch filter
+      const id = String(jobs.size + 1).padStart(24, 'b')
+      jobs.set(id, {
+        id,
+        status: 'draft',
+        totalRows: 0,
+        validRows: 0,
+        queuedCount: 0,
+        sentCount: 0,
+        deliveredCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+        createdAt: new Date().toISOString(),
+        smsBatchId: null,
+      })
+      return json(route, { id, status: 'draft' }, 201)
+    }
+    if (path === '/gateway/bulk-jobs' && method === 'GET') {
+      const started = [...jobs.values()].filter((job) => job.status !== 'draft')
+      return json(route, { data: started.reverse() })
+    }
+    const match = path.match(/^\/gateway\/bulk-jobs\/([^/]+)(?:\/(\w+))?$/)
+    const job = match && jobs.get(match[1])
+    if (!match || !job) return null
+    const action = match[2]
+    if (!action) return json(route, { data: job })
+    if (action === 'rows') {
+      const rows = route.request().postDataJSON().rows as unknown[]
+      job.totalRows = (job.totalRows as number) + rows.length
+      job.validRows = (job.validRows as number) + rows.length
+      return json(route, {
+        accepted: rows.length,
+        duplicates: 0,
+        invalid: [],
+        totalRows: job.totalRows,
+      })
+    }
+    if (action === 'start') {
+      Object.assign(job, {
+        status: 'running',
+        queuedCount: job.validRows,
+        startedAt: new Date().toISOString(),
+        smsBatchId: String(match[1]).replace(/b/g, 'c'),
+      })
+      return json(route, { id: job.id, status: 'queued', smsBatchId: job.smsBatchId }, 202)
+    }
+    if (action === 'pause') Object.assign(job, { status: 'paused' })
+    if (action === 'resume') Object.assign(job, { status: 'running' })
+    if (action === 'cancel') {
+      Object.assign(job, {
+        status: 'cancelled',
+        cancelledCount: job.queuedCount,
+        queuedCount: 0,
+      })
+    }
+    return json(route, { data: job })
+  }
+}
+
 export async function mockApi(page: Page, overrides: MockApiOverrides = {}) {
+  const bulkJobs = bulkJobRoutes()
   await page.route('**/api/v1/**', (route) => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
+    const bulkJobReply = bulkJobs(route, path)
+    if (bulkJobReply) return bulkJobReply
 
     // Create a per-invocation device-state copy before routing
     const devicesCopy = mockDevices.map((d) => ({ ...d }))
@@ -55,7 +125,23 @@ export async function mockApi(page: Page, overrides: MockApiOverrides = {}) {
     if (path === '/webhooks/notifications')
       return json(route, mockWebhookNotifications)
     if (path === '/auth/api-keys') return json(route, { data: mockApiKeys })
-    if (path === '/gateway/messages') return json(route, mockMessages)
+    // Today's production API has no phone sign-in routes
+    if (path === '/auth/device-link-settings')
+      return json(route, { message: 'Not Found', statusCode: 404 }, 404)
+    if (path === '/gateway/conversations') return json(route, mockConversations)
+    if (path === '/gateway/conversations/unread-count')
+      return json(route, { data: { count: 1 } })
+    if (path === '/gateway/conversations/read')
+      return route.fulfill({ status: 204 })
+    if (path === '/gateway/messages') {
+      // A thread asks for one contact: serve only that contact's messages
+      const contact = new URL(route.request().url()).searchParams.get('contact')
+      if (!contact) return json(route, mockMessages)
+      const data = mockMessages.data.filter(
+        (m) => (m.type === 'sent' ? m.recipient : m.sender) === contact
+      )
+      return json(route, { data, meta: { nextCursor: null, hasMore: false } })
+    }
 
     // Sends are device-agnostic now: the id travels in the body.
     if (path === '/gateway/send-sms' || path === '/gateway/send-bulk-sms')

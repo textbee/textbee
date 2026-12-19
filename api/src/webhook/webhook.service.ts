@@ -6,6 +6,13 @@ import {
 } from './schemas/webhook-subscription.schema'
 import { InjectModel } from '@nestjs/mongoose'
 import { WebhookEvent } from './webhook-event.enum'
+import { deviceEventPayload } from './device-event-payload'
+import {
+  deliveryHost,
+  isAppAddressChanged,
+  isN8nTestUrl,
+  isOwnApiUrl,
+} from './webhook-address'
 import {
   WebhookNotification,
   WebhookNotificationDocument,
@@ -13,16 +20,19 @@ import {
 import axios from 'axios'
 import * as http from 'http'
 import * as https from 'https'
+import { Readable } from 'stream'
 import { lookup as dnsLookup } from 'dns'
 import { BlockList, isIP, LookupFunction } from 'net'
 import { Cron } from '@nestjs/schedule'
 import * as crypto from 'crypto'
 import mongoose from 'mongoose'
 import { SMS } from '../gateway/schemas/sms.schema'
+import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { resolveSimUsedReport } from '../gateway/sim-report'
 import { smsErrorFields } from '../gateway/sms-errors'
 import { WebhookQueueService } from './queue/webhook-queue.service'
 import { MailService } from '../mail/mail.service'
+import { appPublicUrl } from '../mail/email-links'
 import { firstName } from '../mail/first-name'
 import { skipReason } from '../mail/email-eligibility'
 import { UsersService } from '../users/users.service'
@@ -31,14 +41,118 @@ import {
   defaultWebhookLimit,
 } from '../billing/billing.service'
 import { MonitoredJob, pingJob } from '../common/job-monitor'
+import {
+  isZapierHookUrl,
+  isZapierWebhook,
+  ZAPIER_CLIENT_KEY,
+} from '../app-connections/zapier-app'
 
 // Longer than the 60 second delivery timeout cap, so an attempt in flight keeps its claim.
 const DELIVERY_CLAIM_MS = 5 * 60 * 1000
+
+const ZAPIER_HOOK_ENDED_TIMEOUT_MS = 10 * 1000
+const ZAPIER_ZAPS_URL = 'https://zapier.com/app/zaps'
+
+const MAX_DELIVERY_ATTEMPTS = 10
+// A 3xx, or a 4xx other than 429
+const MAX_REFUSED_ATTEMPTS = 3
+// A 429 ends after about 1.3 days. The 10th attempt comes after the 30 days
+// that the retry sweep and the auto-disable job look back, so a webhook that
+// always answers 429 would never be paused.
+const MAX_RATE_LIMITED_ATTEMPTS = 7
+
+const GONE_NOTE = 'Deleted: the address answered 410 (gone).'
+
+// Stored response body length. Reading 4 bytes per char always fills it from UTF-8.
+const RESPONSE_BODY_MAX_CHARS = 1000
+const RESPONSE_BODY_MAX_BYTES = 4 * RESPONSE_BODY_MAX_CHARS
+
+const isReadable = (data: unknown): data is Readable =>
+  !!data &&
+  typeof (data as Readable).on === 'function' &&
+  typeof (data as Readable).destroy === 'function'
+
+// Reads the start of a response body, then closes the stream. Rejects when the signal aborts first.
+function readBodyHead(
+  stream: Readable,
+  signal: AbortSignal,
+  timeoutMessage: string,
+): Promise<{ text: string; complete: boolean }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let done = false
+
+    const finish = (error?: Error, complete = false) => {
+      if (done) return
+      done = true
+      stream.off('data', onData)
+      stream.off('end', onEnd)
+      stream.off('error', onError)
+      signal.removeEventListener('abort', onAbort)
+      // Late errors from the closed stream must not crash the process.
+      stream.on('error', () => undefined)
+      stream.destroy()
+      if (error) return reject(error)
+      const head = Buffer.concat(chunks).subarray(0, RESPONSE_BODY_MAX_BYTES)
+      resolve({ text: head.toString('utf8'), complete })
+    }
+    const onData = (chunk: Buffer | string) => {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      chunks.push(buffer)
+      size += buffer.length
+      if (size >= RESPONSE_BODY_MAX_BYTES) finish()
+    }
+    const onEnd = () => finish(undefined, true)
+    const onError = (error: Error) => finish(error)
+    const onAbort = () => finish(new Error(timeoutMessage))
+
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort)
+    stream.on('data', onData)
+    stream.on('end', onEnd)
+    stream.on('error', onError)
+  })
+}
+
+// Same text a fully buffered axios response stored: JSON is re-serialized, other text kept as is.
+async function responseBodyText(
+  data: unknown,
+  signal: AbortSignal,
+  timeoutMessage: string,
+  isError: boolean,
+): Promise<string> {
+  const serialize = (value: unknown) => {
+    if (typeof value === 'string') {
+      return value.substring(0, RESPONSE_BODY_MAX_CHARS)
+    }
+    const json = JSON.stringify(isError ? value || {} : value) ?? ''
+    return json.substring(0, RESPONSE_BODY_MAX_CHARS)
+  }
+  if (!isReadable(data)) return serialize(data)
+
+  const head = await readBodyHead(data, signal, timeoutMessage)
+  const { complete } = head
+  // axios strips a leading UTF-8 BOM before parsing.
+  const text = head.text.replace(/^\uFEFF/, '')
+  if (!complete || text === '') return serialize(text)
+  try {
+    return serialize(JSON.parse(text))
+  } catch {
+    return serialize(text)
+  }
+}
+
+const MAX_WEBHOOK_DEVICES = 50
+const OBJECT_ID = /^[0-9a-f]{24}$/i
 
 // Joined documents in delivery history carry fields this endpoint must not
 // expose. Drop them from the response.
 export const NOTIFICATION_SECRET_FIELDS = {
   'webhookSubscriptionData.signingSecret': 0,
+  'webhookSubscriptionData.createdByClientKey': 0,
+  'webhookSubscriptionData.appDeliveryUrl': 0,
+  deviceRef: 0,
 } as const
 
 // The only device fields delivery history shows; nothing else of the device is joined
@@ -129,8 +243,8 @@ for (const [address, prefix] of [
 }
 
 /**
- * Endpoints can carry a token in the query or in userinfo, so the admin summary
- * only ever shows origin and path.
+ * Endpoints can carry a token in the query or in userinfo, so the emails about
+ * webhooks of connected apps only ever show origin and path.
  */
 export const redactDeliveryUrl = (deliveryUrl: string): string => {
   if (!deliveryUrl) {
@@ -155,7 +269,41 @@ export class WebhookService {
     private mailService: MailService,
     private usersService: UsersService,
     private billingService: BillingService,
+    @InjectModel(Device.name)
+    private deviceModel: Model<DeviceDocument>,
   ) {}
+
+  // A webhook can be limited to some devices; none means every device. Every
+  // new id must be a device of this account, so a subscription never points at
+  // someone else's device. Ids in `kept` (already on the subscription) skip the
+  // lookup, so a removed device does not block other edits.
+  private async resolveDeviceIds(
+    user: { _id: any },
+    deviceIds: unknown,
+    kept: string[] = [],
+  ): Promise<Types.ObjectId[]> {
+    if (deviceIds === undefined || deviceIds === null) return []
+    // No global ValidationPipe, so non-strings (operator objects) stop here.
+    if (
+      !Array.isArray(deviceIds) ||
+      deviceIds.length > MAX_WEBHOOK_DEVICES ||
+      !deviceIds.every((id) => typeof id === 'string' && OBJECT_ID.test(id))
+    ) {
+      throw new HttpException('Invalid deviceIds', HttpStatus.BAD_REQUEST)
+    }
+    const ids = [...new Set(deviceIds.map((id: string) => id.toLowerCase()))]
+    const newIds = ids.filter((id) => !kept.includes(id))
+    if (newIds.length > 0) {
+      const owned = await this.deviceModel.countDocuments({
+        _id: { $in: newIds },
+        user: user._id,
+      })
+      if (owned !== newIds.length) {
+        throw new HttpException('Device not found', HttpStatus.NOT_FOUND)
+      }
+    }
+    return ids.map((id) => new mongoose.Types.ObjectId(id))
+  }
 
   async findOne({ user, webhookId }) {
     const webhook = await this.webhookSubscriptionModel.findOne({
@@ -312,10 +460,16 @@ export class WebhookService {
           },
         },
         { $unwind: { path: '$smsData', preserveNullAndEmptyArrays: true } },
+        // A device event has no message, only the device in its payload
+        {
+          $addFields: {
+            deviceRef: { $ifNull: ['$smsData.device', '$payload.deviceId'] },
+          },
+        },
         {
           $lookup: {
             from: 'devices',
-            localField: 'smsData.device',
+            localField: 'deviceRef',
             foreignField: '_id',
             pipeline: [{ $project: NOTIFICATION_DEVICE_FIELDS }],
             as: 'deviceData',
@@ -353,10 +507,22 @@ export class WebhookService {
       },
     }
   }
-  async create({ user, createWebhookDto }) {
-    const { name, events, deliveryUrl, signingSecret } = createWebhookDto
+  async create({
+    user,
+    createWebhookDto,
+    createdByApiKey,
+    createdByClientKey,
+  }: {
+    user: any
+    createWebhookDto: any
+    createdByApiKey?: Types.ObjectId
+    createdByClientKey?: string
+  }) {
+    const { name, events, deliveryUrl, signingSecret, deviceIds } =
+      createWebhookDto
 
     this.validateDeliveryUrl(deliveryUrl)
+    this.refuseOwnApiUrl(deliveryUrl)
 
     // validate signing secret
     if (!signingSecret || signingSecret.length < 20) {
@@ -373,6 +539,8 @@ export class WebhookService {
     if (!events.every((event) => Object.values(WebhookEvent).includes(event))) {
       throw new HttpException('Invalid event type', HttpStatus.BAD_REQUEST)
     }
+
+    const subscriptionDeviceIds = await this.resolveDeviceIds(user, deviceIds)
 
     const webhookLimit = await this.getWebhookLimit(user._id)
     if (webhookLimit !== -1) {
@@ -403,12 +571,32 @@ export class WebhookService {
       events,
       deliveryUrl,
       signingSecret,
+      deviceIds: subscriptionDeviceIds,
+      ...(createdByApiKey && { createdByApiKey }),
+      ...(createdByClientKey && { createdByClientKey }),
     })
 
     return webhookSubscription
   }
 
-  async update({ user, webhookId, updateWebhookDto }) {
+  async update({
+    user,
+    webhookId,
+    updateWebhookDto,
+    callerClientKey,
+    beforeChange,
+  }: {
+    user: any
+    webhookId: string
+    updateWebhookDto: any
+    // The clientKey of the connected app that makes the change, if one does
+    callerClientKey?: string
+    // Checks the stored webhook this update writes over. It may return
+    // fields that must still hold when the change is saved.
+    beforeChange?: (
+      current: any,
+    ) => Promise<Record<string, unknown> | undefined>
+  }) {
     const webhookSubscription = await this.webhookSubscriptionModel.findOne({
       _id: webhookId,
       user: user._id,
@@ -417,6 +605,20 @@ export class WebhookService {
 
     if (!webhookSubscription) {
       throw new HttpException('Subscription not found', HttpStatus.NOT_FOUND)
+    }
+
+    const mustStillHold = await beforeChange?.(webhookSubscription)
+    if (mustStillHold) {
+      // Added to the save filter, so a concurrent change fails the save
+      webhookSubscription.$where = { ...mustStillHold }
+    }
+
+    const before = {
+      _id: webhookSubscription._id,
+      isActive: webhookSubscription.isActive,
+      deliveryUrl: webhookSubscription.deliveryUrl,
+      createdByClientKey: webhookSubscription.createdByClientKey,
+      appDeliveryUrl: webhookSubscription.appDeliveryUrl,
     }
 
     if (updateWebhookDto.hasOwnProperty('isActive')) {
@@ -438,6 +640,17 @@ export class WebhookService {
 
     if (updateWebhookDto.hasOwnProperty('deliveryUrl')) {
       this.validateDeliveryUrl(updateWebhookDto.deliveryUrl)
+      // The dashboard sends every field, so an address that did not change
+      // must not stop other edits
+      if (updateWebhookDto.deliveryUrl !== webhookSubscription.deliveryUrl) {
+        this.refuseOwnApiUrl(updateWebhookDto.deliveryUrl)
+        if (webhookSubscription.createdByClientKey) {
+          webhookSubscription.appDeliveryUrl ??= before.deliveryUrl
+          if (callerClientKey === webhookSubscription.createdByClientKey) {
+            webhookSubscription.appDeliveryUrl = undefined
+          }
+        }
+      }
       webhookSubscription.deliveryUrl = updateWebhookDto.deliveryUrl
     }
 
@@ -469,28 +682,175 @@ export class WebhookService {
       }
       webhookSubscription.events = updateWebhookDto.events
     }
-    await webhookSubscription.save()
+
+    // null or [] clears the limit. Ids already on the subscription are kept
+    // even if the device was removed, so other edits still save.
+    if (updateWebhookDto.hasOwnProperty('deviceIds')) {
+      webhookSubscription.deviceIds = await this.resolveDeviceIds(
+        user,
+        updateWebhookDto.deviceIds,
+        (webhookSubscription.deviceIds ?? []).map((id) => String(id)),
+      )
+    }
+    try {
+      await webhookSubscription.save()
+    } catch (error) {
+      // A filter miss is DocumentNotFoundError, or VersionError when an
+      // array change made the save versioned
+      if (
+        error instanceof mongoose.Error.DocumentNotFoundError ||
+        error instanceof mongoose.Error.VersionError
+      ) {
+        throw new HttpException(
+          'The subscription changed while this update was saved. Read it again and retry.',
+          HttpStatus.CONFLICT,
+        )
+      }
+      throw error
+    }
+
+    if (before.isActive === true && webhookSubscription.isActive !== true) {
+      this.tellZapierHookEnded(before, callerClientKey)
+    }
 
     return webhookSubscription
   }
 
-  async remove({ user, webhookId }) {
-    const result = await this.webhookSubscriptionModel.updateOne(
+  async remove({
+    user,
+    webhookId,
+    deliveryUrl,
+    callerClientKey,
+    beforeDelete,
+  }: {
+    user: { _id: any }
+    webhookId: string
+    // When set, a webhook that has another address by now is not deleted
+    deliveryUrl?: string
+    // The clientKey of the connected app that makes the delete, if one does
+    callerClientKey?: string
+    // Checks the stored webhook, and throws to refuse the delete
+    beforeDelete?: (current: any) => Promise<void>
+  }) {
+    if (beforeDelete) {
+      await beforeDelete(await this.findOne({ user, webhookId }))
+    }
+    const removed = await this.webhookSubscriptionModel.findOneAndUpdate(
       {
         _id: webhookId,
         user: user._id,
         deletedAt: null,
+        ...(deliveryUrl !== undefined && { deliveryUrl }),
       },
       {
         $set: { deletedAt: new Date(), isActive: false },
       },
+      { returnDocument: 'before' },
     )
 
-    if (result.matchedCount === 0) {
+    if (!removed) {
       throw new HttpException('Subscription not found', HttpStatus.NOT_FOUND)
     }
 
+    // A webhook that was off already ended for Zapier when it was turned off
+    if (removed.isActive === true) {
+      this.tellZapierHookEnded(removed, callerClientKey)
+    }
+
     return { success: true }
+  }
+
+  /**
+   * Queues the call that tells Zapier one of its webhooks ended here, so
+   * Zapier pauses the Zap. Skipped when Zapier ended it itself. Never throws
+   * and is never awaited: neither Zapier nor the queue may hold up a request.
+   */
+  private tellZapierHookEnded(
+    webhook: {
+      _id?: unknown
+      deliveryUrl?: string
+      createdByClientKey?: string
+      appDeliveryUrl?: string
+    },
+    callerClientKey?: string,
+  ): void {
+    if (callerClientKey === ZAPIER_CLIENT_KEY || !isZapierWebhook(webhook)) {
+      return
+    }
+    this.webhookQueueService
+      .addZapierHookEndedJob(String(webhook._id), webhook.deliveryUrl)
+      .catch((error) =>
+        console.error(
+          `Could not queue the end of Zapier webhook ${webhook._id}:`,
+          error?.message,
+        ),
+      )
+  }
+
+  /** One DELETE to the hook address, with no retry and no redirect. Never throws. */
+  async sendZapierHookEnded(
+    webhookId: string,
+    deliveryUrl: string,
+  ): Promise<void> {
+    if (!isZapierHookUrl(deliveryUrl)) return
+    try {
+      const response = await axios.delete(deliveryUrl, {
+        timeout: ZAPIER_HOOK_ENDED_TIMEOUT_MS,
+        // axios timeout only limits idle time, so cap the whole call
+        signal: AbortSignal.timeout(ZAPIER_HOOK_ENDED_TIMEOUT_MS),
+        responseType: 'stream',
+        maxRedirects: 0,
+        validateStatus: () => true,
+        proxy: false,
+        httpAgent: this.deliveryHttpAgent,
+        httpsAgent: this.deliveryHttpsAgent,
+      })
+      if (isReadable(response.data)) {
+        response.data.on('error', () => undefined)
+        response.data.destroy()
+      }
+      if (response.status >= 400) {
+        console.log(
+          `Zapier answered ${response.status} to the end of webhook ${webhookId}`,
+        )
+      }
+    } catch (error) {
+      console.log(
+        `Could not tell Zapier that webhook ${webhookId} ended: ${error?.message}`,
+      )
+    }
+  }
+
+  // Deletes a webhook after a 410 from an address that the app which added it
+  // also set. False when it stays. A webhook without createdByClientKey stays:
+  // nothing tells who set its address.
+  private async removeGoneAppWebhook(
+    webhook: WebhookSubscriptionDocument,
+  ): Promise<boolean> {
+    if (!webhook.createdByClientKey || isAppAddressChanged(webhook)) {
+      return false
+    }
+    try {
+      const result = await this.webhookSubscriptionModel.updateOne(
+        {
+          _id: webhook._id,
+          // The address may have changed since the delivery was sent
+          deliveryUrl: webhook.deliveryUrl,
+          deletedAt: null,
+        },
+        {
+          $set: { deletedAt: new Date(), isActive: false },
+          $push: { notes: { at: new Date(), text: GONE_NOTE } },
+        },
+      )
+      return result.matchedCount > 0
+    } catch (error) {
+      console.error(
+        `Could not delete webhook ${webhook._id} after a 410:`,
+        error?.message,
+      )
+      return false
+    }
   }
 
   private normalizeName(name?: string): string | undefined {
@@ -534,6 +894,16 @@ export class WebhookService {
     if (this.isPrivateOrLoopbackHost(parsed.hostname)) {
       throw new HttpException(
         'Delivery URL host is not allowed',
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+  }
+
+  // Only for a new address. Saved webhooks keep the checks made at delivery.
+  private refuseOwnApiUrl(deliveryUrl: string): void {
+    if (isOwnApiUrl(deliveryUrl)) {
+      throw new HttpException(
+        "This is textbee's own address. Enter the address of the app or tool that should receive your messages.",
         HttpStatus.BAD_REQUEST,
       )
     }
@@ -603,11 +973,21 @@ export class WebhookService {
       throw new HttpException('Invalid event type', HttpStatus.BAD_REQUEST)
     }
 
+    // sms.device is an id, or the device document when the caller populated it.
+    const smsDevice: any = sms.device
+    const smsDeviceId = smsDevice?._id ?? smsDevice
+
+    // A subscription limited to devices only matches messages from one of them.
     const webhookSubscriptions = await this.webhookSubscriptionModel.find({
       user: user._id,
       events: { $in: [event] },
       isActive: true,
       deletedAt: null,
+      $or: [
+        { deviceIds: { $exists: false } },
+        { deviceIds: { $size: 0 } },
+        ...(smsDeviceId ? [{ deviceIds: smsDeviceId }] : []),
+      ],
     })
 
     if (webhookSubscriptions.length === 0) {
@@ -671,6 +1051,8 @@ export class WebhookService {
       webhookSubscriptionId: subscription._id,
       webhookEvent: event,
       idempotencyKey,
+      // Absent on messages stored before the field existed
+      ...(sms.contactNumber && { contactNumber: sms.contactNumber }),
     }
 
     switch (event) {
@@ -738,13 +1120,105 @@ export class WebhookService {
       payload.simUsed = simUsed
     }
 
-    const webhookNotification = await this.webhookNotificationModel.create({
-      webhookSubscription: subscription._id,
+    await this.storeAndEnqueue({
+      subscription,
       event,
       payload,
       sms,
       idempotencyKey,
       deliveryUrl: deliveryUrlSnapshot,
+    })
+  }
+
+  /**
+   * DEVICE_OFFLINE or DEVICE_ONLINE to every active subscription of the
+   * account that asked for it. A subscription limited to devices gets the
+   * events of those devices only. Answers how many deliveries were stored
+   * and queued.
+   */
+  async deliverDeviceEvent({
+    userId,
+    event,
+    deviceId,
+    deviceName,
+    lastHeartbeat,
+    offlineSince,
+    occurredAt,
+  }: {
+    userId: Types.ObjectId
+    event: WebhookEvent.DEVICE_OFFLINE | WebhookEvent.DEVICE_ONLINE
+    deviceId: Types.ObjectId
+    deviceName: string
+    lastHeartbeat: Date | null
+    offlineSince: Date
+    occurredAt: Date
+  }): Promise<number> {
+    const subscriptions = await this.webhookSubscriptionModel.find({
+      user: userId as any,
+      events: { $in: [event] },
+      isActive: true,
+      deletedAt: null,
+      $or: [
+        { deviceIds: { $exists: false } },
+        { deviceIds: { $size: 0 } },
+        { deviceIds: { $in: [deviceId] } },
+      ],
+    })
+
+    const results = await Promise.allSettled(
+      subscriptions.map((subscription) => {
+        const idempotencyKey = crypto.randomUUID()
+        return this.storeAndEnqueue({
+          subscription,
+          event,
+          payload: deviceEventPayload({
+            event,
+            deviceId,
+            deviceName,
+            lastHeartbeat,
+            offlineSince,
+            occurredAt,
+            webhookSubscriptionId: subscription._id,
+            idempotencyKey,
+          }),
+          idempotencyKey,
+          deliveryUrl: subscription.deliveryUrl,
+        })
+      }),
+    )
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.log(
+          `Failed to fan-out webhook notification for user ${userId}, event ${event}:`,
+          result.reason,
+        )
+      }
+    }
+    return results.filter((result) => result.status === 'fulfilled').length
+  }
+
+  private async storeAndEnqueue({
+    subscription,
+    event,
+    payload,
+    sms,
+    idempotencyKey,
+    deliveryUrl,
+  }: {
+    subscription: WebhookSubscriptionDocument
+    event: WebhookEvent
+    payload: Record<string, any>
+    sms?: SMS
+    idempotencyKey: string
+    deliveryUrl: string
+  }) {
+    const webhookNotification = await this.webhookNotificationModel.create({
+      webhookSubscription: subscription._id,
+      event,
+      payload,
+      ...(sms && { sms }),
+      idempotencyKey,
+      deliveryUrl,
     })
 
     try {
@@ -842,6 +1316,10 @@ export class WebhookService {
       Math.max(10000, parseInt(process.env.WEBHOOK_DELIVERY_TIMEOUT_MS ?? '30000', 10) || 30000),
     )
 
+    // axios timeout only limits idle time, so cap the whole attempt, body read included.
+    const deadline = AbortSignal.timeout(deliveryTimeoutMs)
+    const timeoutMessage = `timeout of ${deliveryTimeoutMs}ms exceeded`
+
     try {
       // IP-literal hosts skip the agent lookup, so re-check them here.
       this.validateDeliveryUrl(deliveryUrl)
@@ -856,6 +1334,9 @@ export class WebhookService {
         // Send the signed string as is, without re-serializing it.
         transformRequest: [(data) => data],
         timeout: deliveryTimeoutMs,
+        signal: deadline,
+        // Stream the body so only its first bytes are read, never the whole of it.
+        responseType: 'stream',
         maxRedirects: 5,
         // Redirects to IP literals skip the agent lookup, so check each hop here.
         beforeRedirect: (options: { hostname?: string }) => {
@@ -869,9 +1350,13 @@ export class WebhookService {
       })
 
       httpStatusCode = response.status
-      responseBody = typeof response.data === 'string' 
-        ? response.data.substring(0, 1000)
-        : JSON.stringify(response.data).substring(0, 1000)
+      // The receiver accepted the event, so a body that fails to arrive stores as empty.
+      responseBody = await responseBodyText(
+        response.data,
+        deadline,
+        timeoutMessage,
+        false,
+      ).catch(() => '')
 
       webhookNotification.deliveryAttemptCount += 1
       webhookNotification.lastDeliveryAttemptAt = now
@@ -891,15 +1376,24 @@ export class WebhookService {
         },
       )
     } catch (e) {
+      const errorMessage =
+        !e.response && deadline.aborted && axios.isCancel(e)
+          ? timeoutMessage
+          : e.message
       // Classify error type
       if (e.response?.status) {
         httpStatusCode = e.response.status
-        responseBody = typeof e.response.data === 'string'
-          ? e.response.data.substring(0, 1000)
-          : JSON.stringify(e.response.data || {}).substring(0, 1000)
+        // The status decides the outcome, so a body that fails to arrive stores as empty.
+        responseBody = await responseBodyText(
+          e.response.data,
+          deadline,
+          timeoutMessage,
+          true,
+        ).catch(() => '')
 
-        // 3xx (redirect not followed) and 4xx are non-retryable, 5xx are retryable
-        if (e.response.status < 500) {
+        // 3xx (redirect not followed) and 4xx are non-retryable, except 429
+        // (too many requests). 5xx are retryable.
+        if (e.response.status < 500 && e.response.status !== 429) {
           errorType = 'non-retryable'
         } else {
           errorType = 'retryable'
@@ -907,7 +1401,7 @@ export class WebhookService {
       } else {
         // Network/timeout errors are retryable
         errorType = 'retryable'
-        responseBody = e.message?.substring(0, 1000)
+        responseBody = errorMessage?.substring(0, 1000)
       }
 
       webhookNotification.deliveryAttemptCount += 1
@@ -916,17 +1410,22 @@ export class WebhookService {
       webhookNotification.responseBody = responseBody
       webhookNotification.errorType = errorType
 
-      // For 4xx errors, mark as abandoned after 3rd attempt
-      if (errorType === 'non-retryable' && webhookNotification.deliveryAttemptCount >= 3) {
-        webhookNotification.deliveryAttemptAbortedAt = now
-        webhookNotification.nextDeliveryAttemptAt = undefined
-      } else if (webhookNotification.deliveryAttemptCount < 10) {
-        // Retryable errors, and 4xx before the 3rd attempt, schedule the next attempt
+      // 410 from an address that a connected app set means the app is done
+      // with the webhook: no retry.
+      const gone =
+        httpStatusCode === 410 &&
+        (await this.removeGoneAppWebhook(webhookSubscription))
+      const maxAttempts =
+        errorType === 'non-retryable'
+          ? MAX_REFUSED_ATTEMPTS
+          : httpStatusCode === 429
+            ? MAX_RATE_LIMITED_ATTEMPTS
+            : MAX_DELIVERY_ATTEMPTS
+      if (!gone && webhookNotification.deliveryAttemptCount < maxAttempts) {
         webhookNotification.nextDeliveryAttemptAt = this.getNextDeliveryAttemptAt(
           webhookNotification.deliveryAttemptCount,
         )
       } else {
-        // Max attempts reached
         webhookNotification.deliveryAttemptAbortedAt = now
         webhookNotification.nextDeliveryAttemptAt = undefined
       }
@@ -942,7 +1441,7 @@ export class WebhookService {
       )
 
       console.log(
-        `Failed to deliver webhook notification: ID ${webhookNotification._id}, status code: ${httpStatusCode}, error type: ${errorType}, message: ${e.message}`,
+        `Failed to deliver webhook notification: ID ${webhookNotification._id}, status code: ${httpStatusCode}, error type: ${errorType}, message: ${errorMessage}`,
       )
     }
   }
@@ -986,14 +1485,26 @@ export class WebhookService {
     const now = new Date()
     const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000)
     const oneMonthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+    const pendingFilter = {
+      deliveredAt: null,
+      deliveryAttemptCount: { $lt: 10 },
+      deliveryAttemptAbortedAt: null,
+      $or: [
+        { nextDeliveryAttemptAt: { $lte: fiveMinutesAgo } },
+        // A lost first job never sets a retry date. Allow the initial job five
+        // minutes to reach a worker before recovering it from the database.
+        {
+          nextDeliveryAttemptAt: null,
+          deliveryAttemptCount: 0,
+          createdAt: { $lte: fiveMinutesAgo },
+        },
+      ],
+    }
 
     // Mark notifications older than one month as aborted so they are no longer retried
     await this.webhookNotificationModel.updateMany(
       {
-        nextDeliveryAttemptAt: { $lte: fiveMinutesAgo },
-        deliveredAt: null,
-        deliveryAttemptCount: { $lt: 10 },
-        deliveryAttemptAbortedAt: null,
+        ...pendingFilter,
         createdAt: { $lt: oneMonthAgo },
       },
       { $set: { deliveryAttemptAbortedAt: now } },
@@ -1001,10 +1512,7 @@ export class WebhookService {
 
     const notifications = await this.webhookNotificationModel
       .find({
-        nextDeliveryAttemptAt: { $lte: fiveMinutesAgo },
-        deliveredAt: null,
-        deliveryAttemptCount: { $lt: 10 },
-        deliveryAttemptAbortedAt: null,
+        ...pendingFilter,
         createdAt: { $gte: oneMonthAgo },
       })
       .sort({ nextDeliveryAttemptAt: 1 })
@@ -1151,7 +1659,7 @@ export class WebhookService {
       deletedAt: null,
     })
 
-    const ctaUrlBase = process.env.FRONTEND_URL || 'https://app.textbee.dev'
+    const ctaUrlBase = appPublicUrl()
     const disabledInThisRun: {
       subscriptionId: string
       deliveryUrl: string
@@ -1193,6 +1701,7 @@ export class WebhookService {
       if (result.modifiedCount === 0) {
         continue
       }
+      this.tellZapierHookEnded(subscription)
 
       const user = await this.usersService.findOne({
         _id: subscription.user,
@@ -1223,29 +1732,38 @@ export class WebhookService {
         continue
       }
 
+      const isZapier = isZapierWebhook(subscription)
       try {
         await this.mailService.sendEmailFromTemplate({
           to: user.email,
-          subject: 'Your webhook was paused – textbee',
+          subject: 'Your webhook was paused: textbee',
           template: 'webhook-subscription-disabled',
           context: {
             name: firstName(user.name),
             title: 'Your webhook was paused',
+            preheader: isZapier
+              ? 'Repeated delivery failures, so we turned it off. Check the Zap in Zapier.'
+              : 'Repeated delivery failures, so we turned it off. Re-enable it when the endpoint is fixed.',
             subscriptionName: subscription.name ?? '',
-            deliveryUrl: subscription.deliveryUrl ?? '',
+            deliveryHost: deliveryHost(subscription.deliveryUrl),
+            isN8nTest: isN8nTestUrl(subscription.deliveryUrl),
+            isOwnApi: isOwnApiUrl(subscription.deliveryUrl),
+            isZapier,
             failureCount,
             successCount,
             totalAttempts,
             failureRatePercent,
             lookbackDays,
-            ctaUrl: `${ctaUrlBase}/dashboard/account`,
-            ctaLabel: 'Re-enable in dashboard',
+            ctaUrl: isZapier
+              ? ZAPIER_ZAPS_URL
+              : `${ctaUrlBase}/dashboard/webhooks`,
+            ctaLabel: isZapier ? 'Open your Zaps' : 'Re-enable in dashboard',
           },
         }, {
           userId: user._id,
           category: 'webhook',
           meta: { webhookSubscriptionId: subscription._id },
-          redactContextKeys: ['deliveryUrl'],
+          redactContextKeys: ['deliveryHost'],
         })
       } catch (e) {
         console.log(
@@ -1261,7 +1779,7 @@ export class WebhookService {
       try {
         await this.mailService.sendEmailFromTemplate({
           to: adminEmail,
-          subject: `Webhook auto-disable: ${disabledInThisRun.length} subscription(s) – ${runAt.slice(0, 10)}`,
+          subject: `Webhook auto-disable: ${disabledInThisRun.length} subscription(s), ${runAt.slice(0, 10)}`,
           template: 'webhook-auto-disable-admin-summary',
           context: {
             title: 'Webhook auto-disable summary',
@@ -1269,7 +1787,7 @@ export class WebhookService {
             count: disabledInThisRun.length,
             rows: disabledInThisRun.map((d) => ({
               id: d.subscriptionId,
-              deliveryUrl: redactDeliveryUrl(d.deliveryUrl),
+              deliveryHost: deliveryHost(d.deliveryUrl),
               failed: d.failureCount,
               total: d.totalAttempts,
               failureRate: d.failureRatePercent,

@@ -322,4 +322,128 @@ describe('CheckoutPromotionService', () => {
     expect(await service.getLivePromotion(during)).toBeNull()
     expect(get).not.toHaveBeenCalled()
   })
+
+  describe('for a caller that cannot wait', () => {
+    const open = { ends_at: null, starts_at: null }
+    const setup = () => {
+      jest.useFakeTimers({ now: new Date('2030-03-10T00:00:00Z') })
+      process.env.POLAR_DEFAULT_DISCOUNT_ID = 'disc_env'
+      const get = jest.fn()
+      return { get, service: build(settingWith(null), get) }
+    }
+    const slow = (get: jest.Mock) =>
+      get.mockImplementation(() => new Promise(() => undefined))
+    const ask = async (service: CheckoutPromotionService) => {
+      const answer = service.getLivePromotionWithin(300).catch(() => 'unknown')
+      await jest.advanceTimersByTimeAsync(300)
+      return answer
+    }
+
+    it('gives a quick answer as it is', async () => {
+      const { get, service } = setup()
+      get.mockResolvedValue(discount(open))
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+    })
+
+    it('has none when the lookup says so', async () => {
+      const { get, service } = setup()
+      delete process.env.POLAR_DEFAULT_DISCOUNT_ID
+      expect(await ask(service)).toBeNull()
+      expect(get).not.toHaveBeenCalled()
+    })
+
+    it('does not know while the first lookup is slow', async () => {
+      const { get, service } = setup()
+      slow(get)
+      expect(await ask(service)).toBe('unknown')
+    })
+
+    it('does not know after a failed lookup, and other callers get none', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const { get, service } = setup()
+      get.mockRejectedValue(new Error('timeout'))
+
+      expect(await ask(service)).toBe('unknown')
+      expect(await service.getLivePromotion()).toBeNull()
+      expect(get).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not know when the billing setting cannot be read', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      jest.useFakeTimers({ now: new Date('2030-03-10T00:00:00Z') })
+      const lean = jest.fn().mockRejectedValue(new Error('db'))
+      const service = build({ findOne: jest.fn(() => ({ lean })) }, jest.fn())
+
+      expect(await ask(service)).toBe('unknown')
+    })
+
+    it('promises nothing after a failed lookup, as a checkout gives nothing', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const { get, service } = setup()
+      get.mockResolvedValue(discount(open))
+      await ask(service)
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      get.mockRejectedValue(new Error('timeout'))
+      expect(await ask(service)).toBe('unknown')
+      expect(await service.getLivePromotion()).toBeNull()
+
+      // The same while the failure is cached, then the next lookup counts.
+      expect(await ask(service)).toBe('unknown')
+      expect(get).toHaveBeenCalledTimes(2)
+      await jest.advanceTimersByTimeAsync(60_000)
+      get.mockResolvedValue(discount(open))
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+    })
+
+    it('forgets the last known promotion after a failed lookup', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const { get, service } = setup()
+      get.mockResolvedValue(discount(open))
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      get.mockRejectedValue(new Error('timeout'))
+      expect(await ask(service)).toBe('unknown')
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      slow(get)
+      expect(await ask(service)).toBe('unknown')
+      expect(get).toHaveBeenCalledTimes(3)
+    })
+
+    it('uses the last known promotion while the lookup is slow', async () => {
+      const { get, service } = setup()
+      get.mockResolvedValue(discount(open))
+      await ask(service)
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      slow(get)
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+      expect(get).toHaveBeenCalledTimes(2)
+    })
+
+    it('drops the last known promotion after its end', async () => {
+      const { get, service } = setup()
+      get.mockResolvedValue(
+        discount({ ...open, ends_at: '2030-03-10T00:00:30Z' }),
+      )
+      expect(await ask(service)).not.toBeNull()
+
+      await jest.advanceTimersByTimeAsync(60_000)
+      slow(get)
+      expect(await ask(service)).toBe('unknown')
+    })
+
+    it('lets the slow lookup finish for the next caller', async () => {
+      const { get, service } = setup()
+      let finish: (value: unknown) => void
+      get.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+      expect(await ask(service)).toBe('unknown')
+
+      finish(discount(open))
+      expect(await ask(service)).toEqual({ discount: discount(open) })
+      expect(get).toHaveBeenCalledTimes(1)
+    })
+  })
 })

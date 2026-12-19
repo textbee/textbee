@@ -13,9 +13,6 @@ import com.vernu.sms.AppConstants
 
 // Shared help for a missing SMS permission, including Android 15 restricted settings
 object SmsPermissionHelp {
-    const val GUIDE_URL =
-        "https://textbee.dev/blog/android-15-send-sms-permission-guide?utm_source=android&utm_medium=app&utm_campaign=sms_permission"
-
     private const val MENU_STEP =
         "Tap the menu (⋮) in the top right and choose Allow restricted settings. Confirm with your PIN or fingerprint. If the menu is not there, skip this step."
 
@@ -29,6 +26,9 @@ object SmsPermissionHelp {
     )
 
     fun intro(restricted: Boolean = needsRestrictedSettings): String =
+        ChannelLinks.restrictedSettingsIntro?.takeIf { restricted } ?: sharedIntro(restricted)
+
+    private fun sharedIntro(restricted: Boolean): String =
         if (restricted) "Android can lock SMS for apps installed outside the Play Store until you allow restricted settings."
         else "Android does not ask again after a denial. Allow SMS in the app settings."
 
@@ -53,7 +53,8 @@ object SmsPermissionHelp {
     }
 
     fun openGuide(context: Context) {
-        start(context, Intent(Intent.ACTION_VIEW, Uri.parse(GUIDE_URL)))
+        val url = ChannelLinks.smsPermissionGuide ?: return
+        start(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
     // Tells the server right away, so the dashboard warning clears without waiting for the next heartbeat

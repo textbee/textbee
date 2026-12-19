@@ -22,6 +22,7 @@ import {
 } from '@nestjs/swagger'
 import {
   BillingNotificationDTO,
+  BillingUsageResponseDTO,
   ChangePlanInputDTO,
   ChangePlanResponseDTO,
   CheckoutInputDTO,
@@ -31,6 +32,7 @@ import {
   PlansResponseDTO,
 } from './billing.dto'
 import { BillingNotificationsService } from './billing-notifications.service'
+import { BillingUsageService } from './billing-usage.service'
 
 const UNAUTHORIZED_RESPONSE = {
   status: 401,
@@ -43,6 +45,7 @@ export class BillingController {
   constructor(
     private billingService: BillingService,
     private billingNotifications: BillingNotificationsService,
+    private billingUsage: BillingUsageService,
   ) {}
 
   @ApiOperation({
@@ -76,6 +79,25 @@ export class BillingController {
   @ApiSecurity('x-api-key')
   async getCurrentSubscription(@Request() req: any) {
     return this.billingService.getCurrentSubscription(req.user)
+  }
+
+  @ApiOperation({
+    summary: 'Get plan limits and usage',
+    description:
+      'The plan in force, its message, device and webhook limits, what is used and left today and in the billing period, and the renewal or end date. -1 means unlimited. Message counts include sent and received messages. Accounts without a paid plan get the free one.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Plan and usage.',
+    type: BillingUsageResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @Get('usage')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiSecurity('x-api-key')
+  async getUsage(@Request() req: any): Promise<BillingUsageResponseDTO> {
+    return this.billingUsage.getUsage(req.user)
   }
 
   @ApiOperation({

@@ -50,6 +50,25 @@ const sms_sent_failed = {
   webhookEvent: 'MESSAGE_FAILED',
 }
 
+const device_offline_payload = {
+  webhookEvent: 'DEVICE_OFFLINE',
+  event: 'DEVICE_OFFLINE',
+  deviceId: 'deviceId',
+  deviceName: 'Office device',
+  lastHeartbeat: '2025-10-05T11:00:00.000Z',
+  offlineSince: '2025-10-05T11:00:00.000Z',
+  occurredAt: '2025-10-05T13:05:00.000Z',
+  webhookSubscriptionId: 'webhookSubscriptionId',
+}
+
+const device_online_payload = {
+  ...device_offline_payload,
+  webhookEvent: 'DEVICE_ONLINE',
+  event: 'DEVICE_ONLINE',
+  lastHeartbeat: '2025-10-05T14:10:00.000Z',
+  occurredAt: '2025-10-05T14:10:00.000Z',
+}
+
 const VERIFICATION_CODE = `
 // Node.js (Express). Verify against the raw request body, not re-serialized JSON.
 const crypto = require('crypto');
@@ -138,10 +157,24 @@ export function WebhookDocs() {
               <li>Process the request within 10 seconds</li>
             </ul>
             <p className='mt-2'>
-              If we don&apos;t receive a successful response, we&apos;ll retry the
-              delivery at increasing intervals: 3 minutes, 5 minutes, 30 minutes,
-              1 hour, 6 hours, 1 day, 3 days, 7 days, 30 days.
+              If we don&apos;t receive a successful response, we retry the
+              delivery. The waits between attempts are 3 minutes, 5 minutes,
+              30 minutes, 1 hour, 6 hours, 1 day, 3 days and 7 days. The answer
+              of your endpoint decides when we stop:
             </p>
+            <ul className='list-disc pl-6 space-y-1'>
+              <li>
+                5XX, a timeout or a network error: after 9 attempts, about 11
+                days
+              </li>
+              <li>429: after 7 attempts, about a day</li>
+              <li>Any other 4XX, or a 3XX: after 3 attempts</li>
+              <li>
+                410 on a webhook that a connected app added: at once, and we
+                delete the webhook. If you changed its URL, 410 counts as any
+                other 4XX.
+              </li>
+            </ul>
           </div>
         </AccordionContent>
       </AccordionItem>
@@ -190,11 +223,13 @@ export function WebhookDocs() {
                 <h4 className='text-sm font-medium'>Sample Payload</h4>
                 <Tabs defaultValue='message_received'>
 
-                <TabsList>
+                <TabsList className='h-auto flex-wrap'>
                   <TabsTrigger value='message_received'>Message Received</TabsTrigger>
                   <TabsTrigger value='message_sent'>Message Sent</TabsTrigger>
                   <TabsTrigger value='message_delivered'>Message Delivered</TabsTrigger>
                   <TabsTrigger value='message_failed'>Message Failed</TabsTrigger>
+                  <TabsTrigger value='device_offline'>Device Offline</TabsTrigger>
+                  <TabsTrigger value='device_online'>Device Online</TabsTrigger>
                 </TabsList>
                 <TabsContent value='message_received'>
                   <Code>{JSON.stringify(message_received_payload, null, 2)}</Code>
@@ -208,7 +243,21 @@ export function WebhookDocs() {
                 <TabsContent value='message_failed'>
                   <Code>{JSON.stringify(sms_sent_failed, null, 2)}</Code>
                 </TabsContent>
+                <TabsContent value='device_offline'>
+                  <Code>{JSON.stringify(device_offline_payload, null, 2)}</Code>
+                </TabsContent>
+                <TabsContent value='device_online'>
+                  <Code>{JSON.stringify(device_online_payload, null, 2)}</Code>
+                </TabsContent>
                 </Tabs>
+                <p className='text-xs text-muted-foreground'>
+                  <code>DEVICE_ONLINE</code> does not follow every{' '}
+                  <code>DEVICE_OFFLINE</code>. It does not come when the
+                  offline alerts of the device are turned off, when the device
+                  is turned off or deleted, or when device alerts or their
+                  back-online message are off. Read <code>lastHeartbeat</code>{' '}
+                  in the device list to see whether a device reports again.
+                </p>
                 <p className='text-xs text-muted-foreground'>
                   Any event can also include <code>simUsed</code>, the SIM
                   that sent or received the message, for example{' '}

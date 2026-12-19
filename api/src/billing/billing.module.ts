@@ -21,7 +21,20 @@ import { SentEmail, SentEmailSchema } from '../mail/schemas/sent-email.schema'
 import { BullModule } from '@nestjs/bull'
 import { BillingNotificationsProcessor } from './queue/billing-notifications.processor'
 import { BillingSetting, BillingSettingSchema } from './schemas/billing-setting.schema'
+import {
+  NotificationSettings,
+  NotificationSettingsSchema,
+} from '../notifications/schemas/notification-settings.schema'
 import { CheckoutPromotionService } from './checkout-promotion.service'
+import { BillingUsageService } from './billing-usage.service'
+import {
+  WebhookSubscription,
+  WebhookSubscriptionSchema,
+} from '../webhook/schemas/webhook-subscription.schema'
+import {
+  MessageTemplate,
+  MessageTemplateSchema,
+} from '../gateway/templates/message-template.schema'
 
 @Module({
   imports: [
@@ -48,6 +61,10 @@ import { CheckoutPromotionService } from './checkout-promotion.service'
       { name: SMS.name, schema: SMSSchema },
       { name: SentEmail.name, schema: SentEmailSchema },
       { name: BillingSetting.name, schema: BillingSettingSchema },
+      { name: WebhookSubscription.name, schema: WebhookSubscriptionSchema },
+      { name: MessageTemplate.name, schema: MessageTemplateSchema },
+      // Read to store the notice group of a checkout.
+      { name: NotificationSettings.name, schema: NotificationSettingsSchema },
     ]),
     forwardRef(() => AuthModule),
     forwardRef(() => UsersModule),
@@ -60,7 +77,12 @@ import { CheckoutPromotionService } from './checkout-promotion.service'
     BillingNotificationsService,
     BillingNotificationsProcessor,
     CheckoutPromotionService,
+    BillingUsageService,
   ],
-  exports: [BillingService, BillingNotificationsService],
+  exports: [
+    BillingService,
+    BillingNotificationsService,
+    CheckoutPromotionService,
+  ],
 })
 export class BillingModule {}

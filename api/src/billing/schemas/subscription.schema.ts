@@ -77,6 +77,10 @@ export class Subscription {
   @Prop({ type: Number })
   customWebhookLimit?: number
 
+  // no default on purpose: absent means "no override", fall back to plan.templateLimit
+  @Prop({ type: Number })
+  customTemplateLimit?: number
+
   // Start of the current payment retry period; cleared once payment succeeds.
   @Prop({ type: Date })
   pastDueAt?: Date

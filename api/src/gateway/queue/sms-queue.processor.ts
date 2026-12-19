@@ -3,18 +3,22 @@ import { InjectModel } from '@nestjs/mongoose'
 import { Job } from 'bull'
 import { Model } from 'mongoose'
 import * as firebaseAdmin from 'firebase-admin'
-import { Device } from '../schemas/device.schema'
+import { Device, turnedOffByAccount } from '../schemas/device.schema'
 import { SMS } from '../schemas/sms.schema'
 import { UsersService } from '../../users/users.service'
 import { WebhookService } from '../../webhook/webhook.service'
 import { WebhookEvent } from '../../webhook/webhook-event.enum'
-import { Logger } from '@nestjs/common'
+import { Logger, Optional } from '@nestjs/common'
 import {
   FCM_SEND_SKIPPED_ERROR_CODE,
   shouldSkipFcmSend,
   skippedBatchResponse,
 } from '../fcm-send-skip'
-import { errorHistoryAppend, literalSetStage } from '../error-history'
+import {
+  DISPATCH_FAILED_ERROR_CODE,
+  errorHistoryAppend,
+  literalSetStage,
+} from '../error-history'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
 import {
   FCM_SEND_TIMEOUT_ERROR_CODE,
@@ -39,6 +43,8 @@ import {
   releaseDispatchUpdate,
   resolveSendDelaySeconds,
 } from './dispatch-pacing'
+import { BulkWaveControl } from '../bulk-jobs/bulk-wave-control'
+import { PARKED, UNPARK_RUN, UNSENT, WAVE_RUN } from '../bulk-jobs/bulk-sms-state'
 
 function getFcmErrorCode(error: { code?: string; message?: string } | null): string {
   if (!error?.code) return 'FCM_DELIVERY_FAILED'
@@ -135,6 +141,7 @@ export class SmsQueueProcessor {
     private webhookService: WebhookService,
     private usersService: UsersService,
     private batchStatus: SmsBatchStatusService,
+    @Optional() private bulkWaves?: BulkWaveControl,
   ) {}
 
   @Process({
@@ -146,6 +153,19 @@ export class SmsQueueProcessor {
     const { deviceId, smsBatchId } = job.data
     let pushHandedOff = false
 
+    // A bulk job wave obeys the job's pause and cancel first
+    if (job.data?.bulkJobId && this.bulkWaves) {
+      const outcome = await this.bulkWaves.apply(job.data)
+      if (outcome !== 'send') {
+        await this.releaseDeviceBacklog(
+          job,
+          null,
+          job.data.fcmMessages?.length ?? 0,
+        )
+        return { successCount: 0, failureCount: 0, responses: [] }
+      }
+    }
+
     const device = await this.deviceModel
       .findById(deviceId)
       .populate('user')
@@ -155,8 +175,29 @@ export class SmsQueueProcessor {
         `Device or user not found for deviceId ${deviceId}, webhooks will be skipped`,
       )
     }
+    if (device?.enabled === false && turnedOffByAccount(device)) {
+      return this.failForOffDevice(job)
+    }
     let fcmMessages = withCurrentToken(job.data.fcmMessages, deviceId, device?.fcmToken)
     const ownership = pushOwnershipEnabled()
+    // Push ownership takes rows below. Without it, a bulk wave still takes
+    // only rows that are pending and no other wave took, so a cancelled row
+    // or one a repeated wave carries is never pushed.
+    if (job.data?.bulkJobId && !ownership) {
+      const queuedCount = fcmMessages.length
+      try {
+        fcmMessages = await this.takeBulkRows(job.data.bulkJobId, fcmMessages)
+      } catch (error) {
+        // Nothing was pushed: give back the wave's device time
+        await this.releaseDeviceBacklog(job, device, queuedCount)
+        throw error
+      }
+      await this.releaseDeviceBacklog(job, device, queuedCount - fcmMessages.length)
+      if (fcmMessages.length === 0) {
+        await this.batchStatus.refresh([smsBatchId])
+        return { successCount: 0, failureCount: 0, responses: [] }
+      }
+    }
     const canClaim = ownership && deviceCanClaim(device as any)
     let leasedSmsIds = new Set<string>()
     // Writes after the push touch only rows this run still holds. A row a
@@ -175,6 +216,7 @@ export class SmsQueueProcessor {
           'metadata.pushJob': taken.token,
           status: { $in: ['pending', 'unknown'] },
         }
+        if (job.data?.bulkJobId) await this.clearParked(fcmMessages)
         // Rows another run or a claim already has are not pushed here
         await this.releaseDeviceBacklog(job, device, queuedCount - fcmMessages.length)
         if (fcmMessages.length === 0) {
@@ -506,9 +548,74 @@ export class SmsQueueProcessor {
     }
   }
 
+  // The account turned the device off after this job was queued. Its messages
+  // fail, as the turn-off says, and nothing goes to the phone's old token.
+  private async failForOffDevice(job: Job<any>) {
+    const failedAt = new Date()
+    const errorMessage = 'Device disconnected'
+    await this.smsModel.updateMany(
+      {
+        _id: { $in: job.data.fcmMessages.map(smsIdOf).filter(Boolean) } as any,
+        status: 'pending',
+      },
+      [
+        literalSetStage({
+          status: 'failed',
+          failedAt,
+          errorCode: DISPATCH_FAILED_ERROR_CODE,
+          errorMessage,
+        }),
+        errorHistoryAppend(
+          { code: DISPATCH_FAILED_ERROR_CODE, message: errorMessage, source: 'server' },
+          failedAt,
+        ),
+      ].filter(Boolean),
+      { updatePipeline: true },
+    )
+    await this.batchStatus.refresh([job.data.smsBatchId])
+    return { successCount: 0, failureCount: 0, responses: [] }
+  }
+
   // Marks the rows this run will push. A run that repeats finds them marked
   // and pushes nothing. Rows for a claiming build get a short-lived push and,
   // in the same write, the time from which the phone may claim them.
+  // A failure before the push parks the rows this run took, so a later
+  // wave can still send them.
+  private async takeBulkRows(bulkJobId: string, fcmMessages: any[]): Promise<any[]> {
+    const ids = fcmMessages.map(smsIdOf).filter(Boolean) as string[]
+    const token = newRunToken()
+    try {
+      await this.smsModel.updateMany(
+        { _id: { $in: ids } as any, ...UNSENT } as any,
+        { $set: { [WAVE_RUN]: token } },
+      )
+      const won = await this.smsModel
+        .find({ _id: { $in: ids } as any, [WAVE_RUN]: token } as any)
+        .select('_id')
+        .lean()
+      const wonIds = new Set(won.map((row) => String(row._id)))
+      const taken = fcmMessages.filter((message) => wonIds.has(smsIdOf(message) ?? ''))
+      await this.clearParked(taken)
+      return taken
+    } catch (error) {
+      await this.bulkWaves
+        ?.returnRows(bulkJobId, ids, token)
+        .catch((e) => this.logger.warn(`Bulk wave rows not returned: ${e?.message}`))
+      throw error
+    }
+  }
+
+  // A parked row this wave pushes is parked no longer, and its far due time
+  // must not hide it from the sweep
+  private async clearParked(fcmMessages: any[]): Promise<void> {
+    const ids = fcmMessages.map(smsIdOf).filter(Boolean)
+    if (ids.length === 0) return
+    await this.smsModel.updateMany(
+      { _id: { $in: ids } as any, [PARKED]: true } as any,
+      { $unset: { [PARKED]: 1, [UNPARK_RUN]: 1, dispatchDueAt: 1 } },
+    )
+  }
+
   private async takeRows(
     fcmMessages: any[],
     device: any,

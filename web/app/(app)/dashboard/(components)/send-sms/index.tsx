@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -39,11 +40,25 @@ import {
   useDevices,
   useSendSms,
   useSmsPermissionFastPoll,
+  type MessageTemplate,
+  type SendSmsPayload,
 } from '@/lib/api'
 import { smsPermissionGuideUrl } from '@/config/external-links'
-import { getSegmentInfo } from '@/lib/sms'
+import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import RecipientInput from './recipient-input'
 import { SimPicker } from '../sim-picker'
+import {
+  extractTemplateVariables,
+  renderTemplate,
+  variableDefaults,
+} from '../bulk-send/bulk-csv'
+import TemplatePicker from '../templates/template-picker'
+import SaveAsTemplateButton from '../templates/save-as-template-button'
+
+// Same cap as the message box
+const MAX_MESSAGE_LENGTH = 1600
+// Most values POST /gateway/send-sms takes in variables
+const MAX_SENT_VARIABLES = 100
 
 export default function SendSms() {
   // Typed hook rather than a raw useQuery(['devices']) reading devices.data:
@@ -60,7 +75,10 @@ export default function SendSms() {
   const { start: startFastPoll, sendFailedForPermission } =
     useSmsPermissionFastPoll()
   // Kept so "Send again" can resubmit after the form resets.
-  const [lastSent, setLastSent] = useState<SendSmsFormData | null>(null)
+  const [lastSent, setLastSent] = useState<SendSmsPayload | null>(null)
+  // The template last copied into the message, and its variable values
+  const [picked, setPicked] = useState<MessageTemplate | null>(null)
+  const [vars, setVars] = useState<Record<string, string>>({})
 
   const {
     control,
@@ -100,25 +118,60 @@ export default function SendSms() {
 
   const selectedDevice = devices?.find((d) => d._id === selectedDeviceId)
 
-  const segments = getSegmentInfo(message)
+  // One input per variable, only for text that came from a template
+  const variables = picked ? extractTemplateVariables(message) : []
+  const defaults = variables.length ? variableDefaults(message) : {}
+  // Template text is always filled in: {{ }} or {{ | x }} has no input but
+  // still changes the text the server sends
+  const finalMessage = picked ? renderTemplate(message, vars) : message
+  const finalTooLong = finalMessage.length > MAX_MESSAGE_LENGTH
+  const segments = getSegmentInfo(finalMessage)
 
-  const onSubmit = (data: SendSmsFormData) => {
+  const pickTemplate = (template: MessageTemplate) => {
+    setPicked(template)
+    setVars({})
+    setValue('message', template.body, { shouldValidate: Boolean(errors.message) })
+  }
+
+  // resend: what "Send again" sends. The text as filled in, so a template
+  // edited or deleted since then cannot change or fail it.
+  const send = (payload: SendSmsPayload, resend: SendSmsPayload = payload) => {
     // Before the send, so the baseline is the state the send starts from.
     startFastPoll()
-    sendSms(data, {
+    sendSms(payload, {
       onSuccess: () => {
-        setLastSent(data)
+        setLastSent(resend)
+        setPicked(null)
+        setVars({})
         // Reset so the next message starts clean, keeping the chosen device
         // and SIM: dropping the SIM would send the next one from the default.
         reset({
-          deviceId: data.deviceId,
-          simSlotIndex: data.simSlotIndex,
-          simSubscriptionId: data.simSubscriptionId,
+          deviceId: payload.deviceId,
+          simSlotIndex: payload.simSlotIndex,
+          simSubscriptionId: payload.simSubscriptionId,
           recipients: [],
           message: '',
         })
       },
     })
+  }
+
+  const onSubmit = ({ message: text, ...rest }: SendSmsFormData) => {
+    if (finalTooLong) return
+    // An unchanged template is filled in by the server, which counts the
+    // use. The API takes at most 100 values, so a template with more
+    // variables goes as filled-in text.
+    if (picked && text === picked.body && variables.length <= MAX_SENT_VARIABLES) {
+      const sentVars = Object.fromEntries(
+        variables.filter((name) => Object.hasOwn(vars, name)).map((name) => [name, vars[name]])
+      )
+      send(
+        { ...rest, templateId: picked.id, variables: sentVars },
+        { ...rest, message: renderTemplate(text, vars) }
+      )
+    } else {
+      send({ ...rest, message: picked ? renderTemplate(text, vars) : text })
+    }
   }
 
   return (
@@ -227,22 +280,27 @@ export default function SendSms() {
           />
 
           <div className='space-y-1.5'>
-            <Label htmlFor='sms-message'>Message</Label>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <Label htmlFor='sms-message'>Message</Label>
+              <div className='flex items-center gap-1'>
+                <TemplatePicker onPick={pickTemplate} />
+                <SaveAsTemplateButton text={message} />
+              </div>
+            </div>
             <Textarea
               id='sms-message'
               placeholder='Type your message'
               rows={5}
+              maxLength={MAX_MESSAGE_LENGTH}
               {...register('message')}
             />
             <div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
               <span>
-                {segments.length} characters, {segments.segments} segment
-                {segments.segments === 1 ? '' : 's'} ({segments.encoding})
+                {segments.length} characters, {partsLabel(segments)} ({encodingLabel(segments)})
               </span>
               {segments.segments > 1 && (
                 <span className='text-warning'>
-                  Over {segments.perSegment} characters counts as multiple
-                  messages
+                  A message over {segments.perSegment} characters takes more than 1 SMS part
                 </span>
               )}
             </div>
@@ -252,6 +310,42 @@ export default function SendSms() {
               </p>
             )}
           </div>
+
+          {variables.length > 0 && (
+            <div className='space-y-3 rounded-lg border border-border bg-muted/30 p-3'>
+              <p className='text-xs font-medium text-muted-foreground'>
+                Fill in the template. An empty value uses its default, or sends as empty text.
+              </p>
+              <div className='grid gap-3 sm:grid-cols-2'>
+                {variables.map((name) => (
+                  <div key={name} className='space-y-1'>
+                    <Label htmlFor={`sms-var-${name}`} className='font-mono text-xs'>
+                      {name}
+                    </Label>
+                    <Input
+                      id={`sms-var-${name}`}
+                      value={Object.hasOwn(vars, name) ? vars[name] : ''}
+                      placeholder={defaults[name]}
+                      maxLength={MAX_MESSAGE_LENGTH}
+                      onChange={(e) =>
+                        setVars((current) => ({ ...current, [name]: e.target.value }))
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className='space-y-1'>
+                <p className='text-xs font-medium text-muted-foreground'>Preview</p>
+                <p className='whitespace-pre-wrap break-words text-sm'>{finalMessage}</p>
+              </div>
+              {finalTooLong && (
+                <p className='text-sm text-destructive'>
+                  With these values the message is over {MAX_MESSAGE_LENGTH}{' '}
+                  characters. Shorten a value or the message.
+                </p>
+              )}
+            </div>
+          )}
 
           {sendSmsError &&
             (() => {
@@ -289,7 +383,7 @@ export default function SendSms() {
             // Also disabled while devices load: submitting first showed
             // "Required" on the device field, which then auto-filled a moment
             // later, leaving a stale error next to a populated field.
-            disabled={isSendingSms || devicesPending}
+            disabled={isSendingSms || devicesPending || finalTooLong}
             onClick={() => {
               // Clear a previous result so the alert reflects this attempt.
               if (isSuccess || sendSmsError) resetSend()
@@ -346,7 +440,7 @@ export default function SendSms() {
                   variant='outline'
                   size='sm'
                   disabled={!lastSent}
-                  onClick={() => lastSent && onSubmit(lastSent)}
+                  onClick={() => lastSent && send(lastSent)}
                 >
                   <Send className='h-4 w-4' />
                   Send again

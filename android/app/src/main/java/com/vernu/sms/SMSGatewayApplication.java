@@ -3,12 +3,15 @@ package com.vernu.sms;
 import android.app.Application;
 import android.util.Log;
 
+import java.util.concurrent.Executors;
+
 import androidx.work.Configuration;
 import androidx.work.WorkManager;
 
 import com.vernu.sms.database.SmsDedupeStore;
 import com.vernu.sms.helpers.Diagnostics;
 import com.vernu.sms.helpers.NetworkDoorbell;
+import com.vernu.sms.helpers.RequestHeaders;
 import com.vernu.sms.helpers.SettingsChangeWatcher;
 
 public class SMSGatewayApplication extends Application implements Configuration.Provider {
@@ -18,7 +21,8 @@ public class SMSGatewayApplication extends Application implements Configuration.
     public void onCreate() {
         super.onCreate();
         Diagnostics.init(this);
-        
+        RequestHeaders.init(this);
+
         // Initialize WorkManager early to ensure it's ready for background work
         // This is important for background tasks like heartbeat
         try {
@@ -41,11 +45,20 @@ public class SMSGatewayApplication extends Application implements Configuration.
         NetworkDoorbell.register(this);
     }
     
+    private Configuration workManagerConfiguration;
+
     @Override
-    public Configuration getWorkManagerConfiguration() {
-        return new Configuration.Builder()
-            .setMinimumLoggingLevel(android.util.Log.INFO)
-            .setMaxSchedulerLimit(50)
-            .build();
+    public synchronized Configuration getWorkManagerConfiguration() {
+        if (workManagerConfiguration == null) {
+            // Own pools of the WorkManager 2.7 size; newer defaults share a few threads that sleeping sends would hold
+            int threads = Math.max(2, Math.min(Runtime.getRuntime().availableProcessors() - 1, 4));
+            workManagerConfiguration = new Configuration.Builder()
+                .setMinimumLoggingLevel(android.util.Log.INFO)
+                .setMaxSchedulerLimit(50)
+                .setExecutor(Executors.newFixedThreadPool(threads))
+                .setTaskExecutor(Executors.newFixedThreadPool(threads))
+                .build();
+        }
+        return workManagerConfiguration;
     }
 } 

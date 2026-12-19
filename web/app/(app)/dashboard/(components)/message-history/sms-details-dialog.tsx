@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import {
   Dialog,
   DialogContent,
@@ -14,6 +15,7 @@ import {
   ArrowUpRight,
   Layers,
   MessageSquare,
+  MessagesSquare,
   Reply,
   Smartphone,
 } from 'lucide-react'
@@ -36,6 +38,7 @@ import { hasLetters, isPlausiblePhone } from '@/lib/sms'
 import { simNumberForSlot } from '@/lib/sim-slots'
 import type { Device } from '@/lib/api'
 import type { SmsMessage } from './types'
+import { conversationHref } from '../conversations/conversation-view'
 
 type SmsDetailsDialogProps = {
   message: SmsMessage
@@ -49,6 +52,8 @@ type SmsDetailsDialogProps = {
   device?: Device
   // Narrows the history to this message's batch. Omitted, the action is hidden.
   onShowBatch?: (batchId: string) => void
+  // Off inside the conversation itself
+  showConversationLink?: boolean
 }
 
 // Ordered by what people open this for: the message itself first, then the
@@ -61,6 +66,7 @@ export default function SmsDetailsDialog({
   fallbackDeviceId,
   device,
   onShowBatch,
+  showConversationLink = true,
 }: SmsDetailsDialogProps) {
   const [isReplyOpen, setIsReplyOpen] = useState(false)
   const [isFollowUpOpen, setIsFollowUpOpen] = useState(false)
@@ -76,6 +82,8 @@ export default function SmsDetailsDialog({
   // with a recipient it then rejects.
   const canMessage =
     Boolean(counterpartyNumber) && isPlausiblePhone(counterpartyNumber)
+  // Messages stored before contactNumber existed have no thread
+  const conversationContact = message.contactNumber
   const date = messageDate(message)
   const composerDeviceId = message.device?._id || fallbackDeviceId
   const deviceSource = device ?? message.device
@@ -238,6 +246,19 @@ export default function SmsDetailsDialog({
               >
                 <Layers className='h-4 w-4' />
                 Messages in this batch
+              </Button>
+            )}
+            {showConversationLink && conversationContact && (
+              <Button
+                asChild
+                size='sm'
+                variant='outline'
+                className='w-full sm:w-auto'
+              >
+                <Link href={conversationHref(conversationContact)}>
+                  <MessagesSquare className='h-4 w-4' />
+                  Open conversation
+                </Link>
               </Button>
             )}
             {isSent ? (

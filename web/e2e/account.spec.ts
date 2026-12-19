@@ -32,7 +32,7 @@ test.describe('account settings (mocked API, no real backend)', () => {
     await expect(page.getByText('Active')).toBeVisible()
     await expect(page.getByText('$9.99')).toBeVisible()
     await expect(
-      page.getByRole('link', { name: /Upgrade to Scale/ })
+      page.locator('#main-content').getByRole('link', { name: /Upgrade to Scale/ })
     ).toBeVisible()
     await expect(
       page.getByRole('link', { name: /Manage subscription/i })
@@ -73,7 +73,7 @@ test.describe('account settings (mocked API, no real backend)', () => {
     // Sold the next tier, not offered a portal for a subscription they do not
     // have.
     await expect(
-      page.getByRole('link', { name: /Upgrade to Pro/ })
+      page.locator('#main-content').getByRole('link', { name: /Upgrade to Pro/ })
     ).toBeVisible()
     await expect(
       page.getByRole('link', { name: /Manage subscription/i })

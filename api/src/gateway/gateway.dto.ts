@@ -1,4 +1,9 @@
-import { ApiProperty, getSchemaPath } from '@nestjs/swagger'
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  getSchemaPath,
+  OmitType,
+} from '@nestjs/swagger'
 import { SMSType } from './sms-type.enum'
 import { SIM_SELECTIONS } from './sim-report'
 
@@ -470,7 +475,10 @@ export class SendBulkSMSInputDTO {
   messages: SMSData[]
 }
 
-export class SendSMSRequestDTO extends SendSMSInputDTO {
+// message is optional here: templateId can take its place
+export class SendSMSRequestDTO extends OmitType(SendSMSInputDTO, [
+  'message',
+] as const) {
   @ApiProperty({
     type: String,
     required: false,
@@ -478,6 +486,45 @@ export class SendSMSRequestDTO extends SendSMSInputDTO {
       'Device to send from. When omitted, uses your default device, or the enabled device with the most recent heartbeat.',
   })
   deviceId?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Text of the message. Required unless templateId is sent. Long messages are split by the carrier. At most 9000 bytes, counted in modified UTF-8, which differs from UTF-8 only in that a character outside the Basic Multilingual Plane, such as an emoji, counts as 6 bytes and U+0000 counts as 2. That is about 9000 Latin letters, 4500 Cyrillic, Greek or Arabic letters, or 3000 Chinese, Japanese or Korean characters. A longer message gets a 400 and is not sent.',
+    example: 'Your appointment is confirmed for Tuesday at 10am.',
+  })
+  message?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Id of a saved template, from GET /gateway/templates. Send it in place of message: the message is the template text with its variables filled in. Sending both gets a 400. The template counts one use when the send is accepted.',
+    example: '6762f0c2a1b2c3d4e5f60718',
+  })
+  templateId?: string
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: {
+      oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }],
+      nullable: true,
+    },
+    description:
+      'Values for the template variables, by variable name. Used only with templateId. A variable with no value here, or an empty, blank or null value, gets its default: {{ name | there }} uses there when name is empty. Quotes are optional. An empty default, as in {{ name | "" }}, is no default. A variable with no default becomes empty text, or gets a 400 with strictVariables. Numbers and true or false are sent as text. Other values, more than 100 values, or a value over 9000 characters get a 400.',
+    example: { name: 'Alice', order_id: 'A-1042' },
+  })
+  variables?: Record<string, string | number | boolean | null>
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    default: false,
+    description:
+      'Used only with templateId. When true, a template variable without a default that has no value in variables, or an empty or blank value, gets a 400 that names the variables, and nothing is sent. When false or omitted, such a variable becomes empty text.',
+    example: true,
+  })
+  strictVariables?: boolean
 }
 
 export class SendBulkSMSRequestDTO extends SendBulkSMSInputDTO {
@@ -870,6 +917,73 @@ export class DeviceSystemInfoDTO {
 
 // Full device as returned by the device endpoints. The push token and hardware
 // serial are stored but never returned.
+export class DeviceOfflineAlertDTO {
+  @ApiProperty({
+    type: Date,
+    description: 'Last heartbeat before the device went offline.',
+  })
+  since: Date
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description: 'When the offline alert went out. Absent when none was sent.',
+  })
+  notifiedAt?: Date
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    description:
+      'Channels the alert went to, such as email, inApp and webhook.',
+  })
+  channels?: string[]
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Why no alert went out: turned-off, old-build, switch-off, account, plan or repeat (an alert for this device went out a short time ago).',
+  })
+  skipped?: string
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'When skipped is repeat: the time after which the alert goes out if the device is still offline. On a sent alert: when the channels in retryChannels get one more try.',
+  })
+  retryAt?: Date
+
+  @ApiProperty({
+    type: [String],
+    required: false,
+    description:
+      'Channels whose alert failed and that get one more try at retryAt.',
+  })
+  retryChannels?: string[]
+}
+
+export class OfflineAlertsInputDTO {
+  @ApiProperty({
+    type: Boolean,
+    required: true,
+    description:
+      'True to get offline alerts for this device, false to stop them.',
+  })
+  enabled: boolean
+}
+
+export class OfflineAlertsResultDTO {
+  @ApiProperty({ type: Boolean, description: 'The switch as stored.' })
+  offlineAlertsEnabled: boolean
+}
+
+export class OfflineAlertsResponseDTO {
+  @ApiProperty({ type: OfflineAlertsResultDTO, description: 'The new state.' })
+  data: OfflineAlertsResultDTO
+}
+
 export class DeviceDTO {
   @ApiProperty({
     type: String,
@@ -1024,9 +1138,33 @@ export class DeviceDTO {
     type: Boolean,
     required: false,
     description:
+      'Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts.',
+  })
+  offlineAlertsEnabled?: boolean
+
+  @ApiProperty({
+    type: () => DeviceOfflineAlertDTO,
+    required: false,
+    description:
+      'Set while the device is offline and textbee has noticed it. Removed by the next heartbeat.',
+  })
+  offlineAlert?: DeviceOfflineAlertDTO
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
       'True when the API key the textbee app on this device last used is revoked. The device cannot report or receive messages until a new key is added in the app. False until the device next reports after this field was introduced. Returned by the device list only.',
   })
   apiKeyRevoked?: boolean
+
+  @ApiProperty({
+    type: Date,
+    required: false,
+    description:
+      'When the account turned this device off, in the dashboard or on the link page. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
+  })
+  disconnectedAt?: Date
 
   @ApiProperty({
     type: BatteryInfoDTO,
@@ -1220,9 +1358,10 @@ export class RetrieveSMSDTO {
       'failed',
       'unknown',
       'received',
+      'cancelled',
     ],
     description:
-      'Delivery state, lowercase. Incoming messages are always received. Outgoing messages move from pending to sent, then to delivered when the carrier confirms. Absent on messages stored before status tracking, so treat a missing value as unknown.',
+      'Delivery state, lowercase. Incoming messages are always received. Outgoing messages move from pending to sent, then to delivered when the carrier confirms. cancelled: a cancelled bulk job stopped the message before it went to the phone. It was not sent and does not count against your plan. Absent on messages stored before status tracking, so treat a missing value as unknown.',
   })
   status?: string
 
@@ -1239,6 +1378,15 @@ export class RetrieveSMSDTO {
     description: 'Destination number. Set on sent messages.',
   })
   recipient?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'The other party in one standard form: the recipient for sent messages, the sender for received ones. A phone number in E.164 (+15555550123) when it can be read with the SIM country, a short code as digits (8080), a sender name in lower case (mybank), else the digits only. Absent on messages stored before this field existed.',
+    example: '+15555550123',
+  })
+  contactNumber?: string
 
   @ApiProperty({
     type: String,
@@ -2042,6 +2190,13 @@ export class DeviceConfigDTO {
   @ApiProperty({ type: Boolean, description: 'Use the per-message send scheduler' })
   sendSchedulerV2Enabled: boolean
 
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Do not send messages while the server rejects the API key of the app. Builds that do not read it, and a missing value, mean true.',
+  })
+  refuseSendWithRejectedKey: boolean
+
   @ApiProperty({ type: Boolean, description: 'Ask the server for missed messages' })
   recoveryPollEnabled: boolean
 
@@ -2262,14 +2417,15 @@ export class SendSMSResultDTO {
   @ApiProperty({
     type: Boolean,
     required: false,
-    description: 'Whether the batch was accepted. Queued sends only.',
+    description: 'Whether the batch was accepted.',
   })
   success?: boolean
 
   @ApiProperty({
     type: String,
     required: false,
-    description: 'Human readable outcome. Queued sends only.',
+    description:
+      'Human readable outcome. Returned by single sends and by queued bulk sends.',
     example: 'SMS added to queue for processing',
   })
   message?: string
@@ -2278,14 +2434,15 @@ export class SendSMSResultDTO {
     type: String,
     required: false,
     description:
-      'Batch id. Pass it to GET /gateway/devices/{id}/sms-batch/{smsBatchId} to follow delivery. Queued sends only.',
+      'Batch id. Pass it to GET /gateway/devices/{id}/sms-batch/{smsBatchId} to follow delivery. Returned by single sends and by queued bulk sends.',
   })
   smsBatchId?: string
 
   @ApiProperty({
     type: Number,
     required: false,
-    description: 'Number of recipients in the batch. Queued sends only.',
+    description:
+      'Number of recipients in the batch. Returned by single sends and by queued bulk sends.',
   })
   recipientCount?: number
 
@@ -2303,7 +2460,7 @@ export class SendSMSResultDTO {
     type: Number,
     required: false,
     description:
-      'Messages pushed to the device. Returned instead of the queue fields when the instance dispatches immediately.',
+      'Messages pushed to the device. Returned when the instance dispatches immediately, without the queue.',
   })
   successCount?: number
 
@@ -2424,6 +2581,15 @@ export class SMSBatchDTO {
   unknownCount?: number
 
   @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Messages of a cancelled bulk job that never went to the phone. They do not count against your plan.',
+    example: 0,
+  })
+  cancelledCount?: number
+
+  @ApiProperty({
     type: String,
     required: false,
     nullable: true,
@@ -2434,11 +2600,12 @@ export class SMSBatchDTO {
       'partial_success',
       'failed',
       'unknown',
+      'cancelled',
       'sent',
       'delivered',
     ],
     description:
-      'Outcome of the batch, calculated from its messages. processing: at least one message is pending or dispatched. completed: every message was sent or delivered. failed: every message failed. partial_success: some were sent or delivered, the rest failed or are unknown. unknown: none was sent and at least one is unknown, or the batch has no messages. pending: the batch was created and no message was queued yet. sent and delivered appear only on old batches that have no messages.',
+      'Outcome of the batch, calculated from its messages. Cancelled messages do not decide the outcome. processing: at least one message is pending or dispatched. completed: every message was sent or delivered. failed: every message failed. partial_success: some were sent or delivered, the rest failed or are unknown. unknown: none was sent and at least one is unknown, or the batch has no messages. cancelled: every message was cancelled before it went to the phone. pending: the batch was created and no message was queued yet. sent and delivered appear only on old batches that have no messages.',
     example: 'partial_success',
   })
   status?: string

@@ -1,5 +1,5 @@
 {
-  "_about": "Email templates for account and usage notices. Generated from textbee-admin; do not edit by hand. The copy here is a plain fallback: the api sends the copy stored in the emailtemplates collection (an admin edit, else the base copy), and uses these fields only when the collection has neither.",
+  "_about": "Email templates for account, usage and device notices. Generated from textbee-admin; do not edit by hand. The copy here is a plain fallback: the api sends the copy stored in the emailtemplates collection (an admin edit, else the base copy), and uses these fields only when the collection has neither.",
   "version": 2,
   "generatedAt": "2026-10-30",
   "senders": {
@@ -16,6 +16,10 @@
     {
       "key": "footer_notice",
       "body": "This is a notice about your textbee account.\n\n© {{year}} textbee.dev"
+    },
+    {
+      "key": "footer_product",
+      "body": "You get these emails because you have a textbee account. You can [unsubscribe from product emails]({{unsubscribeUrl}}).\n\n© {{year}} textbee.dev"
     }
   ],
   "templates": [
@@ -89,6 +93,91 @@
       "body": "# Your password was changed\n\nHi {{firstName}},\n\nThe password on your textbee account was changed.\n\nIf you did not make this change, reply to this email."
     },
     {
+      "key": "T4",
+      "stream": "account",
+      "name": "Device connected",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "deviceName": "A346E",
+        "deviceModel": "samsung SM-A346E",
+        "customName": "A346E",
+        "connectedAt": "26 Nov 2026, 12:10 UTC",
+        "requestedFrom": "Canada (approximate)",
+        "action": "added as a new device",
+        "keyName": "Device sign-in: A346E",
+        "apiKeysUrl": "https://app.textbee.dev/dashboard",
+        "changePasswordUrl": "https://app.textbee.dev/dashboard/account/change-password"
+      },
+      "subject": "A device was connected to your textbee account",
+      "preheader": "A device was connected to your account.",
+      "body": "# A device was connected\n\nHi {{firstName}},\n\nA device was connected to your textbee account.\n\nDevice: {{deviceModel}}{{#customName}} ({{customName}}){{/customName}}\n\nWhen: {{connectedAt}}\n\n{{#requestedFrom}}Where: {{requestedFrom}}\n\n{{/requestedFrom}}Action: {{action}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard and choose \"Disconnect device\" for this device. Then change your password: {{changePasswordUrl}}."
+    },
+    {
+      "key": "T5",
+      "stream": "account",
+      "name": "App connected",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "keyName": "Claude",
+        "connectedAt": "7 Dec 2026, 12:10 UTC",
+        "apiKeysUrl": "https://app.textbee.dev/dashboard",
+        "changePasswordUrl": "https://app.textbee.dev/dashboard/account/change-password"
+      },
+      "subject": "An app was connected to your textbee account",
+      "preheader": "{{keyName}} can now send SMS from your account.",
+      "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. It can send SMS, read messages and conversations, see your devices, account totals and plan usage, see, pause and cancel bulk sends, and manage message templates and webhooks.\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
+    },
+    {
+      "key": "T6",
+      "stream": "account",
+      "name": "Webhook added by an app",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "appName": "Claude",
+        "deliveryUrl": "https://hooks.example.com/textbee",
+        "events": "MESSAGE_RECEIVED, MESSAGE_SENT",
+        "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
+      },
+      "subject": "A webhook was added to your textbee account",
+      "preheader": "A webhook was added to your account.",
+      "body": "# A webhook was added\n\nHi {{firstName}},\n\n{{appName}} added a webhook to your textbee account. textbee sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, disconnect the app under API Keys, Connected apps in your dashboard. Then open Webhooks ({{webhooksUrl}}) and delete the webhook, or change its address back."
+    },
+    {
+      "key": "T7",
+      "stream": "account",
+      "name": "Webhook address changed by an app",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "notice",
+      "shell": true,
+      "listUnsubscribeHeader": false,
+      "variables": {
+        "firstName": "Sam",
+        "appName": "Claude",
+        "deliveryUrl": "https://hooks.example.com/textbee",
+        "events": "MESSAGE_RECEIVED, MESSAGE_SENT",
+        "webhooksUrl": "https://app.textbee.dev/dashboard/webhooks"
+      },
+      "subject": "A webhook address was changed in your textbee account",
+      "preheader": "A webhook address was changed in your account.",
+      "body": "# A webhook address was changed\n\nHi {{firstName}},\n\n{{appName}} changed the address of a webhook in your textbee account. textbee now sends your SMS events to this address:\n\n{{deliveryUrl}}\n\nEvents: {{events}}\n\nIf you expected this, you can ignore this email. If not, disconnect the app under API Keys, Connected apps in your dashboard. Then open Webhooks ({{webhooksUrl}}) and delete the webhook, or change its address back."
+    },
+    {
       "key": "U1",
       "stream": "usage",
       "name": "Close to the monthly limit",
@@ -98,6 +187,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -122,7 +212,7 @@
       },
       "subject": "{{left}} messages left in your monthly allowance",
       "preheader": "Your monthly allowance is almost used.",
-      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U1_paid",
@@ -134,6 +224,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "billingUrl": "https://app.textbee.dev/dashboard/account/billing",
         "planName": "Pro",
@@ -146,7 +237,7 @@
       },
       "subject": "{{left}} messages left in your monthly allowance",
       "preheader": "Your monthly allowance is almost used.",
-      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour {{planName}} plan used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nYour plan: [app.textbee.dev]({{billingUrl}})"
+      "body": "# Monthly allowance almost used\n\nHi {{firstName}},\n\nYour {{planName}} plan used {{used}} of its {{limit}} messages in this billing period. The allowance resets on {{resetDate}}.\n\nYour plan: [{{appHost}}]({{billingUrl}})"
     },
     {
       "key": "U2",
@@ -158,6 +249,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -181,7 +273,7 @@
       },
       "subject": "Monthly message limit reached",
       "preheader": "New messages are rejected until the allowance resets.",
-      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} messages in its monthly allowance. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} messages in its monthly allowance. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U2_paid",
@@ -193,6 +285,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "scaleMonthlyLimit": "25,000",
         "scaleDeviceLimit": "15",
@@ -209,7 +302,7 @@
       },
       "subject": "Monthly message limit reached",
       "preheader": "New messages are rejected until the allowance resets.",
-      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour {{planName}} plan used its {{limit}} messages for this billing period. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [app.textbee.dev]({{scaleUpgradeUrl}})"
+      "body": "# Monthly message limit reached\n\nHi {{firstName}},\n\nYour {{planName}} plan used its {{limit}} messages for this billing period. New messages are rejected until it resets on {{resetDate}}.\n\nPlans: [{{appHost}}]({{scaleUpgradeUrl}})"
     },
     {
       "key": "U2_top",
@@ -243,6 +336,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -266,7 +360,7 @@
       },
       "subject": "{{left}} messages left today",
       "preheader": "Your daily limit is almost used.",
-      "body": "# Daily limit almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages today. The daily count resets at midnight UTC.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Daily limit almost used\n\nHi {{firstName}},\n\nYour account used {{used}} of its {{limit}} messages today. The daily count resets at midnight UTC.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U4",
@@ -278,6 +372,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -301,7 +396,7 @@
       },
       "subject": "Daily message limit reached",
       "preheader": "New messages are rejected until midnight UTC.",
-      "body": "# Daily message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} of today's messages. New messages are rejected until midnight UTC{{#localMidnight}} ({{localMidnight}} where you are){{/localMidnight}}.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Daily message limit reached\n\nHi {{firstName}},\n\nYour account used all {{limit}} of today's messages. New messages are rejected until midnight UTC{{#localMidnight}} ({{localMidnight}} where you are){{/localMidnight}}.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U5",
@@ -313,6 +408,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "upgradeUrl": "https://app.textbee.dev/checkout/pro?billingInterval=yearly",
         "attempted": "120",
@@ -323,7 +419,7 @@
       },
       "subject": "Your batch was not sent",
       "preheader": "Nothing was sent.",
-      "body": "# Your batch was not sent\n\nHi {{firstName}},\n\n{{#bulkLimit}}Your batch had {{attempted}} recipients, and your plan allows up to {{bulkLimit}} per batch. Nothing was sent.{{/bulkLimit}}{{#roomLeft}}Your batch had {{attempted}} recipients, but your account has {{roomLeft}} {{roomWindow}}. Nothing was sent. You can send it after {{roomResetNote}}.{{/roomLeft}}\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Your batch was not sent\n\nHi {{firstName}},\n\n{{#bulkLimit}}Your batch had {{attempted}} recipients, and your plan allows up to {{bulkLimit}} per batch. Nothing was sent.{{/bulkLimit}}{{#roomLeft}}Your batch had {{attempted}} recipients, but your account has {{roomLeft}} {{roomWindow}}. Nothing was sent. You can send it after {{roomResetNote}}.{{/roomLeft}}\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U6",
@@ -335,6 +431,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "proMonthlyLimit": "5,000",
         "proDeviceLimit": "5",
@@ -355,7 +452,7 @@
       },
       "subject": "Your new phone was not added",
       "preheader": "Your plan's phone limit is reached.",
-      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour plan covers one active phone, and {{deviceName}} already uses it. To switch phones, turn off {{deviceName}} on the dashboard, then register the new one.\n\nPlans: [app.textbee.dev]({{upgradeUrl}})"
+      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour plan covers one active phone, and {{deviceName}} already uses it. To switch phones, turn off {{deviceName}} on the dashboard, then register the new one.\n\nPlans: [{{appHost}}]({{upgradeUrl}})"
     },
     {
       "key": "U6_paid",
@@ -367,6 +464,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
+        "appHost": "app.textbee.dev",
         "firstName": "Sam",
         "billingUrl": "https://app.textbee.dev/dashboard/account/billing",
         "planName": "Pro",
@@ -374,7 +472,64 @@
       },
       "subject": "Your new phone was not added",
       "preheader": "Your plan's phone limit is reached.",
-      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour {{planName}} plan covers {{deviceLimit}} active phones, and all of them are in use. To swap phones, turn off one you no longer use on the dashboard.\n\nYour plan: [app.textbee.dev]({{billingUrl}})"
+      "body": "# Your new phone was not added\n\nHi {{firstName}},\n\nYour {{planName}} plan covers {{deviceLimit}} active phones, and all of them are in use. To swap phones, turn off one you no longer use on the dashboard.\n\nYour plan: [{{appHost}}]({{billingUrl}})"
+    },
+    {
+      "key": "O1",
+      "stream": "devices",
+      "name": "Device offline",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "product",
+      "shell": true,
+      "listUnsubscribeHeader": true,
+      "variables": {
+        "firstName": "Sam",
+        "deviceName": "Office device (samsung SM-A346E)",
+        "lastSeenAt": "14 Dec 2026, 18:42 UTC",
+        "devicesUrl": "https://app.textbee.dev/dashboard"
+      },
+      "subject": "{{deviceName}} is offline",
+      "preheader": "Messages wait until it reconnects.",
+      "body": "# {{deviceName}} is offline\n\nHi {{firstName}},\n\n{{deviceName}} last connected to textbee on {{lastSeenAt}}. Messages you send through it wait until it reconnects.\n\nTo get it back online:\n\n1. Open the textbee app on the device.\n2. Turn off battery optimization for textbee.\n3. Check the internet connection of the device.\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
+    },
+    {
+      "key": "O2",
+      "stream": "devices",
+      "name": "Device back online",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "product",
+      "shell": true,
+      "listUnsubscribeHeader": true,
+      "variables": {
+        "firstName": "Sam",
+        "deviceName": "Office device (samsung SM-A346E)",
+        "offlineSince": "14 Dec 2026, 18:42 UTC",
+        "onlineAt": "14 Dec 2026, 21:05 UTC",
+        "devicesUrl": "https://app.textbee.dev/dashboard"
+      },
+      "subject": "{{deviceName}} is back online",
+      "preheader": "Messages that waited go out now.",
+      "body": "# {{deviceName}} is back online\n\nHi {{firstName}},\n\n{{deviceName}} connected to textbee again on {{onlineAt}}. It was offline since {{offlineSince}}.\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
+    },
+    {
+      "key": "O3",
+      "stream": "devices",
+      "name": "Device alerts paused for today",
+      "enabled": true,
+      "sender": "notifications",
+      "footer": "product",
+      "shell": true,
+      "listUnsubscribeHeader": true,
+      "variables": {
+        "firstName": "Sam",
+        "alertCount": "10",
+        "devicesUrl": "https://app.textbee.dev/dashboard"
+      },
+      "subject": "Device alerts paused for today",
+      "preheader": "More of your devices went offline today.",
+      "body": "# Device alerts paused for today\n\nHi {{firstName}},\n\nYou got {{alertCount}} device alerts by email today. We send no more device alerts by email until tomorrow (UTC).\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
     }
   ]
 }

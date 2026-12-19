@@ -10,7 +10,43 @@ import {
   isPlausiblePhone,
   normalizePhone,
   renderTemplate,
+  requiredVariables,
+  variableDefaults,
 } from './bulk-csv'
+
+// Shared with api/src/gateway/bulk-jobs/bulk-template.spec.ts: keep both
+// tables the same.
+// [template, values, rendered, variables, variables without a default]
+const DEFAULT_CASES: Array<
+  [string, Record<string, string>, string, string[], string[]]
+> = [
+  ['Hi {{ name | there }},', {}, 'Hi there,', ['name'], []],
+  ['Hi {{ name | there }},', { name: 'Ada' }, 'Hi Ada,', ['name'], []],
+  ['Hi {{ name | there }},', { name: '' }, 'Hi there,', ['name'], []],
+  ['Hi {{ name | there }},', { name: '  ' }, 'Hi there,', ['name'], []],
+  ['Hi {{name|there}},', {}, 'Hi there,', ['name'], []],
+  ['Hi {{ name | dear friend }}!', {}, 'Hi dear friend!', ['name'], []],
+  ['Hi {{ name }},', { name: '  ' }, 'Hi   ,', ['name'], ['name']],
+  ['{{ a | x | y }}', {}, 'x | y', ['a'], []],
+  ['{{ a | }}', {}, '', ['a'], ['a']],
+  ['{{ a | b } c }}', {}, '{{ a | b } c }}', [], []],
+  ['{{ n | x }} and {{ n }}', {}, 'x and ', ['n'], ['n']],
+  ['{{ a | b }}{{ c }}', { c: 'C' }, 'bC', ['a', 'c'], ['c']],
+  ['{{ | x }}', {}, 'x', [], []],
+  ['Hi {{ }}!', {}, 'Hi !', [], []],
+  ['{{ | x }}{{ }}{{ a }}', {}, 'x', ['a'], ['a']],
+  ['{{ constructor | x }}', {}, 'x', ['constructor'], []],
+  ['Hi {{ name | "there" }},', {}, 'Hi there,', ['name'], []],
+  ["Hi {{ name | 'there' }},", {}, 'Hi there,', ['name'], []],
+  ['Hi {{ name | "there" }},', { name: ' ' }, 'Hi there,', ['name'], []],
+  ['Dear{{ title | " sir " }}!', {}, 'Dear sir !', ['title'], []],
+  ['{{ name | "" }}', {}, '', ['name'], ['name']],
+  ["{{ name | '' }}", { name: 'Ada' }, 'Ada', ['name'], ['name']],
+  ['{{ name | "there }}', {}, '"there', ['name'], []],
+  ['{{ name | "there\' }}', {}, '"there\'', ['name'], []],
+  ['{{ name | " }}', {}, '"', ['name'], []],
+  ['{{ name | "a" b" }}', {}, 'a" b', ['name'], []],
+]
 
 describe('detectRecipientColumn', () => {
   it('finds the obvious column', () => {
@@ -162,6 +198,46 @@ describe('templates', () => {
 
   it('renders unknown or missing placeholders as empty', () => {
     expect(renderTemplate('Hi {{ nickname }}!', { name: 'Alice' })).toBe('Hi !')
+    expect(renderTemplate('Hi {{ constructor }}{{ toString }}!', {})).toBe('Hi !')
+  })
+})
+
+describe('template default values', () => {
+  it.each(DEFAULT_CASES)(
+    'renders %j with %j',
+    (template, values, rendered, variables, required) => {
+      expect(renderTemplate(template, values)).toBe(rendered)
+      expect(extractTemplateVariables(template)).toEqual(variables)
+      expect(requiredVariables(template)).toEqual(required)
+    }
+  )
+
+  it('never reports a variable with a default as unknown', () => {
+    expect(findUnknownVariables('{{ name | there }} {{ order }}', [])).toEqual([
+      'order',
+    ])
+  })
+
+  it('reads a long blank value once, however often it is used', () => {
+    // A blank 9,000-character value must cost about as much as a short one.
+    // A ratio, not a time limit, so a busy machine does not fail it.
+    const template = '{{a|x}}'.repeat(1285)
+    const time = (row: Record<string, string>) => {
+      const started = performance.now()
+      for (let i = 0; i < 20; i++) renderTemplate(template, row)
+      return performance.now() - started
+    }
+    time({ a: 'y' })
+    const short = time({ a: 'y' })
+    const blank = time({ a: ' '.repeat(9000) })
+    expect(blank).toBeLessThan(short * 4 + 20)
+    expect(renderTemplate(template, { a: ' '.repeat(9000) })).toBe('x'.repeat(1285))
+  })
+
+  it('gives the first default of each variable', () => {
+    expect(
+      variableDefaults('{{ a | x }} {{ a | y }} {{ b }} {{ constructor | z }}')
+    ).toEqual({ a: 'x', constructor: 'z' })
   })
 })
 
@@ -238,5 +314,31 @@ describe('formatSendDuration', () => {
 
   it('switches to days past 24 hours', () => {
     expect(formatSendDuration(30 * 3_600_000)).toBe('about 1.3 days')
+  })
+})
+
+describe('template variable scan', () => {
+  // The regex the scan replaced, kept here to check both agree
+  const OLD = /\{\{\s*([^}]+?)\s*\}\}/g
+  const oldRender = (t: string, row: Record<string, string>) =>
+    t.replace(OLD, (_, key: string) => row[key.trim()] ?? '')
+
+  it.each([
+    'Hi {{ name }}!',
+    '{{name}}{{ name }}',
+    '{{}} {{ }} {{ name }',
+    '{{{ name }}}',
+    '{{ a } b }} {{ c }}',
+    '{ {{x}} }} {{',
+  ])('renders %j as the old pattern did', (template) => {
+    const row = { name: 'Ada', c: 'C', x: 'X', '{ name': 'B', a: 'A' }
+    expect(renderTemplate(template, row)).toBe(oldRender(template, row))
+  })
+
+  it('scans a 9,000-byte template of braces and spaces quickly', () => {
+    const started = Date.now()
+    extractTemplateVariables('{{' + ' '.repeat(8998))
+    renderTemplate('{{ '.repeat(3000), {})
+    expect(Date.now() - started).toBeLessThan(100)
   })
 })

@@ -9,7 +9,11 @@ import {
   Loader2,
   Plus,
   AlertTriangle,
+  BadgeCheck,
   ChevronRight,
+  Info,
+  Plug,
+  Smartphone,
 } from 'lucide-react'
 import {
   Dialog,
@@ -32,23 +36,135 @@ import {
   useDeleteApiKey,
   useRenameApiKey,
   useRevokeApiKey,
+  useWebhooks,
 } from '@/lib/api'
-import type { ApiKey } from '@/lib/api/types'
+import {
+  APP_CONNECTION_KEY_SOURCE,
+  SIGN_IN_KEY_SOURCE,
+  type ApiKey,
+} from '@/lib/api/types'
+import {
+  connectedAppLabel,
+  connectedAppLabelStart,
+  connectedAppName,
+} from '@/lib/app-connection'
+import { shortDate } from '@/lib/device-link'
 import { Skeleton } from '@/components/ui/skeleton'
 import EmptyState from '@/components/shared/empty-state'
 import ErrorState from '@/components/shared/error-state'
+import { HintPopover } from '@/components/shared/hint-popover'
 import RelativeTime from '@/components/shared/relative-time'
 import GenerateApiKey, {
   type GenerateApiKeyHandle,
 } from './generate-api-key'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { formatDeviceName } from '@/lib/utils'
+import { cn, formatDeviceName } from '@/lib/utils'
+import { apiKeyPreview } from '@/lib/api-key-preview'
 import { keyDevicesWarning, lastSeenLabel } from './key-devices'
+import { Routes } from '@/config/routes'
+import { devicePresence, PRESENCE, PRESENCE_CHIP } from '../devices/device-presence'
 
 // Was a local duplicate of the shared ApiKey type, which meant the list
 // callback annotated its rows as one type while the hook returned the other.
 // The two extra fields it carried now live on ApiKey itself.
 type ApiKeyRow = ApiKey
+
+const isSignInKey = (key: ApiKeyRow) => key.source === SIGN_IN_KEY_SOURCE
+const isAppKey = (key: ApiKeyRow) => key.source === APP_CONNECTION_KEY_SOURCE
+
+// The device of a sign-in key, when the server sent one
+function linkedDeviceOf(key: ApiKeyRow) {
+  const device = key.linkedDevice
+  return device && typeof device === 'object' && typeof device._id === 'string'
+    ? device
+    : undefined
+}
+
+// Only an explicit null says the device was deleted; a missing value is unknown
+const deviceRemoved = (key: ApiKeyRow) => key.linkedDevice === null
+
+// A phone's name follows its device, not the key
+function phoneName(key: ApiKeyRow): string {
+  const device = linkedDeviceOf(key)
+  const model = [device?.brand, device?.model].filter(Boolean).join(' ')
+  return device?.name?.trim() || model || key.name || 'Device'
+}
+
+function PhoneLabel({
+  className,
+  text = 'Device',
+}: {
+  className?: string
+  text?: string
+}) {
+  return (
+    <span
+      className={cn(
+        'shrink-0 rounded-full border px-1.5 text-[11px] font-medium leading-[18px] text-muted-foreground',
+        className
+      )}
+    >
+      {text}
+    </span>
+  )
+}
+
+// A used key has a time and a count; a key never used has neither
+const usedAt = (key: ApiKeyRow) =>
+  key.lastUsedAt && key.usageCount ? key.lastUsedAt : null
+
+// The stored key in one format: first 8, dots, last 4
+function KeyChip({ apiKey }: { apiKey: ApiKeyRow }) {
+  return (
+    <code className='inline-block min-w-0 max-w-full truncate rounded bg-muted px-1.5 py-0.5 align-middle font-mono text-xs text-muted-foreground'>
+      {apiKeyPreview(apiKey)}
+    </code>
+  )
+}
+
+function GroupHeading({
+  id,
+  title,
+  phoneTitle,
+  line,
+  hint,
+}: {
+  id: string
+  title: string
+  // A shorter title for phones; none when the title fits
+  phoneTitle?: string
+  line: string
+  // More detail behind an info button next to the line
+  hint?: { label: string; text: string }
+}) {
+  return (
+    <div className='px-2 pt-2 max-md:px-3.5 max-md:py-3'>
+      <h3 id={id} className='text-sm font-semibold'>
+        {phoneTitle ? (
+          <>
+            <span className='max-md:hidden'>{title}</span>
+            <span className='md:hidden'>{phoneTitle}</span>
+          </>
+        ) : (
+          title
+        )}
+      </h3>
+      <div className='flex items-center gap-1.5'>
+        <p className='text-xs text-muted-foreground'>{line}</p>
+        {hint && (
+          <HintPopover
+            hint={hint.text}
+            contentLabel={hint.label}
+            triggerLabel={hint.label}
+            className='text-muted-foreground hover:text-foreground'
+          >
+            <Info aria-hidden className='h-3.5 w-3.5' />
+          </HintPopover>
+        )}
+      </div>
+    </div>
+  )
+}
 
 export default function ApiKeys() {
   const addApiKeyRef = useRef<GenerateApiKeyHandle>(null)
@@ -62,6 +178,12 @@ export default function ApiKeys() {
   const [revokedKeyToDelete, setRevokedKeyToDelete] =
     useState<ApiKeyRow | null>(null)
   const [newKeyName, setNewKeyName] = useState('')
+  const [disconnectTarget, setDisconnectTarget] = useState<ApiKeyRow | null>(
+    null
+  )
+  const [removeTarget, setRemoveTarget] = useState<ApiKeyRow | null>(null)
+  const [appTarget, setAppTarget] = useState<ApiKeyRow | null>(null)
+  const [isRemovingOrphan, setIsRemovingOrphan] = useState(false)
 
   const { toast } = useToast()
 
@@ -77,9 +199,16 @@ export default function ApiKeys() {
     { enabled: isRevokedModalOpen }
   )
 
-  const { mutate: revokeApiKey, isPending: isRevokingApiKey } = useRevokeApiKey()
-  const { mutate: deleteRevokedApiKey, isPending: isDeletingRevokedApiKey } =
-    useDeleteApiKey()
+  const {
+    mutate: revokeApiKey,
+    mutateAsync: revokeApiKeyAsync,
+    isPending: isRevokingApiKey,
+  } = useRevokeApiKey()
+  const {
+    mutate: deleteRevokedApiKey,
+    mutateAsync: deleteApiKeyAsync,
+    isPending: isDeletingRevokedApiKey,
+  } = useDeleteApiKey()
   const { mutate: renameApiKey, isPending: isRenamingApiKey } =
     useRenameApiKey()
 
@@ -87,7 +216,9 @@ export default function ApiKeys() {
     revokeApiKey(id, {
       onSuccess: () => {
         setIsRevokeDialogOpen(false)
-        toast({ title: `API key "${selectedKey?.apiKey}" has been revoked` })
+        toast({
+          title: `API key "${selectedKey ? apiKeyPreview(selectedKey) : ''}" has been revoked`,
+        })
       },
       onError: (err) => {
         toast({
@@ -132,6 +263,75 @@ export default function ApiKeys() {
       }
     )
 
+  // Revoking a phone's key disconnects the phone; the app then asks to reconnect
+  const handleDisconnectPhone = (key: ApiKeyRow) =>
+    revokeApiKey(key._id, {
+      onSuccess: () => setDisconnectTarget(null),
+      onError: (err) => {
+        toast({
+          variant: 'destructive',
+          title: 'Error revoking API key',
+          description: err?.message,
+        })
+      },
+    })
+
+  // Revoking an app's key disconnects the app; it asks to connect again
+  const handleDisconnectApp = (key: ApiKeyRow) =>
+    revokeApiKey(key._id, {
+      onSuccess: () => {
+        setAppTarget(null)
+        toast({ title: `${connectedAppName(key)} disconnected` })
+      },
+      onError: (err) => {
+        toast({
+          variant: 'destructive',
+          title: 'Could not disconnect the app',
+          description: err?.message,
+        })
+      },
+    })
+
+  // The key of a deleted device: revoke it if it still works, then remove it
+  const handleRemoveOrphanKey = async (key: ApiKeyRow) => {
+    if (isRemovingOrphan) return
+    setIsRemovingOrphan(true)
+    try {
+      if (!key.revokedAt) await revokeApiKeyAsync(key._id)
+      await deleteApiKeyAsync(key._id)
+      setRemoveTarget(null)
+      toast({ title: 'API key removed' })
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Error deleting API key',
+        description: (err as Error)?.message,
+      })
+    } finally {
+      setIsRemovingOrphan(false)
+    }
+  }
+
+  const phoneKeys = apiKeys?.filter(isSignInKey) ?? []
+  const appKeys = apiKeys?.filter(isAppKey) ?? []
+  // Every reconnect adds a key, and the Zapier webhooks end with the last one
+  const hasOtherZapierKey = appKeys.some(
+    (k) => k.app?.isZapier && !k.revokedAt && k._id !== appTarget?._id
+  )
+  const { data: webhooks } = useWebhooks({
+    enabled: appKeys.some((k) => k.app?.isZapier),
+  })
+  // Disconnect does not end these. Until the list is here, say it to be safe.
+  const keepsChangedWebhooks =
+    !webhooks || webhooks.some((w) => w.zapierAddressChanged && w.isActive)
+  const ownKeys =
+    apiKeys?.filter((k: ApiKeyRow) => !isSignInKey(k) && !isAppKey(k)) ?? []
+  // Without a device or app key the list stays as it always was, with no groups
+  const grouped = phoneKeys.length > 0 || appKeys.length > 0
+  const ownGroupId = useId()
+  const phoneGroupId = useId()
+  const appGroupId = useId()
+
   const revokedList = revokedKeysData as ApiKeyRow[] | undefined
   // The refetched row while the key is listed, the copy taken on click once it is revoked
   const revokeTarget =
@@ -161,9 +361,237 @@ export default function ApiKeys() {
   }
   const showsKeyDevices = deviceCheck === 'done' && keyDevices.length > 0
 
+  const keyRow = (apiKey: ApiKeyRow) => (
+    <div
+      key={apiKey._id}
+      className='flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted/50 max-md:min-h-16 max-md:items-center max-md:rounded-none max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'
+    >
+      <Key className='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground max-md:mt-0' />
+      <div className='min-w-0 flex-1 space-y-1 max-md:space-y-0.5'>
+        <div className='flex items-center gap-2'>
+          <h3 className='truncate text-sm font-medium'>
+            {apiKey.name || 'API Key'}
+          </h3>
+        </div>
+        {/* Phones put the use time at the right of the key, so it lines up down the list. */}
+        <div className='flex min-w-0 items-center gap-2'>
+          <KeyChip apiKey={apiKey} />
+          <span className='ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground md:hidden'>
+            {apiKey?.lastUsedAt && apiKey.usageCount ? (
+              <>
+                Used <RelativeTime value={apiKey.lastUsedAt} compact />
+              </>
+            ) : (
+              'Never used'
+            )}
+          </span>
+        </div>
+        <p className='hidden text-xs text-muted-foreground md:block'>
+          Created <RelativeTime value={apiKey.createdAt} />
+          <span className='mx-1.5 opacity-50'>·</span>
+          Last used{' '}
+          <RelativeTime
+            value={
+              apiKey?.lastUsedAt && apiKey.usageCount
+                ? apiKey.lastUsedAt
+                : null
+            }
+            fallback='never'
+          />
+        </p>
+      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant='ghost'
+            size='icon'
+            className='h-7 w-7 shrink-0 max-md:h-11 max-md:w-11'
+            aria-label='API key actions'
+          >
+            <MoreVertical className='h-3.5 w-3.5' />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end'>
+          <DropdownMenuItem
+            onClick={() => {
+              setSelectedKey(apiKey)
+              setNewKeyName(apiKey.name || 'API Key')
+              setIsRenameDialogOpen(true)
+            }}
+          >
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className='text-destructive'
+            onClick={() => {
+              setSelectedKey(apiKey)
+              setIsRevokeDialogOpen(true)
+              checkKeyDevices()
+            }}
+          >
+            Revoke
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+
+  const phoneRow = (apiKey: ApiKeyRow) => {
+    const device = linkedDeviceOf(apiKey)
+    const removed = deviceRemoved(apiKey)
+    const name = phoneName(apiKey)
+    const model = [device?.brand, device?.model].filter(Boolean).join(' ')
+    const presence = device
+      ? devicePresence({
+          enabled: device.enabled,
+          lastHeartbeat: device.lastHeartbeat,
+        })
+      : null
+    const online = presence === 'online'
+    return (
+      <div
+        key={apiKey._id}
+        className='flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted/50 max-md:min-h-16 max-md:items-center max-md:rounded-none max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'
+      >
+        <Smartphone className='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground max-md:mt-0' />
+        <div className='min-w-0 flex-1 space-y-1 max-md:space-y-0.5'>
+          <div className='flex min-w-0 items-center gap-2'>
+            {/* Phones name the group "Device sign-in keys" instead */}
+            <PhoneLabel className='max-md:hidden' />
+            <h3 className='truncate text-sm font-medium'>
+              {removed ? 'Device removed' : name}
+            </h3>
+          </div>
+          {device && (
+            <p className='text-xs text-muted-foreground max-md:hidden'>
+              {model && `${model}. `}
+              {online ? (
+                'Online'
+              ) : device.lastHeartbeat ? (
+                <>
+                  Last active <RelativeTime value={device.lastHeartbeat} />
+                </>
+              ) : null}
+              {(online || device.lastHeartbeat) && (
+                <span className='mx-1.5 opacity-50'>·</span>
+              )}
+              Connected <RelativeTime value={apiKey.createdAt} />
+            </p>
+          )}
+          <div className='flex min-w-0 items-center gap-2'>
+            <KeyChip apiKey={apiKey} />
+            {presence && (
+              <span
+                className={cn(
+                  'ml-auto shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium leading-5 md:hidden',
+                  PRESENCE[presence].className,
+                  PRESENCE_CHIP[presence]
+                )}
+              >
+                {PRESENCE[presence].label}
+              </span>
+            )}
+          </div>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant='ghost'
+              size='icon'
+              className='h-7 w-7 shrink-0 max-md:h-11 max-md:w-11'
+              aria-label='API key actions'
+            >
+              <MoreVertical className='h-3.5 w-3.5' />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='end'>
+            {!removed ? (
+              <>
+                {device && (
+                  <DropdownMenuItem asChild>
+                    <a href={`${Routes.dashboard}#device-${device._id}`}>
+                      View device
+                    </a>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  className='text-destructive'
+                  onClick={() => setDisconnectTarget(apiKey)}
+                >
+                  Disconnect device
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <DropdownMenuItem
+                className='text-destructive'
+                onClick={() => setRemoveTarget(apiKey)}
+              >
+                Remove
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    )
+  }
+
+  const appRow = (apiKey: ApiKeyRow) => {
+    const name = connectedAppName(apiKey)
+    const connected = shortDate(apiKey.createdAt)
+    const lastUsed = usedAt(apiKey)
+    return (
+      <div
+        key={apiKey._id}
+        className='flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted/50 max-md:min-h-16 max-md:items-center max-md:rounded-none max-md:py-2.5 max-md:pl-3.5 max-md:pr-2'
+      >
+        <Plug className='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground max-md:mt-0' />
+        <div className='min-w-0 flex-1 space-y-1 max-md:space-y-0.5'>
+          <div className='flex min-w-0 items-center gap-2'>
+            <h3 className='truncate text-sm font-medium' title={name}>
+              {name}
+            </h3>
+            {apiKey.app?.confirmed && (
+              <span className='inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/30 px-1.5 text-[11px] font-medium leading-[18px] text-primary'>
+                <BadgeCheck aria-hidden className='h-3 w-3' />
+                Verified
+              </span>
+            )}
+          </div>
+          <p className='text-xs text-muted-foreground'>
+            {connected && (
+              <>
+                <span className='whitespace-nowrap'>Connected {connected}</span>
+                <span className='mx-1.5 opacity-50'>·</span>
+                <wbr />
+              </>
+            )}
+            {/* Each fact wraps as a whole on a narrow screen */}
+            <span className='whitespace-nowrap'>
+              {lastUsed ? (
+                <>
+                  Last used <RelativeTime value={lastUsed} />
+                </>
+              ) : (
+                'Not used yet'
+              )}
+            </span>
+          </p>
+        </div>
+        <Button
+          variant='outline'
+          size='sm'
+          className='h-7 shrink-0 px-2.5 text-xs max-md:h-9'
+          onClick={() => setAppTarget(apiKey)}
+        >
+          Disconnect
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <>
-      <GenerateApiKey ref={addApiKeyRef} showTrigger={false} />
+      <GenerateApiKey ref={addApiKeyRef} showTrigger={false} purpose='code' />
       {/* Below md the shell is dropped: a compact header row sits above one
           bordered list surface. */}
       <Card className='min-w-0 max-w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0'>
@@ -172,7 +600,7 @@ export default function ApiKeys() {
             API Keys
             {!isPending && !error && (
               <span className='ml-2 text-sm font-normal text-muted-foreground max-md:ml-1.5 max-md:text-xs'>
-                {apiKeys?.length ?? 0}
+                {ownKeys.length}
               </span>
             )}
           </CardTitle>
@@ -247,88 +675,60 @@ export default function ApiKeys() {
                 The per-row "Active" badge is gone too: this list only ever
                 holds active keys, revoked ones live behind their own dialog,
                 so the badge was on every row and distinguished nothing. */}
-            {apiKeys?.map((apiKey: ApiKeyRow) => (
-              <div
-                key={apiKey._id}
-                className='flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted/50 max-md:min-h-16 max-md:items-center max-md:rounded-none max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'
-              >
-                <Key className='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground max-md:mt-0' />
-                <div className='min-w-0 flex-1 space-y-1 max-md:space-y-0.5'>
-                  <div className='flex items-center gap-2'>
-                    <h3 className='truncate text-sm font-medium'>
-                      {apiKey.name || 'API Key'}
-                    </h3>
-                  </div>
-                  {/* inline-block so the tinted background hugs the key
-                      instead of stretching into a full-width bar. */}
-                  <code className='hidden max-w-full truncate rounded bg-muted px-1.5 py-0.5 align-middle font-mono text-xs text-muted-foreground md:inline-block'>
-                    {apiKey.apiKey}
-                  </code>
-                  <p className='flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground md:hidden'>
-                    <span className='font-mono'>
-                      {apiKey.apiKey.slice(0, 8)}…
-                    </span>
-                    <span aria-hidden>·</span>
-                    <span className='truncate'>
-                      {apiKey?.lastUsedAt && apiKey.usageCount ? (
-                        <>
-                          used{' '}
-                          <RelativeTime value={apiKey.lastUsedAt} compact />
-                        </>
-                      ) : (
-                        'never used'
-                      )}
-                    </span>
-                  </p>
-                  <p className='hidden text-xs text-muted-foreground md:block'>
-                    Created <RelativeTime value={apiKey.createdAt} />
-                    <span className='mx-1.5 opacity-50'>·</span>
-                    Last used{' '}
-                    <RelativeTime
-                      value={
-                        apiKey?.lastUsedAt && apiKey.usageCount
-                          ? apiKey.lastUsedAt
-                          : null
-                      }
-                      fallback='never'
+            {grouped ? (
+              <>
+                {ownKeys.length > 0 && (
+                  <div
+                    role='group'
+                    aria-labelledby={ownGroupId}
+                    className='space-y-2 max-md:space-y-0 max-md:divide-y'
+                  >
+                    <GroupHeading
+                      id={ownGroupId}
+                      title='Your API keys'
+                      phoneTitle='Your keys'
+                      line='For your own code, scripts and integrations.'
                     />
-                  </p>
-                </div>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant='ghost'
-                      size='icon'
-                      className='h-7 w-7 shrink-0 max-md:h-11 max-md:w-11'
-                      aria-label='API key actions'
-                    >
-                      <MoreVertical className='h-3.5 w-3.5' />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align='end'>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setSelectedKey(apiKey)
-                        setNewKeyName(apiKey.name || 'API Key')
-                        setIsRenameDialogOpen(true)
+                    {ownKeys.map(keyRow)}
+                  </div>
+                )}
+                {phoneKeys.length > 0 && (
+                  <div
+                    role='group'
+                    aria-labelledby={phoneGroupId}
+                    className='space-y-2 max-md:space-y-0 max-md:divide-y'
+                  >
+                    <GroupHeading
+                      id={phoneGroupId}
+                      title='Device connections'
+                      phoneTitle='Device sign-in keys'
+                      line='Made by the textbee app when a device signs in. Each one works only on its own device.'
+                    />
+                    {phoneKeys.map(phoneRow)}
+                  </div>
+                )}
+                {appKeys.length > 0 && (
+                  <div
+                    role='group'
+                    aria-labelledby={appGroupId}
+                    className='space-y-2 max-md:space-y-0 max-md:divide-y'
+                  >
+                    <GroupHeading
+                      id={appGroupId}
+                      title='Connected apps'
+                      line='Apps you allowed to use your account.'
+                      hint={{
+                        label: 'What connected apps can do',
+                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates. They can add or change webhooks, and delete the ones they added. They cannot change your account, billing or API keys.',
                       }}
-                    >
-                      Rename
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      className='text-destructive'
-                      onClick={() => {
-                        setSelectedKey(apiKey)
-                        setIsRevokeDialogOpen(true)
-                        checkKeyDevices()
-                      }}
-                    >
-                      Revoke
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            ))}
+                    />
+                    {appKeys.map(appRow)}
+                  </div>
+                )}
+              </>
+            ) : (
+              ownKeys.map(keyRow)
+            )}
 
             <button
               type='button'
@@ -339,6 +739,154 @@ export default function ApiKeys() {
               <ChevronRight aria-hidden className='h-4 w-4' />
             </button>
           </div>
+
+        {/* Disconnect a phone that signed in */}
+        <Dialog
+          open={!!disconnectTarget}
+          onOpenChange={(open) => {
+            if (!open) setDisconnectTarget(null)
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                Disconnect {disconnectTarget ? phoneName(disconnectTarget) : ''}?
+              </DialogTitle>
+              <DialogDescription>
+                The device is turned off, unless another key is still in use on
+                it. A device that is off stops sending and receiving SMS, and
+                its waiting messages fail. To use it again, open the app and
+                tap &quot;Reconnect&quot;. Your own API keys are not changed.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                variant='outline'
+                onClick={() => setDisconnectTarget(null)}
+                disabled={isRevokingApiKey}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant='destructive'
+                onClick={() =>
+                  disconnectTarget && handleDisconnectPhone(disconnectTarget)
+                }
+                disabled={isRevokingApiKey}
+              >
+                {isRevokingApiKey ? (
+                  <Loader2 className='h-4 w-4 animate-spin mr-2' />
+                ) : null}
+                Disconnect device
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Disconnect a connected app */}
+        <Dialog
+          open={!!appTarget}
+          onOpenChange={(open) => {
+            if (!open && !isRevokingApiKey) setAppTarget(null)
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className='break-words [overflow-wrap:anywhere]'>
+                Disconnect {appTarget ? connectedAppLabel(appTarget) : ''}?
+              </DialogTitle>
+              <DialogDescription className='break-words [overflow-wrap:anywhere]'>
+                {appTarget?.app?.isZapier && hasOtherZapierKey && (
+                  <>
+                    This connection can no longer use your account. Zaps that
+                    start from textbee keep running until you disconnect every
+                    Zapier connection.
+                  </>
+                )}
+                {appTarget?.app?.isZapier && !hasOtherZapierKey && (
+                  <>
+                    {connectedAppLabelStart(appTarget)} can no longer use your
+                    account. Zaps that start from textbee stop.
+                    {keepsChangedWebhooks &&
+                      ' Webhooks whose address you changed keep running.'}
+                  </>
+                )}
+                {appTarget && !appTarget.app?.isZapier && (
+                  <>
+                    {connectedAppLabelStart(appTarget)} can no longer use your
+                    account. Webhooks it added keep running and can still send it
+                    your incoming messages. You can delete them under{' '}
+                    <a
+                      href={Routes.webhooks}
+                      className='font-medium text-primary underline-offset-4 hover:underline'
+                    >
+                      Webhooks
+                    </a>
+                    .
+                  </>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                variant='outline'
+                onClick={() => setAppTarget(null)}
+                disabled={isRevokingApiKey}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant='destructive'
+                onClick={() => appTarget && handleDisconnectApp(appTarget)}
+                disabled={isRevokingApiKey}
+              >
+                {isRevokingApiKey ? (
+                  <Loader2 className='h-4 w-4 animate-spin mr-2' />
+                ) : null}
+                Disconnect
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Remove the key of a deleted device */}
+        <Dialog
+          open={!!removeTarget}
+          onOpenChange={(open) => {
+            if (!open && !isRemovingOrphan) setRemoveTarget(null)
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Remove this key?</DialogTitle>
+              <DialogDescription>
+                This removes the key from your account permanently. This cannot
+                be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                variant='outline'
+                onClick={() => setRemoveTarget(null)}
+                disabled={isRemovingOrphan}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant='destructive'
+                onClick={() =>
+                  removeTarget && void handleRemoveOrphanKey(removeTarget)
+                }
+                disabled={isRemovingOrphan}
+              >
+                {isRemovingOrphan ? (
+                  <Loader2 className='h-4 w-4 animate-spin mr-2' />
+                ) : null}
+                Remove
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Revoke Dialog */}
         <Dialog open={isRevokeDialogOpen} onOpenChange={setIsRevokeDialogOpen}>
@@ -468,12 +1016,21 @@ export default function ApiKeys() {
                   className='flex items-center justify-between gap-3 rounded-md border p-3'
                 >
                   <div className='min-w-0 flex-1'>
-                    <div className='font-medium text-sm truncate'>
-                      {k.name || 'API Key'}
+                    {isSignInKey(k) || isAppKey(k) ? (
+                      <div className='flex min-w-0 items-center gap-2'>
+                        <PhoneLabel text={isAppKey(k) ? 'App' : 'Device'} />
+                        <div className='font-medium text-sm truncate'>
+                          {isAppKey(k) ? connectedAppName(k) : k.name || 'API Key'}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className='font-medium text-sm truncate'>
+                        {k.name || 'API Key'}
+                      </div>
+                    )}
+                    <div className='mt-1 flex min-w-0'>
+                      <KeyChip apiKey={k} />
                     </div>
-                    <code className='text-xs text-muted-foreground'>
-                      {k.apiKey}
-                    </code>
                     <div className='text-xs text-muted-foreground mt-1'>
                       Revoked <RelativeTime value={k.revokedAt} fallback='' />
                     </div>

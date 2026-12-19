@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { forwardRef, useImperativeHandle } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import DeviceList from './device-list'
@@ -20,13 +20,18 @@ const MINUTE_MS = 60 * 1000
 const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE_MS).toISOString()
 
 let devices: Device[] = []
+const { setOfflineAlerts } = vi.hoisted(() => ({ setOfflineAlerts: vi.fn() }))
+let subscription: unknown = undefined
 
 vi.mock('@/lib/api', () => ({
   useDevices: () => ({ isPending: false, error: null, data: devices, refetch: vi.fn() }),
-  useSubscription: () => ({ data: undefined }),
+  useSubscription: () => ({ data: subscription }),
   useDeleteDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useSetDefaultDevice: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetOfflineAlerts: () => ({ mutate: setOfflineAlerts, isPending: false }),
   useUpdateSimNumbers: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  // Sign-in off: the rows of today, without Reconnect
+  useDeviceLinkSettings: () => ({ data: { enabled: false } }),
 }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('./add-device-dialog', () => {
@@ -206,7 +211,9 @@ describe('DeviceList row layout', () => {
     devices = [device({ _id: '6720f1c9a4be2d0013a1b2c3', lastHeartbeat: ago(5) })]
     render(<DeviceList />)
 
-    expect(within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3')).toBeInTheDocument()
+    expect(
+      within(row(/Pixel 8/)).getByText('6720f1c9a4be2d0013a1b2c3', { selector: 'code' })
+    ).toBeInTheDocument()
   })
 
   it('keeps the name on its own line, apart from the tags', () => {
@@ -221,9 +228,85 @@ describe('DeviceList row layout', () => {
     render(<DeviceList />)
 
     const heading = screen.getByRole('heading', { name: /Redmi Note 12 Pro\+ 5G/ })
-    expect(heading.className).not.toContain('truncate')
+    // Desktop wraps the name; only phones cut it to one line
+    expect(heading.className.split(' ')).not.toContain('truncate')
+    expect(heading).toHaveClass('max-md:truncate')
     expect(within(heading).queryByText('Default')).not.toBeInTheDocument()
     expect(within(row(/Redmi Note/)).getByText('Default')).toBeInTheDocument()
+  })
+})
+
+describe('DeviceList phone layout', () => {
+  it('puts the model and the full short app version under the name', () => {
+    devices = [
+      device({
+        name: 'A346E',
+        brand: 'samsung',
+        model: 'SM-A346E',
+        appVersionCode: 23,
+        appVersionName: '2.11.0',
+        lastHeartbeat: ago(5),
+      }),
+    ]
+    render(<DeviceList />)
+
+    // Desktop keeps "A346E (samsung SM-A346E)"; phones hide the part in brackets
+    const heading = screen.getByRole('heading', { name: 'A346E (samsung SM-A346E)' })
+    expect(within(heading).getByText(/samsung SM-A346E/)).toHaveClass('max-md:hidden')
+    // A name cut on a phone can still be read in full
+    expect(heading).toHaveAttribute('title', 'A346E (samsung SM-A346E)')
+    const sub = within(row(/A346E/)).getByText(/^samsung SM-A346E ·/)
+    expect(sub).toHaveTextContent('samsung SM-A346E · App 2.11.0')
+    expect(sub).toHaveClass('md:hidden')
+  })
+
+  it('shows only the app version under a device without its own name', () => {
+    devices = [device({ appVersionCode: 23, appVersionName: '2.11.0', lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(within(row(/Pixel 8/)).getByText(/^App/, { selector: 'p' })).toHaveTextContent(
+      /^App 2\.11\.0$/
+    )
+  })
+
+  it('says when the app version is unknown', () => {
+    devices = [device({ lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(within(row(/Pixel 8/)).getByText(/^App/, { selector: 'p' })).toHaveTextContent(
+      'App version unknown'
+    )
+  })
+
+  it('puts the status beside the tags as a chip', () => {
+    devices = [device({ isDefault: true, lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    const status = within(r).getByRole('button', { name: 'Online' })
+    expect(status).toHaveClass('max-md:rounded-full', 'max-md:bg-success/10')
+    const tagsRow = within(r).getByText('Default').closest('div.max-md\\:flex') as HTMLElement
+    expect(tagsRow).toContainElement(status)
+  })
+
+  it('shortens the ID in the middle and copies all of it', () => {
+    const writeText = vi.fn()
+    Object.assign(navigator, { clipboard: { writeText } })
+    devices = [device({ _id: '6a081173e3544f0d897a9046', lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    const r = row(/Pixel 8/)
+    // Screen readers get the full ID, not the shortened one
+    expect(within(r).getByText('6a0811…9046')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(r).getByText('6a081173e3544f0d897a9046', { selector: 'span' })).toHaveClass(
+      'sr-only',
+      'md:hidden'
+    )
+    expect(
+      within(r).getByText('6a081173e3544f0d897a9046', { selector: 'code' })
+    ).toHaveClass('max-md:hidden')
+    fireEvent.click(within(r).getByRole('button', { name: 'Copy device ID' }))
+    expect(writeText).toHaveBeenCalledWith('6a081173e3544f0d897a9046')
   })
 })
 
@@ -322,5 +405,80 @@ describe('DeviceList revoked API key', () => {
     const r = row(/Pixel 8/)
     expect(within(r).getByText(REVOKED_HELP)).toBeInTheDocument()
     expect(within(r).getByText(/Update available/)).toBeInTheDocument()
+  })
+})
+
+describe('DeviceList at the device limit', () => {
+  const atLimit = (status: string) => ({ plan: { name: 'pro' }, status, usage: { deviceLimit: 1 } })
+
+  afterEach(() => {
+    subscription = undefined
+  })
+
+  it('offers an upgrade to a healthy account', () => {
+    devices = [device({})]
+    subscription = atLimit('active')
+    render(<DeviceList />)
+
+    expect(screen.getByRole('link', { name: 'Upgrade plan' })).toHaveAttribute(
+      'href',
+      'https://textbee.dev/pricing'
+    )
+  })
+
+  it.each(['past_due', 'unpaid', 'incomplete'])('shows the limit without an upgrade when %s', (status) => {
+    devices = [device({})]
+    subscription = atLimit(status)
+    render(<DeviceList />)
+
+    expect(screen.getByText(/You've reached your plan's limit of/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Upgrade plan' })).not.toBeInTheDocument()
+  })
+})
+
+describe('DeviceList offline alerts', () => {
+  afterEach(() => setOfflineAlerts.mockReset())
+
+  const openMenu = () => {
+    const trigger = screen.getByRole('button', { name: 'Device actions' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    return screen.findByRole('menuitemcheckbox', { name: 'Offline alerts' })
+  }
+
+  it('shows the switch on when the device has no setting', async () => {
+    devices = [device({ lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+
+    expect(await openMenu()).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('turns alerts off for a device that has them on', async () => {
+    devices = [device({ lastHeartbeat: ago(5), offlineAlertsEnabled: true })]
+    render(<DeviceList />)
+
+    fireEvent.click(await openMenu())
+
+    await waitFor(() =>
+      expect(setOfflineAlerts).toHaveBeenCalledWith(
+        { id: 'device_1', enabled: false },
+        expect.anything()
+      )
+    )
+  })
+
+  it('turns alerts on for a device that has them off', async () => {
+    devices = [device({ lastHeartbeat: ago(5), offlineAlertsEnabled: false })]
+    render(<DeviceList />)
+
+    const item = await openMenu()
+    expect(item).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(item)
+
+    await waitFor(() =>
+      expect(setOfflineAlerts).toHaveBeenCalledWith(
+        { id: 'device_1', enabled: true },
+        expect.anything()
+      )
+    )
   })
 })

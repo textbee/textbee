@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { mockBillingPlans, mockBillingPlansWithPromotion } from '@/test/fixtures'
 import PlanPicker from './plan-picker'
 
@@ -75,6 +76,62 @@ describe('PlanPicker', () => {
     expect(
       screen.getByRole('link', { name: /Upgrade to Scale/ })
     ).toHaveAttribute('href', '/checkout/scale?billingInterval=yearly&from=app_get_started')
+  })
+
+  it('starts on yearly with the best yearly saving on the switch', () => {
+    renderPicker()
+
+    expect(screen.getByRole('radio', { name: /Yearly/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Monthly' })).not.toBeChecked()
+    expect(screen.getByText('Save up to 47%')).toBeInTheDocument()
+  })
+
+  it('switches every card and checkout link to monthly and back', async () => {
+    const user = userEvent.setup()
+    renderPicker()
+
+    await user.click(screen.getByRole('radio', { name: 'Monthly' }))
+
+    expect(screen.getByText('$19.00')).toBeInTheDocument()
+    expect(screen.getByText('$49.00')).toBeInTheDocument()
+    expect(screen.queryByText('$120.00')).not.toBeInTheDocument()
+    expect(screen.getAllByText('/month')).toHaveLength(3)
+    expect(
+      screen.getByText('or $10.00/month billed yearly at $120.00')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Upgrade to Pro/ })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=monthly&from=app_get_started'
+    )
+    expect(
+      screen.getByRole('link', { name: /Upgrade to Scale/ })
+    ).toHaveAttribute('href', '/checkout/scale?billingInterval=monthly&from=app_get_started')
+
+    await user.click(screen.getByRole('radio', { name: /Yearly/ }))
+
+    expect(screen.getByText('$120.00')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Upgrade to Pro/ })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=yearly&from=app_get_started'
+    )
+  })
+
+  it('counts only tiers on sale here toward the switch label', () => {
+    useSubscription.mockReturnValue({ data: { plan: { name: 'pro' } } })
+    renderPicker()
+
+    // Pro is the current plan, so only Scale's saving counts
+    expect(screen.getByText('Save 39%')).toBeInTheDocument()
+  })
+
+  it('hides the switch when no paid tier has both prices', () => {
+    useBillingPlans.mockReturnValue({
+      data: mockBillingPlans.map((p) => ({ ...p, yearlyPrice: 0 })),
+      isPending: false,
+    })
+    renderPicker()
+
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   })
 
   it('waits for prices instead of flashing cards without them', () => {
@@ -245,6 +302,47 @@ describe('PlanPicker with a live promotion', () => {
       data: mockBillingPlansWithPromotion(),
       isPending: false,
     })
+  })
+
+  it('follows the switch with the monthly sale price and refund window', async () => {
+    const user = userEvent.setup()
+    renderPicker()
+    expect(screen.getAllByText(/14-day money-back/)).toHaveLength(2)
+
+    await user.click(screen.getByRole('radio', { name: 'Monthly' }))
+
+    expect(screen.getByText('$19.00').tagName).toBe('S')
+    expect(screen.getByText('$15.20')).toBeInTheDocument()
+    expect(
+      screen.getByText('Billed monthly. Stays while you stay subscribed.')
+    ).toBeInTheDocument()
+    expect(screen.getAllByText(/7-day money-back/)).toHaveLength(2)
+
+    await user.click(screen.getByRole('radio', { name: /Yearly/ }))
+    expect(screen.getAllByText(/14-day money-back/)).toHaveLength(2)
+  })
+
+  // A sale on yearly only: the monthly card must not quote the yearly list price
+  it('points a monthly card at a sale that covers only yearly', async () => {
+    useBillingPlans.mockReturnValue({
+      data: mockBillingPlansWithPromotion({ monthlyPrice: null }),
+      isPending: false,
+    })
+    const user = userEvent.setup()
+    renderPicker()
+
+    await user.click(screen.getByRole('radio', { name: 'Monthly' }))
+
+    expect(screen.getByText('$19.00').tagName).not.toBe('S')
+    expect(
+      screen.getByText('or $8.00/month billed yearly at $96.00')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('or $10.00/month billed yearly at $120.00')).not.toBeInTheDocument()
+    expect(screen.getByText(/^Yearly: Spring offer/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Upgrade to Pro/ })).toHaveAttribute(
+      'href',
+      '/checkout/pro?billingInterval=monthly&from=app_get_started'
+    )
   })
 
   it('strikes the list price and leads with the sale price for a free account', () => {

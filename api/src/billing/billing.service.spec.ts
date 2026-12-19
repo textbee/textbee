@@ -2,10 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing'
 import { getModelToken } from '@nestjs/mongoose'
 import { createHmac } from 'crypto'
 import { errors } from '@polar-sh/sdk/2026-10'
-import { Types } from 'mongoose'
+import mongoose, { Types } from 'mongoose'
 import { BillingService } from './billing.service'
 import { Plan } from './schemas/plan.schema'
-import { Subscription } from './schemas/subscription.schema'
+import { Subscription, SubscriptionSchema } from './schemas/subscription.schema'
 import { User } from '../users/schemas/user.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { PolarWebhookPayload } from './schemas/polar-webhook-payload.schema'
@@ -16,6 +16,7 @@ import { BillingNotificationType } from './schemas/billing-notification.schema'
 import { UsersService } from '../users/users.service'
 import { AnalyticsService } from '../analytics/analytics.service'
 import { CheckoutPromotionService } from './checkout-promotion.service'
+import { NotificationSettings } from '../notifications/schemas/notification-settings.schema'
 
 const noPromotion = { getLivePromotion: async () => null }
 
@@ -49,6 +50,7 @@ describe('BillingService - checkout guards', () => {
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -148,6 +150,7 @@ describe('BillingService - syncCheckoutSessionStatus', () => {
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -338,6 +341,7 @@ describe('BillingService - canPerformAction account checks', () => {
         { provide: UsersService, useValue: { markMilestone: jest.fn() } },
         { provide: AnalyticsService, useValue: { purchase: jest.fn(), checkoutStarted: jest.fn() } },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -396,6 +400,111 @@ describe('BillingService - canPerformAction account checks', () => {
 
     await expect(service.canPerformAction(userId, 'send_sms', 1)).resolves.toEqual({
       overLimit: false,
+    })
+  })
+
+  describe('messages a cancelled bulk job stopped', () => {
+    afterEach(() => {
+      delete (mockSmsModel as any).aggregate
+    })
+
+    it('leaves them out of the monthly and daily counts', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      // 300 rows this period, 40 of them cancelled; 50 today, 10 cancelled
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      const aggregate = jest.fn().mockResolvedValue([{ today: 10, period: 40 }])
+      ;(mockSmsModel as any).aggregate = aggregate
+
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', 10),
+      ).resolves.toEqual({
+        overLimit: false,
+      })
+      const [[match]] = aggregate.mock.calls[0]
+      expect(match.$match).toEqual(
+        expect.objectContaining({
+          status: 'cancelled',
+          createdAt: { $gte: expect.any(Date) },
+        }),
+      )
+    })
+
+    it.each([
+      [[{ today: 10, period: 40 }], false],
+      [[], true],
+    ])('turns a refusal into a pass once cancelled rows are left out (%j)', async (cancelled, refused) => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest.fn().mockResolvedValue(cancelled)
+
+      const verdict = service.canPerformAction(userId, 'bulk_send_sms', 10)
+
+      if (refused) await expect(verdict).rejects.toMatchObject({ status: 429 })
+      else await expect(verdict).resolves.toEqual({ overLimit: false })
+    })
+
+    it('counts messages reserved for started bulk jobs as used', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest
+        .fn()
+        .mockResolvedValue([{ today: 10, period: 40 }])
+
+      const refused = await service
+        .canPerformAction(userId, 'bulk_send_sms', 10, 40)
+        .catch((error) => error)
+      expect(refused.getStatus()).toBe(409)
+      expect(refused.getResponse().message).toContain(
+        'Your other bulk sends that are running or paused still have 40 messages to send',
+      )
+      // Not a limit: the web shows it as a plain error
+      expect(refused.getResponse().hasReachedLimit).toBeUndefined()
+      // No limit was used, so there is no limit notice or email
+      expect(mockBillingNotifications.notifyOnce).not.toHaveBeenCalled()
+    })
+
+    it('names the stored messages, not the reserved ones, when the limit is used', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(50)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest.fn().mockResolvedValue([])
+
+      await expect(
+        service.canPerformAction(userId, 'bulk_send_sms', 10, 40),
+      ).rejects.toMatchObject({
+        status: 429,
+        response: {
+          message: expect.not.stringContaining('other bulk sends'),
+        },
+      })
+      expect(mockBillingNotifications.notifyOnce).toHaveBeenCalledWith(
+        expect.objectContaining({
+          meta: expect.objectContaining({ processedSmsLastMonth: 300 }),
+        }),
+      )
+    })
+
+    it('counts every row when the cancelled count cannot be read', async () => {
+      givenUser({ emailVerifiedAt: new Date() })
+      mockSmsModel.countDocuments
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(300)
+      ;(mockSmsModel as any).aggregate = jest
+        .fn()
+        .mockRejectedValue(new Error('down'))
+
+      await expect(
+        service.canPerformAction(userId, 'send_sms', 1),
+      ).rejects.toMatchObject({
+        status: 429,
+      })
     })
   })
 
@@ -1196,6 +1305,53 @@ describe('BillingService - canPerformAction account checks', () => {
       })
     })
 
+    describe.each([
+      ['active', true],
+      ['past_due', false],
+      ['unpaid', false],
+      ['incomplete', false],
+    ])('limit text inside the grace period, %s', (status, upgrade) => {
+      const orUpgrade = upgrade ? ', or upgrade your plan to keep sending now' : ''
+      const reject = async (action: 'send_sms' | 'bulk_send_sms', value: number) => {
+        const error: any = await service
+          .canPerformAction(userId, action, value)
+          .catch((e) => e)
+        expect(error.getStatus()).toBe(429)
+        expect(error.getResponse()).not.toHaveProperty('paymentHold')
+        return error.getResponse().message
+      }
+
+      it('monthly', async () => {
+        givenPastDue(1, { status })
+        givenCounts(10, 5500)
+
+        const message = await reject('send_sms', 1)
+        expect(message).toContain(
+          'Your account has used its 5000 messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ',
+        )
+        expect(message.endsWith(`${orUpgrade}.`)).toBe(true)
+        expect(message.includes('upgrade')).toBe(upgrade)
+      })
+
+      it('daily', async () => {
+        givenPastDue(1, { status }, { ...proPlan, dailyLimit: 1000 })
+        givenCounts(1000, 1200)
+
+        expect(await reject('send_sms', 1)).toBe(
+          `Your account has used all 1000 messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC${orUpgrade}.`,
+        )
+      })
+
+      it('batch', async () => {
+        givenPastDue(1, { status }, { ...proPlan, bulkSendLimit: 500 })
+        givenCounts(0, 0)
+
+        expect(await reject('bulk_send_sms', 600)).toBe(
+          `This batch has 600 recipients, and your plan allows 500 per batch. Nothing was sent. Split it into smaller batches${upgrade ? ' or upgrade your plan' : ''}.`,
+        )
+      })
+    })
+
     it('ignores the status on the free plan', async () => {
       mockSubscriptionModel.findOne.mockResolvedValue({
         plan: freePlan._id,
@@ -1497,6 +1653,7 @@ describe('BillingService - first payment reporting', () => {
         { provide: UsersService, useValue: mockUsersService },
         { provide: AnalyticsService, useValue: mockAnalyticsService },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -1607,6 +1764,7 @@ describe('BillingService - reads raise no usage notices', () => {
       {} as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
 
     const result = await service.getCurrentSubscription({
@@ -1617,7 +1775,54 @@ describe('BillingService - reads raise no usage notices', () => {
     expect(result.usage.monthlyRemaining).toBe(0)
     expect(result.usage.monthlyResetAt.getTime()).toBeGreaterThan(Date.now())
     expect(result.usage.monthlyPeriodStart.getUTCDate()).toBe(17)
+    expect(result.assignedManually).toBe(false)
     expect(notifyOnce).not.toHaveBeenCalled()
+  })
+})
+
+describe('BillingService - current subscription reply', () => {
+  const plan = { name: 'pro', dailyLimit: -1, monthlyLimit: 5000, bulkSendLimit: -1 }
+  const reply = (stored: Record<string, unknown>) => {
+    // A real document, because it keeps stored fields that the schema does not list
+    const doc = mongoose
+      .model('CurrentSubscriptionReply', SubscriptionSchema, undefined, { overwriteModels: true })
+      .hydrate({ _id: new Types.ObjectId(), status: 'active', amount: 10000, ...stored })
+    Object.defineProperty(doc, 'plan', { value: plan })
+    const service = new BillingService(
+      {} as any,
+      { findOne: () => ({ populate: async () => doc }) } as any,
+      {} as any,
+      { countDocuments: async () => 0 } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    )
+    return service.getCurrentSubscription({ _id: '507f1f77bcf86cd799439011' })
+  }
+
+  it('says a plan was assigned by hand without the admin fields', async () => {
+    const result = await reply({
+      assignedBy: 'admin@example.com',
+      assignedAt: new Date(),
+      assignedNote: 'internal note',
+      mergedInto: new Types.ObjectId(),
+    })
+
+    expect(result).toMatchObject({ status: 'active', amount: 10000, assignedManually: true })
+    for (const field of ['assignedBy', 'assignedAt', 'assignedNote', 'mergedInto']) {
+      expect(result).not.toHaveProperty(field)
+    }
+    expect(JSON.stringify(result)).not.toMatch(/admin@example\.com|internal note/)
+  })
+
+  it('reports a Polar subscription as not assigned by hand', async () => {
+    const result = await reply({ polarSubscriptionId: 'sub_1' })
+    expect(result).toMatchObject({ polarSubscriptionId: 'sub_1', assignedManually: false })
   })
 })
 
@@ -1641,6 +1846,7 @@ describe('BillingService - payment retry state and end cause', () => {
       {} as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
     return { service, subscriptionModel, payloadModel }
   }
@@ -1764,6 +1970,7 @@ describe('BillingService - new checkout session', () => {
       { checkoutStarted: jest.fn() } as any,
       {} as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
     ;(service as any).polarApi = {
       checkouts: {
@@ -1836,6 +2043,7 @@ describe('BillingService - Polar SDK calls', () => {
       {} as any,
       checkoutAttemptModel as any,
       { getLivePromotion: async () => promotion } as any,
+      {} as any,
     )
     return { service, subscriptionModel, checkoutAttemptModel }
   }
@@ -2424,6 +2632,7 @@ describe('BillingService - checkout attempts', () => {
       { checkoutStarted: jest.fn() } as any,
       checkoutAttemptModel as any,
       { getLivePromotion: async () => null } as any,
+      {} as any,
     )
     const create = jest.fn().mockResolvedValue({
       id: 'co_9',
@@ -2527,6 +2736,72 @@ describe('BillingService - checkout attempts', () => {
       checkoutSessionId: 'co_cached',
       reusedCheckout: true,
       discountId: null,
+    })
+  })
+
+  describe('the notice group', () => {
+    const withSettings = (service: BillingService, lean: () => Promise<any>) => {
+      const findOne = jest.fn(() => ({ lean }))
+      ;(service as any).notificationSettingsModel = { findOne }
+      return findOne
+    }
+
+    const withAttempts = () => {
+      const t = build()
+      t.checkoutAttemptModel.create.mockResolvedValue({ _id: 'attempt_1' })
+      const updateOne = jest.fn().mockResolvedValue(undefined)
+      ;(t.checkoutAttemptModel as any).updateOne = updateOne
+      return { ...t, updateOne }
+    }
+
+    it('is added to the stored attempt while a rollout runs', async () => {
+      const { service, checkoutAttemptModel, updateOne } = withAttempts()
+      const findOne = withSettings(service, async () => ({
+        engineEnabledForUserIds: [String(userId)],
+        rollout: { percent: 10 },
+      }))
+
+      await checkout(service, { noticeGroup: 'new' })
+      await flush()
+
+      expect(findOne).toHaveBeenCalledWith({ scope: 'default' })
+      expect(checkoutAttemptModel.create.mock.calls[0][0]).not.toHaveProperty(
+        'noticeGroup',
+      )
+      expect(updateOne).toHaveBeenCalledTimes(1)
+      expect(updateOne).toHaveBeenCalledWith(
+        { _id: 'attempt_1' },
+        { $set: { noticeGroup: 'own' } },
+      )
+    })
+
+    it.each([
+      ['no rollout runs', async () => ({ rollout: { percent: 0 } })],
+      ['there are no settings', async () => null],
+      ['the settings cannot be read', () => Promise.reject(new Error('db down'))],
+    ])('is empty when %s', async (_name, lean: () => Promise<any>) => {
+      const { service, checkoutAttemptModel, updateOne } = withAttempts()
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      withSettings(service, lean)
+
+      await expect(checkout(service)).resolves.toEqual({
+        redirectUrl: 'https://pay.test/co_9',
+      })
+      await flush()
+
+      expect(checkoutAttemptModel.create).toHaveBeenCalledTimes(1)
+      expect(updateOne).not.toHaveBeenCalled()
+    })
+
+    it('never holds up the checkout or the insert of the attempt', async () => {
+      const { service, checkoutAttemptModel } = withAttempts()
+      withSettings(service, () => new Promise(() => undefined))
+
+      await expect(checkout(service)).resolves.toEqual({
+        redirectUrl: 'https://pay.test/co_9',
+      })
+      await flush()
+      expect(checkoutAttemptModel.create).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -2666,6 +2941,7 @@ describe('BillingService - webhook limit', () => {
         { provide: UsersService, useValue: {} },
         { provide: AnalyticsService, useValue: {} },
         { provide: CheckoutPromotionService, useValue: noPromotion },
+        { provide: getModelToken(NotificationSettings.name), useValue: {} },
       ],
     }).compile()
 
@@ -2677,6 +2953,81 @@ describe('BillingService - webhook limit', () => {
   afterAll(() => {
     if (originalEnv === undefined) delete process.env.MAX_WEBHOOKS_PER_USER
     else process.env.MAX_WEBHOOKS_PER_USER = originalEnv
+  })
+
+  describe('a bigger plan with more templates', () => {
+    // Pro and Scale both hold 100, as set in the plan data
+    const onSale = (pro?: number, scale?: number) => {
+      ;(mockPlanModel as any).find = jest.fn(async (filter: any) =>
+        [
+          { name: 'pro', templateLimit: pro },
+          { name: 'scale', templateLimit: scale },
+        ].filter((row) => filter.name.$in.includes(row.name)),
+      )
+    }
+
+    it.each([
+      ['no subscription at 1', null, 1, true],
+      ['free at 1', { plan: { name: 'free' } }, 1, true],
+      ['Pro at 100, Scale also 100', { plan: { name: 'pro' } }, 100, false],
+      ['Scale, the top plan', { plan: { name: 'scale' } }, 100, false],
+      ['a custom plan', { plan: { name: 'custom-acme' } }, 100, false],
+      ['free with an override of 100', { plan: { name: 'free' } }, 100, false],
+    ])('%s', async (_, subscription, limit, expected) => {
+      onSale(100, 100)
+      subscribed(subscription as any)
+      expect(
+        await service.templateUpgradeAvailable(String(userId), limit as number),
+      ).toBe(expected)
+    })
+
+    it('counts a bigger plan without a template limit as more', async () => {
+      onSale(100, undefined)
+      subscribed({ plan: { name: 'pro' } })
+      expect(await service.templateUpgradeAvailable(String(userId), 100)).toBe(true)
+    })
+
+    it('never offers more than no limit', async () => {
+      onSale(undefined, undefined)
+      subscribed({ plan: { name: 'free' } })
+      expect(await service.templateUpgradeAvailable(String(userId), -1)).toBe(false)
+    })
+  })
+
+  describe('the next plan for more devices', () => {
+    const plans = [
+      { name: 'scale', deviceLimit: 15 },
+      { name: 'pro', deviceLimit: 5 },
+    ]
+    const onSale = (rows: Array<{ name: string; deviceLimit?: number }>) => {
+      ;(mockPlanModel as any).find = jest.fn(async (filter: any) =>
+        rows.filter((row) => filter.name.$in.includes(row.name)),
+      )
+    }
+    beforeEach(() => onSale(plans))
+
+    it.each([
+      ['no subscription', null, 1, { plan: 'pro', name: 'Pro', deviceLimit: 5 }],
+      ['free with five devices on', { plan: { name: 'free' } }, 5, { plan: 'scale', name: 'Scale', deviceLimit: 15 }],
+      ['Pro', { status: 'active', plan: { name: 'pro' } }, 5, { plan: 'scale', name: 'Scale', deviceLimit: 15 }],
+      ['Pro with more devices on than any plan allows', { status: 'active', plan: { name: 'pro' } }, 20, null],
+      ['the biggest plan', { status: 'active', plan: { name: 'scale' } }, 15, null],
+      ['a custom plan', { status: 'active', plan: { name: 'custom-acme' } }, 3, null],
+      ['a payment that is due', { status: 'past_due', plan: { name: 'pro' } }, 5, null],
+    ])('%s', async (_, subscription, active, expected) => {
+      subscribed(subscription as any)
+      expect(await service.deviceUpgradeFor(userId, active as number)).toEqual(expected)
+    })
+
+    it('reads a plan without a device limit as unlimited', async () => {
+      onSale([{ name: 'pro' }])
+      subscribed(null)
+      expect(await service.deviceUpgradeFor(userId, 1)).toEqual({
+        plan: 'pro',
+        name: 'Pro',
+        deviceLimit: null,
+      })
+    })
   })
 
   it('uses the subscription override over the plan value', async () => {
@@ -2760,6 +3111,32 @@ describe('BillingService - webhook limit', () => {
       expect(limits.webhookLimit).toBe(5)
     },
   )
+
+  it.each([
+    ['the override', { customTemplateLimit: 25, plan: { ...basePlan, templateLimit: 1 } }, 25],
+    ['the plan', { plan: { ...basePlan, templateLimit: 1 } }, 1],
+    ['an override of -1', { customTemplateLimit: -1, plan: { ...basePlan, templateLimit: 1 } }, -1],
+    ['a plan without a template limit', { plan: { ...basePlan } }, -1],
+  ])('takes the template limit from %s', async (_source, subscription, expected) => {
+    subscribed(subscription)
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.templateLimit).toBe(expected)
+  })
+
+  it('uses the free plan template limit when there is no subscription', async () => {
+    subscribed(null)
+    mockPlanModel.findOne.mockResolvedValue({
+      ...basePlan,
+      name: 'free',
+      templateLimit: 1,
+    })
+
+    const limits = await service.getUserLimits(userId)
+
+    expect(limits.templateLimit).toBe(1)
+  })
 })
 
 describe('BillingService - checkout promotion', () => {
@@ -2809,6 +3186,7 @@ describe('BillingService - checkout promotion', () => {
       { checkoutStarted: jest.fn() } as any,
       checkoutAttemptModel as any,
       { getLivePromotion: async () => promotion } as any,
+      {} as any,
     )
     const create = jest.fn().mockResolvedValue({
       id: 'co_new',

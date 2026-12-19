@@ -12,7 +12,7 @@ export interface PublicOperation {
  *
  * Deliberately absent: the device app contract (pairing, heartbeat,
  * receive-sms, sms-status), every deprecated alias, and everything the
- * dashboard owns (auth, billing, support, device writes).
+ * dashboard owns (auth, billing except usage, support, device writes).
  */
 export const PUBLIC_OPERATIONS: readonly PublicOperation[] = [
   { method: 'post', path: '/gateway/send-sms' },
@@ -20,9 +20,25 @@ export const PUBLIC_OPERATIONS: readonly PublicOperation[] = [
   { method: 'get', path: '/gateway/devices' },
   { method: 'get', path: '/gateway/devices/:id' },
   { method: 'get', path: '/gateway/messages' },
+  { method: 'get', path: '/gateway/conversations' },
+  { method: 'get', path: '/gateway/conversations/unread-count' },
+  { method: 'post', path: '/gateway/conversations/read' },
   { method: 'get', path: '/gateway/devices/:id/sms/:smsId' },
   { method: 'get', path: '/gateway/devices/:id/sms-batch/:smsBatchId' },
+  { method: 'post', path: '/gateway/bulk-jobs' },
+  { method: 'post', path: '/gateway/bulk-jobs/:id/rows' },
+  { method: 'post', path: '/gateway/bulk-jobs/:id/start' },
+  { method: 'get', path: '/gateway/bulk-jobs' },
+  { method: 'get', path: '/gateway/bulk-jobs/:id' },
+  { method: 'post', path: '/gateway/bulk-jobs/:id/pause' },
+  { method: 'post', path: '/gateway/bulk-jobs/:id/resume' },
+  { method: 'post', path: '/gateway/bulk-jobs/:id/cancel' },
+  { method: 'get', path: '/gateway/templates' },
+  { method: 'post', path: '/gateway/templates' },
+  { method: 'patch', path: '/gateway/templates/:id' },
+  { method: 'delete', path: '/gateway/templates/:id' },
   { method: 'get', path: '/gateway/stats' },
+  { method: 'get', path: '/billing/usage' },
   { method: 'get', path: '/webhooks' },
   { method: 'post', path: '/webhooks' },
   { method: 'get', path: '/webhooks/:webhookId' },

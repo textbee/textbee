@@ -9,6 +9,8 @@ export const BATCH_SOURCES = [
   'mcp',
   'mcp-hosted',
   'n8n',
+  'crm',
+  'zapier',
 ] as const
 export type BatchSource = (typeof BATCH_SOURCES)[number]
 
@@ -23,6 +25,8 @@ const NAMED_CLIENTS: Record<string, BatchSource> = {
   'textbee-mcp-remote': 'mcp-hosted',
   'textbee-mcp': 'mcp',
   'textbee-n8n': 'n8n',
+  'textbee-crm': 'crm',
+  'textbee-zapier': 'zapier',
   'textbee-js': 'sdk-js',
   'textbee-python': 'sdk-python',
 }

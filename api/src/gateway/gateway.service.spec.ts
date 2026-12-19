@@ -9,6 +9,7 @@ import {
   DeviceSchema,
 } from './schemas/device.schema'
 import { DeviceTombstone } from './schemas/device-tombstone.schema'
+import { DeviceLink } from '../device-links/schemas/device-link.schema'
 import { SMS } from './schemas/sms.schema'
 import { SMSBatch } from './schemas/sms-batch.schema'
 import { SMSPartReport } from './schemas/sms-part-report.schema'
@@ -16,9 +17,11 @@ import { AuthService } from '../auth/auth.service'
 import { WebhookService } from '../webhook/webhook.service'
 import { BillingService } from '../billing/billing.service'
 import { EnqueueFailedError, SmsQueueService } from './queue/sms-queue.service'
+import { PartiallySentError } from './partially-sent.error'
 import { UsersService } from '../users/users.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { SmsBatchStatusService } from './sms-batch-status.service'
+import { ConversationsService } from './conversations.service'
 import * as mongoose from 'mongoose'
 import { Model, Types } from 'mongoose'
 import { ConfigModule } from '@nestjs/config'
@@ -30,12 +33,14 @@ import { readPipelineUpdate } from '../../test/pipeline-update'
 import { RegisterDeviceInputDTO, SendBulkSMSInputDTO, SendSMSInputDTO } from './gateway.dto'
 import { decodeCursor } from './cursor'
 import { APP_VERSION_HISTORY_PROJECTION } from './app-version-history'
+import { REPLACED_INSTALL_PROJECTION } from './replaced-install'
 import { User } from '../users/schemas/user.schema'
 import { UserRole } from '../users/user-roles.enum'
 import { BatchResponse } from 'firebase-admin/messaging'
 import { planDispatchWaves } from './queue/dispatch-pacing'
 import { findSmsError, smsErrorFields } from './sms-errors'
 import { SEND_INTERRUPTED_MESSAGE } from './error-history'
+import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
 
 // Mock firebase-admin
 jest.mock('firebase-admin', () => ({
@@ -101,6 +106,8 @@ describe('GatewayService', () => {
   const mockAuthService = {
     getUserApiKeys: jest.fn(),
     findActiveApiKeyIds: jest.fn(),
+    findSignInKeyIds: jest.fn().mockResolvedValue(new Set()),
+    revokeSignInKeysOfDevice: jest.fn().mockResolvedValue(undefined),
   }
 
   const mockWebhookService = {
@@ -133,6 +140,14 @@ describe('GatewayService', () => {
 
   const mockUsersService = {
     markMilestone: jest.fn().mockResolvedValue(false),
+  }
+
+  const mockConversations = {
+    recordMessages: jest.fn().mockResolvedValue(undefined),
+    removeDevice: jest.fn().mockResolvedValue(undefined),
+  }
+  const mockDeviceAlerts = {
+    episodeClosed: jest.fn(),
   }
 
   beforeEach(async () => {
@@ -186,6 +201,15 @@ describe('GatewayService', () => {
         {
           provide: SmsBatchStatusService,
           useValue: mockBatchStatus,
+        },
+        {
+          provide: getModelToken(DeviceLink.name),
+          useValue: { findOne: jest.fn(), updateOne: jest.fn() },
+        },
+        { provide: ConversationsService, useValue: mockConversations },
+        {
+          provide: DeviceAlertsService,
+          useValue: mockDeviceAlerts,
         },
       ],
       imports: [ConfigModule],
@@ -269,6 +293,7 @@ describe('GatewayService', () => {
           fcmTokenInvalidatedAt: undefined,
           fcmTokenInvalidReason: undefined,
         }),
+        { phone: {} },
       )
       expect(result).toBeDefined()
 
@@ -448,6 +473,7 @@ describe('GatewayService', () => {
         expect(updateDevice).toHaveBeenCalledWith(
           'device123',
           expect.objectContaining({ installerPackage: 'com.android.vending' }),
+          { phone: {} },
         )
         updateDevice.mockRestore()
       })
@@ -541,6 +567,44 @@ describe('GatewayService', () => {
         service.registerDevice(mockDeviceInput, mockUser),
       ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS })
       expect(mockDeviceModel.create).not.toHaveBeenCalled()
+    })
+
+    describe('device limit message', () => {
+      const limitMessage = async (installerPackage?: string) => {
+        mockDeviceModel.findOne.mockResolvedValue(null)
+        mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+        mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+        mockDeviceModel.countDocuments.mockResolvedValue(1)
+        const error: any = await service
+          .registerDevice({ ...mockDeviceInput, installerPackage }, mockUser)
+          .catch((e) => e)
+        return error.getResponse().message as string
+      }
+
+      it('keeps the pricing address for an APK install', async () => {
+        expect(await limitMessage('com.example.files')).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address when the installer name has spaces around it', async () => {
+        const message = await limitMessage(' com.android.vending ')
+        expect(message).not.toContain('pricing')
+      })
+
+      it('keeps the pricing address when the installer is not reported', async () => {
+        expect(await limitMessage(undefined)).toContain(
+          'https://textbee.dev/pricing',
+        )
+      })
+
+      it('leaves out the pricing address for a play_store install', async () => {
+        const message = await limitMessage('com.android.vending')
+        expect(message).not.toContain('pricing')
+        expect(message).toBe(
+          'Active device limit reached: your plan allows up to 1 active device(s) and you have 1. Disable or delete another device',
+        )
+      })
     })
 
     it('should mark the first device of a user as the default', async () => {
@@ -744,6 +808,31 @@ describe('GatewayService', () => {
       expect(device).not.toHaveProperty('apiKey')
     })
 
+    it('names the key source only for a device whose key is a phone sign-in key', async () => {
+      const signInKeyId = new Types.ObjectId()
+      const handMadeKeyId = new Types.ObjectId()
+      findDevices([
+        stored({ _id: new Types.ObjectId(), model: 'Pixel 8', apiKey: signInKeyId }),
+        stored({ _id: new Types.ObjectId(), model: 'Pixel 7', apiKey: handMadeKeyId }),
+        stored({ _id: new Types.ObjectId(), model: 'Pixel 6' }),
+      ])
+      mockAuthService.findActiveApiKeyIds.mockResolvedValue(
+        new Set([String(signInKeyId), String(handMadeKeyId)]),
+      )
+      mockAuthService.findSignInKeyIds.mockResolvedValueOnce(new Set([String(signInKeyId)]))
+
+      const [phone, handMade, none] = await service.getDevicesForUser(mockUser)
+
+      expect(mockAuthService.findSignInKeyIds).toHaveBeenCalledWith(mockUser._id, [
+        signInKeyId,
+        handMadeKeyId,
+      ])
+      expect(phone.apiKeySource).toBe('device-link')
+      expect(handMade).not.toHaveProperty('apiKeySource')
+      expect(none).not.toHaveProperty('apiKeySource')
+      expect(JSON.stringify([phone, handMade, none])).not.toContain(String(signInKeyId))
+    })
+
     it('keeps the recorded API key out of every default device read and every serialized device', () => {
       expect(DeviceSchema.path('apiKey').options.select).toBe(false)
 
@@ -842,6 +931,24 @@ describe('GatewayService', () => {
       for (const field of hidden) {
         expect(json).not.toHaveProperty(field)
       }
+      expect(json.model).toBe('Pixel 8')
+    })
+
+    it('keeps the phone id, owner and call count fields out of every default device read and every serialized device', () => {
+      const fields = ['phoneId', 'phoneSigner', 'phoneIdSource', 'ownerInstallId', 'otherInstallCalls']
+      for (const field of fields) {
+        expect(DeviceSchema.path(field)?.options.select ?? DeviceSchema.path(`${field}.count`)?.options.select).toBe(false)
+        expect(DEVICE_HIDDEN_FIELDS).toContain(field)
+      }
+      const json = new DeviceModel({
+        model: 'Pixel 8',
+        phoneId: 'hash',
+        phoneSigner: 'signer',
+        phoneIdSource: 'sign-in',
+        ownerInstallId: 'install-a',
+        otherInstallCalls: { count: 2, lastAt: new Date() },
+      }).toJSON()
+      for (const field of fields) expect(json).not.toHaveProperty(field)
       expect(json.model).toBe('Pixel 8')
     })
 
@@ -1099,6 +1206,62 @@ describe('GatewayService', () => {
       ...mockDeviceInput,
     }
 
+    it('leaves out the pricing address when a play_store install is blocked by the device limit', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, {
+          ...mockDeviceInput,
+          enabled: true,
+          installerPackage: 'com.android.vending',
+        })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('uses the stored install source when the request only turns the device on', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+        appVersionHistory: [{ versionCode: 22, installSource: 'play_store' }],
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).not.toContain('pricing')
+    })
+
+    it('keeps the pricing address for a device with no stored install source', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        ...mockDevice,
+        enabled: false,
+        user: 'user123',
+      })
+      mockBillingService.getUserLimits.mockResolvedValue({ deviceLimit: 1 })
+      mockBillingService.notifyDeviceLimitReached.mockResolvedValue(undefined)
+      mockDeviceModel.countDocuments.mockResolvedValue(1)
+
+      const error: any = await service
+        .updateDevice(mockDeviceId, { enabled: true })
+        .catch((e) => e)
+
+      expect(error.getResponse().message).toContain('https://textbee.dev/pricing')
+    })
+
     it('should update device if it exists', async () => {
       mockDeviceModel.findById.mockResolvedValue(mockDevice)
       mockDeviceModel.findByIdAndUpdate.mockResolvedValue({
@@ -1108,13 +1271,17 @@ describe('GatewayService', () => {
 
       const result = await service.updateDevice(mockDeviceId, mockDeviceInput)
 
-      expect(mockDeviceModel.findById).toHaveBeenCalledWith(
-        mockDeviceId,
-        APP_VERSION_HISTORY_PROJECTION,
-      )
+      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId, {
+        ...APP_VERSION_HISTORY_PROJECTION,
+        ...REPLACED_INSTALL_PROJECTION,
+      })
       expect(mockDeviceModel.findByIdAndUpdate).toHaveBeenCalledWith(
         mockDeviceId,
-        { $set: mockDeviceInput },
+        // Setting enabled ends a dashboard disconnect record
+        {
+          $set: mockDeviceInput,
+          $unset: { turnedOffBy: 1, turnedOffAt: 1, turnedOffInstallId: 1, turnedOffKeyId: 1 },
+        },
         { returnDocument: 'after' },
       )
       expect(result).toBeDefined()
@@ -1139,10 +1306,10 @@ describe('GatewayService', () => {
       await expect(
         service.updateDevice(mockDeviceId, mockDeviceInput),
       ).rejects.toThrow(HttpException)
-      expect(mockDeviceModel.findById).toHaveBeenCalledWith(
-        mockDeviceId,
-        APP_VERSION_HISTORY_PROJECTION,
-      )
+      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId, {
+        ...APP_VERSION_HISTORY_PROJECTION,
+        ...REPLACED_INSTALL_PROJECTION,
+      })
       expect(mockDeviceModel.findByIdAndUpdate).not.toHaveBeenCalled()
     })
 
@@ -1200,6 +1367,31 @@ describe('GatewayService', () => {
         expect(
           mockDeviceModel.findByIdAndUpdate.mock.calls[0][1].$set.appVersionLastSeenAt,
         ).toBeInstanceOf(Date)
+      })
+
+      it('takes no package in the call as not known, not as the original one', async () => {
+        mockDeviceModel.findById.mockResolvedValue({
+          ...trackedDevice,
+          appPackage: 'com.example.app',
+          appVersionHistory: [
+            {
+              versionCode: 21,
+              versionName: '2.9.0',
+              installSource: 'play_store',
+              installerPackage: 'com.android.vending',
+              appPackage: 'com.example.app',
+              firstSeenAt: new Date('2026-01-01T00:00:00.000Z'),
+              seeded: false,
+            },
+          ],
+        })
+        await service.updateDevice(mockDeviceId, {
+          appVersionCode: 21,
+          appVersionName: '2.9.0',
+          installerPackage: 'com.android.vending',
+        } as any)
+
+        expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
       })
 
       it('leaves the history alone for an update without a version', async () => {
@@ -1495,6 +1687,29 @@ describe('GatewayService', () => {
       ).toBe(mockDeviceId)
     })
 
+    it('repairs the conversations of the device after the delete', async () => {
+      leanFindById(mockDevice)
+      mockConversations.removeDevice.mockClear()
+
+      await service.deleteDevice(mockDeviceId)
+
+      expect(mockConversations.removeDevice).toHaveBeenCalledTimes(1)
+      const [userId, deviceId] = mockConversations.removeDevice.mock.calls[0]
+      expect(userId).toBe(mockUserId)
+      expect(String(deviceId)).toBe(mockDeviceId)
+    })
+
+    it('leaves the conversations alone when the delete fails', async () => {
+      leanFindById(mockDevice)
+      mockConversations.removeDevice.mockClear()
+      mockDeviceModel.findByIdAndDelete.mockRejectedValueOnce(
+        new Error('write failed'),
+      )
+
+      await expect(service.deleteDevice(mockDeviceId)).rejects.toThrow()
+      expect(mockConversations.removeDevice).not.toHaveBeenCalled()
+    })
+
     it('should keep the tombstone when the delete landed before the error', async () => {
       leanFindById(mockDevice)
       mockDeviceTombstoneModel.updateOne.mockResolvedValue({ upsertedCount: 1 })
@@ -1599,7 +1814,152 @@ describe('GatewayService', () => {
       expect(mockSmsBatchModel.create).toHaveBeenCalled()
       expect(mockSmsModel.create).toHaveBeenCalled()
       expect(firebaseAdmin.messaging().sendEach).toHaveBeenCalled()
-      expect(result).toEqual(mockFcmResponse)
+      expect(result).toEqual({
+        ...mockFcmResponse,
+        success: true,
+        message: 'SMS pushed to the device',
+        smsBatchId: mockSmsBatch._id,
+        recipientCount: 1,
+      })
+    })
+
+    it('records the created messages in conversations', async () => {
+      mockConversations.recordMessages.mockClear()
+      await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+      expect(mockConversations.recordMessages).toHaveBeenCalledTimes(1)
+      expect(mockConversations.recordMessages.mock.calls[0][0]).toEqual([mockSms, mockSms])
+    })
+
+    it('returns the queued response fields when sending without the queue', async () => {
+      const result = await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+
+      expect(result).toMatchObject({
+        success: true,
+        smsBatchId: mockSmsBatch._id,
+        recipientCount: 2,
+        successCount: 1,
+        failureCount: 0,
+      })
+      expect(typeof result.message).toBe('string')
+    })
+
+    it('marks each accepted push as dispatched when sending without the queue', async () => {
+      const firstSmsId = new Types.ObjectId()
+      const secondSmsId = new Types.ObjectId()
+      mockSmsModel.create
+        .mockResolvedValueOnce({ ...mockSms, _id: firstSmsId })
+        .mockResolvedValueOnce({ ...mockSms, _id: secondSmsId })
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 1,
+        responses: [
+          { success: true, messageId: 'projects/p/messages/1' },
+          {
+            success: false,
+            error: { code: 'messaging/internal-error' } as any,
+          },
+        ],
+      })
+
+      await service.sendSMS(mockDeviceId, {
+        ...mockSmsInput,
+        recipients: ['+123456789', '+123456780'],
+      })
+
+      expect(mockSmsModel.bulkWrite).toHaveBeenCalledTimes(1)
+      const ops = mockSmsModel.bulkWrite.mock.calls[0][0]
+      expect(ops).toHaveLength(1)
+      expect(ops[0].updateOne.filter).toEqual({
+        _id: firstSmsId,
+        status: { $in: ['pending', 'dispatched', 'unknown'] },
+        // An interrupted send the phone reported first stays unknown
+        errorCode: { $ne: 'SEND_INTERRUPTED' },
+      })
+      expect(ops[0].updateOne.update).toEqual({
+        $set: {
+          status: 'dispatched',
+          dispatchedAt: expect.any(Date),
+          'metadata.fcmMessageId': 'projects/p/messages/1',
+        },
+        $inc: { dispatchAttempts: 1 },
+      })
+    })
+
+    it('still answers with success when the dispatched write fails', async () => {
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        responses: [{ success: true, messageId: 'projects/p/messages/1' }],
+      })
+      mockSmsModel.bulkWrite.mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+
+      const result = await service.sendSMS(mockDeviceId, mockSmsInput)
+
+      expect(result).toHaveProperty('success', true)
+      expect(result).toHaveProperty('smsBatchId', mockSmsBatch._id)
+      consoleError.mockRestore()
+    })
+
+    it('reports a failure after the push went out as partly sent', async () => {
+      mockBatchStatus.refresh.mockRejectedValueOnce(new Error('write failed'))
+
+      const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+      expect(error).toBeInstanceOf(PartiallySentError)
+      expect(error.getStatus()).toBe(400)
+      expect(error.getResponse()).toMatchObject({
+        success: false,
+        error: 'Failed to send SMS',
+      })
+    })
+
+    it('stays partly sent when the cleanup after the failure fails too', async () => {
+      mockBatchStatus.refresh.mockRejectedValue(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+        expect(error).toBeInstanceOf(PartiallySentError)
+        expect(error.getStatus()).toBe(400)
+      } finally {
+        mockBatchStatus.refresh.mockReset()
+        mockBatchStatus.refresh.mockResolvedValue(undefined)
+        consoleError.mockRestore()
+      }
+    })
+
+    it('reports a failure before any push went out as a plain failure', async () => {
+      jest
+        .spyOn(firebaseAdmin.messaging(), 'sendEach')
+        .mockRejectedValueOnce(new Error('fcm down'))
+
+      const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error).not.toBeInstanceOf(PartiallySentError)
+      expect(error.getStatus()).toBe(400)
+    })
+
+    it('reports a send where every push failed as a plain failure', async () => {
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValueOnce({
+        successCount: 0,
+        failureCount: 1,
+        responses: [{ success: false } as any],
+      })
+
+      const error = await service.sendSMS(mockDeviceId, mockSmsInput).catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error).not.toBeInstanceOf(PartiallySentError)
     })
 
     it('saves the request details on the batch', async () => {
@@ -1979,6 +2339,7 @@ describe('GatewayService', () => {
           message: 'Hello there',
           type: SMSType.SENT,
           recipient: '+123456789',
+          contactNumber: '123456789',
           requestedAt: expect.any(Date),
           status: 'pending',
           simSubscriptionId: 2,
@@ -2233,6 +2594,68 @@ describe('GatewayService', () => {
     })
 
 
+    it('answers normally when cleanup fails after an entry went out', async () => {
+      jest
+        .spyOn(firebaseAdmin.messaging(), 'sendEach')
+        .mockResolvedValueOnce(mockFcmResponse)
+        .mockRejectedValueOnce(new Error('fcm down'))
+      const failUnsent = jest
+        .spyOn(service as any, 'failUnsentMessages')
+        .mockRejectedValueOnce(new Error('write failed'))
+      mockBatchStatus.refresh.mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        const result = await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput)
+
+        expect(failUnsent).toHaveBeenCalledTimes(1)
+        expect(result).toEqual({
+          success: true,
+          successCount: 1,
+          failureCount: 0,
+          fcmResponses: [mockFcmResponse],
+        })
+      } finally {
+        failUnsent.mockRestore()
+        consoleError.mockRestore()
+        consoleLog.mockRestore()
+      }
+    })
+
+    it('records each inserted chunk in conversations', async () => {
+      mockConversations.recordMessages.mockClear()
+      await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput)
+      expect(mockConversations.recordMessages).toHaveBeenCalledTimes(1)
+      expect(mockConversations.recordMessages.mock.calls[0][0]).toHaveLength(2)
+    })
+
+    it('records a chunk right after it is stored, 500 messages at a time', async () => {
+      mockConversations.recordMessages.mockClear()
+      const insertMany = jest.fn(async (docs: any[]) =>
+        docs.map((doc, i) => ({ ...doc, _id: `sms-${insertMany.mock.calls.length}-${i}` })),
+      )
+      ;(mockSmsModel as any).insertMany = insertMany
+      try {
+        const recipients = Array.from({ length: 501 }, (_, i) =>
+          `+1555555${String(i).padStart(4, '0')}`,
+        )
+        await service.sendBulkSMS(mockDeviceId, {
+          messageTemplate: 'Hi',
+          messages: [{ message: 'Hi', recipients } as any],
+        })
+        expect(insertMany).toHaveBeenCalledTimes(2)
+        expect(
+          mockConversations.recordMessages.mock.calls.map((c) => c[0].length),
+        ).toEqual([500, 1])
+        // The first chunk is recorded before the second insert starts
+        expect(
+          mockConversations.recordMessages.mock.invocationCallOrder[0],
+        ).toBeLessThan(insertMany.mock.invocationCallOrder[1])
+      } finally {
+        delete (mockSmsModel as any).insertMany
+      }
+    })
+
     it('saves the request details on the batch', async () => {
       await service.sendBulkSMS(mockDeviceId, mockBulkSmsInput, {
         source: 'dashboard',
@@ -2457,6 +2880,7 @@ describe('GatewayService', () => {
           message: 'Hello John',
           type: SMSType.SENT,
           recipient: '+123456789',
+          contactNumber: '123456789',
           requestedAt: expect.any(Date),
           status: 'pending',
           simSubscriptionId: 4,
@@ -2842,6 +3266,92 @@ describe('GatewayService', () => {
       })
     })
 
+    it('reports a failed send whose waves still run as partly sent', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      const running = { data: { inDeviceBacklog: true, fcmMessages: [{}] } }
+      mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(
+        new EnqueueFailedError(new Error('redis down'), [running as any]),
+      )
+
+      const error = await send(3).catch((e) => e)
+
+      expect(error).toBeInstanceOf(PartiallySentError)
+      expect(error.getStatus()).toBe(500)
+      expect(error.getResponse()).toMatchObject({
+        success: false,
+        error: 'Failed to add SMS to queue',
+      })
+    })
+
+    it('stays partly sent when every cleanup step fails', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      const running = { data: { inDeviceBacklog: true, fcmMessages: [{}] } }
+      mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(
+        new EnqueueFailedError(new Error('redis down'), [running as any]),
+      )
+      mockSmsBatchModel.findByIdAndUpdate.mockImplementation(async (_id, update) => {
+        if (update?.$set?.error) throw new Error('write failed')
+        return true
+      })
+      mockDeviceModel.updateOne.mockRejectedValue(new Error('write failed'))
+      mockBatchStatus.refresh.mockRejectedValue(new Error('write failed'))
+      const failUnsent = jest
+        .spyOn(service as any, 'failUnsentMessages')
+        .mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const error = await send(3).catch((e) => e)
+
+        expect(error).toBeInstanceOf(PartiallySentError)
+        expect(error.getStatus()).toBe(500)
+        expect(failUnsent).toHaveBeenCalledTimes(1)
+      } finally {
+        failUnsent.mockRestore()
+        consoleError.mockRestore()
+        mockBatchStatus.refresh.mockReset()
+        mockBatchStatus.refresh.mockResolvedValue(undefined)
+        mockSmsBatchModel.findByIdAndUpdate.mockReset()
+      }
+    })
+
+    it('keeps a bulk send partly sent when its cleanup fails', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      const picked = { id: 'picked', data: { inDeviceBacklog: true, fcmMessages: [{}] } }
+      mockSmsQueueService.addSendSmsJob
+        .mockResolvedValueOnce([picked])
+        .mockRejectedValueOnce(new Error('redis down'))
+      mockSmsQueueService.removeJobs.mockResolvedValueOnce([])
+      mockBatchStatus.refresh.mockRejectedValueOnce(new Error('write failed'))
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+      const scheduledAt = new Date(Date.now() + 600_000).toISOString()
+      try {
+        const error = await service
+          .sendBulkSMS(deviceId, {
+            messageTemplate: 'Hi',
+            messages: [
+              { message: 'Now', recipients: recipients(2) },
+              { message: 'Later', recipients: ['+15555550199'], scheduledAt },
+            ],
+          } as SendBulkSMSInputDTO)
+          .catch((e) => e)
+
+        expect(error).toBeInstanceOf(PartiallySentError)
+        expect(error.getStatus()).toBe(500)
+      } finally {
+        consoleError.mockRestore()
+      }
+    })
+
+    it('reports a failed send with nothing queued as a plain failure', async () => {
+      mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
+      mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(new Error('redis down'))
+
+      const error = await send(2).catch((e) => e)
+
+      expect(error).toBeInstanceOf(HttpException)
+      expect(error).not.toBeInstanceOf(PartiallySentError)
+    })
+
     it('leaves the device alone while pacing is switched off', async () => {
       process.env.DEVICE_DISPATCH_PACING_ENABLED = 'false'
 
@@ -2916,7 +3426,7 @@ describe('GatewayService', () => {
             { message: 'Later', recipients: ['+15555550199'], scheduledAt },
           ],
         } as SendBulkSMSInputDTO),
-      ).rejects.toThrow(HttpException)
+      ).rejects.toThrow(PartiallySentError)
 
       // 4 reserved, 2 still queued in the job a worker holds
       const [, update] = mockDeviceModel.updateOne.mock.calls[0]
@@ -2929,17 +3439,130 @@ describe('GatewayService', () => {
       mockDeviceModel.findOneAndUpdate.mockResolvedValueOnce(null)
       mockSmsQueueService.addSendSmsJob.mockRejectedValueOnce(new Error('redis down'))
 
-      await expect(
-        service.sendBulkSMS(deviceId, {
+      const error = await service
+        .sendBulkSMS(deviceId, {
           messageTemplate: 'Hi',
           messages: [{ message: 'Now', recipients: recipients(4) }],
-        } as SendBulkSMSInputDTO),
-      ).rejects.toThrow(HttpException)
+        } as SendBulkSMSInputDTO)
+        .catch((e) => e)
+      expect(error).toBeInstanceOf(HttpException)
+      // Nothing was left queued, so a retry may send it
+      expect(error).not.toBeInstanceOf(PartiallySentError)
 
       const [, update] = mockDeviceModel.updateOne.mock.calls[0]
       expect(update[0].$set.dispatchBusyUntil.$max[1]).toEqual({
         $subtract: ['$dispatchBusyUntil', 20_000],
       })
+    })
+  })
+
+  describe('contactNumber at every write point', () => {
+    const deviceId = 'device123'
+    const device = {
+      _id: deviceId,
+      enabled: true,
+      fcmToken: 'fcm-token',
+      user: 'user123',
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      simInfo: {
+        sims: [
+          { subscriptionId: 7, simSlotIndex: 0, countryIso: 'us' },
+          { subscriptionId: 8, simSlotIndex: 1, countryIso: 'et' },
+        ],
+      },
+    }
+
+    beforeEach(() => {
+      mockDeviceModel.findById.mockResolvedValue(device)
+      mockSmsBatchModel.create.mockResolvedValue({ _id: 'batch123' })
+      mockSmsModel.create.mockImplementation(async (doc: any) => ({
+        _id: new Types.ObjectId(),
+        ...doc,
+      }))
+      mockSmsModel.findOne.mockResolvedValue(null)
+      mockDeviceModel.findByIdAndUpdate.mockImplementation(() => ({
+        exec: jest.fn().mockResolvedValue(true),
+      }))
+      mockSmsBatchModel.findByIdAndUpdate.mockImplementation(() => ({
+        exec: jest.fn().mockResolvedValue(true),
+      }))
+      mockBillingService.canPerformAction.mockResolvedValue({ overLimit: false })
+      mockSmsQueueService.isQueueEnabled.mockReturnValue(false)
+      mockWebhookService.deliverNotification.mockResolvedValue(true)
+      jest
+        .spyOn(firebaseAdmin.messaging(), 'sendEach')
+        .mockResolvedValue({ successCount: 1, failureCount: 0, responses: [] })
+    })
+
+    const created = () => mockSmsModel.create.mock.calls.map(([doc]) => doc)
+
+    it('stores the recipient of a send in standard form, read with the chosen SIM', async () => {
+      await service.sendSMS(deviceId, {
+        message: 'Hi',
+        recipients: ['0912 345 678', '+1 201 555 0123', '00251912345678', '8080'],
+        simSubscriptionId: 8,
+      } as any)
+
+      expect(created().map((doc) => [doc.recipient, doc.contactNumber])).toEqual([
+        ['0912345678', '+251912345678'],
+        ['+12015550123', '+12015550123'],
+        ['00251912345678', '+251912345678'],
+        ['8080', '8080'],
+      ])
+    })
+
+    it('reads a send without a chosen SIM with the first SIM country', async () => {
+      await service.sendSMS(deviceId, { message: 'Hi', recipients: ['2015550123'] } as any)
+
+      expect(created()[0].contactNumber).toBe('+12015550123')
+    })
+
+    it('stores the recipients of a bulk send in standard form', async () => {
+      await service.sendBulkSMS(deviceId, {
+        messageTemplate: 'Hi',
+        messages: [
+          { message: 'Hi A', recipients: ['0912345678'], simSubscriptionId: 8 },
+          { message: 'Hi B', recipients: ['2015550123'] },
+        ],
+      } as any)
+
+      expect(created().map((doc) => doc.contactNumber)).toEqual([
+        '+251912345678',
+        '+12015550123',
+      ])
+    })
+
+    it('stores the sender of a received message, read with the SIM that got it', async () => {
+      await service.receiveSMS(deviceId, {
+        message: 'Hello',
+        sender: '0912345678',
+        receivedAt: new Date(),
+        simUsed: { subscriptionId: 8, slotIndex: 1 },
+      } as any)
+
+      expect(created()[0]).toMatchObject({ sender: '0912345678', contactNumber: '+251912345678' })
+    })
+
+    it('stores a sender name in lower case', async () => {
+      await service.receiveSMS(deviceId, {
+        message: 'Your code is 1234',
+        sender: 'MyBank',
+        receivedAt: new Date(),
+      } as any)
+
+      expect(created()[0].contactNumber).toBe('mybank')
+    })
+
+    it('stores the digits of a number no SIM country can read', async () => {
+      mockDeviceModel.findById.mockResolvedValue({ ...device, simInfo: undefined })
+
+      await service.receiveSMS(deviceId, {
+        message: 'Hello',
+        sender: '0912345678',
+        receivedAt: new Date(),
+      } as any)
+
+      expect(created()[0].contactNumber).toBe('0912345678')
     })
   })
 
@@ -2978,7 +3601,7 @@ describe('GatewayService', () => {
     it('should receive SMS successfully', async () => {
       const result = await service.receiveSMS(mockDeviceId, mockReceivedSmsData)
 
-      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId)
+      expect(mockDeviceModel.findById).toHaveBeenCalledWith(mockDeviceId, REPLACED_INSTALL_PROJECTION)
       expect(mockBillingService.canPerformAction).toHaveBeenCalledWith(
         mockDevice.user.toString(),
         'receive_sms',
@@ -2992,6 +3615,20 @@ describe('GatewayService', () => {
         event: WebhookEvent.MESSAGE_RECEIVED,
       })
       expect(result).toEqual(mockSms)
+    })
+
+    it('records the received message in conversations', async () => {
+      mockConversations.recordMessages.mockClear()
+      await service.receiveSMS(mockDeviceId, mockReceivedSmsData)
+      expect(mockConversations.recordMessages).toHaveBeenCalledWith([mockSms])
+    })
+
+    it('records a duplicate again, so a retry repairs a failed summary write', async () => {
+      mockConversations.recordMessages.mockClear()
+      mockSmsModel.findOne.mockResolvedValue(mockSms)
+      await service.receiveSMS(mockDeviceId, mockReceivedSmsData)
+      expect(mockConversations.recordMessages).toHaveBeenCalledWith([mockSms])
+      expect(mockSmsModel.create).not.toHaveBeenCalled()
     })
 
     it('stores the app version that reported the message', async () => {
@@ -4486,17 +5123,19 @@ describe('GatewayService', () => {
 
         it('clears a send timeout while the carrier still tries', async () => {
           process.env.CARRIER_VERDICT_ENABLED = 'true'
+          // One time for both: the trail entry must match failedAt to the millisecond
+          const failedAt = new Date(Date.now() - 60000)
           device()
           stored({
             status: 'failed',
-            failedAt: new Date(Date.now() - 60000),
+            failedAt,
             errorCode: 'SEND_TIMEOUT',
             errorMessage: 'no report from the phone',
             issueHistory: [
               {
                 code: 'SEND_TIMEOUT',
                 message: 'no report from the phone',
-                at: new Date(Date.now() - 60000),
+                at: failedAt,
                 source: 'server',
               },
             ],
@@ -4699,6 +5338,75 @@ describe('GatewayService', () => {
         })
       }
     }
+
+    describe('contact filter', () => {
+      const at = new Date('2026-08-01T00:00:00Z')
+      const row = (device: Types.ObjectId, type: SMSType, contactNumber: string | undefined, i: number) => ({
+        _id: new Types.ObjectId(),
+        user: userId,
+        device,
+        type,
+        status: type === SMSType.SENT ? 'sent' : 'received',
+        message: `msg ${i}`,
+        ...(contactNumber !== undefined && { contactNumber }),
+        createdAt: new Date(at.getTime() + i * 1000),
+      })
+
+      beforeEach(() => {
+        mockDeviceModel.find.mockResolvedValue([
+          { _id: deviceA, simInfo: { sims: [{ countryIso: 'et' }] } },
+          { _id: deviceB, simInfo: { sims: [{ countryIso: 'us' }] } },
+        ])
+        store.push(
+          row(deviceA, SMSType.SENT, '+251912345678', 0),
+          row(deviceA, SMSType.RECEIVED, '+251912345678', 1),
+          row(deviceB, SMSType.RECEIVED, '+12015550123', 2),
+          row(deviceB, SMSType.SENT, '0912345678', 3),
+          row(deviceA, SMSType.RECEIVED, 'mpesa', 4),
+          row(deviceA, SMSType.RECEIVED, undefined, 5),
+        )
+      })
+
+      const messages = async (contact: string) =>
+        (await service.getMessagesForUser(user, { order: 'asc', contact } as any, 1, 50)).data.map(
+          (sms: any) => sms.message,
+        )
+
+      it('matches both directions across the SIM countries of the account', async () => {
+        expect(await messages('0912345678')).toEqual(['msg 0', 'msg 1', 'msg 3'])
+        expect(await messages('+251 91 234 5678')).toEqual(['msg 0', 'msg 1'])
+        expect(await messages('00251912345678')).toEqual(['msg 0', 'msg 1'])
+      })
+
+      it('reads a local number with a US SIM too', async () => {
+        expect(await messages('(201) 555-0123')).toEqual(['msg 2'])
+      })
+
+      it('matches a sender name whatever its case', async () => {
+        expect(await messages('MPESA')).toEqual(['msg 4'])
+      })
+
+      it('reads the SIM countries of the account devices only when the filter is used', async () => {
+        await messages('MPESA')
+        expect(mockDeviceModel.find).toHaveBeenLastCalledWith(
+          { user: userId },
+          '_id simInfo.sims.countryIso',
+        )
+        await service.getMessagesForUser(user, { order: 'asc' } as any, 1, 50)
+        expect(mockDeviceModel.find).toHaveBeenLastCalledWith({ user: userId }, '_id')
+      })
+
+      it('leaves the query unchanged without the filter', async () => {
+        const result = await service.getMessagesForUser(user, { order: 'asc' } as any, 1, 50)
+        expect(result.data).toHaveLength(6)
+        expect(mockSmsModel.find.mock.calls.at(-1)[0]).not.toHaveProperty('contactNumber')
+      })
+
+      it('returns contactNumber on each message', async () => {
+        const result = await service.getMessagesForUser(user, { order: 'asc', contact: 'mpesa' } as any, 1, 50)
+        expect(result.data[0].contactNumber).toBe('mpesa')
+      })
+    })
 
     it('always constrains device to live devices, so deleted-device rows never surface', async () => {
       seed(deviceA, 2, new Date('2026-08-01T00:00:00Z'))
@@ -5558,10 +6266,18 @@ describe('GatewayService', () => {
         _id: deviceId,
         name: 'Pixel',
       })
+      mockDeviceModel.findOneAndUpdate.mockResolvedValue({
+        _id: deviceId,
+        name: 'Pixel',
+      })
     })
 
-    const heartbeatUpdate = () =>
-      mockDeviceModel.findByIdAndUpdate.mock.calls[0][1].$set
+    // The main write: guarded by a filter when it sets the push address or the key
+    const heartbeatWrites = () => [
+      ...mockDeviceModel.findOneAndUpdate.mock.calls,
+      ...mockDeviceModel.findByIdAndUpdate.mock.calls,
+    ]
+    const heartbeatUpdate = () => heartbeatWrites()[0][1].$set
 
     it('stores the android power state', async () => {
       await service.heartbeat(deviceId, {
@@ -5645,6 +6361,7 @@ describe('GatewayService', () => {
       expect(update.$unset).toEqual({
         fcmTokenInvalidatedAt: 1,
         fcmTokenInvalidReason: 1,
+        offlineAlert: 1,
       })
       expect(update.$set).not.toHaveProperty('fcmToken')
     })
@@ -5802,14 +6519,20 @@ describe('GatewayService', () => {
 
         expect(mockDeviceModel.findById.mock.calls[0]).toEqual([
           deviceId,
-          { '+apiKey': 1, ...APP_VERSION_HISTORY_PROJECTION },
+          {
+            '+apiKey': 1,
+            '+phoneId': 1,
+            '+appPackage': 1,
+            ...APP_VERSION_HISTORY_PROJECTION,
+            ...REPLACED_INSTALL_PROJECTION,
+          },
         ])
       })
 
       it('records a new key in the same write as the heartbeat', async () => {
         await service.heartbeat(deviceId, {} as any, apiKeyId)
 
-        expect(mockDeviceModel.findByIdAndUpdate).toHaveBeenCalledTimes(1)
+        expect(heartbeatWrites()).toHaveLength(1)
         expect(String(heartbeatUpdate().apiKey)).toBe(String(apiKeyId))
       })
 
@@ -5883,6 +6606,32 @@ describe('GatewayService', () => {
         // The load and the reload for the reply, as before
         expect(mockDeviceModel.findById).toHaveBeenCalledTimes(2)
         expect(heartbeatUpdate().appVersionLastSeenAt).toEqual(result.lastHeartbeat)
+      })
+
+      it('records a move back to a build that names no package', async () => {
+        mockDeviceModel.findById.mockResolvedValue({
+          ...trackedDevice,
+          appPackage: 'com.example.app',
+          appVersionHistory: [
+            {
+              versionCode: 22,
+              versionName: '2.10.0',
+              installSource: 'play_store',
+              installerPackage: PLAY,
+              appPackage: 'com.example.app',
+              firstSeenAt: new Date('2026-01-01T00:00:00.000Z'),
+              seeded: false,
+            },
+          ],
+        })
+        mockDeviceModel.updateOne.mockResolvedValueOnce({ matchedCount: 1, modifiedCount: 1 })
+
+        await service.heartbeat(deviceId, sameBuild as any)
+
+        expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+        const update = mockDeviceModel.updateOne.mock.calls[0][1]
+        const appended = update[0].$set.appVersionHistory.$slice[0].$concatArrays[1][0].$literal
+        expect(appended).not.toHaveProperty('appPackage')
       })
 
       it('records a new version in one update before the heartbeat write', async () => {
@@ -6024,6 +6773,172 @@ describe('GatewayService', () => {
         expect(Object.keys(result).sort()).toEqual(
           ['config', 'fcmTokenUpdated', 'lastHeartbeat', 'name', 'pendingCount', 'success'],
         )
+      })
+    })
+  })
+
+  describe('offline alerts', () => {
+    const deviceId = 'device_hb'
+
+    beforeEach(() => {
+      mockDeviceModel.findByIdAndUpdate.mockResolvedValue({ _id: deviceId })
+      mockDeviceModel.findOneAndUpdate.mockResolvedValue({ _id: deviceId })
+    })
+
+    const heartbeatWrite = () =>
+      mockDeviceModel.findByIdAndUpdate.mock.calls[0][1]
+
+    it('closes the open episode in the heartbeat write itself', async () => {
+      const since = new Date('2026-12-14T08:00:00Z')
+      const before = {
+        _id: deviceId,
+        user: 'user_1',
+        offlineAlert: { since, notifiedAt: new Date(), channels: ['email'] },
+      }
+      mockDeviceModel.findById.mockResolvedValue(before)
+      mockDeviceModel.findByIdAndUpdate.mockResolvedValue(before)
+
+      await service.heartbeat(deviceId, {} as any)
+
+      expect(heartbeatWrite().$unset).toMatchObject({ offlineAlert: 1 })
+      expect(mockDeviceAlerts.episodeClosed).toHaveBeenCalledTimes(1)
+      expect(mockDeviceAlerts.episodeClosed).toHaveBeenCalledWith(
+        before,
+        expect.any(Date),
+      )
+    })
+
+    it('closes an episode the check opened after the heartbeat read the device', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+      })
+      const written = {
+        _id: deviceId,
+        user: 'user_1',
+        offlineAlert: {
+          since: new Date(),
+          notifiedAt: new Date(),
+          channels: ['inApp'],
+        },
+      }
+      mockDeviceModel.findByIdAndUpdate.mockResolvedValue(written)
+
+      await service.heartbeat(deviceId, {} as any)
+
+      expect(heartbeatWrite().$unset).toMatchObject({ offlineAlert: 1 })
+      expect(mockDeviceAlerts.episodeClosed).toHaveBeenCalledWith(
+        written,
+        expect.any(Date),
+      )
+    })
+
+    it('does nothing more for a device without an episode', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+      })
+
+      await service.heartbeat(deviceId, {} as any)
+
+      expect(mockDeviceAlerts.episodeClosed).not.toHaveBeenCalled()
+    })
+
+    it('does not close an episode on a dashboard device update', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+        offlineAlert: { since: new Date() },
+      })
+
+      await service
+        .updateDevice(deviceId, { name: 'Office' } as any)
+        .catch(() => undefined)
+
+      expect(mockDeviceAlerts.episodeClosed).not.toHaveBeenCalled()
+      expect(
+        mockDeviceModel.findByIdAndUpdate.mock.calls[0]?.[1]?.$unset
+          ?.offlineAlert,
+      ).toBeUndefined()
+    })
+
+    it('removes the open episode when the owner turns the device off', async () => {
+      mockDeviceModel.findById.mockResolvedValue({
+        _id: deviceId,
+        user: 'user_1',
+        enabled: true,
+        offlineAlert: {
+          since: new Date(),
+          notifiedAt: new Date(),
+          channels: ['inApp'],
+        },
+      })
+
+      await service
+        .updateDevice(deviceId, { enabled: false } as any)
+        .catch(() => undefined)
+
+      expect(
+        mockDeviceModel.findByIdAndUpdate.mock.calls[0][1].$unset,
+      ).toMatchObject({
+        offlineAlert: 1,
+      })
+    })
+
+    it('stores the switch of a device', async () => {
+      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+
+      await expect(service.setOfflineAlerts(deviceId, false)).resolves.toEqual({
+        offlineAlertsEnabled: false,
+      })
+      // Off closes the open alert, so the dashboard notice goes away
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledWith(
+        { _id: deviceId },
+        { $set: { offlineAlertsEnabled: false }, $unset: { offlineAlert: 1 } },
+      )
+    })
+
+    it('on drops only an episode the switch kept silent', async () => {
+      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+
+      await service.setOfflineAlerts(deviceId, true)
+
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledWith(
+        { _id: deviceId },
+        [
+          {
+            $set: {
+              offlineAlertsEnabled: true,
+              offlineAlert: {
+                $cond: [
+                  { $eq: ['$offlineAlert.skipped', 'switch-off'] },
+                  '$$REMOVE',
+                  '$offlineAlert',
+                ],
+              },
+            },
+          },
+        ],
+        { updatePipeline: true },
+      )
+    })
+
+    it('rejects a value that is not true or false', async () => {
+      await expect(
+        service.setOfflineAlerts(deviceId, 'no'),
+      ).rejects.toMatchObject({
+        status: HttpStatus.BAD_REQUEST,
+      })
+      expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
+    })
+
+    it('says when the device does not exist', async () => {
+      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 0 })
+
+      await expect(
+        service.setOfflineAlerts(deviceId, true),
+      ).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
       })
     })
   })

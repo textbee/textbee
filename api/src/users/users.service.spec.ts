@@ -332,6 +332,24 @@ describe('UsersService - touchClient', () => {
   })
 })
 
+describe('UsersService - isEmailVerificationWaived', () => {
+  it.each([
+    [{ _id: 'user-1' }, true],
+    [null, false],
+  ])('reads only whether a waiver exists: %p', async (found, expected) => {
+    const exists = jest.fn().mockResolvedValue(found)
+    const service = new UsersService({ exists } as any)
+
+    await expect(service.isEmailVerificationWaived('user-1')).resolves.toBe(
+      expected,
+    )
+    expect(exists).toHaveBeenCalledWith({
+      _id: 'user-1',
+      emailVerificationWaivedAt: { $ne: null },
+    })
+  })
+})
+
 describe('UsersService - client on a real document', () => {
   const UserModel = mongoose.model('UsersServiceClientSpec', UserSchema)
   const service = new UsersService(UserModel as any)
@@ -404,5 +422,135 @@ describe('UsersService - client on a real document', () => {
       googleId: null,
       emailVerifiedAt: null,
     })
+  })
+})
+
+describe('UsersService - updateOnboarding', () => {
+  let service: UsersService
+  const userModel = { findOne: jest.fn() }
+
+  const account = () => {
+    const doc: any = {
+      onboarding: { currentStepId: 'api_key', skippedStepIds: [] },
+      markModified: jest.fn(),
+    }
+    doc.save = jest.fn().mockResolvedValue(doc)
+    return doc
+  }
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getModelToken(User.name), useValue: userModel },
+      ],
+    }).compile()
+
+    service = module.get<UsersService>(UsersService)
+    jest.clearAllMocks()
+  })
+
+  it('still accepts a skip of the API key step from older dashboards', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await service.updateOnboarding({ skipStepId: 'api_key' }, { _id: 'user-1' } as any)
+
+    expect(doc.onboarding.skippedStepIds).toEqual(['api_key'])
+  })
+
+  it('keeps the step the dashboard sends over the fixed next step', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await service.updateOnboarding(
+      { skipStepId: 'api_key', currentStepId: 'choose_plan' },
+      { _id: 'user-1' } as any,
+    )
+
+    expect(doc.onboarding.currentStepId).toBe('choose_plan')
+  })
+
+  it('refuses a step id that does not exist', async () => {
+    const doc = account()
+    userModel.findOne.mockResolvedValue(doc)
+
+    await expect(
+      service.updateOnboarding({ currentStepId: 'nope' }, { _id: 'user-1' } as any),
+    ).rejects.toThrow()
+    expect(doc.save).not.toHaveBeenCalled()
+  })
+
+  it('refuses to skip a required step', async () => {
+    userModel.findOne.mockResolvedValue(account())
+
+    await expect(
+      service.updateOnboarding({ skipStepId: 'register_device' }, { _id: 'user-1' } as any),
+    ).rejects.toThrow()
+  })
+})
+
+describe('UsersService - updateNotificationPreferences', () => {
+  let service: UsersService
+  let stored: any
+  const userModel = {
+    findOneAndUpdate: jest.fn(() => ({
+      select: () => ({ lean: () => Promise.resolve(stored) }),
+    })),
+  }
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getModelToken(User.name), useValue: userModel },
+      ],
+    }).compile()
+
+    service = module.get<UsersService>(UsersService)
+    jest.clearAllMocks()
+    stored = {}
+  })
+
+  it('stores the device offline email switch', async () => {
+    stored = { notificationPreferences: { deviceOfflineEmail: false } }
+
+    await expect(
+      service.updateNotificationPreferences('user-1', {
+        deviceOfflineEmail: false,
+      }),
+    ).resolves.toEqual({ deviceOfflineEmail: false, productEmails: true })
+    expect(userModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'user-1' },
+      { $set: { 'notificationPreferences.deviceOfflineEmail': false } },
+      { new: true },
+    )
+  })
+
+  it('turns product emails back on the way the unsubscribe page does', async () => {
+    await service.updateNotificationPreferences('user-1', {
+      productEmails: true,
+    })
+
+    const set = (userModel.findOneAndUpdate.mock.calls[0] as any[])[1].$set
+    expect(set.emailPreferences).toEqual({
+      productEmails: true,
+      changedAt: expect.any(Date),
+    })
+    expect(set).not.toHaveProperty([
+      'notificationPreferences.deviceOfflineEmail',
+    ])
+  })
+
+  it.each([
+    [{}],
+    [{ deviceOfflineEmail: 'no' }],
+    [{ productEmails: 1 }],
+    [{ deviceOfflineEmail: true, productEmails: null }],
+  ])('rejects %j', async (input) => {
+    await expect(
+      service.updateNotificationPreferences('user-1', input as any),
+    ).rejects.toMatchObject({ status: 400 })
+    expect(userModel.findOneAndUpdate).not.toHaveBeenCalled()
   })
 })

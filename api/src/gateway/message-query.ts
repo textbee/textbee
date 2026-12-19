@@ -5,6 +5,7 @@ import {
   parseDirectionInput,
 } from './message-direction'
 import { decodeCursor, MessageCursor } from './cursor'
+import { CONTACT_MAX_LENGTH } from './contact-number'
 
 export const MESSAGE_STATUSES = [
   'pending',
@@ -14,6 +15,7 @@ export const MESSAGE_STATUSES = [
   'failed',
   'unknown',
   'received',
+  'cancelled',
 ] as const
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number]
 
@@ -32,18 +34,19 @@ export interface ParsedMessageQuery {
   direction?: MessageDirection
   status?: MessageStatus
   search?: string
+  contact?: string
   from?: Date
   to?: Date
   order: 'desc' | 'asc'
   cursor?: MessageCursor
 }
 
-function badRequest(error: string): never {
+export function badRequest(error: string): never {
   throw new HttpException({ error }, HttpStatus.BAD_REQUEST)
 }
 
 // Repeated keys arrive from qs as arrays; a single param must not be one.
-function asSingleString(value: unknown, name: string): string | undefined {
+export function asSingleString(value: unknown, name: string): string | undefined {
   if (value === undefined || value === null) return undefined
   if (Array.isArray(value)) {
     badRequest(`Pass ${name} once, not multiple times`)
@@ -52,7 +55,7 @@ function asSingleString(value: unknown, name: string): string | undefined {
   return value as string
 }
 
-function parseDeviceIds(value: unknown): Types.ObjectId[] | undefined {
+export function parseDeviceIds(value: unknown): Types.ObjectId[] | undefined {
   if (value === undefined || value === null) return undefined
   // Accept both ?deviceIds=a,b and repeated ?deviceIds=a&deviceIds=b
   const parts: string[] = (Array.isArray(value) ? value : [value])
@@ -136,6 +139,17 @@ export function parseMessageQuery(query: Record<string, unknown>): ParsedMessage
   const searchRaw = asSingleString(query.search, 'search')
   const search = searchRaw?.trim() || undefined
 
+  const contactRaw = asSingleString(query.contact, 'contact')
+  const contact = contactRaw?.trim() || undefined
+  if (contact !== undefined) {
+    if (contact.length > CONTACT_MAX_LENGTH) {
+      badRequest(`contact is too long. Maximum is ${CONTACT_MAX_LENGTH} characters`)
+    }
+    if (!/[\p{L}\d]/u.test(contact)) {
+      badRequest(`Invalid contact '${contactRaw}'. Pass a phone number or a sender name`)
+    }
+  }
+
   const from = parseBoundary(query.from, 'from')
   const to = parseBoundary(query.to, 'to')
   if (from && to && from.getTime() >= to.getTime()) {
@@ -161,5 +175,5 @@ export function parseMessageQuery(query: Record<string, unknown>): ParsedMessage
     cursor = decodeCursor(cursorRaw.trim())
   }
 
-  return { deviceIds, smsBatchId, direction, status, search, from, to, order, cursor }
+  return { deviceIds, smsBatchId, direction, status, search, contact, from, to, order, cursor }
 }

@@ -142,39 +142,124 @@ export function buildRecipientPlan(
   }
 }
 
-/** Column placeholders present in a template, in order of first appearance. */
-export function extractTemplateVariables(template: string): string[] {
-  // Collected with exec rather than matchAll: the project targets ES5, where
-  // iterating a RegExp iterator needs downlevelIteration.
-  const pattern = /\{\{\s*([^}]+?)\s*\}\}/g
-  const found: string[] = []
-  let match: RegExpExecArray | null
+// [start, end, name, default]. default is undefined when there is no |, or
+// the default is empty.
+type Variable = [number, number, string, string | undefined]
 
-  while ((match = pattern.exec(template)) !== null) {
-    const name = match[1].trim()
-    if (found.indexOf(name) === -1) found.push(name)
+/**
+ * The default after the first |, trimmed. One matching pair of quotes at
+ * both ends is removed, so "there", 'there' and there are the same, and
+ * " sir " keeps its spaces. An empty default is no default.
+ */
+function defaultText(raw: string): string | undefined {
+  let text = raw.trim()
+  const quote = text[0]
+  if (text.length >= 2 && (quote === '"' || quote === "'") && text[text.length - 1] === quote) {
+    text = text.slice(1, -1)
   }
+  return text === '' ? undefined : text
+}
 
+/**
+ * Each {{ name }} in a template, in order. A linear scan: a regex for this
+ * can backtrack for a long time on runs of braces or spaces. Matches what
+ * /\{\{\s*([^}]+?)\s*\}\}/g matched. In {{ name | text }}, the name ends
+ * at the first |, trimmed, and the default is the rest (see defaultText).
+ * Same rules as the API.
+ */
+function findVariables(template: string): Variable[] {
+  const found: Variable[] = []
+  let from = 0
+  for (;;) {
+    const open = template.indexOf('{{', from)
+    if (open === -1) break
+    const close = template.indexOf('}', open + 2)
+    if (close === -1) break
+    if (template[close + 1] !== '}') {
+      // No start before close - 1 can end anywhere else
+      from = Math.max(open + 1, close - 1)
+    } else if (close === open + 2) {
+      from = open + 1
+    } else {
+      const inner = template.slice(open + 2, close)
+      const bar = inner.indexOf('|')
+      found.push(
+        bar === -1
+          ? [open, close + 2, inner.trim(), undefined]
+          : [open, close + 2, inner.slice(0, bar).trim(), defaultText(inner.slice(bar + 1))]
+      )
+      from = close + 2
+    }
+  }
   return found
 }
 
-/** Variables the template references that the CSV does not provide. */
+/** Column placeholders present in a template, in order of first appearance. */
+export function extractTemplateVariables(template: string): string[] {
+  const found: string[] = []
+  // An empty name, as in {{ }} or {{ | x }}, takes no value
+  findVariables(template).forEach(([, , name]) => {
+    if (name && found.indexOf(name) === -1) found.push(name)
+  })
+  return found
+}
+
+/**
+ * Variables with no default in at least one use, in order of first use.
+ * Only these can render as empty text.
+ */
+export function requiredVariables(template: string): string[] {
+  const found: string[] = []
+  findVariables(template).forEach(([, , name, fallback]) => {
+    if (name && fallback === undefined && found.indexOf(name) === -1) found.push(name)
+  })
+  return found
+}
+
+/** The first default of each variable that has one, by name. */
+export function variableDefaults(template: string): Record<string, string> {
+  const defaults: Record<string, string> = Object.create(null)
+  findVariables(template).forEach(([, , name, fallback]) => {
+    if (name && fallback !== undefined && !Object.hasOwn(defaults, name)) {
+      defaults[name] = fallback
+    }
+  })
+  return defaults
+}
+
+/** Variables without a default that the CSV does not provide. */
 export function findUnknownVariables(
   template: string,
   columns: string[]
 ): string[] {
-  return extractTemplateVariables(template).filter((v) => !columns.includes(v))
+  return requiredVariables(template).filter((v) => !columns.includes(v))
 }
 
 /**
- * Fill a template for one row. Unknown or empty placeholders collapse to an
- * empty string, matching the previous behaviour, but callers can surface them
- * up front with findUnknownVariables.
+ * Fill a template for one row. A default takes the place of a missing,
+ * empty or blank value. Other unknown or empty placeholders collapse to an
+ * empty string; callers can surface them up front with findUnknownVariables.
  */
 export function renderTemplate(template: string, row: CsvRow): string {
-  return template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, key) => {
-    return row[String(key).trim()] ?? ''
+  let out = ''
+  let at = 0
+  // Each name is read and checked for blankness once, so a long value used
+  // many times costs its length once
+  const cache = new Map<string, { text: string; blank: boolean }>()
+  findVariables(template).forEach(([start, end, name, fallback]) => {
+    let entry = cache.get(name)
+    if (!entry) {
+      // Own keys only, so {{ constructor }} renders empty
+      const text = String((Object.hasOwn(row, name) ? row[name] : undefined) ?? '')
+      entry = { text, blank: !text.trim() }
+      cache.set(name, entry)
+    }
+    out +=
+      template.slice(at, start) +
+      (fallback !== undefined && entry.blank ? fallback : entry.text)
+    at = end
   })
+  return out + template.slice(at)
 }
 
 /** Human-readable file size, so limits are not shown in raw bytes. */

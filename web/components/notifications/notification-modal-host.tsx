@@ -1,115 +1,114 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { ServedNotification } from '@/lib/api'
+import type { NoticeAction } from '@/lib/notices/actions'
+import { rememberClosed, wasJustClosed } from './closed-modals'
 import { LegacyModalHost } from './legacy-modal-host'
+import { NotificationModal } from './notification-modal'
 import { useNotifications } from './notification-provider'
-import { withNoticeSource } from '@/lib/analytics/checkout-source'
+import { pageLoadOf } from './page-load'
 
-const isExternal = (href: string) => /^https?:\/\//i.test(href)
+// A short delay so a pop-up does not land on top of a page still painting.
+const REVEAL_DELAY_MS = 900
 
-// At most one modal, and only the highest ranked one the feed returned. The cap
-// is applied server side, but this also refuses to stack: two dialogs at once is
-// never the right answer.
+// At most one pop-up per page load: the first one of the feed, and none when an
+// old pop-up opened before the feed answered.
 export function NotificationModalHost() {
-  const { mode, modals, recordImpression, recordClick, dismiss } =
-    useNotifications()
+  const {
+    userId,
+    mode,
+    oldPopups,
+    modal,
+    servedIds,
+    email,
+    reportOpenModal,
+    recordImpression,
+    recordClick,
+    press,
+    dismiss,
+  } = useNotifications()
+  const pageLoad = pageLoadOf(useQueryClient(), userId)
 
-  const notification: ServedNotification | undefined = modals[0]
-
-  // Tracked by id rather than as a plain boolean, so nothing has to be reset
-  // when the served message changes: a different id is simply not yet revealed
-  // and not yet closed.
-  const [revealedId, setRevealedId] = useState<string | null>(null)
-  const [closedId, setClosedId] = useState<string | null>(null)
-  const impressionSent = useRef<string | null>(null)
-
+  // A copy from the moment it opened, so a later answer never changes the text
+  // under the reader.
+  const [opened, setOpened] = useState<ServedNotification | null>(null)
+  const [closed, setClosed] = useState(false)
+  const latest = useRef(modal)
   useEffect(() => {
-    if (mode !== 'engine' || !notification) return
-    const { id } = notification
-    // A short delay so a modal does not land on top of a page still painting.
-    const timer = setTimeout(() => setRevealedId(id), 900)
-    return () => clearTimeout(timer)
-  }, [mode, notification])
+    latest.current = modal
+  })
 
-  const open = Boolean(
-    notification &&
-      revealedId === notification.id &&
-      closedId !== notification.id,
+  const modalId = modal?.id
+  const delay = Math.max(
+    REVEAL_DELAY_MS,
+    (modal?.showAfterSeconds ?? 0) * 1000,
   )
-
   useEffect(() => {
-    if (!open || !notification) return
-    if (impressionSent.current === notification.id) return
-    impressionSent.current = notification.id
-    recordImpression(notification)
-  }, [notification, open, recordImpression])
+    if (mode !== 'engine' || !modalId || pageLoad.popup) return
+    if (wasJustClosed(userId, modalId)) return
+    const timer = setTimeout(() => {
+      if (pageLoad.popup || !latest.current) return
+      pageLoad.popup = 'new'
+      setOpened(latest.current)
+    }, delay)
+    return () => clearTimeout(timer)
+  }, [delay, modalId, mode, pageLoad, userId])
 
-  if (mode === 'loading') return null
-  if (mode === 'legacy') return <LegacyModalHost />
-  if (!notification) return null
+  const open =
+    mode === 'engine' &&
+    !closed &&
+    opened !== null &&
+    // Its condition is no longer true.
+    servedIds.includes(opened.id)
+  const openId = open ? opened.id : null
+  useEffect(() => {
+    reportOpenModal(openId)
+    return () => reportOpenModal(null)
+  }, [openId, reportOpenModal])
 
-  const close = () => {
-    setClosedId(notification.id)
-    // Closing a modal is a dismissal. Without this it would reappear on the
-    // next navigation, which is the behaviour these replace.
+  const [oldOpen, setOldOpen] = useState(false)
+  const onOldOpenChange = useCallback(
+    (next: boolean) => {
+      if (next) pageLoad.popup = 'old'
+      setOldOpen(next)
+    },
+    [pageLoad],
+  )
+  const oldActive =
+    oldPopups && opened === null && pageLoad.popup !== 'new'
+
+  const markClosed = (notification: ServedNotification) => {
+    setClosed(true)
+    // One that cannot be closed comes back on the next load by design.
+    if (notification.dismissible) rememberClosed(userId, notification.id)
+  }
+  const onClose = (notification: ServedNotification) => {
+    markClosed(notification)
     if (notification.dismissible) dismiss(notification)
+  }
+  const onPress = (notification: ServedNotification, action: NoticeAction) => {
+    if (action.closes) markClosed(notification)
+    press(notification, action)
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) close()
-      }}
-    >
-      <DialogContent className='sm:max-w-md'>
-        <DialogHeader>
-          <DialogTitle>{notification.title}</DialogTitle>
-          {notification.body ? (
-            <DialogDescription>{notification.body}</DialogDescription>
-          ) : null}
-        </DialogHeader>
-        <DialogFooter className='flex-col gap-2 sm:flex-row'>
-          {notification.actions.map((action, index) => {
-            const external = isExternal(action.href) || action.target === 'blank'
-            return (
-              <Button
-                key={`${action.label}-${index}`}
-                variant={index > 0 ? 'outline' : 'default'}
-                asChild
-                onClick={() => {
-                  recordClick(notification)
-                  setClosedId(notification.id)
-                  // Acting on it is a stronger signal than closing it, so it
-                  // must not come back on the next load either.
-                  if (notification.dismissible) dismiss(notification)
-                }}
-              >
-                {external ? (
-                  <a href={action.href} target='_blank' rel='noopener noreferrer'>
-                    {action.label}
-                  </a>
-                ) : (
-                  <a href={withNoticeSource(action.href, notification.id)}>{action.label}</a>
-                )}
-              </Button>
-            )
-          })}
-          <Button variant='ghost' onClick={close}>
-            Not now
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <>
+      {oldActive || oldOpen ? (
+        <LegacyModalHost active={oldActive} onOpenChange={onOldOpenChange} />
+      ) : null}
+      {opened ? (
+        <NotificationModal
+          notification={opened}
+          open={open}
+          email={email}
+          onSeen={() => recordImpression(opened)}
+          onClose={() => onClose(opened)}
+          onPress={(action) => onPress(opened, action)}
+          onLink={() => recordClick(opened)}
+        />
+      ) : null}
+    </>
   )
 }

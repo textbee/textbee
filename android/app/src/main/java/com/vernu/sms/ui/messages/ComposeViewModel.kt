@@ -8,6 +8,7 @@ import com.vernu.sms.AppConstants
 import com.vernu.sms.dtos.SendSmsRequest
 import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.helpers.ChannelLinks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +26,6 @@ data class ComposeState(
     val sendSuccess: Boolean = false
 )
 
-const val UPGRADE_URL = "https://textbee.dev/pricing?ref=android-quota"
 
 class ComposeViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -95,8 +95,9 @@ class ComposeViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update {
                         it.copy(
                             isSending = false,
-                            sendError = extractErrorMessage(response),
-                            upgradeUrl = if (response.code() == 429) UPGRADE_URL else null
+                            sendError = ChannelLinks.sendLimitText.takeIf { response.code() == 429 }
+                                ?: extractErrorMessage(response),
+                            upgradeUrl = if (response.code() == 429) ChannelLinks.quotaUpgrade else null
                         )
                     }
                 }

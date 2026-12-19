@@ -6,8 +6,18 @@ const base = (value: string | undefined, fallback: string) =>
 export const apiPublicUrl = () =>
   base(process.env.API_PUBLIC_URL, 'https://api.textbee.dev')
 
+/** APP_PUBLIC_URL, else FRONTEND_URL (older installs set only this), else the hosted app. */
 export const appPublicUrl = () =>
-  base(process.env.APP_PUBLIC_URL, 'https://app.textbee.dev')
+  base(process.env.APP_PUBLIC_URL || process.env.FRONTEND_URL, 'https://app.textbee.dev')
+
+/** Host part of the app address, for link text in emails. */
+export const appHost = () => {
+  try {
+    return new URL(appPublicUrl()).host || 'app.textbee.dev'
+  } catch {
+    return 'app.textbee.dev'
+  }
+}
 
 export const emailLinkSecret = () => process.env.EMAIL_LINK_SECRET || ''
 

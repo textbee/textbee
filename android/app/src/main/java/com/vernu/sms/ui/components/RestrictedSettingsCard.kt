@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.SmsPermissionHelp
 
 @Composable
@@ -58,12 +59,14 @@ fun RestrictedSettingsCard(
             ) {
                 Text("Open app settings")
             }
-            TextButton(
-                onClick = onOpenGuide,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Show me with screenshots")
+            if (ChannelLinks.smsPermissionGuide != null) {
+                TextButton(
+                    onClick = onOpenGuide,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Show me with screenshots")
+                }
             }
         }
     }

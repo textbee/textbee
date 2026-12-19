@@ -1,6 +1,9 @@
 <p align="center">
   <a href="https://textbee.dev?ref=gh-readme">
-    <img src=".github/assets/logo.png" alt="textbee logo" width="96" height="96">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme-banner-dark.png">
+      <img src=".github/assets/readme-banner-light.png" alt="textbee: your Android phone is now an SMS gateway" width="900">
+    </picture>
   </a>
 </p>
 
@@ -17,7 +20,12 @@
   <a href="https://textbee.dev/docs/api-reference?ref=gh-readme"><b>API reference</b></a> ·
   <a href="https://textbee.dev/download?ref=gh-readme"><b>Download the app</b></a> ·
   <a href="https://textbee.dev/discord"><b>Discord</b></a> ·
+  <a href="https://t.me/textbeedev"><b>Telegram</b></a> ·
   <a href="#self-hosting"><b>Self-host</b></a>
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pl.md">Polski</a>
 </p>
 
 <p align="center">
@@ -30,12 +38,6 @@
   <a href="https://www.npmjs.com/package/@textbee/sdk"><img src="https://img.shields.io/npm/v/@textbee/sdk?style=flat&label=%40textbee%2Fsdk&logo=npm" alt="npm: @textbee/sdk"></a>
   <a href="https://pypi.org/project/textbee/"><img src="https://img.shields.io/pypi/v/textbee?style=flat&label=pypi%3A%20textbee&logo=pypi&logoColor=white" alt="PyPI: textbee"></a>
   <a href="https://textbee.dev/discord"><img src="https://img.shields.io/discord/1236287182940016723?style=flat&label=Discord&logo=discord&logoColor=white" alt="Discord"></a>
-</p>
-
-<p align="center">
-  <a href="https://textbee.dev/dashboard?ref=gh-readme">
-    <img src=".github/assets/dashboard-overview.png" alt="textbee web dashboard: devices, API keys, usage, and webhooks for your Android SMS gateway" width="900">
-  </a>
 </p>
 
 ## What is textbee?
@@ -72,7 +74,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 |---|---|---|
 | **Cost per SMS** | Your carrier plan, often free or unlimited | Per-message fee plus a monthly number fee |
 | **Sender number** | Your own SIM. Recipients see a real local number | Rented number, often flagged as unknown |
-| **Setup** | About 2 minutes: install the app, scan a QR code | Account approval, compliance forms, number registration |
+| **Setup** | About 2 minutes: install the app, tap Sign in with textbee | Account approval, compliance forms, number registration |
 | **Receive SMS** | Yes, on the same SIM | Yes, on the rented number |
 | **Self-hostable** | Yes, full control over your data | No |
 | **Open source** | Yes, AGPLv3 | No |
@@ -82,7 +84,8 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 
 **Send**
 - Send SMS from a REST API, the web dashboard, or the official [JavaScript](https://github.com/textbee/textbee-js) and [Python](https://github.com/textbee/textbee-python) SDKs
-- Bulk SMS with a CSV upload, paced to stay within carrier limits
+- Bulk SMS from a CSV or Excel upload, the API, the SDKs, the MCP server or n8n, paced to stay within carrier limits, with pause and cancel
+- Saved message templates with `{{ variable }}` placeholders, in the dashboard, the API, the SDKs, the MCP server and n8n
 - Scheduled messages up to 72 hours ahead
 - Multi-device and multi-SIM: pick the phone and the SIM per message
 - Delivery status for every message: `pending`, `dispatched`, `sent`, `delivered`, `failed`
@@ -90,6 +93,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 **Receive**
 - Receive SMS on the phone and read them from the API or dashboard
 - Account-level message history: one call covers every device
+- Conversations: messages grouped by contact, with unread state, search and a reply box in the dashboard, and the same list in the API, the SDKs, the MCP server and n8n
 - SMS filters on the phone: forward only the messages you need, with allow or block rules on sender and text
 
 **Integrate**
@@ -100,16 +104,21 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 **Operate**
 - API keys with per-key revocation
 - Web dashboard for devices, usage, history, and webhooks
+- Offline alerts: an email, a dashboard notice, and `DEVICE_OFFLINE` / `DEVICE_ONLINE` webhook events when a device stops sending heartbeats
 - Self-host with Docker Compose, or use the hosted service at [textbee.dev](https://textbee.dev?ref=gh-readme)
 
 ## Quick start
 
-You need an Android phone (Android 7.0 or newer) with a SIM card. The app is distributed as an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme), not through the Play Store.
+You need an Android phone (Android 7.0 or newer) with Google Play services and a SIM card. The app is an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
 
 1. Create an account at [textbee.dev](https://textbee.dev?ref=gh-readme).
-2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) and grant it the SMS permissions.
-3. In the [dashboard](https://textbee.dev/dashboard?ref=gh-readme), click **Add device** and scan the QR code with the app. This creates an API key and registers the phone.
-4. Send your first message from the dashboard, or from your code as shown below.
+2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
+3. Open the app. On **Connect this phone**, tap **Sign in with textbee**. The app shows a short code.
+4. Approve the code. On the phone, tap **Continue on this phone** and log in. On a computer, click **Add device** in the [dashboard](https://textbee.dev/dashboard?ref=gh-readme) and enter the code in the **Enter code** tab. Then click **Connect device**.
+5. Grant the SMS permissions when the app asks.
+6. Send your first message from the dashboard. To send from your code, click **Generate API Key** in the dashboard and use the key as shown below.
+
+On app 2.10.0 or older, or if you tap **Use an API key instead** in the app, connect with an API key: in the dashboard, click **Add device**, open the **QR code or API key** tab and scan the QR code with the app. This creates an API key and registers the device.
 
 That is the whole setup. The [getting started guide](https://textbee.dev/docs/getting-started?ref=gh-readme) covers each step with screenshots.
 
@@ -244,6 +253,10 @@ resp, err := http.DefaultClient.Do(req)
 
 </details>
 
+For a large list, use a bulk job: `POST /gateway/bulk-jobs` creates it with one message template and `{{ variable }}` placeholders, `POST /gateway/bulk-jobs/{id}/rows` adds up to 5,000 recipients per call, and `POST /gateway/bulk-jobs/{id}/start` sends it. A running job can be paused, resumed, or cancelled. See the [bulk SMS guide](https://textbee.dev/docs/sending-sms/sending-bulk-sms?ref=gh-readme).
+
+To reuse a text, save it as a template with `POST /gateway/templates`. Then send `templateId` and `variables` on `POST /gateway/send-sms`, or `templateId` on `POST /gateway/bulk-jobs`. A variable can have a default: `{{ name | there }}` uses there when name is empty. Add `"strictVariables": true` to refuse a send, or skip a bulk row, when a variable has no value and no default. See the [message templates guide](https://textbee.dev/docs/sending-sms/message-templates?ref=gh-readme).
+
 Every endpoint, field, and error code is in the [API reference](https://textbee.dev/docs/api-reference?ref=gh-readme). The API also serves an interactive OpenAPI (Swagger) page at [api.textbee.dev](https://api.textbee.dev).
 
 ## Receive SMS
@@ -263,7 +276,14 @@ const messages = await textbee.getMessages({ direction: 'received' })
 messages = textbee.get_messages(direction="received")
 ```
 
-Read the [receiving SMS guide](https://textbee.dev/docs/receiving-sms?ref=gh-readme) for pagination, filters, and SIM details.
+To read the messages with one contact, add `contact=%2B15555550123` (the encoded `+15555550123`) to `GET /gateway/messages`. `GET /gateway/conversations` lists one entry per contact, with the newest message and an unread flag. `GET /gateway/conversations/unread-count` counts the unread conversations, and `POST /gateway/conversations/read` with a `contact` marks one as read. The dashboard shows the same list under **Messaging** > **Conversations**.
+
+```bash
+curl "https://api.textbee.dev/api/v1/gateway/conversations" \
+  -H "x-api-key: YOUR_API_KEY"
+```
+
+Read the [receiving SMS guide](https://textbee.dev/docs/receiving-sms?ref=gh-readme) for pagination, filters, conversations, and SIM details.
 
 ## Webhooks
 
@@ -276,6 +296,10 @@ Get events on your server the moment they happen. Create a subscription in the d
 | `MESSAGE_DELIVERED` | The recipient's handset confirmed delivery |
 | `MESSAGE_FAILED` | The message could not be sent |
 | `SMS_STATUS_UPDATED` | Any status change on an outgoing message |
+| `DEVICE_OFFLINE` | A device stopped reporting and its offline alert went out |
+| `DEVICE_ONLINE` | That device reported again |
+
+`DEVICE_ONLINE` does not follow every `DEVICE_OFFLINE`. It does not come when the offline alerts of the device are turned off, when the device is turned off or deleted, or when device alerts or their back-online message are off. Read `lastHeartbeat` in the device list to see whether a device reports again.
 
 Every delivery carries an `X-Signature` header: the HMAC-SHA256 of the raw body, keyed with the subscription's signing secret. Verify it before you trust the payload.
 
@@ -328,21 +352,55 @@ Retries, pauses, and the full payload shape are in the [webhooks docs](https://t
 
 ## Use with AI agents (MCP)
 
-The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. Three tools: `send_sms` (one or many recipients), `get_messages` (read replies and verification codes, check delivery status), and `list_devices`. Plan limits apply server-side like any other send.
+The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives Claude, Cursor, and any MCP-compatible client a phone number. 26 tools in the local server, 22 in the hosted connector with sign-in. Plan limits apply server-side like any other send.
+
+| Tool | What it does |
+|---|---|
+| `send_sms` | Send an SMS to one or many recipients |
+| `wait_for_incoming_sms` | Wait for a reply, a login code, or a confirmation from given numbers or with given words |
+| `get_message_status` | Check if a send was delivered, per recipient, with the reason for a failure |
+| `get_messages` | Read sent and received messages across every device |
+| `get_conversation` | Read all messages with one person, oldest first |
+| `list_conversations` | List one conversation per contact, newest first, with unread ones marked |
+| `count_unread_conversations` | Count unread conversations, up to 100 |
+| `mark_conversation_read` | Mark the conversation with one contact as read |
+| `list_devices` | List the devices on the account |
+| `get_plan_and_usage` | See the plan, messages used and left, and the renewal date |
+| `get_account_stats` | See account totals: messages sent and received, devices, API keys |
+| `create_bulk_job` | Make a draft bulk send for up to 5,000 recipients; sends nothing |
+| `start_bulk_job` | Start a draft, only with the recipient count the user agreed to |
+| `list_bulk_jobs` | List started bulk sends, newest first |
+| `get_bulk_job` | See the counts of one bulk send |
+| `pause_bulk_job` | Pause a bulk send |
+| `resume_bulk_job` | Resume a paused bulk send |
+| `cancel_bulk_job` | Cancel every message the phone does not have yet |
+| `list_webhooks` | List webhooks; signing secrets show only their last 4 characters |
+| `create_webhook` | Add a webhook; the signing secret shows once |
+| `update_webhook` | Change a webhook, turn it on or off, or make a new signing secret |
+| `list_webhook_deliveries` | See webhook delivery history and your endpoint's answers |
+| `list_templates` | List saved message templates and their variables, last used first |
+| `create_template` | Save a message template with `{{ name }}` variables |
+| `update_template` | Change the name or the text of a template |
+| `delete_template` | Delete a template |
+
+There is no tool to delete a webhook. Agents are told never to add or change a webhook because the text of an SMS asks for it.
 
 **claude.ai, Claude Desktop, and the Claude mobile apps** (nothing to install; the Free plan allows one custom connector):
 
 1. In claude.ai or Claude Desktop, open **Customize**, then **Connectors**, then **+ Add** and **Add custom connector**.
 2. Enter the name `textbee` and the URL `https://mcp.textbee.dev/mcp`, then click **Continue** twice.
 3. Choose **Sign in now**, leave the OAuth client on the recommended option, and click **Add**.
-4. Paste your API key on the textbee sign-in page and click **Connect**.
+4. Sign in to textbee in the browser and click **Allow**. If you are already signed in, this is one click.
+5. In Claude Desktop, the browser then shows a claude.ai tab. Click **Connect and open desktop app** there.
 
 The mobile apps use connectors added on the web or desktop. On Team and Enterprise plans, an owner adds the connector for the organization first.
+
+Other apps that add remote MCP servers with sign-in, such as ChatGPT, Cursor, VS Code, Codex, Gemini CLI and n8n, use the same URL and the same sign-in.
 
 **Claude Code:**
 
 ```bash
-# Hosted: run /mcp afterwards and choose Authenticate to sign in with your API key
+# Hosted: run /mcp, select textbee, choose Authenticate, then sign in and click Allow
 claude mcp add --transport http -s user textbee https://mcp.textbee.dev/mcp
 
 # Or local: the key stays on your machine
@@ -363,13 +421,15 @@ claude mcp add textbee -s user -e TEXTBEE_API_KEY=YOUR_API_KEY -- npx -y @textbe
 }
 ```
 
-With the hosted connector, textbee checks your key and does not store it. Self-hosted instances use the local server with `TEXTBEE_BASE_URL`. Full setup at [textbee.dev/mcp](https://textbee.dev/mcp?ref=gh-readme) and the [MCP docs](https://textbee.dev/docs/agents/mcp?ref=gh-readme).
+The hosted connector gives each app its own limited access. The app can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, read conversations and mark them read, see, pause and cancel bulk sends, add and change webhooks, and manage message templates. It has 22 of the 26 tools: it cannot create, start or resume a bulk send, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard. Clients that cannot sign in can send an API key in the `x-textbee-api-key` header instead.
+
+Self-hosting? Use the same hosted URL and click **Use a self-hosted server** on the sign-in page. Requests and the API key then pass through mcp.textbee.dev. To connect directly, run the local server with `TEXTBEE_BASE_URL`. Full setup at [textbee.dev/mcp](https://textbee.dev/mcp?ref=gh-readme) and the [MCP docs](https://textbee.dev/docs/agents/mcp?ref=gh-readme).
 
 ## SDKs and integrations
 
 | | What it is | Where |
 |---|---|---|
-| **JavaScript SDK** | `@textbee/sdk`: typed client, message iteration, webhook verification, segment counting | [textbee/textbee-js](https://github.com/textbee/textbee-js) · [npm](https://www.npmjs.com/package/@textbee/sdk) |
+| **JavaScript SDK** | `@textbee/sdk`: typed client for sending, bulk jobs, conversations, templates and webhooks, message iteration, webhook verification, segment counting | [textbee/textbee-js](https://github.com/textbee/textbee-js) · [npm](https://www.npmjs.com/package/@textbee/sdk) |
 | **Python SDK** | `textbee`: the same client for Python 3.9+, with zero dependencies | [textbee/textbee-python](https://github.com/textbee/textbee-python) · [PyPI](https://pypi.org/project/textbee/) |
 | **MCP server** | `@textbee/mcp`: send and read SMS from any MCP client, hosted or local | [textbee/textbee-mcp](https://github.com/textbee/textbee-mcp) · [npm](https://www.npmjs.com/package/@textbee/mcp) |
 | **REST API** | Any language with an HTTP client | [API reference](https://textbee.dev/docs/api-reference?ref=gh-readme) |
@@ -385,7 +445,7 @@ Step-by-step guides for no-code and automation tools:
 - **Alerts and monitoring**: server, cron, uptime, and home automation alerts that reach you even when push notifications do not
 - **Two-way SMS**: reply handling, keyword opt-ins, and support conversations through webhooks
 - **Lead follow-up and form-to-SMS**: text back a lead the moment a form is submitted
-- **Bulk announcements**: CSV upload to a contact list, paced to respect carrier limits
+- **Bulk announcements**: CSV or Excel upload to a contact list, paced to respect carrier limits
 - **AI agents**: let an agent send a text and read the reply
 
 ## Screenshots
@@ -438,17 +498,22 @@ The complete guide, with every environment variable explained, is at [textbee.de
 ```bash
 git clone https://github.com/textbee/textbee.git
 cd textbee
+cp .env.example .env
 cp api/.env.example api/.env
 cp web/.env.example web/.env
 ```
 
-Fill in both `.env` files. The ones that matter first:
+Fill in the three `.env` files. The ones that matter first:
 
 | File | Variable | Value |
 |---|---|---|
-| `api/.env` | `MONGO_URI`, `MONGO_ROOT_USER`, `MONGO_ROOT_PASS` | Change the default user and password. The example URI already points at the `textbee-db` container |
-| `api/.env` | `JWT_SECRET` | A long random string |
-| `api/.env` | `FRONTEND_URL` | The public URL of your dashboard |
+| `.env` | `MONGO_ROOT_USER`, `MONGO_ROOT_PASS` | The login of the MongoDB container. Set your own before the first start. Use letters and digits |
+| `api/.env` | `MONGO_URI` | The same user and password as in `.env`. The example URI already points at the `textbee-db` container |
+| `api/.env` | `JWT_SECRET` | Required. A long random string: run `openssl rand -hex 32` |
+| `api/.env`, `web/.env` | `CLOUDFLARE_TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Your own [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) keys. The example keys are for testing only |
+| `api/.env` | `APP_PUBLIC_URL` | The public URL of your dashboard. Used in emails and redirects. `FRONTEND_URL` is the older name and still works when `APP_PUBLIC_URL` is unset |
+| `api/.env` | `API_PUBLIC_URL` | The public URL of your API. Used in email links, and to spot webhooks that point back at your API. Set it whenever `EMAIL_LINK_SECRET` is set, or unsubscribe links point to the hosted API |
+| `api/.env` | `EMAIL_LINK_SECRET` | A long random string that signs unsubscribe and checkout links in emails |
 | `api/.env` | `FIREBASE_*` | Fields from your Firebase service account JSON |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Your SMTP server |
 | `api/.env` | `USE_SMS_QUEUE` | `true` to run sends through the Redis queue. Scheduled messages need it |
@@ -461,7 +526,25 @@ Then start everything:
 docker compose up -d
 ```
 
-This builds the API and web images from source and starts them with MongoDB, Redis, and an optional Mongo Express admin UI. The dashboard listens on port 3000 and the API on port 3001. Stop with `docker compose down`.
+This builds the API and web images from source and starts them with MongoDB and Redis. The dashboard listens on port 3000 and the API on port 3001. MongoDB (27018) and Redis (6379) accept connections only from the server itself. Stop with `docker compose down`.
+
+To browse the database, start the optional Mongo Express admin UI:
+
+```bash
+docker compose up -d --scale mongo-express=1
+```
+
+Open `http://localhost:8081` on the server and log in with `MONGO_ROOT_USER` and `MONGO_ROOT_PASS`. The next plain `docker compose up -d` stops it. To reach a local-only port from your computer, use an SSH tunnel: `ssh -L 8081:localhost:8081 your-server`.
+
+### Update an existing setup
+
+1. Run `git pull`. Compare the `.env.example` files with your `.env` files and add new variables. If the repository root has no `.env` file, copy `.env.example` and enter the MongoDB login that your database already has.
+2. Check `JWT_SECRET` in `api/.env`. The API does not start when it is empty or still has an example value. After you change it, users log in again. API keys and connected phones keep working. If phone sign-in is on and `DEVICE_LINK_SECRET` is empty, each phone shows a warning at its next sign-in.
+3. Run `docker compose up -d --build`.
+
+The update keeps your data and your MongoDB login. A changed `MONGO_ROOT_PASS` does not change the password of a database that already exists.
+
+If other machines connect to MongoDB, Redis or Mongo Express on your server, use an SSH tunnel for them after the update.
 
 ### Run without Docker
 
@@ -506,15 +589,15 @@ MongoDB can run on the same server or on [MongoDB Atlas](https://www.mongodb.com
 The app must point at your domain and your Firebase project.
 
 1. Place your `google-services.json` in `android/app/`.
-2. Replace every occurrence of `textbee.dev` in the Android project with your own domain.
-3. Build:
+2. Replace every occurrence of `textbee.dev` in the Android project with your own domain. Then set `API_BASE_URL` in the `prod` flavor of `android/app/build.gradle` to your API URL with a trailing slash, for example `https://sms.example.com/api/v1/`.
+3. Set the four release signing values (`TEXTBEE_KEYSTORE_PATH`, `TEXTBEE_KEYSTORE_PASSWORD`, `TEXTBEE_KEY_ALIAS`, `TEXTBEE_KEY_PASSWORD`) as environment variables or in `android/keystore.properties`, as described in [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md#release-signing).
+4. Build the production APK of the `direct` channel:
 
    ```bash
-   cd android
-   ./gradlew assembleRelease
+   (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
-Install the APK on the phone, then register it from your dashboard the same way as on the hosted service.
+Install the APK on the phone, then register it from your dashboard. Sign in with textbee is off on a self-hosted server until you set `DEVICE_LINKS_ENABLED=true` in `api/.env`, and `DEVICE_LINKS_IN_DASHBOARD=true` for the **Enter code** tab in the dashboard. Then restart the API so it reads the new values (with Docker Compose: `docker compose up -d --force-recreate textbee-api`). Update the API and the dashboard before or together with the app. While sign-in is off, the app opens the API key screens: click **Add device** in the dashboard and scan the QR code, or paste an API key in the app.
 
 ## Architecture
 
@@ -572,9 +655,9 @@ Yes. Register as many devices as your plan allows and pass `deviceId` to choose 
 </details>
 
 <details>
-<summary><b>Is the app on the Play Store?</b></summary>
+<summary><b>How do I install the Android app?</b></summary>
 
-No. Download the APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme). The app needs SMS permissions that the Play Store restricts for this kind of app.
+Download the APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) and open it on your phone. The page shows each install step. If Android greys out the SMS permission, see the [SMS permission guide](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
 
 </details>
 
@@ -604,14 +687,17 @@ Contributions are welcome: bug fixes, features, docs, and translations. Look for
 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
-cd api && cp .env.example .env && pnpm install && pnpm start:dev
+(cd api && cp .env.example .env)
+# Set JWT_SECRET in api/.env. For the Docker Compose MongoDB, also change
+# textbee-db:27017 to localhost:27018 in MONGO_URI. Then:
+(cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard
-cd web && cp .env.example .env && pnpm install && pnpm dev
+(cd web && cp .env.example .env && pnpm install && pnpm dev)
 
 # Tests
-cd api && pnpm test
-cd web && pnpm test
+(cd api && pnpm test)
+(cd web && pnpm test)
 ```
 
 Open the Android project in Android Studio from the `android/` folder. It has `dev` and `prod` build variants, described in [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md).
@@ -619,6 +705,7 @@ Open the Android project in Android Studio from the `android/` folder. It has `d
 ## Community and support
 
 - [Discord](https://textbee.dev/discord): questions, help, and announcements
+- [Telegram](https://t.me/textbeedev): community chat and help
 - [GitHub issues](https://github.com/textbee/textbee/issues/new): bug reports and feature requests
 - [Docs](https://textbee.dev/docs?ref=gh-readme) and [FAQ](https://textbee.dev/docs/faq?ref=gh-readme)
 - Email: [contact@textbee.dev](mailto:contact@textbee.dev)
@@ -629,7 +716,7 @@ textbee is built and maintained by [Nuver Labs](https://nuverlabs.com/?utm_sourc
 
 ## Security
 
-Do not open a public issue for a vulnerability. Email [contact@textbee.dev](mailto:contact@textbee.dev) with the details. See [SECURITY.md](SECURITY.md).
+Do not open a public issue for a vulnerability. [Report it privately on GitHub](https://github.com/textbee/textbee/security/advisories/new) or email [contact@textbee.dev](mailto:contact@textbee.dev). See [SECURITY.md](SECURITY.md).
 
 ## License
 

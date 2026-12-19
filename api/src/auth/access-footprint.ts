@@ -19,6 +19,7 @@ const CLIENT_FAMILIES: { label: string; match: RegExp }[] = [
   { label: 'textbee-mcp-remote', match: /^textbee-mcp-remote\// },
   { label: 'textbee-mcp', match: /^textbee-mcp\// },
   { label: 'textbee-n8n', match: /^textbee-n8n\// },
+  { label: 'textbee-zapier', match: /^textbee-zapier\// },
   { label: 'textbee-js', match: /^textbee-js\b/ },
   { label: 'textbee-python', match: /^textbee-python\b/ },
   { label: 'textbee-android', match: /^textbee-android\b/ },
@@ -26,6 +27,10 @@ const CLIENT_FAMILIES: { label: string; match: RegExp }[] = [
 
 const USER_AGENT_FAMILIES: { label: string; match: RegExp }[] = [
   { label: 'browser', match: /mozilla\/|chrome\/|safari\/|firefox\/|edg\// },
+  // Named tools before the generic libraries: some also carry a library token.
+  { label: 'apprise', match: /^apprise\b/ },
+  { label: 'httpie', match: /^httpie\// },
+  { label: 'home-assistant', match: /^homeassistant\// },
   { label: 'curl', match: /^curl\// },
   { label: 'wget', match: /^wget\// },
   { label: 'postman', match: /postmanruntime/ },

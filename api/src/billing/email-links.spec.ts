@@ -27,6 +27,7 @@ describe('BillingService - signed email links', () => {
       {} as any,
       {} as any,
       { getLivePromotion: async () => promotion } as any,
+      {} as any,
     )
     const create = jest.fn().mockResolvedValue({
       customer_portal_url: 'https://polar.test/portal/abc',
@@ -38,6 +39,7 @@ describe('BillingService - signed email links', () => {
   beforeEach(() => {
     process.env = { ...env, EMAIL_LINK_SECRET: secret }
     delete process.env.APP_PUBLIC_URL
+    delete process.env.FRONTEND_URL
     jest.spyOn(console, 'error').mockImplementation(() => undefined)
   })
   afterEach(() => {

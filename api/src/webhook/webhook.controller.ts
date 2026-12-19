@@ -13,6 +13,7 @@ import {
 import { WebhookService } from './webhook.service'
 import {
   ApiBearerAuth,
+  ApiExtraModels,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -22,6 +23,8 @@ import {
 } from '@nestjs/swagger'
 import {
   CreateWebhookDto,
+  DeviceEventPayloadDTO,
+  MessageEventPayloadDTO,
   UpdateWebhookDto,
   WebhookDeletedResponseDTO,
   WebhookListResponseDTO,
@@ -30,16 +33,12 @@ import {
 } from './webhook.dto'
 import { WebhookEvent } from './webhook-event.enum'
 import { AuthGuard } from '../auth/guards/auth.guard'
+import {
+  isAppConnectionKey,
+  WebhookAppConnectionService,
+} from './webhook-app-connection.service'
 
-// Version 2 adds the timestamped X-Textbee-Signature header to deliveries.
-export const WEBHOOK_SIGNATURE_VERSION = 2
-
-const withSignatureVersion = (subscription: any) => ({
-  ...(typeof subscription?.toJSON === 'function'
-    ? subscription.toJSON()
-    : subscription),
-  signatureVersion: WEBHOOK_SIGNATURE_VERSION,
-})
+export { WEBHOOK_SIGNATURE_VERSION } from './webhook-app-connection.service'
 
 const WEBHOOK_ID_PARAM = {
   name: 'webhookId',
@@ -57,11 +56,15 @@ const WEBHOOK_NOT_FOUND_RESPONSE = {
 } as const
 
 @ApiTags('webhooks')
+@ApiExtraModels(DeviceEventPayloadDTO, MessageEventPayloadDTO)
 @ApiBearerAuth()
 @ApiSecurity('x-api-key')
 @Controller('webhooks')
 export class WebhookController {
-  constructor(private readonly webhookService: WebhookService) {}
+  constructor(
+    private readonly webhookService: WebhookService,
+    private readonly appConnections: WebhookAppConnectionService,
+  ) {}
 
   @ApiOperation({
     summary: 'List your webhook subscriptions',
@@ -80,7 +83,9 @@ export class WebhookController {
     const data = await this.webhookService.findWebhooksForUser({
       user: req.user,
     })
-    return { data: data.map(withSignatureVersion) }
+    return {
+      data: await this.appConnections.present(data, req.apiKey, req.user._id),
+    }
   }
 
   @ApiOperation({
@@ -116,7 +121,8 @@ export class WebhookController {
     name: 'deviceId',
     required: false,
     type: String,
-    description: 'Only return deliveries for messages from this device.',
+    description:
+      'Only return deliveries for messages from this device, and its device events.',
   })
   @ApiQuery({
     name: 'start',
@@ -196,13 +202,19 @@ export class WebhookController {
       user: req.user,
       webhookId,
     })
-    return { data: withSignatureVersion(data) }
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({
     summary: 'Create a webhook subscription',
     description:
-      'textbee POSTs the events you pick to your delivery URL and signs each request with your signing secret. Each attempt carries `X-Textbee-Timestamp` (unix seconds) and `X-Textbee-Signature` in the form `t=<timestamp>,v1=<signature>`, where the signature is the hex HMAC-SHA256 of `<timestamp>.<raw body>` keyed with your signing secret. To verify, read t and v1 from `X-Textbee-Signature`, compute the HMAC over `<t>.<raw body>`, compare it to v1 in constant time, and reject the request if t is more than 300 seconds from your current time. Check freshness against the signed t, never against `X-Textbee-Timestamp` alone. The older `X-Signature` header (hex HMAC-SHA256 of the raw body) is still sent. Failed deliveries are retried up to 10 times with a fresh timestamp each time, and a subscription that keeps failing is paused.',
+      'textbee POSTs the events you pick to your delivery URL and signs each request with your signing secret. Each attempt carries `X-Textbee-Timestamp` (unix seconds) and `X-Textbee-Signature` in the form `t=<timestamp>,v1=<signature>`, where the signature is the hex HMAC-SHA256 of `<timestamp>.<raw body>` keyed with your signing secret. To verify, read t and v1 from `X-Textbee-Signature`, compute the HMAC over `<t>.<raw body>`, compare it to v1 in constant time, and reject the request if t is more than 300 seconds from your current time. Check freshness against the signed t, never against `X-Textbee-Timestamp` alone. The older `X-Signature` header (hex HMAC-SHA256 of the raw body) is still sent. Failed deliveries are retried with a fresh timestamp each time. After a 3xx or a 4xx other than 429, textbee stops at the 3rd attempt. After a 429 it stops at the 7th attempt, after about a day. After a 5xx, a timeout or a network error it makes up to 9 attempts over about 11 days. A 410 answer on a subscription that a connected app added stops it at once and deletes the subscription, unless someone else changed the delivery URL. A subscription that keeps failing is paused.',
   })
   @ApiResponse({
     status: 201,
@@ -224,8 +236,20 @@ export class WebhookController {
     const data = await this.webhookService.create({
       user: req.user,
       createWebhookDto,
+      createdByApiKey: req.apiKey?._id,
+      createdByClientKey: await this.appConnections.callerClientKey(
+        req.apiKey,
+        req.user._id,
+      ),
     })
-    return { data: withSignatureVersion(data) }
+    this.appConnections.notifyAdded(req.user._id, req.apiKey, data)
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({
@@ -245,7 +269,17 @@ export class WebhookController {
       'The delivery URL is unusable, the signing secret is shorter than 20 characters, or the event list is empty or unknown.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description:
+      'A connected app tried to set a new signing secret on, or turn on, a webhook it did not add. code is KEY_SCOPE.',
+  })
   @ApiResponse(WEBHOOK_NOT_FOUND_RESPONSE)
+  @ApiResponse({
+    status: 409,
+    description:
+      'The subscription changed while this update was saved. Nothing was changed. Read it again and retry.',
+  })
   @Patch(':webhookId')
   @UseGuards(AuthGuard)
   async updateWebhook(
@@ -253,18 +287,50 @@ export class WebhookController {
     @Param('webhookId') webhookId: string,
     @Body() updateWebhookDto: UpdateWebhookDto,
   ) {
+    // A connected app is checked against the webhook the update writes over,
+    // and the owner is told when it moves a webhook elsewhere
+    const appConnection = isAppConnectionKey(req.apiKey)
+    let previousUrl: string | undefined
     const data = await this.webhookService.update({
       user: req.user,
       webhookId,
       updateWebhookDto,
+      ...(appConnection && {
+        callerClientKey: await this.appConnections.callerClientKey(
+          req.apiKey,
+          req.user._id,
+        ),
+        beforeChange: (current: any) => {
+          previousUrl = current.deliveryUrl
+          return this.appConnections.assertMayUpdate(
+            req.apiKey,
+            req.user._id,
+            current,
+            updateWebhookDto,
+          )
+        },
+      }),
     })
-    return { data: withSignatureVersion(data) }
+    if (
+      appConnection &&
+      updateWebhookDto?.deliveryUrl !== undefined &&
+      data.deliveryUrl !== previousUrl
+    ) {
+      this.appConnections.notifyAddressChanged(req.user._id, req.apiKey, data)
+    }
+    return {
+      data: await this.appConnections.presentOne(
+        data,
+        req.apiKey,
+        req.user._id,
+      ),
+    }
   }
 
   @ApiOperation({
     summary: 'Delete a webhook subscription',
     description:
-      'Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications.',
+      'Stops all deliveries for this subscription. Its delivery history stays readable through GET /webhooks/notifications. A connected app can delete only subscriptions it added.',
   })
   @ApiParam(WEBHOOK_ID_PARAM)
   @ApiResponse({
@@ -273,6 +339,11 @@ export class WebhookController {
     type: WebhookDeletedResponseDTO,
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description:
+      'A connected app tried to delete a webhook it did not add. code is KEY_SCOPE.',
+  })
   @ApiResponse(WEBHOOK_NOT_FOUND_RESPONSE)
   @Delete(':webhookId')
   @UseGuards(AuthGuard)
@@ -283,6 +354,18 @@ export class WebhookController {
     const data = await this.webhookService.remove({
       user: req.user,
       webhookId,
+      ...(isAppConnectionKey(req.apiKey) && {
+        callerClientKey: await this.appConnections.callerClientKey(
+          req.apiKey,
+          req.user._id,
+        ),
+        beforeDelete: (current: any) =>
+          this.appConnections.assertMayDelete(
+            req.apiKey,
+            req.user._id,
+            current,
+          ),
+      }),
     })
     return { data }
   }

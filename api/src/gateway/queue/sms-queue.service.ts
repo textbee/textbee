@@ -10,6 +10,7 @@ import {
   planDispatchWaves,
 } from './dispatch-pacing'
 import { SEND_JOB_TIMEOUT_MS } from './send-timeout'
+import { getBool, getNumber } from '../../common/config-coerce'
 
 // Enqueue failure that keeps the original message and lists the waves a
 // worker had already picked up, so they could not be rolled back
@@ -41,27 +42,27 @@ export class SmsQueueService {
     @InjectQueue('sms') private readonly smsQueue: Queue,
     private readonly configService: ConfigService,
   ) {
-    this.useSmsQueue = this.configService.get<boolean>('USE_SMS_QUEUE', false)
-    this.maxSmsBatchSize = this.configService.get<number>(
+    this.useSmsQueue = getBool(this.configService, 'USE_SMS_QUEUE', false)
+    this.maxSmsBatchSize = getNumber(
+      this.configService,
       'MAX_SMS_BATCH_SIZE',
       100,
     )
-    this.immediateQueueDelayMs = this.configService.get<number>(
+    this.immediateQueueDelayMs = getNumber(
+      this.configService,
       'SMS_QUEUE_IMMEDIATE_DELAY_MS',
       0,
     )
-    this.bulkDispatchWindow = Number(
-      this.configService.get<number>(
-        'BULK_DISPATCH_WINDOW',
-        DEFAULT_BULK_DISPATCH_WINDOW,
-      ),
+    this.bulkDispatchWindow = getNumber(
+      this.configService,
+      'BULK_DISPATCH_WINDOW',
+      DEFAULT_BULK_DISPATCH_WINDOW,
     )
     this.bulkDispatchMaxSpreadMs =
-      Number(
-        this.configService.get<number>(
-          'BULK_DISPATCH_MAX_SPREAD_HOURS',
-          DEFAULT_BULK_DISPATCH_MAX_SPREAD_HOURS,
-        ),
+      getNumber(
+        this.configService,
+        'BULK_DISPATCH_MAX_SPREAD_HOURS',
+        DEFAULT_BULK_DISPATCH_MAX_SPREAD_HOURS,
       ) *
       3600 *
       1000
@@ -121,7 +122,7 @@ export class SmsQueueService {
    * added jobs so a caller can roll them back if a later step fails. If a
    * wave fails to enqueue, the waves already added are removed first.
    * backlogDelayMs is the per-message time reserved on the device for these
-   * messages, or 0 when none was reserved.
+   * messages, or 0 when none was reserved. jobData is added to every wave.
    */
   async addSendSmsJob(
     deviceId: string,
@@ -135,6 +136,7 @@ export class SmsQueueService {
       sendDelaySeconds,
     ),
     backlogDelayMs = 0,
+    jobData?: Record<string, unknown>,
   ): Promise<Job[]> {
     // Time from the first wave to the end, so a backlog wait does not count
     const firstWaveMs = plan.waves[0]?.delayMs ?? this.resolveBaseDelayMs(delayMs)
@@ -156,16 +158,13 @@ export class SmsQueueService {
             smsBatchId,
             // Lets the processor give back the time of failed pushes
             ...(backlogDelayMs > 0 && { inDeviceBacklog: true, backlogDelayMs }),
+            ...jobData,
           },
           {
             priority: 1, // TODO: Make this dynamic based on users subscription plan
             attempts: 1,
             delay: wave.delayMs,
             timeout: SEND_JOB_TIMEOUT_MS,
-            backoff: {
-              type: 'exponential',
-              delay: 5000, // 5 seconds
-            },
             removeOnComplete: { age: 24 * 3600 }, // 24 hours
             removeOnFail: { age: 72 * 3600 }, // 72 hours
           },

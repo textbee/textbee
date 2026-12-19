@@ -1,12 +1,14 @@
 import { HttpException } from '@nestjs/common'
+import { ZAPIER_CLIENT_KEY } from '../app-connections/zapier-app'
 import * as bcrypt from 'bcryptjs'
 import { createHash, randomUUID } from 'crypto'
 import axios from 'axios'
 import * as mongoose from 'mongoose'
-import { AuthService, canUseLegacyKeyLookup } from './auth.service'
+import { AuthService, canUseLegacyKeyLookup, keyTailOf } from './auth.service'
 import { USER_EMAIL_EXISTS_ERROR } from '../users/users.service'
 import { UserSchema } from '../users/schemas/user.schema'
 import { ApiKeySchema } from './schemas/api-key.schema'
+import { setPlatformValues } from '../gateway/app-settings'
 
 // bcryptjs is ESM, so jest.spyOn cannot patch it. Wrap the real calls instead.
 jest.mock('bcryptjs', () => {
@@ -82,6 +84,9 @@ const build = () => {
   const deviceModel: any = {
     find: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
   }
+  const appConnectionModel: any = {
+    find: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+  }
 
   const service = new AuthService(
     usersService as any,
@@ -97,11 +102,13 @@ const build = () => {
     analyticsService as any,
     emailHistoryModel as any,
     deviceModel,
+    appConnectionModel,
   )
 
   return {
     service,
     deviceModel,
+    appConnectionModel,
     apiKeyModel,
     apiKeyTombstoneModel,
     usersService,
@@ -213,10 +220,56 @@ describe('AuthService', () => {
       expect(doc.hashedApiKeySha256).toBe(sha256(result.apiKey))
       expect(doc.hashedApiKeySha256).not.toBe(result.apiKey)
     })
+
+    it('stores the last 4 characters of the raw key', async () => {
+      const { service, getLastApiKeyDoc } = build()
+
+      const result = await service.generateApiKey({ _id: 'user_1' } as any)
+
+      expect(getLastApiKeyDoc().keyTail).toBe(result.apiKey.slice(-4))
+    })
+
+    it('gives a tail only to a key in the current format', () => {
+      expect(keyTailOf('txb_' + 'a'.repeat(28) + 'Zr4m')).toBe('Zr4m')
+      expect(keyTailOf('3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f')).toBeUndefined()
+      expect(keyTailOf('TXB_' + 'a'.repeat(32))).toBeUndefined()
+    })
   })
 
   describe('verifyApiKey', () => {
     const raw = 'txb_' + 'a'.repeat(32)
+
+    describe('sign-in key revoked by a takeover', () => {
+      const marked = () => ({
+        _id: 'key_1',
+        user: 'user_1',
+        source: 'device-link',
+        linkedDevice: 'device_1',
+        revokedAt: new Date(),
+        revokedFor: 'replaced-install',
+      })
+
+      it('is returned only when the caller allows replaced keys', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = marked()
+        apiKeyModel.findOne.mockResolvedValueOnce(stored).mockResolvedValueOnce(stored)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBeNull()
+        await expect(service.verifyApiKey(raw, { allowReplaced: true })).resolves.toBe(stored)
+        expect(apiKeyModel.updateOne).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['without the mark', { revokedFor: undefined }],
+        ['of another source', { source: undefined }],
+        ['without a device', { linkedDevice: undefined }],
+      ])('stays refused for a revoked key %s', async (_name, change) => {
+        const { service, apiKeyModel } = build()
+        apiKeyModel.findOne.mockResolvedValueOnce({ ...marked(), ...change })
+
+        await expect(service.verifyApiKey(raw, { allowReplaced: true })).resolves.toBeNull()
+      })
+    })
 
     it('resolves through the sha256 index without touching bcrypt', async () => {
       const { service, apiKeyModel } = build()
@@ -231,6 +284,120 @@ describe('AuthService', () => {
         hashedApiKeySha256: sha256(raw),
       })
       expect(compare).not.toHaveBeenCalled()
+    })
+
+    describe('key tail backfill', () => {
+      it('saves the tail once for an older key that has none', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+        expect(apiKeyModel.updateOne).toHaveBeenCalledTimes(1)
+        expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
+          { _id: 'key_1', keyTail: { $in: [null, ''] } },
+          { $set: { keyTail: raw.slice(-4) } },
+        )
+      })
+
+      it('does not write when the key already has its tail', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null, keyTail: 'aaaa' }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+        expect(apiKeyModel.updateOne).not.toHaveBeenCalled()
+      })
+
+      it('writes for a stored empty or null tail, but only where it is still empty', async () => {
+        for (const keyTail of [null, '']) {
+          const { service, apiKeyModel } = build()
+          const stored = { _id: 'key_1', user: 'user_1', revokedAt: null, keyTail }
+          apiKeyModel.findOne.mockResolvedValueOnce(stored)
+
+          await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+          expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
+            { _id: 'key_1', keyTail: { $in: [null, ''] } },
+            { $set: { keyTail: raw.slice(-4) } },
+          )
+        }
+      })
+
+      it('never stores a tail for an older UUID key, on either lookup path', async () => {
+        const uuidKey = '3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f'
+
+        const byHash = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        byHash.apiKeyModel.findOne.mockResolvedValueOnce(stored)
+        await expect(byHash.service.verifyApiKey(uuidKey)).resolves.toBe(stored)
+        expect(byHash.apiKeyModel.updateOne).not.toHaveBeenCalled()
+
+        const legacy = build()
+        const doc = {
+          _id: 'key_uuid',
+          user: 'user_1',
+          apiKey: `${uuidKey.substring(0, 17)}${'*'.repeat(18)}`,
+          hashedApiKey: bcrypt.hashSync(uuidKey, 4),
+        }
+        legacy.apiKeyModel.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(doc)
+        await expect(legacy.service.verifyApiKey(uuidKey)).resolves.toBe(doc)
+        // Only the sha256 backfill, no tail
+        expect(legacy.apiKeyModel.updateOne).toHaveBeenCalledTimes(1)
+        expect(legacy.apiKeyModel.updateOne).toHaveBeenCalledWith(
+          { _id: 'key_uuid' },
+          { $set: { hashedApiKeySha256: sha256(uuidKey) } },
+        )
+      })
+
+      it('does not write for a revoked key', async () => {
+        const { service, apiKeyModel } = build()
+        apiKeyModel.findOne.mockResolvedValueOnce({
+          _id: 'key_1',
+          user: 'user_1',
+          revokedAt: new Date(),
+        })
+
+        await expect(service.verifyApiKey(raw)).resolves.toBeNull()
+        expect(apiKeyModel.updateOne).not.toHaveBeenCalled()
+      })
+
+      it('still authenticates when the tail write fails', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+        apiKeyModel.updateOne.mockReturnValueOnce({
+          exec: jest.fn().mockRejectedValue(new Error('mongo down')),
+        })
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+      })
+
+      it('still authenticates when the tail write throws at once', async () => {
+        const { service, apiKeyModel } = build()
+        const stored = { _id: 'key_1', user: 'user_1', revokedAt: null }
+        apiKeyModel.findOne.mockResolvedValueOnce(stored)
+        apiKeyModel.updateOne.mockImplementationOnce(() => {
+          throw new Error('bad query')
+        })
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(stored)
+      })
+
+      it('saves the tail of a legacy key next to its sha256 hash', async () => {
+        const { service, apiKeyModel } = build()
+        const legacy = {
+          _id: 'key_legacy',
+          user: 'user_1',
+          hashedApiKey: bcrypt.hashSync(raw, 4),
+        }
+        apiKeyModel.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(legacy)
+
+        await expect(service.verifyApiKey(raw)).resolves.toBe(legacy)
+        expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
+          { _id: 'key_legacy', keyTail: { $in: [null, ''] } },
+          { $set: { keyTail: raw.slice(-4) } },
+        )
+      })
     })
 
     it('rejects a revoked key on the fast path without a legacy lookup', async () => {
@@ -495,6 +662,9 @@ describe('AuthService', () => {
       const projection = apiKeyModel.find.mock.calls[0][1]
       expect(projection).toContain('-hashedApiKey')
       expect(projection).toContain('-hashedApiKeySha256')
+      expect(projection).toContain('-deviceLink')
+      expect(projection).toContain('-appConnection')
+      expect(projection).not.toContain('keyTail')
     })
   })
 
@@ -571,6 +741,27 @@ describe('AuthService', () => {
       expect(result[2]).not.toHaveProperty('devices')
     })
 
+    it('returns the key tail of active and revoked keys', async () => {
+      const { service } = setup(
+        [],
+        [
+          stored({ _id: activeKeyId, apiKey: 'tb_abc******', keyTail: 'Zr4m' }),
+          stored({
+            _id: revokedKeyId,
+            apiKey: 'tb_ghi******',
+            keyTail: 'x2Lq',
+            revokedAt: new Date('2026-09-01T00:00:00.000Z'),
+          }),
+        ],
+      )
+
+      const result = asJson(
+        await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all'),
+      )
+
+      expect(result.map((apiKey: any) => apiKey.keyTail)).toEqual(['Zr4m', 'x2Lq'])
+    })
+
     it('counts a device as recent from exactly 7 days before now', async () => {
       const now = new Date('2026-11-12T12:00:00.000Z')
       jest.useFakeTimers({ now })
@@ -603,6 +794,92 @@ describe('AuthService', () => {
       })
     })
 
+    it('answers a hand-made key with exactly the fields it had before sign-in keys', async () => {
+      const at = new Date('2026-11-01T00:00:00.000Z')
+      const { service } = setup(
+        [],
+        [
+          stored({
+            _id: activeKeyId,
+            apiKey: 'txb_abc******',
+            name: 'Server key',
+            user: userId,
+            usageCount: 4,
+            lastUsedAt: at,
+            createdAt: at,
+            updatedAt: at,
+          }),
+        ],
+      )
+
+      const [apiKey] = asJson(await service.getUserApiKeysWithDevices({ _id: userId } as any))
+
+      expect(apiKey).toEqual({
+        _id: String(activeKeyId),
+        apiKey: 'txb_abc******',
+        name: 'Server key',
+        user: String(userId),
+        usageCount: 4,
+        lastUsedAt: at.toISOString(),
+        createdAt: at.toISOString(),
+        updatedAt: at.toISOString(),
+        devices: [],
+      })
+    })
+
+    it('names the device of a phone sign-in key and never the request it came from', async () => {
+      const linkedId = new mongoose.Types.ObjectId()
+      const signInKey = stored({
+        _id: otherKeyId,
+        apiKey: 'txb_def******',
+        name: 'Device sign-in: Pixel 8',
+        source: 'device-link',
+        linkedDevice: linkedId,
+      })
+      const revokedSignIn = stored({
+        _id: revokedKeyId,
+        apiKey: 'txb_ghi******',
+        source: 'device-link',
+        linkedDevice: new mongoose.Types.ObjectId(),
+        revokedAt: new Date('2026-09-01T00:00:00.000Z'),
+      })
+      const { service, deviceModel } = setup(
+        [
+          {
+            _id: linkedId,
+            name: 'Pixel 8',
+            brand: 'Google',
+            model: 'Pixel 8',
+            lastHeartbeat,
+            enabled: true,
+            apiKey: otherKeyId,
+          },
+        ],
+        [stored({ _id: activeKeyId, apiKey: 'txb_abc******' }), signInKey, revokedSignIn],
+      )
+
+      const [handMade, phone, revoked] = asJson(
+        await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all'),
+      )
+
+      expect(handMade).not.toHaveProperty('source')
+      expect(handMade).not.toHaveProperty('linkedDevice')
+      expect(phone.source).toBe('device-link')
+      expect(phone.linkedDevice).toEqual({
+        _id: String(linkedId),
+        name: 'Pixel 8',
+        brand: 'Google',
+        model: 'Pixel 8',
+        lastHeartbeat: lastHeartbeat.toISOString(),
+        enabled: true,
+      })
+      expect(revoked.linkedDevice).toBeNull()
+      const [filter, projection] = deviceModel.find.mock.calls[0]
+      expect(filter.user).toBe(userId)
+      expect(projection).toBe('_id name brand model lastHeartbeat enabled')
+      for (const key of [handMade, phone, revoked]) expect(key).not.toHaveProperty('deviceLink')
+    })
+
     it('never returns the recorded key id inside a device entry', async () => {
       const { service } = setup([
         {
@@ -626,6 +903,399 @@ describe('AuthService', () => {
       await service.getUserApiKeysWithDevices({ _id: userId } as any, 'revoked')
 
       expect(deviceModel.find).not.toHaveBeenCalled()
+    })
+
+    it('names the app of an app connection key, and hides the connection id', async () => {
+      const connectionId = new mongoose.Types.ObjectId()
+      const appKey = stored({
+        _id: otherKeyId,
+        name: 'Cursor',
+        apiKey: 'txb_def******',
+        source: 'app-connection',
+      })
+      const lostKey = stored({
+        _id: revokedKeyId,
+        name: 'Gone (unconfirmed)',
+        apiKey: 'txb_ghi******',
+        source: 'app-connection',
+      })
+      const { service, appConnectionModel, apiKeyModel } = setup(
+        [],
+        [stored({ _id: activeKeyId, apiKey: 'txb_abc******' }), appKey, lostKey],
+      )
+      appConnectionModel.find = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue([
+          {
+            _id: connectionId,
+            apiKey: otherKeyId,
+            appName: 'Cursor',
+            nameConfirmed: false,
+            kind: 'app',
+            returnHost: 'anysphere.cursor-mcp',
+          },
+        ]),
+      })
+
+      const [handMade, app, lost] = asJson(
+        await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all'),
+      )
+
+      expect(handMade).not.toHaveProperty('app')
+      expect(app.source).toBe('app-connection')
+      expect(app.app).toEqual({
+        name: 'Cursor',
+        confirmed: false,
+        kind: 'app',
+        returnHost: 'anysphere.cursor-mcp',
+        isZapier: false,
+      })
+      expect(lost.app).toBeNull()
+      const [filter, projection] = appConnectionModel.find.mock.calls[0]
+      expect(filter).toEqual({ user: userId, apiKey: { $in: [otherKeyId, revokedKeyId] } })
+      expect(projection).not.toContain('collectTokenSha256')
+      expect(apiKeyModel.find.mock.calls[0][1]).toContain('-appConnection')
+      for (const key of [handMade, app, lost]) expect(key).not.toHaveProperty('appConnection')
+    })
+
+    it('marks the Zapier app by its clientKey, never by its name', async () => {
+      const zapierKey = stored({
+        _id: otherKeyId,
+        apiKey: 'txb_def******',
+        source: 'app-connection',
+      })
+      const { service, appConnectionModel } = setup([], [zapierKey])
+      const isZapier = async (clientKey: string) => {
+        appConnectionModel.find = jest.fn().mockReturnValue({
+          lean: jest
+            .fn()
+            .mockResolvedValue([{ apiKey: otherKeyId, appName: 'Zapier', clientKey }]),
+        })
+        const [key] = asJson(
+          await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all'),
+        )
+        expect(key.app).not.toHaveProperty('clientKey')
+        return key.app.isZapier
+      }
+      await expect(isZapier(ZAPIER_CLIENT_KEY)).resolves.toBe(true)
+      await expect(isZapier('another-client-key')).resolves.toBe(false)
+    })
+
+    it('skips the app query when no key is an app connection key', async () => {
+      const { service, appConnectionModel } = setup([])
+
+      await service.getUserApiKeysWithDevices({ _id: userId } as any, 'all')
+
+      expect(appConnectionModel.find).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('app connection keys', () => {
+    it('stores a key tied to its connection, with hashes only, and no milestone', async () => {
+      const { service, apiKeyModel, usersService } = build()
+      const id = new mongoose.Types.ObjectId()
+      apiKeyModel.create = jest.fn(async (doc: any) => ({ ...doc, _id: id }))
+      const userId = new mongoose.Types.ObjectId()
+      const connectionId = new mongoose.Types.ObjectId()
+
+      const key = await service.createAppConnectionKey(userId, connectionId, 'Claude')
+
+      expect(key.id).toBe(id)
+      expect(key.apiKey).toMatch(/^txb_[A-Za-z0-9]{32}$/)
+      const [doc] = apiKeyModel.create.mock.calls[0]
+      expect(doc).toMatchObject({
+        keyTail: key.apiKey.slice(-4),
+        name: 'Claude',
+        user: userId,
+        source: 'app-connection',
+        appConnection: connectionId,
+        hashedApiKeySha256: createHash('sha256').update(key.apiKey).digest('hex'),
+      })
+      expect(doc).not.toHaveProperty('linkedDevice')
+      expect(doc.apiKey).toBe(`${key.apiKey.slice(0, 17)}${'*'.repeat(18)}`)
+      expect(JSON.stringify(doc)).not.toContain(key.apiKey)
+      expect(usersService.markMilestone).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('phone sign-in keys', () => {
+    it('stores a key tied to its device and request, with hashes only, and no milestone', async () => {
+      const { service, apiKeyModel, usersService } = build()
+      const id = new mongoose.Types.ObjectId()
+      apiKeyModel.create = jest.fn(async (doc: any) => ({ ...doc, _id: id }))
+      const userId = new mongoose.Types.ObjectId()
+      const deviceId = new mongoose.Types.ObjectId()
+      const linkId = new mongoose.Types.ObjectId()
+
+      const key = await service.createSignInKey(userId, deviceId, 'Device sign-in: Pixel 8', linkId)
+
+      expect(key.id).toBe(id)
+      expect(key.apiKey).toMatch(/^txb_[A-Za-z0-9]{32}$/)
+      const [doc] = apiKeyModel.create.mock.calls[0]
+      expect(doc).toMatchObject({
+        keyTail: key.apiKey.slice(-4),
+        name: 'Device sign-in: Pixel 8',
+        user: userId,
+        source: 'device-link',
+        linkedDevice: deviceId,
+        deviceLink: linkId,
+        hashedApiKeySha256: createHash('sha256').update(key.apiKey).digest('hex'),
+      })
+      expect(doc.apiKey).toBe(`${key.apiKey.slice(0, 17)}${'*'.repeat(18)}`)
+      expect(JSON.stringify(doc)).not.toContain(key.apiKey)
+      expect(usersService.markMilestone).not.toHaveBeenCalled()
+    })
+
+    it('revokes the live keys of one request made before the one handed out', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.updateMany = jest.fn().mockResolvedValue({})
+      const keptAt = new Date('2026-11-26T12:00:00.000Z')
+      apiKeyModel.findById = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ createdAt: keptAt }),
+      })
+      const linkId = new mongoose.Types.ObjectId()
+      const keepId = new mongoose.Types.ObjectId()
+
+      await service.revokeOtherLinkKeys(linkId, keepId)
+
+      expect(apiKeyModel.findById).toHaveBeenCalledWith(keepId, 'createdAt')
+      const [filter, update] = apiKeyModel.updateMany.mock.calls[0]
+      expect(filter).toEqual({
+        deviceLink: linkId,
+        _id: { $ne: keepId },
+        $and: [
+          { $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }] },
+          // A key made in the same millisecond counts as older only with a lower id
+          { $or: [{ createdAt: { $lt: keptAt } }, { createdAt: keptAt, _id: { $lt: keepId } }] },
+        ],
+      })
+      expect(Object.keys(update)).toEqual(['$set'])
+      expect(update.$set.revokedAt).toBeInstanceOf(Date)
+    })
+
+    it('revokes nothing when the kept key is gone', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.updateMany = jest.fn()
+      apiKeyModel.findById = jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(null) })
+
+      await service.revokeOtherLinkKeys(new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId())
+      await service.revokeOtherSignInKeys(new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId())
+
+      expect(apiKeyModel.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('revokes every other live key of one request, whatever its age', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.updateMany = jest.fn().mockResolvedValue({})
+      const linkId = new mongoose.Types.ObjectId()
+      const keepId = new mongoose.Types.ObjectId()
+
+      await service.revokeAllOtherLinkKeys(linkId, keepId)
+
+      expect(apiKeyModel.updateMany.mock.calls[0][0]).toEqual({
+        deviceLink: linkId,
+        _id: { $ne: keepId },
+        $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+      })
+    })
+
+    it('lowers the phone id mark of the device when the account revokes its sign-in key', async () => {
+      const { service, apiKeyModel, deviceModel } = build()
+      const deviceId = new mongoose.Types.ObjectId()
+      deviceModel.updateOne = jest.fn().mockResolvedValue({})
+      const keyId = new mongoose.Types.ObjectId()
+      const signInKey = {
+        _id: keyId,
+        user: 'user_1',
+        source: 'device-link',
+        linkedDevice: deviceId,
+        save: jest.fn().mockResolvedValue(undefined),
+      }
+      apiKeyModel.findById = jest.fn().mockResolvedValueOnce(signInKey)
+
+      await service.revokeApiKey(String(new mongoose.Types.ObjectId()))
+
+      expect(signInKey.save).toHaveBeenCalled()
+      // Only while the device still names this key
+      expect(deviceModel.updateOne).toHaveBeenCalledWith(
+        { _id: deviceId, phoneIdSource: 'sign-in', apiKey: keyId },
+        { $set: { phoneIdSource: 'heartbeat' } },
+        { timestamps: false },
+      )
+    })
+
+    it('touches no device when the account revokes a hand-made key', async () => {
+      const { service, apiKeyModel, deviceModel } = build()
+      deviceModel.updateOne = jest.fn()
+      apiKeyModel.findById = jest.fn().mockResolvedValueOnce({
+        user: 'user_1',
+        save: jest.fn().mockResolvedValue(undefined),
+      })
+
+      await service.revokeApiKey(String(new mongoose.Types.ObjectId()))
+
+      expect(deviceModel.updateOne).not.toHaveBeenCalled()
+    })
+
+    it('tells whether a key is still live', async () => {
+      const { service, apiKeyModel } = build()
+      const keyId = new mongoose.Types.ObjectId()
+      apiKeyModel.exists = jest.fn().mockResolvedValueOnce({ _id: keyId }).mockResolvedValueOnce(null)
+
+      await expect(service.isKeyLive(keyId)).resolves.toBe(true)
+      await expect(service.isKeyLive(keyId)).resolves.toBe(false)
+      expect(apiKeyModel.exists).toHaveBeenCalledWith({
+        _id: keyId,
+        $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }],
+      })
+    })
+  })
+
+  describe('findSignInKeyIds', () => {
+    it('returns the ids of the user keys that are phone sign-in keys, revoked or not', async () => {
+      const { service, apiKeyModel } = build()
+      const keyId = new mongoose.Types.ObjectId()
+      apiKeyModel.find = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue([{ _id: keyId }]),
+      })
+
+      const ids = await service.findSignInKeyIds('user_1', [keyId, 'other'])
+
+      expect(apiKeyModel.find).toHaveBeenCalledWith(
+        { _id: { $in: [keyId, 'other'] }, user: 'user_1', source: 'device-link' },
+        '_id',
+      )
+      expect([...ids]).toEqual([String(keyId)])
+    })
+  })
+
+  describe('sign-in key revocation', () => {
+    it('revokes the live sign-in keys of a device made before the one to keep, or all of them', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.updateMany = jest.fn().mockResolvedValue({})
+      const keptAt = new Date('2026-11-26T12:00:00.000Z')
+      apiKeyModel.findById = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ createdAt: keptAt }),
+      })
+      const deviceId = new mongoose.Types.ObjectId()
+      const keepId = new mongoose.Types.ObjectId()
+
+      await service.revokeOtherSignInKeys(deviceId, keepId)
+      await service.revokeSignInKeysOfDevice(deviceId)
+
+      const [[keepFilter, update], [allFilter]] = apiKeyModel.updateMany.mock.calls
+      expect(keepFilter).toEqual({
+        source: 'device-link',
+        linkedDevice: deviceId,
+        _id: { $ne: keepId },
+        $and: [
+          { $or: [{ revokedAt: { $exists: false } }, { revokedAt: null }] },
+          { $or: [{ createdAt: { $lt: keptAt } }, { createdAt: keptAt, _id: { $lt: keepId } }] },
+        ],
+      })
+      expect(update.$set.revokedAt).toBeInstanceOf(Date)
+      expect(update.$set).not.toHaveProperty('revokedFor')
+      expect(allFilter).not.toHaveProperty('_id')
+      expect(allFilter).not.toHaveProperty('createdAt')
+      expect(allFilter).toMatchObject({ source: 'device-link', linkedDevice: deviceId })
+      expect(apiKeyModel.updateMany.mock.calls[1][1].$set).not.toHaveProperty('revokedFor')
+    })
+
+    it('revokes with one given time, so a takeover can find the keys it revoked', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.updateMany = jest.fn().mockResolvedValue({})
+      apiKeyModel.findById = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ createdAt: new Date() }),
+      })
+      const at = new Date('2026-12-01T00:00:00Z')
+
+      await service.revokeOtherSignInKeys(new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId(), at)
+
+      expect(apiKeyModel.updateMany.mock.calls[0][1]).toEqual({ $set: { revokedAt: at } })
+    })
+
+    it('marks only the given keys that the takeover revoked, and clears one mark', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.updateMany = jest.fn().mockResolvedValue({})
+      apiKeyModel.updateOne = jest.fn().mockResolvedValue({})
+      const at = new Date('2026-12-01T00:00:00Z')
+      const ids = [new mongoose.Types.ObjectId()]
+
+      await service.markReplacedSignInKeys([], at)
+      expect(apiKeyModel.updateMany).not.toHaveBeenCalled()
+      await service.markReplacedSignInKeys(ids, at)
+      expect(apiKeyModel.updateMany).toHaveBeenCalledWith(
+        { _id: { $in: ids }, source: 'device-link', revokedAt: at },
+        { $set: { revokedFor: 'replaced-install' } },
+      )
+
+      await service.clearReplacedMark(ids[0])
+      expect(apiKeyModel.updateOne).toHaveBeenCalledWith(
+        { _id: ids[0], revokedFor: 'replaced-install' },
+        { $unset: { revokedFor: 1 } },
+      )
+    })
+
+    it('removes the takeover mark when the account revokes the key itself', async () => {
+      const { service, apiKeyModel, deviceModel } = build()
+      deviceModel.updateOne = jest.fn().mockResolvedValue({})
+      const signInKey: any = {
+        user: 'user_1',
+        source: 'device-link',
+        linkedDevice: new mongoose.Types.ObjectId(),
+        revokedAt: new Date('2026-12-01T00:00:00Z'),
+        revokedFor: 'replaced-install',
+        save: jest.fn().mockResolvedValue(undefined),
+      }
+      apiKeyModel.findById = jest.fn().mockResolvedValueOnce(signInKey)
+
+      await service.revokeApiKey(String(new mongoose.Types.ObjectId()))
+
+      expect(signInKey.revokedFor).toBeUndefined()
+      expect(signInKey.revokedAt).toBeInstanceOf(Date)
+      expect(signInKey.save).toHaveBeenCalled()
+    })
+
+    describe('serving time of a key revoked by a takeover', () => {
+      const DAY = 24 * 60 * 60 * 1000
+      const deviceId = new mongoose.Types.ObjectId()
+      const key = (daysAgo: number) => ({
+        user: 'user_1',
+        linkedDevice: deviceId,
+        revokedAt: new Date(Date.now() - daysAgo * DAY),
+      })
+      const withDevice = (device: unknown) => {
+        const built = build()
+        built.deviceModel.findOne = jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(device) })
+        return built
+      }
+      afterEach(() => {
+        delete process.env.REPLACED_KEY_SERVE_DAYS
+        setPlatformValues({})
+      })
+
+      it('serves for 90 days by default, then stops', async () => {
+        const { service, deviceModel } = withDevice({ _id: deviceId })
+        await expect(service.replacedKeyServes(key(89))).resolves.toBe(true)
+        await expect(service.replacedKeyServes(key(91))).resolves.toBe(false)
+        expect(deviceModel.findOne).toHaveBeenCalledWith({ _id: deviceId, user: 'user_1' }, 'configOverrides')
+      })
+
+      it('follows the platform value and a device override', async () => {
+        setPlatformValues({ replacedKeyServeDays: 10 })
+        await expect(withDevice({ _id: deviceId }).service.replacedKeyServes(key(11))).resolves.toBe(false)
+        const override = withDevice({ _id: deviceId, configOverrides: { replacedKeyServeDays: 30 } })
+        await expect(override.service.replacedKeyServes(key(11))).resolves.toBe(true)
+        const off = withDevice({ _id: deviceId, configOverrides: { replacedKeyServeDays: 0 } })
+        await expect(off.service.replacedKeyServes(key(0))).resolves.toBe(false)
+      })
+
+      it('stops when the device is gone from the user, or the key has no device', async () => {
+        await expect(withDevice(null).service.replacedKeyServes(key(1))).resolves.toBe(false)
+        const { service, deviceModel } = withDevice({ _id: deviceId })
+        await expect(service.replacedKeyServes({ ...key(1), linkedDevice: 'bad' })).resolves.toBe(false)
+        await expect(service.replacedKeyServes({ ...key(1), revokedAt: null })).resolves.toBe(false)
+        expect(deviceModel.findOne).not.toHaveBeenCalled()
+      })
     })
   })
 
@@ -2083,6 +2753,7 @@ describe('AuthService account emails', () => {
       {} as any,
       {} as any,
       {} as any, // deviceModel
+      {} as any, // appConnectionModel
     )
     return { service, emailVerificationModel, mailService, saved }
   }
@@ -2159,6 +2830,7 @@ describe('AuthService requestResetPassword', () => {
       {} as any,
       {} as any,
       {} as any, // deviceModel
+      {} as any, // appConnectionModel
     )
 
     await service.requestResetPassword({
@@ -2450,6 +3122,7 @@ describe('AuthService verification resend limits', () => {
       {} as any,
       {} as any,
       {} as any, // deviceModel
+      {} as any, // appConnectionModel
     )
     return { service, rows, mailService }
   }

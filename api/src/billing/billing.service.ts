@@ -37,6 +37,10 @@ import {
 } from './schemas/checkout-attempt.schema'
 import { checkoutSource } from './checkout-source'
 import {
+  NotificationSettings,
+  NotificationSettingsDocument,
+} from '../notifications/schemas/notification-settings.schema'
+import {
   CheckoutPromotionService,
   isDiscountRejection,
   planPromotion,
@@ -53,7 +57,13 @@ import {
   dailyWindowStart,
   periodAnchor,
 } from '../notifications/rules/usage-window'
-import { usageEmailKey } from './usage-emails'
+import {
+  holdLimit,
+  isOnPaymentHold,
+  percentOfLimit,
+} from '../notifications/rules/plan-usage'
+import { checkoutGroup, NoticeGroup } from '../notifications/rules/rollout'
+import { planLabel, usageEmailKey } from './usage-emails'
 import {
   decideSync,
   ENDED_STATUSES,
@@ -105,17 +115,21 @@ export type PolarSubscriptionSync = {
   discountId?: string | null
 }
 
-const PAYMENT_ISSUE_STATUSES = ['past_due', 'incomplete', 'unpaid']
+export const PAYMENT_ISSUE_STATUSES = ['past_due', 'incomplete', 'unpaid']
+
+// Admin tools store these on a subscription, outside the schema. They are not
+// for the customer.
+const ADMIN_ONLY_FIELDS = ['assignedBy', 'assignedAt', 'assignedNote', 'mergedInto']
 
 /**
  * How long an unpaid renewal keeps the plan's message limits, from
  * PAYMENT_GRACE_DAYS. Null when unset or invalid: the limits never change.
  */
-const paymentGraceMs = (): number | null => {
+const paymentGraceDays = (): number | null => {
   const raw = process.env.PAYMENT_GRACE_DAYS?.trim()
   if (!raw) return null
   const days = Number(raw)
-  return Number.isFinite(days) && days >= 0 ? days * 24 * 60 * 60 * 1000 : null
+  return Number.isFinite(days) && days >= 0 ? days : null
 }
 
 // Update fields left undefined are not written.
@@ -152,6 +166,8 @@ export class BillingService {
     @InjectModel(CheckoutAttempt.name)
     private checkoutAttemptModel: Model<CheckoutAttemptDocument>,
     private readonly checkoutPromotion: CheckoutPromotionService,
+    @InjectModel(NotificationSettings.name)
+    private notificationSettingsModel: Model<NotificationSettingsDocument>,
   ) {
     this.polarApi = createPolar({
       accessToken: process.env.POLAR_ACCESS_TOKEN ?? '',
@@ -208,8 +224,12 @@ export class BillingService {
       .populate('plan')
 
     if (subscription) {
+      const visible: any = subscription.toObject()
+      const assignedManually = !!visible.assignedBy
+      for (const field of ADMIN_ONLY_FIELDS) delete visible[field]
       return {
-        ...subscription.toObject(),
+        ...(visible as Subscription),
+        assignedManually,
         usage: await this.usageSummary(user, subscription, subscription.plan),
       }
     }
@@ -219,6 +239,7 @@ export class BillingService {
     return {
       plan,
       isActive: true,
+      assignedManually: false,
       usage: await this.usageSummary(user, null, plan),
     }
   }
@@ -244,17 +265,71 @@ export class BillingService {
     return billingPeriod(anchor ?? now, now)
   }
 
-  private async usageSummary(user: any, subscription: any, plan: any) {
-    const now = new Date()
+  /**
+   * Messages a cancelled bulk job stopped before the phone got them. They
+   * never went out, so the quota leaves them out. Served by a partial index
+   * on cancelled rows. A failed count leaves nothing out.
+   */
+  private async cancelledSince(
+    userId: Types.ObjectId,
+    dayStart: Date,
+    periodStart: Date,
+  ): Promise<{ today: number; period: number }> {
+    try {
+      const since = dayStart < periodStart ? dayStart : periodStart
+      const [row] = await this.smsModel.aggregate([
+        {
+          $match: {
+            user: userId,
+            status: 'cancelled',
+            createdAt: { $gte: since },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            today: {
+              $sum: { $cond: [{ $gte: ['$createdAt', dayStart] }, 1, 0] },
+            },
+            period: {
+              $sum: { $cond: [{ $gte: ['$createdAt', periodStart] }, 1, 0] },
+            },
+          },
+        },
+      ])
+      return { today: row?.today ?? 0, period: row?.period ?? 0 }
+    } catch {
+      return { today: 0, period: 0 }
+    }
+  }
+
+  /**
+   * Usage and limits of one account. The billing reply and the dashboard
+   * notifications both read this, so their numbers are the same.
+   */
+  async usageSummary(
+    user: any,
+    subscription: any,
+    plan: any,
+    now: Date = new Date(),
+  ) {
     const period = this.usagePeriod(user, subscription, plan, now)
-    const processedSmsToday = await this.smsModel.countDocuments({
-      user: user._id,
-      createdAt: { $gte: dailyWindowStart(now) },
-    })
-    const processedSmsLastMonth = await this.smsModel.countDocuments({
-      user: user._id,
-      createdAt: { $gte: period.start },
-    })
+    const dayStart = dailyWindowStart(now)
+    const cancelled = await this.cancelledSince(
+      user._id,
+      dayStart,
+      period.start,
+    )
+    const processedSmsToday =
+      (await this.smsModel.countDocuments({
+        user: user._id,
+        createdAt: { $gte: dayStart },
+      })) - cancelled.today
+    const processedSmsLastMonth =
+      (await this.smsModel.countDocuments({
+        user: user._id,
+        createdAt: { $gte: period.start },
+      })) - cancelled.period
 
     const {
       dailyLimit,
@@ -262,12 +337,11 @@ export class BillingService {
       bulkSendLimit,
       deviceLimit,
       webhookLimit,
+      templateLimit,
       paymentHold,
     } = await this.messageLimits(subscription, plan, now)
     const remaining = (limit: number, used: number) =>
       limit === -1 ? -1 : limit - used
-    const percent = (limit: number, used: number) =>
-      limit === -1 ? 0 : Math.round((used / limit) * 100)
 
     return {
       processedSmsToday,
@@ -279,11 +353,12 @@ export class BillingService {
       bulkSendLimit,
       deviceLimit,
       webhookLimit,
+      templateLimit,
       paymentHold,
       dailyRemaining: remaining(dailyLimit, processedSmsToday),
       monthlyRemaining: remaining(monthlyLimit, processedSmsLastMonth),
-      dailyUsagePercentage: percent(dailyLimit, processedSmsToday),
-      monthlyUsagePercentage: percent(monthlyLimit, processedSmsLastMonth),
+      dailyUsagePercentage: percentOfLimit(dailyLimit, processedSmsToday),
+      monthlyUsagePercentage: percentOfLimit(monthlyLimit, processedSmsLastMonth),
     }
   }
 
@@ -385,7 +460,7 @@ export class BillingService {
 
       const checkoutOptions: models.CheckoutCreate = {
         products: orderedProductIds,
-        success_url: `${process.env.FRONTEND_URL}/dashboard/account?checkout-success=1&checkout_id={CHECKOUT_ID}`,
+        success_url: `${appPublicUrl()}/dashboard/account?checkout-success=1&checkout_id={CHECKOUT_ID}`,
         customer_email: user.email,
         customer_name: user.name,
         customer_ip_address: clientAddress.ip,
@@ -468,12 +543,39 @@ export class BillingService {
     }
   }
 
+  // Not awaited by a checkout, and a failure is only logged.
   private recordCheckoutAttempt(attempt: CheckoutAttempt) {
     Promise.resolve()
       .then(() => this.checkoutAttemptModel.create(attempt))
+      .then((stored) => this.addNoticeGroup(stored?._id, attempt.user))
       .catch((error) => {
         console.error('failed to record checkout attempt', error?.message)
       })
+  }
+
+  // After the insert, so nothing here can lose an attempt.
+  private async addNoticeGroup(attemptId: unknown, userId: Types.ObjectId) {
+    const noticeGroup = await this.noticeGroup(userId)
+    if (!noticeGroup) return
+    await this.checkoutAttemptModel.updateOne(
+      { _id: attemptId },
+      { $set: { noticeGroup } },
+    )
+  }
+
+  /** Undefined while no notification rollout runs, or when it cannot be read. */
+  private async noticeGroup(
+    userId: Types.ObjectId,
+  ): Promise<NoticeGroup | undefined> {
+    try {
+      const settings = await this.notificationSettingsModel
+        .findOne({ scope: 'default' })
+        .lean<NotificationSettings>()
+      return settings ? checkoutGroup(settings, String(userId)) : undefined
+    } catch (error) {
+      console.error('failed to read the notice group', error?.message)
+      return undefined
+    }
   }
 
   // Polar reports recurringInterval as 'month'/'year', checkout requests use
@@ -915,6 +1017,7 @@ export class BillingService {
         bulkSendLimit: plan.bulkSendLimit,
         deviceLimit: plan.deviceLimit ?? -1,
         webhookLimit: plan.webhookLimit ?? defaultWebhookLimit(),
+        templateLimit: plan.templateLimit ?? -1,
       }
     }
 
@@ -928,44 +1031,31 @@ export class BillingService {
         subscription.customWebhookLimit ??
         plan.webhookLimit ??
         defaultWebhookLimit(),
+      templateLimit:
+        subscription.customTemplateLimit ?? plan.templateLimit ?? -1,
     }
-  }
-
-  /**
-   * True once a renewal has stayed unpaid past the grace period. The
-   * subscription keeps its plan; only the message limits change. Needs both
-   * the status and the date, so one stale field cannot limit a paid account.
-   */
-  private isOnPaymentHold(subscription: any, plan: any, now: Date) {
-    const graceMs = paymentGraceMs()
-    if (graceMs === null || !subscription?.pastDueAt) return false
-    if (subscription.status !== 'past_due') return false
-    if (!plan?.name || plan.name === 'free' || plan.name.startsWith('custom')) {
-      return false
-    }
-    const since = new Date(subscription.pastDueAt).getTime()
-    return Number.isFinite(since) && now.getTime() - since >= graceMs
   }
 
   /** Effective limits, with the free plan's message limits while on payment hold. */
   private async messageLimits(subscription: any, plan: any, now: Date) {
     const limits = this.getEffectiveLimits(subscription, plan)
-    if (!this.isOnPaymentHold(subscription, plan, now)) {
+    const onHold = isOnPaymentHold({
+      status: subscription?.status,
+      pastDueAt: subscription?.pastDueAt,
+      planName: plan?.name,
+      graceDays: paymentGraceDays(),
+      now,
+    })
+    if (!onHold) {
       return { ...limits, paymentHold: false }
     }
     const freePlan = await this.planModel.findOne({ name: 'free' })
     if (!freePlan) return { ...limits, paymentHold: false }
-    // Never looser than a limit already set on the account. -1 is unlimited.
-    const tighter = (own: number, free: number) => {
-      if (typeof free !== 'number') return own
-      if (typeof own !== 'number' || own === -1) return free
-      return free === -1 ? own : Math.min(own, free)
-    }
     return {
       ...limits,
-      dailyLimit: tighter(limits.dailyLimit, freePlan.dailyLimit),
-      monthlyLimit: tighter(limits.monthlyLimit, freePlan.monthlyLimit),
-      bulkSendLimit: tighter(limits.bulkSendLimit, freePlan.bulkSendLimit),
+      dailyLimit: holdLimit(limits.dailyLimit, freePlan.dailyLimit),
+      monthlyLimit: holdLimit(limits.monthlyLimit, freePlan.monthlyLimit),
+      bulkSendLimit: holdLimit(limits.bulkSendLimit, freePlan.bulkSendLimit),
       paymentHold: true,
     }
   }
@@ -1046,6 +1136,65 @@ export class BillingService {
 
     // Use custom limits if set, otherwise fall back to plan limits
     return this.getEffectiveLimits(subscription, subscription.plan)
+  }
+
+  /** Recipients one bulk send may hold, or -1 when no limit applies. */
+  async bulkSendLimitFor(userId: string): Promise<number> {
+    if (this.isLimitExempt(userId)) return -1
+    const { bulkSendLimit } = await this.getUserLimits(userId)
+    return typeof bulkSendLimit === 'number' ? bulkSendLimit : -1
+  }
+
+  /**
+   * Whether a bigger self-serve plan allows more templates than this limit.
+   * Free can move to Pro or Scale, Pro to Scale; Scale and custom plans
+   * cannot move up. A plan without templateLimit, or -1, has no limit.
+   */
+  async templateUpgradeAvailable(
+    userId: string,
+    currentLimit: number,
+  ): Promise<boolean> {
+    if (currentLimit === -1) return false
+    const subscription = await this.subscriptionModel
+      .findOne({ user: new Types.ObjectId(userId), isActive: true })
+      .populate('plan')
+    const current = (subscription?.plan as Plan | undefined)?.name ?? 'free'
+    const bigger = { free: ['pro', 'scale'], pro: ['scale'] }[current]
+    if (!bigger) return false
+    const plans = await this.planModel.find({
+      name: { $in: bigger },
+      isActive: true,
+    })
+    return plans.some((plan) => {
+      const limit = plan.templateLimit ?? -1
+      return limit === -1 || limit > currentLimit
+    })
+  }
+
+  /**
+   * The next plan with room for one more than these active devices, or null:
+   * none is big enough, the plan is a custom one, or a payment is due first.
+   */
+  async deviceUpgradeFor(
+    userId: string,
+    activeDevices: number,
+  ): Promise<{ plan: string; name: string; deviceLimit: number | null } | null> {
+    const subscription = await this.subscriptionModel
+      .findOne({ user: new Types.ObjectId(userId), isActive: true })
+      .populate('plan')
+    if (subscription && PAYMENT_ISSUE_STATUSES.includes(subscription.status)) return null
+    const current = (subscription?.plan as Plan | undefined)?.name ?? 'free'
+    const bigger = { free: ['pro', 'scale'], pro: ['scale'] }[current]
+    if (!bigger) return null
+    const plans = await this.planModel.find({ name: { $in: bigger }, isActive: true })
+    for (const name of bigger) {
+      const plan = plans.find((entry) => entry.name === name)
+      if (!plan) continue
+      const devices = plan.deviceLimit ?? -1
+      if (devices === -1) return { plan: name, name: planLabel(name), deviceLimit: null }
+      if (devices > activeDevices) return { plan: name, name: planLabel(name), deviceLimit: devices }
+    }
+    return null
   }
 
   async notifyDeviceLimitReached(
@@ -1672,6 +1821,8 @@ export class BillingService {
     userId: string,
     action: 'send_sms' | 'receive_sms' | 'bulk_send_sms',
     value: number,
+    // Messages already promised but not stored yet, counted as used
+    reserved = 0,
   ): Promise<{ overLimit: boolean }> {
     try {
       const user = await this.userModel
@@ -1736,14 +1887,22 @@ export class BillingService {
       }
 
       const period = this.usagePeriod(user, subscription, plan, now)
-      const processedSmsToday = await this.smsModel.countDocuments({
-        user: user._id,
-        createdAt: { $gte: dailyWindowStart(now) },
-      })
-      const processedSmsLastMonth = await this.smsModel.countDocuments({
-        user: user._id,
-        createdAt: { $gte: period.start },
-      })
+      const dayStart = dailyWindowStart(now)
+      const cancelled = await this.cancelledSince(
+        user._id,
+        dayStart,
+        period.start,
+      )
+      const processedSmsToday =
+        (await this.smsModel.countDocuments({
+          user: user._id,
+          createdAt: { $gte: dayStart },
+        })) - cancelled.today
+      const processedSmsLastMonth =
+        (await this.smsModel.countDocuments({
+          user: user._id,
+          createdAt: { $gte: period.start },
+        })) - cancelled.period
 
       const { dailyLimit, monthlyLimit, bulkSendLimit } = effectiveLimits
       const dailyFinite = dailyLimit !== -1
@@ -1786,12 +1945,19 @@ export class BillingService {
               monthly: `Your last payment did not go through, so your account is limited to ${monthlyLimit} messages for this billing period, and they are used. Sent and received messages both count. ${fixPayment}`,
               daily: `Your last payment did not go through, so your account is limited to ${dailyLimit} messages a day, and today's are used. Sent and received messages both count. ${fixPayment}`,
             }[tripped]
+        // Every plan change is refused until the payment goes through.
+        const canUpgrade =
+          plan.name === 'free' ||
+          !PAYMENT_ISSUE_STATUSES.includes(subscription?.status)
+        const orUpgrade = canUpgrade
+          ? ', or upgrade your plan to keep sending now'
+          : ''
         const planMessage = !reached
           ? `This batch had ${value} recipients and your account has ${roomText}. Nothing was sent.`
           : {
-              bulk: `This batch has ${value} recipients, and your plan allows ${bulkSendLimit} per batch. Nothing was sent. Split it into smaller batches or upgrade your plan.`,
-              monthly: `Your account has used its ${monthlyLimit} messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ${formatDateTime(period.end, now)}, or upgrade your plan to keep sending now.`,
-              daily: `Your account has used all ${dailyLimit} messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC, or upgrade your plan to keep sending now.`,
+              bulk: `This batch has ${value} recipients, and your plan allows ${bulkSendLimit} per batch. Nothing was sent. Split it into smaller batches${canUpgrade ? ' or upgrade your plan' : ''}.`,
+              monthly: `Your account has used its ${monthlyLimit} messages for this billing period. Sent and received messages both count. Sending starts again when the allowance resets on ${formatDateTime(period.end, now)}${orUpgrade}.`,
+              daily: `Your account has used all ${dailyLimit} messages your plan allows today. Sent and received messages both count. Sending starts again at midnight UTC${orUpgrade}.`,
             }[tripped]
         const message = paymentHold ? holdMessage : planMessage
 
@@ -1882,6 +2048,17 @@ export class BillingService {
             ...(paymentHold && { paymentHold: true }),
           },
           HttpStatus.TOO_MANY_REQUESTS,
+        )
+      }
+
+      // Rows other bulk sends have not stored yet keep room for themselves.
+      // A plain conflict: no limit was reached, so no limit notice or email.
+      if (reserved > 0 && value > Math.min(monthlyRoom, dailyRoom) - reserved) {
+        throw new HttpException(
+          {
+            message: `This batch has ${value} recipients. Your other bulk sends that are running or paused still have ${pluralize(reserved, 'message', 'messages')} to send, and they count against your limit. Nothing was sent. Start this batch when those sends end, or cancel one of them.`,
+          },
+          HttpStatus.CONFLICT,
         )
       }
 

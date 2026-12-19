@@ -30,10 +30,13 @@ import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.HealthAction
 import com.vernu.sms.helpers.HealthRow
 import com.vernu.sms.helpers.HealthStatus
+import com.vernu.sms.helpers.SmsDisclosure
 import com.vernu.sms.helpers.SmsPermissionHelp
+import com.vernu.sms.ui.components.SmsDisclosureDialog
 import com.vernu.sms.ui.components.StringSetSaver
 import com.vernu.sms.ui.onboarding.OnboardingActivity
 import com.vernu.sms.ui.theme.StatusColors
+import com.vernu.sms.ui.components.AppOutlinedButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +89,29 @@ fun DeviceHealthScreen(
 
     fun openAppSettings() = SmsPermissionHelp.openAppSettings(context)
 
+    fun request(permissions: Array<String>) {
+        pending = permissions.toSet()
+        permissionLauncher.launch(permissions)
+    }
+
+    // The permissions waiting for the disclosure dialog
+    var disclosureFor by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet()) }
+
+    if (disclosureFor.isNotEmpty()) {
+        SmsDisclosureDialog(
+            onAgree = {
+                val toRequest = disclosureFor.toTypedArray()
+                disclosureFor = emptySet()
+                SmsDisclosure.accept(context)
+                request(toRequest)
+            },
+            onDismiss = { disclosureFor = emptySet() }
+        )
+    }
+
+    // The main frame already applies the navigation bar
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("Device health", fontWeight = FontWeight.SemiBold) },
@@ -119,15 +144,16 @@ fun DeviceHealthScreen(
                 HealthRowCard(
                     row = row,
                     onAction = {
-                        fun request(permissions: Array<String>) {
-                            pending = permissions.toSet()
-                            permissionLauncher.launch(permissions)
-                        }
                         val permissions = permissionsFor(row.action)
                         when (row.action) {
                             HealthAction.GRANT_SMS, HealthAction.GRANT_PHONE_STATE, HealthAction.GRANT_NOTIFICATIONS -> permissions?.let {
-                                if (blocked(it)) openAppSettings()
-                                else request(it.filter { p -> !TextbeeUtils.isPermissionGranted(context, p) }.toTypedArray())
+                                if (blocked(it)) {
+                                    openAppSettings()
+                                } else {
+                                    val missing = it.filter { p -> !TextbeeUtils.isPermissionGranted(context, p) }
+                                    if (SmsDisclosure.needed(context, missing)) disclosureFor = missing.toSet()
+                                    else request(missing.toTypedArray())
+                                }
                             }
                             HealthAction.OPEN_BATTERY_SETTINGS -> try {
                                 context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -172,7 +198,7 @@ private fun HealthRowCard(
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -193,7 +219,7 @@ private fun HealthRowCard(
             )
             if (row.action != HealthAction.NONE && actionLabel != null) {
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(onClick = onAction, enabled = actionEnabled) { Text(actionLabel) }
+                AppOutlinedButton(onClick = onAction, enabled = actionEnabled) { Text(actionLabel) }
             }
         }
     }

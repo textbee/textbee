@@ -103,6 +103,172 @@ describe('SmsQueueProcessor.handleSendSms', () => {
     ])
   })
 
+  describe('a wave of a bulk job', () => {
+    const bulkJob = {
+      id: 2,
+      data: {
+        deviceId,
+        fcmMessages,
+        smsBatchId,
+        bulkJobId: 'job-1',
+        inDeviceBacklog: true,
+        backlogDelayMs: 5000,
+      },
+    } as any
+    const withControl = (outcome: string) => {
+      const bulkWaves = {
+        apply: jest.fn().mockResolvedValue(outcome),
+        returnRows: jest.fn().mockResolvedValue(undefined),
+      }
+      processor = new SmsQueueProcessor(
+        mockDeviceModel as any,
+        mockSmsModel as any,
+        mockWebhookService as any,
+        mockUsersService as any,
+        mockBatchStatus as any,
+        bulkWaves as any,
+      )
+      return bulkWaves
+    }
+
+    // Rows the wave wins in its claim, as the find chain returns them
+    const wonRows = (rows: { _id: string }[]) =>
+      mockSmsModel.find.mockReturnValue({
+        select: () => ({ lean: () => Promise.resolve(rows) }),
+      })
+    const pushes = () =>
+      jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        responses: [{ success: true, messageId: 'fcm-1' }],
+      } as any)
+
+    beforeEach(() => {
+      delete process.env.RECOVERABLE_PUSH_FAILURES_ENABLED
+    })
+
+    it('parks a paused wave: no push, no new queue job, device time given back', async () => {
+      const bulkWaves = withControl('park')
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+      const result = await processor.handleSendSms(bulkJob)
+
+      expect(bulkWaves.apply).toHaveBeenCalledWith(bulkJob.data)
+      expect(result).toEqual({ successCount: 0, failureCount: 0, responses: [] })
+      expect(sendEach).not.toHaveBeenCalled()
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+    })
+
+    it('pushes nothing for a cancelled job and gives back the device time', async () => {
+      withControl('cancel')
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+      await processor.handleSendSms(bulkJob)
+
+      expect(sendEach).not.toHaveBeenCalled()
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+    })
+
+    it('takes only rows still pending, so a row cancelled during the wave is not pushed', async () => {
+      withControl('send')
+      // The job was cancelled after the wave read it: the claim wins nothing
+      wonRows([])
+      const sendEach = pushes()
+
+      await processor.handleSendSms(bulkJob)
+
+      const [filter, update] = mockSmsModel.updateMany.mock.calls[0]
+      expect(filter).toEqual(
+        expect.objectContaining({
+          _id: { $in: ['sms-1'] },
+          // A wave delayed past the 20 minute sweep still takes its rows
+          status: { $in: ['pending', 'unknown'] },
+          'metadata.pushJob': { $exists: false },
+          'metadata.bulkWaveRun': { $exists: false },
+          'metadata.handedTo': { $exists: false },
+        }),
+      )
+      expect(update.$set['metadata.bulkWaveRun']).toEqual(expect.any(String))
+      expect(sendEach).not.toHaveBeenCalled()
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+    })
+
+    it('pushes the rows it took while the job runs', async () => {
+      withControl('send')
+      wonRows([{ _id: 'sms-1' }])
+      const sendEach = pushes()
+
+      await processor.handleSendSms(bulkJob)
+
+      expect(sendEach).toHaveBeenCalledTimes(1)
+      expect(sendEach.mock.calls[0][0]).toHaveLength(1)
+      // A parked row it pushes loses the flag and its far due time
+      expect(mockSmsModel.updateMany).toHaveBeenCalledWith(
+        { _id: { $in: ['sms-1'] }, 'metadata.bulkParked': true },
+        {
+          $unset: {
+            'metadata.bulkParked': 1,
+            'metadata.bulkUnpark': 1,
+            dispatchDueAt: 1,
+          },
+        },
+      )
+    })
+    it('parks the rows it took when the take fails before the push', async () => {
+      const bulkWaves = withControl('send')
+      mockSmsModel.find.mockReturnValue({
+        select: () => ({ lean: () => Promise.reject(new Error('down')) }),
+      })
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+      await expect(processor.handleSendSms(bulkJob)).rejects.toThrow('down')
+
+      expect(sendEach).not.toHaveBeenCalled()
+      const token = mockSmsModel.updateMany.mock.calls[0][1].$set['metadata.bulkWaveRun']
+      expect(bulkWaves.returnRows).toHaveBeenCalledWith('job-1', ['sms-1'], token)
+      // Nothing was pushed, so the wave's device time is given back
+      expect(mockDeviceModel.updateOne).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('a job that was queued before the account turned the device off', () => {
+    const turnedOff = (device: Record<string, unknown>) =>
+      mockDeviceModel.findById.mockReturnValue({
+        populate: () => ({
+          exec: jest.fn().mockResolvedValue({ _id: deviceId, user: { _id: userId }, ...device }),
+        }),
+      })
+
+    it.each([['link-page'], ['dashboard-disconnect']])(
+      'pushes nothing and fails what still waits (%s)',
+      async (turnedOffBy) => {
+        turnedOff({ enabled: false, turnedOffBy })
+        const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach')
+
+        await processor.handleSendSms(job)
+
+        expect(sendEach).not.toHaveBeenCalled()
+        expect(mockSmsModel.updateMany).toHaveBeenCalledTimes(1)
+        const [filter, update] = mockSmsModel.updateMany.mock.calls[0]
+        // A message that failed at the turn-off, or that the phone reported, stays as it is
+        expect(filter).toEqual({ _id: { $in: ['sms-1'] }, status: 'pending' })
+        expect(update[0].$set.status).toEqual({ $literal: 'failed' })
+        expect(mockBatchStatus.refresh).toHaveBeenCalledWith([smsBatchId])
+      },
+    )
+
+    it('pushes as before when the device is off for another reason', async () => {
+      turnedOff({ enabled: false })
+      const sendEach = jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        responses: [{ success: true, messageId: 'fcm-1' }],
+      } as any)
+      await processor.handleSendSms(job)
+      expect(sendEach).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('records the failure and its history when the push is rejected', async () => {
     jest.spyOn(firebaseAdmin.messaging(), 'sendEach').mockResolvedValue({
       successCount: 0,

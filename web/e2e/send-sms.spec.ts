@@ -241,7 +241,7 @@ test.describe('send sms (mocked API, no real backend)', () => {
     await gotoSendPage(page)
 
     await page.getByLabel('Message').fill('a'.repeat(161))
-    await expect(page.getByText(/161 characters, 2 segments/)).toBeVisible()
+    await expect(page.getByText(/161 characters, 2 SMS parts/)).toBeVisible()
   })
 
   test('clears the form after a successful send', async ({ page, context }) => {

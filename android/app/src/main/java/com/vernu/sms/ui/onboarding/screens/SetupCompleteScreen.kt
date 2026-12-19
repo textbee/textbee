@@ -7,6 +7,7 @@ import com.vernu.sms.AppConstants
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.ReceiveSmsPermissionState
 import com.vernu.sms.ui.components.RestrictedSettingsCard
@@ -44,6 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vernu.sms.ui.onboarding.OnboardingViewModel
+import com.vernu.sms.ui.components.AppOutlinedButton
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,6 +93,24 @@ fun SetupCompleteScreen(
         if (enabled && canSendSms) receivePermission.requestIfAskable()
     }
 
+    // Asked when the sign-in suggested it, until the user answers. "Turn on" uses the switch, so it saves and asks for the permission.
+    if (state.suggestReceiveSms && !receiveSmsEnabled) {
+        AlertDialog(
+            onDismissRequest = { viewModel.setSuggestReceiveSms(false) },
+            title = { Text("Turn on receive SMS?") },
+            text = { Text("See incoming SMS in your dashboard, API and webhooks.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setSuggestReceiveSms(false)
+                    setReceiveSms(true)
+                }) { Text("Turn on") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.setSuggestReceiveSms(false) }) { Text("Not now") }
+            }
+        )
+    }
+
     val canSendSmsAtStart = remember { canSendSms }
     LaunchedEffect(canSendSms) {
         if (canSendSms && !canSendSmsAtStart) SmsPermissionHelp.reportGranted(context)
@@ -114,6 +134,7 @@ fun SetupCompleteScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -236,7 +257,7 @@ fun SetupCompleteScreen(
                 }
                 if (!receiveSmsEnabled) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
+                    AppOutlinedButton(
                         onClick = { setReceiveSms(true) },
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         modifier = Modifier.fillMaxWidth()
@@ -277,10 +298,14 @@ fun SetupCompleteScreen(
 
         // Wraps on narrow screens and large font sizes
         FlowRow(horizontalArrangement = Arrangement.Center) {
-            FooterLink("Web dashboard", "https://app.textbee.dev/dashboard")
-            FooterDot()
-            FooterLink("Docs", "https://textbee.dev/docs")
-            FooterDot()
+            ChannelLinks.dashboard?.let { url ->
+                FooterLink("Web dashboard", url)
+                FooterDot()
+            }
+            ChannelLinks.docs?.let { url ->
+                FooterLink("Docs", url)
+                FooterDot()
+            }
             FooterLink("Star on GitHub", "https://github.com/textbee/textbee?ref=android-star")
         }
     }
@@ -343,7 +368,7 @@ private fun ReceiveSmsPermissionWarning(
     // Without the send permission, the card at the top of the screen has the steps
     if (!canSendSms) return
     Spacer(modifier = Modifier.height(12.dp))
-    OutlinedButton(
+    AppOutlinedButton(
         onClick = {
             if (permission.blocked) SmsPermissionHelp.openAppSettings(context) else permission.request()
         },
@@ -355,7 +380,7 @@ private fun ReceiveSmsPermissionWarning(
             style = MaterialTheme.typography.labelLarge
         )
     }
-    if (permission.blocked) {
+    if (permission.blocked && ChannelLinks.smsPermissionGuide != null) {
         TextButton(
             onClick = { SmsPermissionHelp.openGuide(context) },
             modifier = Modifier.fillMaxWidth()

@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vernu.sms.helpers.HeartbeatManager
+import com.vernu.sms.helpers.SmsDisclosure
 import com.vernu.sms.helpers.SmsPermissionHelp
 
 private const val INSTANT_DENIAL_MS = 400L
@@ -61,10 +62,32 @@ fun rememberReceiveSmsPermission(): ReceiveSmsPermissionState {
         }
     }
 
-    fun launch(openSettingsOnInstantDenial: Boolean) {
+    fun launchNow(openSettingsOnInstantDenial: Boolean) {
         settingsOnInstantDenial = openSettingsOnInstantDenial
         launchedAt = SystemClock.elapsedRealtime()
         launcher.launch(Manifest.permission.RECEIVE_SMS)
+    }
+
+    // Set while the disclosure dialog waits: whether the request then opens the app settings on an instant denial
+    var disclosureOpensSettings by rememberSaveable { mutableStateOf<Boolean?>(null) }
+
+    fun launch(openSettingsOnInstantDenial: Boolean) {
+        if (SmsDisclosure.needed(context, listOf(Manifest.permission.RECEIVE_SMS))) {
+            disclosureOpensSettings = openSettingsOnInstantDenial
+        } else {
+            launchNow(openSettingsOnInstantDenial)
+        }
+    }
+
+    disclosureOpensSettings?.let { opensSettings ->
+        SmsDisclosureDialog(
+            onAgree = {
+                disclosureOpensSettings = null
+                SmsDisclosure.accept(context)
+                launchNow(opensSettings)
+            },
+            onDismiss = { disclosureOpensSettings = null }
+        )
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current

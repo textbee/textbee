@@ -13,7 +13,13 @@ export const queryKeys = {
   smsPermissionStatus: ['smsPermissionStatus'] as const,
   webhooks: ['webhooks'] as const,
   billingPlans: ['billingPlans'] as const,
-  notificationFeed: ['notificationFeed'] as const,
+  messageTemplates: ['messageTemplates'] as const,
+  // Per account: a tab that outlives a sign-out never reuses another
+  // account's answer
+  notificationFeed: (userId: string) => ['notificationFeed', userId] as const,
+  // Prefix covering the feed of any account. Use this to invalidate.
+  notificationFeedAll: ['notificationFeed'] as const,
+  deviceLinkSettings: (userId: string) => ['deviceLinkSettings', userId] as const,
   apiKeys: (status: ApiKeyStatusFilter = 'active') =>
     ['apiKeys', status] as const,
   // Prefix covering every apiKeys list regardless of status filter. Use this
@@ -31,6 +37,22 @@ export const queryKeys = {
   // filters. A send must invalidate this: the sending device may not be part
   // of the selection key currently on screen (e.g. the 'all' view).
   messagesAll: ['messages'] as const,
+  // Prefix covering the recent list and every single job
+  bulkJobs: ['bulkJobs'] as const,
+  bulkJobsPage: (page: number, status: string) =>
+    ['bulkJobs', 'page', page, status] as const,
+  bulkJob: (id: string) => ['bulkJobs', id] as const,
+  // Under the messages prefix, so a send refreshes the open thread too
+  conversationThread: (contact: string) =>
+    ['messages', 'conversation', contact] as const,
+  conversations: (selection: string, search: string) =>
+    ['conversations', 'list', selection, search] as const,
+  conversationUnreadCount: ['conversations', 'unread-count'] as const,
+  // The polled newest page of an infinite query. Outside the list prefixes,
+  // so a change to every cached list skips it.
+  newestPage: (key: readonly unknown[]) => ['newest-page', ...key] as const,
+  // Prefix covering the conversation lists and the unread count
+  conversationsAll: ['conversations'] as const,
   // start/end must be part of the key: they are sent on the request URL, and
   // react-query only refetches when the key changes (see issue #256).
   webhookNotifications: (filters: {
