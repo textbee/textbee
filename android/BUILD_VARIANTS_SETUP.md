@@ -13,8 +13,8 @@ The app now supports two build variants:
 | Feature | Dev | Prod |
 |---------|-----|------|
 | Package Name | `com.vernu.sms.dev` | `com.vernu.sms` |
-| App Name | "SMS Gateway (Dev)" | "SMS Gateway" |
-| API Base URL | `https://api-dev.textbee.dev/api/v1/` | `https://api.textbee.dev/api/v1/` |
+| App Name | "textbee.dev (Dev)" | "textbee.dev" |
+| API Base URL | `https://api.dev.textbee.dev/api/v1/` | `https://api.textbee.dev/api/v1/` |
 | Firebase Config | `app/src/dev/google-services.json` | `app/src/prod/google-services.json` |
 | Version Suffix | `-dev` appended | No suffix |
 
@@ -35,13 +35,13 @@ The app now supports two build variants:
 ### 2. API Configuration
 
 The API base URLs are now configured via build variants:
-- **Dev**: `https://api-dev.textbee.dev/api/v1/`
+- **Dev**: `https://api.dev.textbee.dev/api/v1/`
 - **Prod**: `https://api.textbee.dev/api/v1/`
 
 To change the dev API URL, edit the `buildConfigField` in `app/build.gradle`:
 ```gradle
 dev {
-    buildConfigField "String", "API_BASE_URL", '"https://api-dev.textbee.dev/api/v1/"'
+    buildConfigField "String", "API_BASE_URL", '"https://api.dev.textbee.dev/api/v1/"'
 }
 ```
 
@@ -95,6 +95,29 @@ Set them as environment variables, or put them in `android/keystore.properties` 
 
 When a value is missing, release packaging stops with an error that names the missing values. Debug builds, unit tests and lint do not need them.
 
+#### If you self-host
+
+Sign with your own key. Create a keystore once, from the `android/` folder:
+
+```bash
+keytool -genkeypair -v -keystore my-release.jks -alias my-key -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Then add the values to `android/keystore.properties`. `keytool` uses one password for the keystore and the key, so both password values are the same:
+
+```properties
+TEXTBEE_KEYSTORE_PATH=my-release.jks
+TEXTBEE_KEYSTORE_PASSWORD=your-password
+TEXTBEE_KEY_ALIAS=my-key
+TEXTBEE_KEY_PASSWORD=your-password
+```
+
+Keep a backup of the keystore and its password. Android accepts an update only when it has the same key as the installed app. To replace an app signed with another key, uninstall that app first.
+
+The certificate check below is only for official textbee releases. Your certificate has a different digest.
+
+#### Official textbee releases
+
 Sign both channels (`direct` and `store`) with the existing release key. A build signed with another key cannot update an installed app. Its certificate SHA-256 digest starts with `280d3c30` and ends with `af733`.
 
 Before you publish a release build, check the certificate:
@@ -109,8 +132,8 @@ Each command must print `Signer #1 certificate SHA-256 digest: 280d3c30...af733`
 ## Installation
 
 Both variants can be installed simultaneously on the same device since they have different package names:
-- Dev app will show as "SMS Gateway (Dev)"
-- Prod app will show as "SMS Gateway"
+- Dev app will show as "textbee.dev (Dev)"
+- Prod app will show as "textbee.dev"
 
 ## Environment Detection
 
