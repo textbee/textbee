@@ -2,7 +2,7 @@ import { getServerSession, Session } from 'next-auth'
 import { Plug } from 'lucide-react'
 import { authOptions } from '@/lib/auth'
 import { Routes } from '@/config/routes'
-import { cleanConnectionId, isZapierRef, selfHostedConnectUrl } from '@/lib/app-connection'
+import { cleanConnectionId, selfHostedConnectUrl, ZAPIER_REF } from '@/lib/app-connection'
 import SignedOutPanel from '../(components)/signed-out-panel'
 import ConnectAppPanel from './connect-app-panel'
 import { TEXT } from './text'
@@ -23,17 +23,24 @@ export default async function ConnectAppPage({
   // A link without a valid id needs no sign-in to say so
   if (!id) return <ConnectAppPanel id={null} sessionEmail='' />
 
-  const ref = Array.isArray(params.ref) ? params.ref[0] : params.ref
-  const selfHostedUrl = isZapierRef(ref) ? undefined : selfHostedConnectUrl(id)
+  const selfHostedUrl = selfHostedConnectUrl(id)
   const session: Session | null = await getServerSession(authOptions as any)
   if (!session?.user) {
+    // Only the address names the app here. The ref stays in it, so the page
+    // still knows the app after a change of account.
+    const ref = Array.isArray(params.ref) ? params.ref[0] : params.ref
+    const zapier = ref === ZAPIER_REF
     return (
       <SignedOutPanel
         title={TEXT.signedOutTitle}
-        returnTo={`${Routes.connectApp}?id=${id}`}
+        returnTo={`${Routes.connectApp}?id=${id}${zapier ? `&ref=${ZAPIER_REF}` : ''}`}
         framedText={TEXT.framed}
         icon={<Plug strokeWidth={1.5} />}
-        other={selfHostedUrl ? { href: selfHostedUrl, label: TEXT.selfHosted } : undefined}
+        other={
+          selfHostedUrl && !zapier
+            ? { href: selfHostedUrl, label: TEXT.selfHosted }
+            : undefined
+        }
       />
     )
   }
