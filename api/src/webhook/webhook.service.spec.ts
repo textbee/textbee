@@ -1515,7 +1515,7 @@ describe('WebhookService repeated reports', () => {
   })
 })
 
-describe('WebhookService payload simUsed', () => {
+describe('WebhookService message payload', () => {
   const setup = () => {
     const webhookSubscriptionModel: any = {
       find: jest.fn().mockResolvedValue([
@@ -1579,6 +1579,25 @@ describe('WebhookService payload simUsed', () => {
     )
 
     expect(payload.simUsed).toEqual({ slotIndex: 0 })
+  })
+
+  it.each([
+    'MESSAGE_RECEIVED',
+    'MESSAGE_SENT',
+    'MESSAGE_DELIVERED',
+    'MESSAGE_FAILED',
+    'UNKNOWN_STATE',
+  ])('adds the stored contactNumber to %s and changes no other field', async (event) => {
+    const sms = { _id: 's1', sender: '0555 555 0123', recipient: '0555 555 0123' }
+    const before = await setup().payloadFor(sms, event)
+    const after = await setup().payloadFor({ ...sms, contactNumber: '+15555550123' }, event)
+
+    expect(before).not.toHaveProperty('contactNumber')
+    expect(after).toEqual({
+      ...before,
+      contactNumber: '+15555550123',
+      idempotencyKey: expect.any(String),
+    })
   })
 
   it('leaves the payload unchanged when no SIM was reported', async () => {

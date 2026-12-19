@@ -23,6 +23,7 @@ describe('batchRequestDetails', () => {
     ['textbee-python/0.4.0', 'sdk-python', 'textbee-python', '0.4.0'],
     ['textbee-n8n/1.3.0', 'n8n', 'textbee-n8n', '1.3.0'],
     ['textbee-crm/0.1.0', 'crm', 'textbee-crm', '0.1.0'],
+    ['textbee-zapier/1.0.0', 'zapier', 'textbee-zapier', '1.0.0'],
     ['textbee-mcp/0.2.2 textbee-js/0.6.1', 'mcp', 'textbee-mcp', '0.2.2'],
     [
       'textbee-mcp-remote/1.4.0 textbee-mcp/0.2.2 textbee-js/0.6.1',

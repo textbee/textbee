@@ -1051,6 +1051,8 @@ export class WebhookService {
       webhookSubscriptionId: subscription._id,
       webhookEvent: event,
       idempotencyKey,
+      // Absent on messages stored before the field existed
+      ...(sms.contactNumber && { contactNumber: sms.contactNumber }),
     }
 
     switch (event) {
