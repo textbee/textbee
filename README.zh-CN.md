@@ -592,11 +592,12 @@ MongoDB 可以运行在同一台服务器上，也可以使用 [MongoDB Atlas](h
 
 1. 把你的 `google-services.json` 放到 `android/app/`。
 2. 把 Android 项目中所有的 `textbee.dev` 替换为你自己的域名。
-3. 构建：
+3. 按 [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md#release-signing) 的说明，将四个 release 签名值（`TEXTBEE_KEYSTORE_PATH`、`TEXTBEE_KEYSTORE_PASSWORD`、`TEXTBEE_KEY_ALIAS`、`TEXTBEE_KEY_PASSWORD`）设置为环境变量，或写入 `android/keystore.properties`。
+4. 构建 direct 渠道的生产版 APK：
 
    ```bash
    cd android
-   ./gradlew assembleRelease
+   ./gradlew assembleProdDirectRelease
    ```
 
 在手机上安装 APK，然后在你的仪表盘中注册它。在自托管服务器上，Sign in with textbee 默认关闭，直到你在 `api/.env` 中设置 `DEVICE_LINKS_ENABLED=true`；要在仪表盘中显示 **Enter code** 标签页，还需设置 `DEVICE_LINKS_IN_DASHBOARD=true`。然后重启 API，让它读取新值（使用 Docker Compose 时：`docker compose up -d --force-recreate textbee-api`）。请先更新 API 和仪表盘，或与应用同时更新。登录功能关闭时，应用会打开 API 密钥相关页面：在仪表盘中点击 **Add device** 并扫描二维码，或在应用中粘贴 API 密钥。
@@ -689,16 +690,16 @@ Web 仪表盘是一个 Next.js 应用，它和你的代码调用的是同一套 
 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
-cd api && cp .env.example .env
+(cd api && cp .env.example .env)
 # Set JWT_SECRET in .env, then:
-pnpm install && pnpm start:dev
+(cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard
-cd web && cp .env.example .env && pnpm install && pnpm dev
+(cd web && cp .env.example .env && pnpm install && pnpm dev)
 
 # Tests
-cd api && pnpm test
-cd web && pnpm test
+(cd api && pnpm test)
+(cd web && pnpm test)
 ```
 
 在 Android Studio 中打开 `android/` 文件夹中的 Android 项目。它有 `dev` 和 `prod` 两个构建变体，说明见 [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md)。

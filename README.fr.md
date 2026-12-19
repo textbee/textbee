@@ -593,11 +593,12 @@ L’app doit pointer vers votre domaine et votre projet Firebase.
 
 1. Placez votre `google-services.json` dans `android/app/`.
 2. Remplacez chaque occurrence de `textbee.dev` dans le projet Android par votre propre domaine.
-3. Compilez :
+3. Définissez les quatre valeurs de signature de release (`TEXTBEE_KEYSTORE_PATH`, `TEXTBEE_KEYSTORE_PASSWORD`, `TEXTBEE_KEY_ALIAS`, `TEXTBEE_KEY_PASSWORD`) dans des variables d’environnement ou dans `android/keystore.properties`, comme décrit dans [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md#release-signing).
+4. Compilez l’APK de production pour le canal direct :
 
    ```bash
    cd android
-   ./gradlew assembleRelease
+   ./gradlew assembleProdDirectRelease
    ```
 
 Installez l’APK sur le téléphone, puis associez-le depuis votre tableau de bord. Sign in with textbee est désactivé sur un serveur auto-hébergé tant que vous ne définissez pas `DEVICE_LINKS_ENABLED=true` dans `api/.env`, et `DEVICE_LINKS_IN_DASHBOARD=true` pour l’onglet **Enter code** du tableau de bord. Redémarrez ensuite l’API pour qu’elle lise les nouvelles valeurs (avec Docker Compose : `docker compose up -d --force-recreate textbee-api`). Mettez à jour l’API et le tableau de bord avant l’app, ou en même temps. Tant que la connexion est désactivée, l’app ouvre les écrans de clé API : cliquez sur **Add device** dans le tableau de bord et scannez le code QR, ou collez une clé API dans l’app.
@@ -690,16 +691,16 @@ Les contributions sont les bienvenues : corrections de bugs, fonctionnalités, 
 
 ```bash
 # API (needs MongoDB; the Docker Compose file starts one)
-cd api && cp .env.example .env
+(cd api && cp .env.example .env)
 # Set JWT_SECRET in .env, then:
-pnpm install && pnpm start:dev
+(cd api && pnpm install && pnpm start:dev)
 
 # Web dashboard
-cd web && cp .env.example .env && pnpm install && pnpm dev
+(cd web && cp .env.example .env && pnpm install && pnpm dev)
 
 # Tests
-cd api && pnpm test
-cd web && pnpm test
+(cd api && pnpm test)
+(cd web && pnpm test)
 ```
 
 Ouvrez le projet Android dans Android Studio depuis le dossier `android/`. Il a deux variantes de build, `dev` et `prod`, décrites dans [android/BUILD_VARIANTS_SETUP.md](android/BUILD_VARIANTS_SETUP.md).
