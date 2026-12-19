@@ -31,6 +31,19 @@ export function selfHostedConnectUrl(id: string): string | undefined {
   return url.toString()
 }
 
+// The textbee app for Zapier works only with the textbee cloud, so its sign-in
+// offers no self-hosted server.
+const ZAPIER_HOST = 'zapier.com'
+// What connectionRef in the API puts in the address for Zapier
+export const ZAPIER_REF = 'connect-zapier'
+
+/** The textbee app for Zapier. Its name is confirmed, unlike that of an AI app there. */
+export function isZapierConnection(
+  data: Pick<AppConnectionView, 'returnHost' | 'nameConfirmed'>
+): boolean {
+  return data.nameConfirmed && data.returnHost === ZAPIER_HOST
+}
+
 export interface AppConnectionAccount {
   email: string
   emailVerified: boolean

@@ -106,6 +106,26 @@ describe('connect page, pending', () => {
     ).toBeTruthy()
   })
 
+  it.each([
+    ['hides', 'the textbee app for Zapier', true],
+    ['shows', 'an AI app on zapier.com with an unconfirmed name', false],
+  ])('%s the self-hosted link for %s', async (result, _app, nameConfirmed) => {
+    mockApi({
+      get: () =>
+        HttpResponse.json(view({ appName: 'Zapier', returnHost: 'zapier.com', nameConfirmed })),
+    })
+    renderWithProviders(
+      <ConnectAppPanel
+        id={ID}
+        sessionEmail='sam@example.com'
+        selfHostedUrl={`https://mcp.example.com/oauth/self-hosted?id=${ID}`}
+      />
+    )
+    await screen.findByRole('button', { name: 'Allow' })
+    const link = screen.queryByRole('link', { name: 'Use a self-hosted server' })
+    expect(link !== null).toBe(result === 'shows')
+  })
+
   it('shows a known app with the Verified tag, what it can do and the way back', async () => {
     const calls = mockApi()
     renderPanel()
