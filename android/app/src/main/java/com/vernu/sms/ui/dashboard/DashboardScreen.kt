@@ -636,9 +636,10 @@ private fun SimCardsSection(sims: List<SimInfoDTO>) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
+                    // Cut the middle, so the slot number at the end stays visible
+                    overflow = TextOverflow.MiddleEllipsis,
                     modifier = Modifier
-                        .widthIn(max = 150.dp)
+                        .widthIn(max = 160.dp)
                         .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
