@@ -11,13 +11,11 @@ import { withSendTimeout } from '../queue/send-timeout'
 import { MonitoredJob, pingJob } from '../../common/job-monitor'
 import { resolveSetting } from '../app-settings'
 import {
-  PERIODIC_JOB_GRACE_MS,
   PERIODIC_JOB_MIN_VERSION_CODE,
   STALE_AFTER_MS,
-  staleLimitMs,
 } from '../../device-alerts/rules/watch-rules'
 
-export { PERIODIC_JOB_GRACE_MS, PERIODIC_JOB_MIN_VERSION_CODE, STALE_AFTER_MS }
+export { PERIODIC_JOB_MIN_VERSION_CODE, STALE_AFTER_MS }
 
 // FCM accepts at most 500 messages per sendEach call
 export const FCM_BATCH_SIZE = 500
@@ -40,9 +38,13 @@ type StaleCandidate = StaleDevice & {
   configOverrides?: Record<string, unknown> | null
 }
 
-// How long the device may stay silent before it counts as offline
+// How long the device may stay silent before it gets a push. No grace on top of
+// the job period: the check runs hourly, so a device just under its limit would
+// wait another hour. Offline alerts keep their own limit (staleLimitMs).
 export function staleAfterMs(device: StaleCandidate): number {
-  return staleLimitMs(device, jobMinutes(device))
+  const build = device.appVersionInfo?.versionCode ?? device.appVersionCode ?? 0
+  if (build < PERIODIC_JOB_MIN_VERSION_CODE) return STALE_AFTER_MS
+  return Math.max(STALE_AFTER_MS, jobMinutes(device) * 60 * 1000)
 }
 
 // The device's job period, as its heartbeat config gives it
