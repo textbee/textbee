@@ -10,6 +10,7 @@ import {
   RUN_BUDGET_MS,
   STALE_AFTER_MS,
   staleAfterMs,
+  UNSET_HEARTBEAT_WINDOW_MS,
 } from './heartbeat-check.task'
 import { setPlatformValues } from '../app-settings'
 
@@ -389,6 +390,44 @@ describe('HeartbeatCheckTask', () => {
         build22LongPeriodDue.user,
         neverReported.user,
       ])
+    })
+  })
+
+  describe('device selection', () => {
+    const DAY = 24 * 60 * 60 * 1000
+
+    // The two conditions on heartbeatEnabled and lastHeartbeat, as sent to the database
+    async function selection() {
+      await task.run()
+      const filter = deviceModel.find.mock.calls[0][0]
+      expect(filter.heartbeatEnabled).toBeUndefined()
+      expect(filter.enabled).toBe(true)
+      return filter.$or
+    }
+
+    it('selects a device with the setting on, however long it is silent', async () => {
+      const staleBefore = new Date(clock - STALE_AFTER_MS)
+      expect((await selection())[0]).toEqual({
+        heartbeatEnabled: true,
+        $or: [{ lastHeartbeat: null }, { lastHeartbeat: { $lt: staleBefore } }],
+      })
+    })
+
+    it('selects a device without a saved setting only if it reported in the last 30 days', async () => {
+      const conditions = await selection()
+      expect(UNSET_HEARTBEAT_WINDOW_MS).toBe(30 * DAY)
+      expect(conditions[1]).toEqual({
+        heartbeatEnabled: null,
+        lastHeartbeat: {
+          $gte: new Date(clock - 30 * DAY),
+          $lt: new Date(clock - STALE_AFTER_MS),
+        },
+      })
+    })
+
+    it('has no condition that takes a device with the setting off', async () => {
+      const conditions = await selection()
+      expect(conditions.map((c) => c.heartbeatEnabled)).toEqual([true, null])
     })
   })
 

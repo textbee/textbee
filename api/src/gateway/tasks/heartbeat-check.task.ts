@@ -28,6 +28,8 @@ export const PUSH_SPREAD_MS = 20 * 60 * 1000
 export const BATCH_RETRY_DELAY_MS = 5_000
 // No new batch starts after this, so a run never overlaps the next hour
 export const RUN_BUDGET_MS = 50 * 60 * 1000
+// A device without a saved heartbeatEnabled is pushed only if it reported this recently
+export const UNSET_HEARTBEAT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 
 type StaleDevice = { _id: Types.ObjectId; user?: Types.ObjectId; fcmToken?: string }
 
@@ -224,9 +226,25 @@ export class HeartbeatCheckTask {
     // The shortest limit of any build; longer per-device limits narrow below
     const staleBefore = new Date(now - STALE_AFTER_MS)
     const filter: Record<string, unknown> = {
-      heartbeatEnabled: true,
       enabled: true,
-      $or: [{ lastHeartbeat: null }, { lastHeartbeat: { $lt: staleBefore } }],
+      $or: [
+        {
+          heartbeatEnabled: true,
+          $or: [
+            { lastHeartbeat: null },
+            { lastHeartbeat: { $lt: staleBefore } },
+          ],
+        },
+        // Schema defaults do not apply to query filters, and older records have
+        // no saved value. Null matches a missing field, so unset counts as on.
+        {
+          heartbeatEnabled: null,
+          lastHeartbeat: {
+            $gte: new Date(now - UNSET_HEARTBEAT_WINDOW_MS),
+            $lt: staleBefore,
+          },
+        },
+      ],
       fcmToken: { $exists: true, $nin: [null, ''] },
       fcmTokenInvalidatedAt: { $exists: false },
     }
