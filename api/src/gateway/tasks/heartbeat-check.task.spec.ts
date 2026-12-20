@@ -300,7 +300,7 @@ describe('HeartbeatCheckTask', () => {
     expect(ops[0].updateOne.filter._id).toEqual(stale[1]._id)
   })
 
-  describe('offline limit', () => {
+  describe('push limit', () => {
     const env = { ...process.env }
     const MIN = 60 * 1000
 
@@ -333,6 +333,16 @@ describe('HeartbeatCheckTask', () => {
           configOverrides: { periodicJobMinutes: 120 },
         }),
       ).toBe(STALE_AFTER_MS)
+    })
+
+    it('reads the heartbeat build first', () => {
+      const device = {
+        _id: new Types.ObjectId(),
+        appVersionCode: 30,
+        appVersionInfo: { versionCode: 21 },
+        configOverrides: { periodicJobMinutes: 120 },
+      }
+      expect(staleAfterMs(device)).toBe(STALE_AFTER_MS)
     })
 
     it('uses the period for build 22, and at least 30 minutes', () => {
