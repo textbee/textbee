@@ -300,7 +300,7 @@ describe('HeartbeatCheckTask', () => {
     expect(ops[0].updateOne.filter._id).toEqual(stale[1]._id)
   })
 
-  describe('offline limit', () => {
+  describe('push limit', () => {
     const env = { ...process.env }
     const MIN = 60 * 1000
 
@@ -335,17 +335,29 @@ describe('HeartbeatCheckTask', () => {
       ).toBe(STALE_AFTER_MS)
     })
 
-    it('uses the period plus 15 minutes for build 22', () => {
-      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 22 })).toBe(45 * MIN)
+    it('reads the heartbeat build first', () => {
+      const device = {
+        _id: new Types.ObjectId(),
+        appVersionCode: 30,
+        appVersionInfo: { versionCode: 21 },
+        configOverrides: { periodicJobMinutes: 120 },
+      }
+      expect(staleAfterMs(device)).toBe(STALE_AFTER_MS)
+    })
+
+    it('uses the period for build 22, and at least 30 minutes', () => {
+      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 22 })).toBe(30 * MIN)
       expect(
         staleAfterMs({
           _id: new Types.ObjectId(),
           appVersionInfo: { versionCode: 22 },
           configOverrides: { periodicJobMinutes: 120 },
         }),
-      ).toBe(135 * MIN)
+      ).toBe(120 * MIN)
+      setPlatformValues({ periodicJobMinutes: 15 })
+      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 23 })).toBe(30 * MIN)
       setPlatformValues({ periodicJobMinutes: 60 })
-      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 23 })).toBe(75 * MIN)
+      expect(staleAfterMs({ _id: new Types.ObjectId(), appVersionCode: 23 })).toBe(60 * MIN)
     })
 
     it('reads the version and the overrides with each stale device', async () => {
@@ -364,13 +376,13 @@ describe('HeartbeatCheckTask', () => {
 
     it('pushes only the devices past their own limit', async () => {
       const build21 = silentFor(40, { appVersionCode: 21 })
-      const build22Due = silentFor(50, { appVersionCode: 22 })
-      const build22NotDue = silentFor(40, { appVersionInfo: { versionCode: 22 } })
+      const build22Due = silentFor(35, { appVersionCode: 22 })
+      const build22NotDue = silentFor(25, { appVersionInfo: { versionCode: 22 } })
       const build22LongPeriod = silentFor(100, {
         appVersionCode: 22,
         configOverrides: { periodicJobMinutes: 120 },
       })
-      const build22LongPeriodDue = silentFor(140, {
+      const build22LongPeriodDue = silentFor(125, {
         appVersionCode: 22,
         configOverrides: { periodicJobMinutes: 120 },
       })

@@ -8,7 +8,7 @@ import { DeviceAlertSettings } from './device-alert-settings'
 const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
 
-/** A device is stale once it has not reported for this long. */
+/** The shortest time a device may stay silent before it counts as stale. */
 export const STALE_AFTER_MS = 30 * MINUTE_MS
 /** From this build the device's own job period sets its limit. */
 export const PERIODIC_JOB_MIN_VERSION_CODE = 22
@@ -53,8 +53,9 @@ const validBuild = (code: unknown): number =>
   typeof code === 'number' && Number.isInteger(code) && code > 0 ? code : 0
 
 /**
- * How long a device may stay silent before the heartbeat check counts it as
- * stale. `jobMinutes` is the device's periodicJobMinutes.
+ * How long a device may stay silent before an offline alert can count it as
+ * stale. The heartbeat push has its own limit, without the grace.
+ * `jobMinutes` is the device's periodicJobMinutes.
  */
 export function staleLimitMs(
   device: Pick<WatchedDevice, 'appVersionCode' | 'appVersionInfo'>,
