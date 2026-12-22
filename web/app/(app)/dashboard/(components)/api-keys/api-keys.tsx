@@ -72,6 +72,11 @@ type ApiKeyRow = ApiKey
 const isSignInKey = (key: ApiKeyRow) => key.source === SIGN_IN_KEY_SOURCE
 const isAppKey = (key: ApiKeyRow) => key.source === APP_CONNECTION_KEY_SOURCE
 
+const APPS_CAN_DO =
+  'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates. They can add or change webhooks, and delete the ones they added. They cannot change your account, billing or API keys.'
+const SHEETS_CAN_DO =
+  'Google Sheets can also start bulk sends, but it cannot change templates or webhooks.'
+
 // The device of a sign-in key, when the server sent one
 function linkedDeviceOf(key: ApiKeyRow) {
   const device = key.linkedDevice
@@ -719,7 +724,9 @@ export default function ApiKeys() {
                       line='Apps you allowed to use your account.'
                       hint={{
                         label: 'What connected apps can do',
-                        text: 'AI assistants, CRMs and other tools. They can send SMS, read your messages, and pause or cancel bulk sends. They can add, change or delete templates. They can add or change webhooks, and delete the ones they added. They cannot change your account, billing or API keys.',
+                        text: appKeys.some((k) => k.appScope === 'sheets')
+                          ? `${APPS_CAN_DO} ${SHEETS_CAN_DO}`
+                          : APPS_CAN_DO,
                       }}
                     />
                     {appKeys.map(appRow)}
@@ -811,7 +818,13 @@ export default function ApiKeys() {
                       ' Webhooks whose address you changed keep running.'}
                   </>
                 )}
-                {appTarget && !appTarget.app?.isZapier && (
+                {appTarget?.appScope === 'sheets' && (
+                  <>
+                    {connectedAppLabelStart(appTarget)} can no longer use your
+                    account.
+                  </>
+                )}
+                {appTarget && !appTarget.app?.isZapier && appTarget.appScope !== 'sheets' && (
                   <>
                     {connectedAppLabelStart(appTarget)} can no longer use your
                     account. Webhooks it added keep running and can still send it

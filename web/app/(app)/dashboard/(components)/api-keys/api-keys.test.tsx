@@ -402,6 +402,36 @@ describe('ApiKeys connected apps', () => {
     expect(await dialogText()).toHaveTextContent('Webhooks it added keep running')
   })
 
+  it('says what Google Sheets can do, and names no webhooks when it is disconnected', async () => {
+    apiKeys = [
+      key({
+        _id: 'app_6',
+        name: 'Google Sheets',
+        source: 'app-connection',
+        appScope: 'sheets',
+        app: {
+          name: 'Google Sheets',
+          confirmed: true,
+          kind: 'known',
+          returnHost: 'script.google.com',
+        },
+      }),
+    ]
+    render(<ApiKeys />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'What connected apps can do' }))
+    expect(
+      await screen.findByRole('status', { name: 'What connected apps can do' })
+    ).toHaveTextContent(
+      'Google Sheets can also start bulk sends, but it cannot change templates or webhooks.'
+    )
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Disconnect' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect Google Sheets?' })
+    expect(dialog).toHaveTextContent('Google Sheets can no longer use your account.')
+    expect(dialog).not.toHaveTextContent(/webhooks/i)
+  })
+
   const CHANGED = 'Webhooks whose address you changed keep running.'
   const changed = { _id: 'w1', isActive: true, zapierAddressChanged: true }
   it.each<[string, WebhookSubscription[] | undefined, boolean]>([
