@@ -429,6 +429,7 @@ describe('ApiKeys connected apps', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect Google Sheets?' })
     expect(dialog).toHaveTextContent('Google Sheets can no longer use your account.')
+    expect(dialog).toHaveTextContent('Bulk sends it started or scheduled still go out.')
     expect(dialog).not.toHaveTextContent(/webhooks/i)
   })
 

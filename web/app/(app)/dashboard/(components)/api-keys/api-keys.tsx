@@ -821,7 +821,8 @@ export default function ApiKeys() {
                 {appTarget?.appScope === 'sheets' && (
                   <>
                     {connectedAppLabelStart(appTarget)} can no longer use your
-                    account.
+                    account. Bulk sends it started or scheduled still go out.
+                    You can cancel them under Bulk Send.
                   </>
                 )}
                 {appTarget && !appTarget.app?.isZapier && appTarget.appScope !== 'sheets' && (
