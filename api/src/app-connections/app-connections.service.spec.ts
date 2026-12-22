@@ -16,9 +16,11 @@ import { ServiceSecretGuard } from '../auth/guards/service-secret.guard'
 import { applyApiConventions } from '../openapi/swagger-config'
 import { AppConnectionsController } from './app-connections.controller'
 import {
+  APP_ABILITIES,
   AppConnectionsService,
   CLEANUP_BATCH_SIZE,
   CONNECT_WINDOW_MS,
+  SHEETS_ABILITIES,
 } from './app-connections.service'
 import { SHEETS_CLIENT_KEY } from './sheets-app'
 import { AppConnectionCleanupTask } from './tasks/app-connection-cleanup.task'
@@ -400,7 +402,9 @@ describe('app connections', () => {
       )
       expect(res.status).toBe(201)
       expect(res.headers['cache-control']).toBe('no-store')
+      expect(res.body.appScope).toBeNull()
       expect(Object.keys(res.body).sort()).toEqual([
+        'appScope',
         'approveUrl',
         'collectToken',
         'expiresAt',
@@ -774,6 +778,7 @@ describe('app connections', () => {
         key: 'T5',
         vars: {
           keyName: 'Gemini CLI (unconfirmed)',
+          abilities: APP_ABILITIES,
           apiKeysUrl: 'https://app.textbee.dev/dashboard',
           changePasswordUrl:
             'https://app.textbee.dev/dashboard/account/change-password',
@@ -783,6 +788,16 @@ describe('app connections', () => {
       expect(String(mail.userId)).toBe(String(userA._id))
       expect(mail.vars.connectedAt).toMatch(/UTC$/)
       finish()
+    })
+
+    it('says in the email what the key of Google Sheets can do', async () => {
+      const { id, collectToken, approval } = await allowed(
+        validBody({ appName: 'Google Sheets', clientKey: SHEETS_CLIENT_KEY }),
+      )
+      await collect(id, collectToken, approval)
+      const { abilities } = sendTemplated.mock.calls[0][0].vars
+      expect(abilities).toBe(SHEETS_ABILITIES)
+      expect(abilities).not.toMatch(/webhook|conversation/)
     })
 
     it('names an unknown app in the email without dots or slashes', async () => {

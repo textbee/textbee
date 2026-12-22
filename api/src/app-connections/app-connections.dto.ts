@@ -118,6 +118,16 @@ export class AppConnectionCreatedDTO {
     example: '2026-12-07T12:30:00.000Z',
   })
   expiresAt: string
+
+  @ApiProperty({
+    type: String,
+    enum: APP_SCOPES,
+    nullable: true,
+    description:
+      'sheets when the key of this request will be limited to what textbee for Google Sheets needs. Null for every other app.',
+    example: null,
+  })
+  appScope: string | null
 }
 
 export class AppConnectionAccountDTO {

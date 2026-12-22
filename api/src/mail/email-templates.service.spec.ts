@@ -139,6 +139,7 @@ describe('EmailTemplatesService', () => {
       requestedFrom: 'Unknown place',
       action: 'added as a new device',
       keyName: 'Device sign-in: Pixel 8',
+      abilities: 'It can send SMS.',
       apiKeysUrl: 'https://app.test/dashboard',
       changePasswordUrl: 'https://app.test/dashboard/account/change-password',
       appName: 'Claude',
