@@ -11,6 +11,7 @@ import {
   ApiKey,
   ApiKeyDocument,
   APP_CONNECTION_KEY_SOURCE,
+  AppScope,
   DEVICE_LINK_KEY_SOURCE,
   REPLACED_INSTALL_REVOKE,
 } from './schemas/api-key.schema'
@@ -789,6 +790,7 @@ export class AuthService {
     userId: Types.ObjectId,
     appConnectionId: Types.ObjectId,
     name: string,
+    appScope?: AppScope,
   ): Promise<{ apiKey: string; id: Types.ObjectId }> {
     const apiKey = this.generateApiKeyString()
     const created = await this.apiKeyModel.create({
@@ -800,6 +802,7 @@ export class AuthService {
       user: userId,
       source: APP_CONNECTION_KEY_SOURCE,
       appConnection: appConnectionId,
+      ...(appScope && { appScope }),
     })
     return { apiKey, id: created._id as Types.ObjectId }
   }

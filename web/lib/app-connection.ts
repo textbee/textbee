@@ -36,6 +36,10 @@ export function selfHostedConnectUrl(id: string): string | undefined {
 const ZAPIER_HOST = 'zapier.com'
 // What connectionRef in the API puts in the address for Zapier
 export const ZAPIER_REF = 'connect-zapier'
+// The same for textbee for Google Sheets, which also works only with the cloud
+export const SHEETS_REF = 'connect-google-sheets'
+// Anyone can write a ref, so it only hides the self-hosted link
+export const CLOUD_ONLY_REFS: readonly string[] = [ZAPIER_REF, SHEETS_REF]
 
 /** The textbee app for Zapier. Its name is confirmed, unlike that of an AI app there. */
 export function isZapierConnection(
@@ -61,6 +65,8 @@ export interface AppConnectionView {
   kind: AppConnectionKind
   identityHost: string | null
   returnHost: string
+  // Set for an app whose key has its own list of abilities
+  appScope: 'sheets' | null
   expiresAt: string
   account: AppConnectionAccount
 }
@@ -109,6 +115,7 @@ export function readView(data: unknown): AppConnectionView | null {
     kind: body.kind as AppConnectionKind,
     identityHost: textOrNull(body.identityHost),
     returnHost: body.returnHost,
+    appScope: body.appScope === 'sheets' ? 'sheets' : null,
     expiresAt: typeof body.expiresAt === 'string' ? body.expiresAt : '',
     account: {
       email: account.email,

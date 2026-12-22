@@ -145,6 +145,8 @@ export interface ApiKey {
   linkedDevice?: LinkedDevice | null
   // The AI app an app connection key was made for; null when its request is gone
   app?: ConnectedApp | null
+  // 'sheets' for textbee for Google Sheets, which has no access to webhooks
+  appScope?: string
 }
 
 export type AppConnectionKind = 'known' | 'web' | 'local' | 'app'

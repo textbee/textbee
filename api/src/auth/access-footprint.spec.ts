@@ -85,12 +85,17 @@ describe('classifyClient', () => {
     ['textbee-mcp/0.2.2 textbee-js/0.6.1', 'textbee-mcp'],
     ['textbee-n8n/1.3.0', 'textbee-n8n'],
     ['textbee-zapier/1.0.0', 'textbee-zapier'],
+    ['textbee-sheets/1.0.0', 'textbee-sheets'],
   ])('names %s', (sdkClient, label) => {
     expect(classifyClient({ sdkClient })).toBe(label)
   })
 
   it.each([
     ['Mozilla/5.0 (Macintosh) Chrome/127', 'browser'],
+    [
+      'Mozilla/5.0 (compatible; Google-Apps-Script; beanserver; +https://script.google.com; id: UAEmdDd)',
+      'google-apps-script',
+    ],
     ['curl/8.4.0', 'curl'],
     ['PostmanRuntime/7.37.0', 'postman'],
     ['python-requests/2.31.0', 'python'],

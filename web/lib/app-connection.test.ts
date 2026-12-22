@@ -26,6 +26,7 @@ const view = (over: Partial<AppConnectionView> = {}): AppConnectionView => ({
   kind: 'known',
   identityHost: null,
   returnHost: 'claude.ai',
+  appScope: null,
   expiresAt: '2026-12-07T12:30:00.000Z',
   account: { email: 'sam@example.com', emailVerified: true, deviceCount: 1 },
   ...over,
@@ -103,6 +104,13 @@ describe('readView', () => {
       emailVerified: true,
       deviceCount: 1,
     })
+  })
+
+  it('keeps a scope it knows and reads anything else as none', () => {
+    expect(readView({ ...KNOWN, appScope: 'sheets' })?.appScope).toBe('sheets')
+    for (const appScope of [undefined, null, '', 'Sheets', 'other', ['sheets']]) {
+      expect(readView({ ...KNOWN, appScope })?.appScope).toBeNull()
+    }
   })
 
   it('refuses an answer it cannot show', () => {
