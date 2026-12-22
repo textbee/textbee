@@ -20,6 +20,7 @@ import {
   CLEANUP_BATCH_SIZE,
   CONNECT_WINDOW_MS,
 } from './app-connections.service'
+import { SHEETS_CLIENT_KEY } from './sheets-app'
 import { AppConnectionCleanupTask } from './tasks/app-connection-cleanup.task'
 
 // The six routes through the real router, guards and error filter, on
@@ -466,6 +467,7 @@ describe('app connections', () => {
         kind: 'web',
         identityHost: 'n8n.example.com',
         returnHost: 'n8n.example.com',
+        appScope: null,
         expiresAt,
         account: {
           email: 'sam@example.com',
@@ -489,6 +491,15 @@ describe('app connections', () => {
         identityHost: null,
         nameConfirmed: true,
       })
+    })
+
+    it('names the scope of textbee for Google Sheets by its client key only', async () => {
+      const scopeOf = async (fields: Row) =>
+        (await view((await create(validBody(fields))).body.id)).body.appScope
+      expect(await scopeOf({ clientKey: SHEETS_CLIENT_KEY })).toBe('sheets')
+      expect(
+        await scopeOf({ appName: 'Google Sheets', appScope: 'sheets' }),
+      ).toBeNull()
     })
 
     it('shows the decision of the same account again', async () => {
@@ -717,6 +728,29 @@ describe('app connections', () => {
       expect(String(row.apiKey)).toBe(res.body.keyId)
       expect(row.collectedAt).toBeInstanceOf(Date)
       expect(row).not.toHaveProperty('deleteAt')
+    })
+
+    it('gives a scoped key to textbee for Google Sheets only', async () => {
+      const collected = async (fields: Row, extra: Row = {}) => {
+        const { id, collectToken, approval } = await allowed(validBody(fields))
+        const res = await http()
+          .post(`/api/v1/auth/app-connections/${id}/collect`)
+          .set('x-textbee-service-secret', SECRET)
+          .send({ collectToken, approvalSecret: approval, ...extra })
+        return apiKeys.rows.find((row) => String(row._id) === res.body.keyId)
+      }
+      const sheets = await collected({ clientKey: SHEETS_CLIENT_KEY })
+      expect(sheets).toMatchObject({
+        source: 'app-connection',
+        appScope: 'sheets',
+      })
+      // Neither the name nor a field of the request sets it
+      const other = await collected(
+        { appName: 'Google Sheets', appScope: 'sheets' },
+        { appScope: 'sheets' },
+      )
+      expect(other).toMatchObject({ source: 'app-connection' })
+      expect(other).not.toHaveProperty('appScope')
     })
 
     it('sends the app connected email without waiting for it', async () => {

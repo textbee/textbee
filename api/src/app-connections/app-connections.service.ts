@@ -44,6 +44,7 @@ import {
   AppConnectionDocument,
   AppConnectionStatus,
 } from './schemas/app-connection.schema'
+import { appScopeOf } from './sheets-app'
 
 const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
@@ -236,6 +237,7 @@ export class AppConnectionsService implements OnModuleInit {
       kind: connection.kind,
       identityHost: connection.identityHost ?? null,
       returnHost: connection.returnHost,
+      appScope: appScopeOf(connection) ?? null,
       expiresAt: connection.expiresAt.toISOString(),
       account: {
         email: user.email ?? '',
@@ -366,6 +368,7 @@ export class AppConnectionsService implements OnModuleInit {
         connection.user as Types.ObjectId,
         connection._id,
         keyName,
+        appScopeOf(connection),
       )
     } catch (error) {
       // The insert may have been stored before the error. Revoke any key of
