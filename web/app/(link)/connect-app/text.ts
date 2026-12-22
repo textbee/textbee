@@ -32,7 +32,7 @@ export const TEXT = {
   // The same for textbee for Google Sheets, whose key has its own routes
   sheetsAbilities: [
     'Send bulk SMS from your devices',
-    'See, pause and cancel bulk sends',
+    'See, pause, resume and cancel bulk sends',
     'Read your sent and received messages',
     'See your devices',
     'See your message templates',

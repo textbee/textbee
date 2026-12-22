@@ -323,6 +323,9 @@ export default function ApiKeys() {
   const hasOtherZapierKey = appKeys.some(
     (k) => k.app?.isZapier && !k.revokedAt && k._id !== appTarget?._id
   )
+  const hasOtherSheetsKey = appKeys.some(
+    (k) => k.appScope === 'sheets' && !k.revokedAt && k._id !== appTarget?._id
+  )
   const { data: webhooks } = useWebhooks({
     enabled: appKeys.some((k) => k.app?.isZapier),
   })
@@ -820,9 +823,11 @@ export default function ApiKeys() {
                 )}
                 {appTarget?.appScope === 'sheets' && (
                   <>
-                    {connectedAppLabelStart(appTarget)} can no longer use your
-                    account. Bulk sends it started or scheduled still go out.
-                    You can cancel them under Bulk Send.
+                    {hasOtherSheetsKey
+                      ? 'This connection can no longer use your account. Your other Google Sheets connections still work.'
+                      : `${connectedAppLabelStart(appTarget)} can no longer use your account.`}{' '}
+                    Bulk sends it started or scheduled still go out. You can
+                    cancel them under Bulk Send.
                   </>
                 )}
                 {appTarget && !appTarget.app?.isZapier && appTarget.appScope !== 'sheets' && (

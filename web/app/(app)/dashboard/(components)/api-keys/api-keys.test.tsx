@@ -433,6 +433,17 @@ describe('ApiKeys connected apps', () => {
     expect(dialog).not.toHaveTextContent(/webhooks/i)
   })
 
+  it('says that the other Google Sheets connections still work', async () => {
+    const sheetsKey = (_id: string) =>
+      key({ _id, name: 'Google Sheets', source: 'app-connection', appScope: 'sheets' })
+    apiKeys = [sheetsKey('app_6'), sheetsKey('app_7')]
+    render(<ApiKeys />)
+    await userEvent.setup().click(screen.getAllByRole('button', { name: 'Disconnect' })[0])
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Your other Google Sheets connections still work.')
+    expect(dialog).not.toHaveTextContent('Google Sheets can no longer use your account.')
+  })
+
   const CHANGED = 'Webhooks whose address you changed keep running.'
   const changed = { _id: 'w1', isActive: true, zapierAddressChanged: true }
   it.each<[string, WebhookSubscription[] | undefined, boolean]>([

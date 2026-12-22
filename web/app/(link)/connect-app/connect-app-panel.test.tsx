@@ -186,7 +186,7 @@ describe('connect page, pending', () => {
     await screen.findByText('Google Sheets will be able to:')
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'Send bulk SMS from your devices',
-      'See, pause and cancel bulk sends',
+      'See, pause, resume and cancel bulk sends',
       'Read your sent and received messages',
       'See your devices',
       'See your message templates',
