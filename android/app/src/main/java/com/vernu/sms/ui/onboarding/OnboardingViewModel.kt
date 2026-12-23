@@ -17,6 +17,7 @@ import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
@@ -29,9 +30,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
 
 data class OnboardingState(
     val apiKey: String = "",
@@ -171,24 +169,13 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val fcmToken = try {
-                    getFcmToken(context)
-                } catch (e: Exception) {
-                    _state.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = RegistrationChecks.pushTokenFailureMessage(context)
-                        )
-                    }
-                    TextbeeUtils.logException(e, "Onboarding push token request failed")
-                    return@launch
-                }
+                val push = PushToken.request(context)
                 val collectedSimInfo = SimInfoCollectionDTO().apply {
                     lastUpdated = System.currentTimeMillis()
                     sims = TextbeeUtils.collectSimInfo(context)
                 }
                 val input = RegisterDeviceInputDTO().apply {
-                    this.fcmToken = fcmToken
+                    push.applyTo(this)
                     // Adding a key leaves the gateway switch and the name as they are
                     enabled = if (current.isAddingApiKey) null else true
                     brand = Build.BRAND
@@ -235,14 +222,14 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                             context, AppConstants.SHARED_PREFS_DEVICE_NAME_KEY, resolvedName
                         )
                     }
-                    if (current.isAddingApiKey) {
-                        HeartbeatManager.triggerHeartbeat(context)
-                    } else {
+                    if (!current.isAddingApiKey) {
                         SharedPreferenceHelper.setSharedPreferenceBoolean(
                             context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, true
                         )
-                        HeartbeatManager.scheduleHeartbeat(context)
                     }
+                    PushState.connected(context, push)
+                    if (current.isAddingApiKey) HeartbeatManager.triggerHeartbeat(context)
+                    else HeartbeatManager.scheduleHeartbeat(context)
                     Diagnostics.identify(context)
 
                     _state.update {
@@ -286,11 +273,5 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 TextbeeUtils.logException(e, "Onboarding device registration failed")
             }
         }
-    }
-
-    private suspend fun getFcmToken(context: Context): String = suspendCoroutine { cont ->
-        PushToken.get(context)
-            .addOnSuccessListener { token -> cont.resume(token) }
-            .addOnFailureListener { e -> cont.resumeWithException(e) }
     }
 }

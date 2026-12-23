@@ -45,6 +45,9 @@ object DeviceDisconnect {
         AppConstants.SHARED_PREFS_PULL_BOOKED_UNTIL_MS_KEY,
         AppConstants.SHARED_PREFS_LAST_RECOVERY_POLL_MS_KEY,
         AppConstants.SHARED_PREFS_LAST_PUSH_RECEIVED_AT_MS_KEY,
+        AppConstants.SHARED_PREFS_NO_PUSH_KEY,
+        AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY,
+        AppConstants.SHARED_PREFS_PULL_ANSWER_KEY,
         // The queued sends are cancelled, so their booked slots are free
         AppConstants.SHARED_PREFS_NEXT_SEND_SLOT_MS_KEY,
         AppConstants.SHARED_PREFS_LAST_SEND_RESERVED_AT_MS_KEY,

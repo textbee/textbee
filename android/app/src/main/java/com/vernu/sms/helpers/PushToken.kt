@@ -1,25 +1,87 @@
 package com.vernu.sms.helpers
 
 import android.content.Context
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.messaging.FirebaseMessaging
 import com.vernu.sms.AppConstants
+import com.vernu.sms.TextbeeUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-// The push token for a registration; deletes the token of a disconnect first, so a dead token is never stored
+// The push token. Every call is safe on a phone without Google Play services: it fails the task.
 object PushToken {
+    // Google Play services can hang; a setup screen must not wait for ever
+    private const val REQUEST_LIMIT_MS = 30_000L
+
+    // The token for a registration; deletes the token of a disconnect first, so a dead token is never stored
     fun get(context: Context): Task<String> {
         val app = context.applicationContext
-        val messaging = FirebaseMessaging.getInstance()
-        if (!SharedPreferenceHelper.getSharedPreferenceBoolean(app, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY, false)) {
-            return messaging.token
+        return ask(app) { messaging ->
+            if (!SharedPreferenceHelper.getSharedPreferenceBoolean(app, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY, false)) {
+                messaging.token
+            } else {
+                // A failed delete keeps the flag and still returns the current token
+                messaging.deleteToken().continueWithTask { delete ->
+                    if (delete.isSuccessful) resetDone(app)
+                    messaging.token
+                }
+            }
         }
-        // A failed delete keeps the flag and still returns the current token
-        return messaging.deleteToken().continueWithTask { delete ->
-            if (delete.isSuccessful) resetDone(app)
-            messaging.token
+    }
+
+    /** The facts for a setup screen, with or without a token. A Cancel stops the wait at once. */
+    suspend fun request(context: Context): PushFacts {
+        val status = playServicesStatus(context)
+        return try {
+            val token = withTimeoutOrNull(REQUEST_LIMIT_MS) {
+                suspendCancellableCoroutine<String> { cont ->
+                    get(context)
+                        .addOnSuccessListener { token -> if (cont.isActive) cont.resume(token) }
+                        .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+                }
+            }
+            PushFacts(token, if (token == null) PushFacts.NO_ANSWER else null, status)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            TextbeeUtils.logException(e, "Push token request failed")
+            PushFacts(null, PushFacts.errorName(e), status)
         }
+    }
+
+    /** The facts for a heartbeat. Blocks for up to [seconds], so never on the main thread. */
+    fun readBlocking(context: Context, seconds: Long): PushFacts {
+        val status = playServicesStatus(context)
+        return try {
+            PushFacts(Tasks.await(ask(context) { it.token }, seconds, TimeUnit.SECONDS), null, status)
+        } catch (e: Exception) {
+            PushFacts(null, PushFacts.errorName(e), status)
+        }
+    }
+
+    /** The raw value from Android, or null when it cannot be read. */
+    fun playServicesStatus(context: Context): Int? = try {
+        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+    } catch (e: Exception) {
+        null
     }
 
     fun resetDone(context: Context) =
         SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY)
+
+    private fun ask(context: Context, request: (FirebaseMessaging) -> Task<String>): Task<String> {
+        val status = playServicesStatus(context)
+        if (PushFacts.blocksPush(status)) return Tasks.forException(IOException("PLAY_SERVICES_STATUS_$status"))
+        return try {
+            request(FirebaseMessaging.getInstance())
+        } catch (e: Exception) {
+            Tasks.forException(e)
+        }
+    }
 }

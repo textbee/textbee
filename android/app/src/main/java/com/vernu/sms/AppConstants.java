@@ -86,6 +86,13 @@ public class AppConstants {
     public static final String SHARED_PREFS_DEDUPE_SKIP_COUNT_KEY = "DEDUPE_SKIP_COUNT";
     // Set by a disconnect until its push token delete succeeds
     public static final String SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY = "FCM_TOKEN_RESET_PENDING";
+    // True while this phone has no push token
+    public static final String SHARED_PREFS_NO_PUSH_KEY = "NO_PUSH";
+    public static final String SHARED_PREFS_PLAY_SERVICES_STATUS_KEY = "PLAY_SERVICES_STATUS";
+    // What the server said about claiming in its last reply to a phone without push
+    public static final String SHARED_PREFS_PULL_ANSWER_KEY = "PULL_ANSWER";
+    // Set when the app itself turned the sticky notification on, which it does only once
+    public static final String SHARED_PREFS_STICKY_TURNED_ON_KEY = "STICKY_TURNED_ON";
     // When this build first read the old dedupe store
     public static final String SHARED_PREFS_OLD_DEDUPE_READ_SINCE_MS_KEY = "OLD_DEDUPE_READ_SINCE_MS";
 }

@@ -15,6 +15,7 @@ import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.PullClient
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.models.SMSPayload
@@ -172,6 +173,7 @@ class FCMService : FirebaseMessagingService() {
                 ) {
                     ApiKeyStatus.record(this@FCMService, response.code(), apiKey)
                     if (response.isSuccessful) {
+                        PushState.clear(this@FCMService)
                         Log.d(TAG, "FCM token updated successfully")
                     } else {
                         Log.e(TAG, "Failed to update FCM token. Response code: ${response.code()}")
