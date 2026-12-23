@@ -43,7 +43,7 @@ describe('ReplyBox', () => {
 
   it('says that a device without push sends later, and nothing for a push device', () => {
     const { unmount } = renderBox(true, { deliveryMode: 'poll', appVersionCode: 27 })
-    expect(screen.getByText(/checks for messages about every minute/)).toBeInTheDocument()
+    expect(screen.getByText(/checks for messages often, about every minute/)).toBeInTheDocument()
     unmount()
     renderBox(true, { deliveryMode: 'push' })
     expect(screen.queryByText(/checks for messages/)).toBeNull()

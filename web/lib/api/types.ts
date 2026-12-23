@@ -92,6 +92,8 @@ export interface Device {
   deliveryMode?: 'push' | 'poll' | 'none'
   // Latest app build for this device, sent only with deliveryMode poll
   latestAppVersionCode?: number
+  // Seconds between two checks for messages, sent only with deliveryMode poll
+  pollIntervalSeconds?: number
   // The phone's last SIM report, replaced whole on every heartbeat.
   simInfo?: {
     lastUpdated?: string

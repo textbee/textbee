@@ -172,9 +172,18 @@ describe('DeviceList push label', () => {
     await open({ deliveryMode: 'poll', appStateInfo: { stickyNotificationEnabled: true } })
     expect(
       await screen.findByText(
-        'This device checks for messages about every minute. Sending can take a little longer.'
+        'This device checks for messages often, about every minute by default. Sending can take a little longer.'
       )
     ).toBeInTheDocument()
+  })
+
+  it.each([
+    [60, 'about every minute.'],
+    [90, 'about every 90 seconds.'],
+    [300, 'about every 5 minutes.'],
+  ])('names the interval in force: %s seconds', async (pollIntervalSeconds, text) => {
+    await open({ deliveryMode: 'poll', pollIntervalSeconds })
+    expect(await screen.findByText(new RegExp(`checks for messages ${text}`))).toBeInTheDocument()
   })
 
   it.each([
@@ -206,7 +215,7 @@ describe('DeviceList push label', () => {
   it('says what to do when no message can reach the device', async () => {
     await open({ deliveryMode: 'none' })
     expect(
-      await screen.findByText(/^This device cannot get messages to send\. Open/)
+      await screen.findByText(/If that does not help, contact support\.$/)
     ).toBeInTheDocument()
   })
 

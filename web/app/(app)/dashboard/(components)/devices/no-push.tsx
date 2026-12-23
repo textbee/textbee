@@ -10,14 +10,26 @@ export const FAST_POLL_MIN_VERSION_CODE = 27
 
 const SLOW = 'This device checks for messages about every 30 minutes.'
 export const NO_PUSH_TEXT = {
-  fast: 'This device checks for messages about every minute. Sending can take a little longer.',
   notificationOff: `${SLOW} To send faster, keep the textbee notification on.`,
   updateApp: `${SLOW} To send faster, update the textbee app and keep its notification on.`,
   // No published build checks faster yet
   slow: `${SLOW} Sending can take longer.`,
   offline: 'This device has no push. It gets waiting messages when it is online again.',
   unreachable:
-    'This device cannot get messages to send. Open the textbee app on it, and update the app if you can.',
+    'This device cannot get messages to send. Open the textbee app on it. If that does not help, contact support.',
+}
+
+// The interval in force, or words for it when an older API does not send it
+export function fastText(seconds?: number): string {
+  const minutes = seconds ? seconds / 60 : 0
+  const every = !seconds
+    ? 'often, about every minute by default'
+    : !Number.isInteger(minutes)
+      ? `about every ${seconds} seconds`
+      : minutes === 1
+        ? 'about every minute'
+        : `about every ${minutes} minutes`
+  return `This device checks for messages ${every}. Sending can take a little longer.`
 }
 
 export function pollText(device: Device): string {
@@ -29,7 +41,7 @@ export function pollText(device: Device): string {
   }
   return device.appStateInfo?.stickyNotificationEnabled === false
     ? NO_PUSH_TEXT.notificationOff
-    : NO_PUSH_TEXT.fast
+    : fastText(device.pollIntervalSeconds)
 }
 
 // A device that is off or has a revoked key has its own status and fix
