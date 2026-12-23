@@ -20,13 +20,33 @@ describe('deliveryMode', () => {
   it.each([
     ['a token', { fcmToken: 't' }, 'push'],
     ['a token and claiming', { ...capable, fcmToken: 't' }, 'push'],
-    ['a rejected token and an old build', { fcmToken: 't', fcmTokenInvalidatedAt: now }, 'none'],
-    ['a rejected token and claiming', { ...capable, fcmToken: 't', fcmTokenInvalidatedAt: now }, 'poll'],
+    [
+      'a rejected token and an old build',
+      { fcmToken: 't', fcmTokenInvalidatedAt: now },
+      'none',
+    ],
+    [
+      'a rejected token and claiming',
+      { ...capable, fcmToken: 't', fcmTokenInvalidatedAt: now },
+      'poll',
+    ],
     ['no token and claiming', capable, 'poll'],
     ['an empty token and claiming', { ...capable, fcmToken: '' }, 'poll'],
-    ['claiming switched off for it', { ...capable, configOverrides: { pullEnabled: false } }, 'none'],
-    ['claiming switched on for it', { ...capable, configOverrides: { pullEnabled: true } }, 'poll'],
-    ['a build without send memory', { appVersionCode: 18, pullInfo: { pullCapable: true } }, 'none'],
+    [
+      'claiming switched off for it',
+      { ...capable, configOverrides: { pullEnabled: false } },
+      'none',
+    ],
+    [
+      'claiming switched on for it',
+      { ...capable, configOverrides: { pullEnabled: true } },
+      'poll',
+    ],
+    [
+      'a build without send memory',
+      { appVersionCode: 18, pullInfo: { pullCapable: true } },
+      'none',
+    ],
     [
       'a phone that went back to an old build',
       { ...capable, appVersionInfo: { versionCode: 18 } },
@@ -57,7 +77,8 @@ describe('the config of a device in poll mode', () => {
     setPlatformValues({ pollIntervalSeconds: 120 })
     expect(deviceConfigFor(capable).pollIntervalSeconds).toBe(120)
     const own = (pollIntervalSeconds: number) =>
-      deviceConfigFor({ ...capable, configOverrides: { pollIntervalSeconds } }).pollIntervalSeconds
+      deviceConfigFor({ ...capable, configOverrides: { pollIntervalSeconds } })
+        .pollIntervalSeconds
     expect(own(300)).toBe(300)
     expect(own(5)).toBe(120)
   })
@@ -73,13 +94,18 @@ describe('the config of a device in poll mode', () => {
   })
 
   it('says none when claiming is switched off for the device', () => {
-    const config = deviceConfigFor({ ...capable, configOverrides: { pullEnabled: false } })
+    const config = deviceConfigFor({
+      ...capable,
+      configOverrides: { pullEnabled: false },
+    })
     expect(config).toMatchObject({ pullEnabled: false, deliveryMode: 'none' })
     expect(config).not.toHaveProperty('pollIntervalSeconds')
   })
 
   it('gives a replaced install no fast polling', () => {
-    expect(movedConfig(deviceConfigFor(capable))).not.toHaveProperty('pollIntervalSeconds')
+    expect(movedConfig(deviceConfigFor(capable))).not.toHaveProperty(
+      'pollIntervalSeconds',
+    )
   })
 })
 
@@ -99,28 +125,43 @@ describe('push reports', () => {
     [9, true],
     [18, false],
     [undefined, false],
-  ])('a heartbeat with status %s drops the token: %s', (playServicesStatus, drops) => {
-    expect(heartbeatDropsToken({ pushUnavailable: true, playServicesStatus })).toBe(drops)
-    expect(heartbeatDropsToken({ pushUnavailable: true, playServicesStatus, fcmToken: 't' })).toBe(
-      false,
-    )
-  })
+  ])(
+    'a heartbeat with status %s drops the token: %s',
+    (playServicesStatus, drops) => {
+      expect(
+        heartbeatDropsToken({ pushUnavailable: true, playServicesStatus }),
+      ).toBe(drops)
+      expect(
+        heartbeatDropsToken({
+          pushUnavailable: true,
+          playServicesStatus,
+          fcmToken: 't',
+        }),
+      ).toBe(false)
+    },
+  )
 
   it('stores checked and bounded facts', () => {
-    expect(pushInfoReport({ playServicesStatus: 1, pushTokenError: ' E ' }, now)).toEqual({
+    expect(
+      pushInfoReport({ playServicesStatus: 1, pushTokenError: ' E ' }, now),
+    ).toEqual({
       playServicesStatus: 1,
       tokenError: 'E',
       checkedAt: now,
     })
-    expect(pushInfoReport({ pushTokenError: 'x'.repeat(500) }, now).tokenError).toHaveLength(
-      PUSH_TOKEN_ERROR_MAX,
-    )
+    expect(
+      pushInfoReport({ pushTokenError: 'x'.repeat(500) }, now).tokenError,
+    ).toHaveLength(PUSH_TOKEN_ERROR_MAX)
     for (const playServicesStatus of [-1, 1001, 1.5, '1', null] as any[]) {
       expect(pushInfoReport({ playServicesStatus }, now)).toBeUndefined()
     }
-    expect(pushInfoReport({ pushTokenError: { $gt: '' } as any }, now)).toBeUndefined()
+    expect(
+      pushInfoReport({ pushTokenError: { $gt: '' } as any }, now),
+    ).toBeUndefined()
     expect(pushInfoReport({ fcmToken: 't' }, now)).toBeUndefined()
-    expect(pushInfoReport({ pushUnavailable: true }, now)).toEqual({ checkedAt: now })
+    expect(pushInfoReport({ pushUnavailable: true }, now)).toEqual({
+      checkedAt: now,
+    })
   })
 
   it('a token ends the stored problem', () => {
@@ -131,7 +172,10 @@ describe('push reports', () => {
       checkedAt: now,
     })
     expect(
-      pushInfoReport({ fcmToken: 't' }, now, { playServicesStatus: null, tokenError: null }),
+      pushInfoReport({ fcmToken: 't' }, now, {
+        playServicesStatus: null,
+        tokenError: null,
+      }),
     ).toBeUndefined()
   })
 })
@@ -141,10 +185,16 @@ describe('deviceIsUnreachable', () => {
 
   it('holds only without any token and without any way to ask', () => {
     expect(deviceIsUnreachable({ appVersionCode: 18 })).toBe(true)
-    expect(deviceIsUnreachable({ appVersionCode: 18, fcmToken: 't' })).toBe(false)
+    expect(deviceIsUnreachable({ appVersionCode: 18, fcmToken: 't' })).toBe(
+      false,
+    )
     // A stored token the push service rejected is tried, as before
     expect(
-      deviceIsUnreachable({ appVersionCode: 18, fcmToken: 't', fcmTokenInvalidatedAt: now }),
+      deviceIsUnreachable({
+        appVersionCode: 18,
+        fcmToken: 't',
+        fcmTokenInvalidatedAt: now,
+      }),
     ).toBe(false)
     expect(deviceIsUnreachable(capable)).toBe(false)
     expect(deviceIsUnreachable(null)).toBe(false)
@@ -152,7 +202,9 @@ describe('deviceIsUnreachable', () => {
 
   it('leaves a build that asks through the older endpoint as it was', () => {
     setPlatformValues({ recoveryPollEnabled: true })
-    expect(deviceIsUnreachable({ appVersionCode: 20, lastHeartbeat: new Date() })).toBe(false)
+    expect(
+      deviceIsUnreachable({ appVersionCode: 20, lastHeartbeat: new Date() }),
+    ).toBe(false)
   })
 })
 
@@ -173,27 +225,39 @@ describe('a token whose phone reports no push for hours', () => {
 
   it('stays push when the app cannot ask, so nothing gets lost', () => {
     expect(reported(0, 9, { pullInfo: {} })).toBe('push')
-    expect(reported(0, 9, { configOverrides: { pullEnabled: false } })).toBe('push')
+    expect(reported(0, 9, { configOverrides: { pullEnabled: false } })).toBe(
+      'push',
+    )
   })
 
   const report = { pushUnavailable: true, playServicesStatus: 0 }
   const device = (since?: number, last?: number) => ({
     fcmToken: 't',
     pushInfo:
-      since === undefined ? undefined : { unavailableSince: at(since), checkedAt: at(last) },
+      since === undefined
+        ? undefined
+        : { unavailableSince: at(since), checkedAt: at(last) },
   })
 
   it('counts reports in a row only', () => {
     expect(pushUnavailableSince(report, device(), false, at(0))).toEqual(at(0))
-    expect(pushUnavailableSince(report, device(0, 1), false, at(2))).toBeUndefined()
+    expect(
+      pushUnavailableSince(report, device(0, 1), false, at(2)),
+    ).toBeUndefined()
     // The phone was offline in between
-    expect(pushUnavailableSince(report, device(0, 1), false, at(9))).toEqual(at(9))
+    expect(pushUnavailableSince(report, device(0, 1), false, at(9))).toEqual(
+      at(9),
+    )
   })
 
   it('ends with a token or without a stored one, and ignores other calls', () => {
-    expect(pushUnavailableSince({ fcmToken: 't' }, device(0, 1), false, at(2))).toBeNull()
+    expect(
+      pushUnavailableSince({ fcmToken: 't' }, device(0, 1), false, at(2)),
+    ).toBeNull()
     expect(pushUnavailableSince(report, device(0, 1), true, at(2))).toBeNull()
-    expect(pushUnavailableSince({ fcmToken: 't' }, device(), false, at(2))).toBeUndefined()
+    expect(
+      pushUnavailableSince({ fcmToken: 't' }, device(), false, at(2)),
+    ).toBeUndefined()
     expect(pushUnavailableSince({}, device(0, 1), false, at(2))).toBeUndefined()
   })
 })
@@ -224,13 +288,22 @@ describe('deliveryMode in device replies', () => {
       pushInfo: { playServicesStatus: 0 },
     } as any).toJSON()
     expect(json.deliveryMode).toBe('push')
-    for (const hidden of ['fcmToken', 'pushInstallId', 'installId', 'ownerInstallId', 'pushInfo']) {
+    for (const hidden of [
+      'fcmToken',
+      'pushInstallId',
+      'installId',
+      'ownerInstallId',
+      'pushInfo',
+    ]) {
       expect(json).not.toHaveProperty(hidden)
     }
   })
 
   it('is left out when the token was not loaded', () => {
-    const partial = DeviceModel.hydrate({ ...capable } as any, { fcmToken: 0 } as any)
+    const partial = DeviceModel.hydrate(
+      { ...capable } as any,
+      { fcmToken: 0 } as any,
+    )
     expect(partial.toJSON()).not.toHaveProperty('deliveryMode')
   })
 })

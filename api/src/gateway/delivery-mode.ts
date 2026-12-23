@@ -26,14 +26,18 @@ export type DeliveryDevice = VersionedDevice & {
   pushInfo?: { unavailableSince?: Date | null; checkedAt?: Date | null } | null
 }
 
-export function deviceVersionCode(device: VersionedDevice | null | undefined): number {
+export function deviceVersionCode(
+  device: VersionedDevice | null | undefined,
+): number {
   return device?.appVersionInfo?.versionCode ?? device?.appVersionCode ?? 0
 }
 
 // The app says in its heartbeat or registration that it can use the claim
 // endpoint. The build check keeps out a phone that went back to a build
 // without send memory.
-export function deviceIsPullCapable(device: DeliveryDevice | null | undefined): boolean {
+export function deviceIsPullCapable(
+  device: DeliveryDevice | null | undefined,
+): boolean {
   return (
     device?.pullInfo?.pullCapable === true &&
     deviceVersionCode(device) >= RECOVERY_MIN_VERSION_CODE
@@ -41,7 +45,9 @@ export function deviceIsPullCapable(device: DeliveryDevice | null | undefined): 
 }
 
 // The app can ask, and no device override switches asking off
-export function deviceMayPoll(device: DeliveryDevice | null | undefined): boolean {
+export function deviceMayPoll(
+  device: DeliveryDevice | null | undefined,
+): boolean {
   return (
     deviceIsPullCapable(device) &&
     deviceOverride('pullEnabled', device?.configOverrides) !== false
@@ -61,11 +67,14 @@ function pushIsOut(device: DeliveryDevice): boolean {
   return (
     !!unavailableSince &&
     !!checkedAt &&
-    new Date(checkedAt).getTime() - new Date(unavailableSince).getTime() >= PUSH_OUTAGE_MS
+    new Date(checkedAt).getTime() - new Date(unavailableSince).getTime() >=
+      PUSH_OUTAGE_MS
   )
 }
 
-export function deliveryMode(device: DeliveryDevice | null | undefined): DeliveryMode {
+export function deliveryMode(
+  device: DeliveryDevice | null | undefined,
+): DeliveryMode {
   const usableToken = !!device?.fcmToken && !device.fcmTokenInvalidatedAt
   if (usableToken && !pushIsOut(device)) return 'push'
   if (deviceMayPoll(device)) return 'poll'
@@ -90,8 +99,12 @@ export function reportsNoPush(input: PushReport | null | undefined): boolean {
 }
 
 // A heartbeat takes the stored token away only when the phone cannot have one
-export function heartbeatDropsToken(input: PushReport | null | undefined): boolean {
-  return reportsNoPush(input) && NO_PUSH_STATUSES.includes(input.playServicesStatus)
+export function heartbeatDropsToken(
+  input: PushReport | null | undefined,
+): boolean {
+  return (
+    reportsNoPush(input) && NO_PUSH_STATUSES.includes(input.playServicesStatus)
+  )
 }
 
 // A registration also takes it away when another install, or an unknown one,
@@ -117,7 +130,8 @@ export function pushUnavailableSince(
 ): Date | null | undefined {
   if (!input.fcmToken && !reportsNoPush(input)) return undefined
   const { unavailableSince, checkedAt } = device.pushInfo ?? {}
-  if (input.fcmToken || dropToken || !device.fcmToken) return unavailableSince ? null : undefined
+  if (input.fcmToken || dropToken || !device.fcmToken)
+    return unavailableSince ? null : undefined
   const inARow =
     !!unavailableSince &&
     !!checkedAt &&
@@ -140,7 +154,10 @@ export type PushInfo = {
 export function pushInfoReport(
   input: PushReport | null | undefined,
   now: Date,
-  stored?: { playServicesStatus?: number | null; tokenError?: string | null } | null,
+  stored?: {
+    playServicesStatus?: number | null
+    tokenError?: string | null
+  } | null,
 ): PushInfo | undefined {
   const status = input?.playServicesStatus
   const error =
@@ -154,8 +171,10 @@ export function pushInfoReport(
     ...(error && { tokenError: error }),
   }
   const problemOver =
-    !!input?.fcmToken && !!(error || stored?.tokenError || stored?.playServicesStatus)
-  if (Object.keys(facts).length === 0 && !problemOver && !reportsNoPush(input)) return undefined
+    !!input?.fcmToken &&
+    !!(error || stored?.tokenError || stored?.playServicesStatus)
+  if (Object.keys(facts).length === 0 && !problemOver && !reportsNoPush(input))
+    return undefined
   return {
     ...(problemOver && { playServicesStatus: null }),
     ...facts,
