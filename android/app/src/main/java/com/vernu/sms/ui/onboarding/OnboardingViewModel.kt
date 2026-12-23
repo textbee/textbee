@@ -205,7 +205,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     appVersionName = BuildConfig.VERSION_NAME
                     name = if (current.isAddingApiKey) null else current.deviceName.ifEmpty { "${Build.BRAND} ${Build.MODEL}" }
                     simInfo = collectedSimInfo
-                    if (current.isAddingApiKey) installId = InstallId.get(context)
+                    if (current.isAddingApiKey || push.token == null) installId = InstallId.get(context)
                     InstallSource.applyTo(this, context)
                 }
 

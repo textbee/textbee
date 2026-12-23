@@ -114,6 +114,8 @@ object PushState {
             }
         }
         if (HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) KeepAlive.restartForPolling(context)
+        // Reports the moved switch. Its reply changes nothing more, so this ends after one.
+        if (change != StickyChange.NONE) HeartbeatManager.triggerHeartbeat(context)
     }
 
     /** The user moved the sticky notification switch, so the app never moves it again. */

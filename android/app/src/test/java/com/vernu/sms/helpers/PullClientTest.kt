@@ -72,6 +72,12 @@ class PullClientTest {
     }
 
     @Test
+    fun onlyATooEarlyClaimKeepsTheRefillGoing() {
+        assertTrue(PullClient.keepsMore(429))
+        for (code in listOf(400, 401, 403, 404, 500, 503)) assertFalse("code $code", PullClient.keepsMore(code))
+    }
+
+    @Test
     fun drainNeedsMoreAndAHalfEmptyQueue() {
         assertEquals(0, plan(PullClient.DRAIN, more = false))
         assertEquals(25, plan(PullClient.DRAIN, more = true, lastClaimMs = now - 1))

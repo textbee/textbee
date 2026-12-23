@@ -110,9 +110,12 @@ object HeartbeatManager {
         if (!HeartbeatHelper.isDeviceEligibleForHeartbeat(appContext)) return
         Log.d(TAG, "Triggering immediate heartbeat")
 
+        // With push the jobs wait for a network that Android checked, which never comes where Google is
+        // blocked. A late heartbeat shows that, so this one takes any network.
+        val needsChecked = JobNetwork.needsChecked(appContext) && !isStale(appContext)
         val work = OneTimeWorkRequest.Builder(HeartbeatWorker::class.java)
             .setInitialDelay(TRIGGER_DELAY_SECONDS, TimeUnit.SECONDS)
-            .setConstraints(JobNetwork.constraints(appContext))
+            .setConstraints(JobNetwork.constraints(appContext, needsChecked))
             // Used only until the first reply on a phone without push
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_BACKOFF_SECONDS, TimeUnit.SECONDS)
             .setInputData(Data.Builder().putBoolean(HeartbeatWorker.KEY_ONE_SHOT, true).build())
@@ -121,6 +124,24 @@ object HeartbeatManager {
 
         WorkManager.getInstance(appContext)
             .enqueueUniqueWork(TRIGGER_WORK_NAME, ExistingWorkPolicy.REPLACE, work)
+    }
+
+    // Never sent, or a clock set back, says nothing about the job
+    fun isStale(lastHeartbeatMs: Long?, nowMs: Long, periodMinutes: Int): Boolean =
+        lastHeartbeatMs != null && nowMs - lastHeartbeatMs > 2 * periodMinutes * 60_000L
+
+    private fun isStale(context: Context): Boolean = isStale(
+        SharedPreferenceHelper.getSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_LAST_HEARTBEAT_MS_KEY, ""
+        )?.toLongOrNull(),
+        System.currentTimeMillis(),
+        appliedPeriodMinutes(context) ?: DeviceConfig.periodicJobMinutes(context)
+    )
+
+    /** On app open, for a phone with push whose periodic job did not run for a while. */
+    fun triggerIfStale(context: Context) {
+        val appContext = context.applicationContext
+        if (JobNetwork.needsChecked(appContext) && isStale(appContext)) triggerHeartbeat(appContext)
     }
 
     /** Sends a heartbeat if a user-controlled value changed since the last one, e.g. in system settings. */

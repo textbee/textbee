@@ -33,6 +33,7 @@ import com.vernu.sms.ui.settings.DeviceHealthViewModel
 private val WATCHED_KEYS = setOf(
     AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY,
     AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY,
+    AppConstants.SHARED_PREFS_CONFIG_NOTICE_KEY,
     AppConstants.SHARED_PREFS_NO_PUSH_KEY,
     AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY,
 )

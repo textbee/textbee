@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.vernu.sms.helpers.DeviceConfig
 import com.vernu.sms.helpers.DeviceDisconnect
 import com.vernu.sms.helpers.Diagnostics
+import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PullClient
 import com.vernu.sms.helpers.RecoveryPoll
 import com.vernu.sms.helpers.VersionTracker
@@ -50,6 +51,7 @@ class NewMainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (DeviceConfig.pullEnabled(this)) PullClient.claimNow(this, "app_open")
         else RecoveryPoll.runAsync(this, "app_open")
+        HeartbeatManager.triggerIfStale(this)
         if (VersionTracker.hasVersionChanged(this)) VersionTracker.reportVersionToServer(applicationContext)
         setContent {
             TextbeeTheme {

@@ -16,6 +16,7 @@ import com.vernu.sms.helpers.HealthInputs
 import com.vernu.sms.helpers.HealthRow
 import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
+import com.vernu.sms.helpers.Notices
 import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.services.KeepAlive
@@ -128,6 +129,9 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 stickyAvailable = KeepAlive.AVAILABLE,
                 stickyRunning = KeepAlive.isRunning,
                 delivery = PushState.delivery(context),
+                noPush = PushState.noPush(context),
+                // A notice from before the last connect says nothing about this connection
+                otherInstall = DeviceConfig.deliveryMode(context) != null && Notices.saysOtherInstall(context),
                 playServicesStatus = PushState.playServicesStatus(context),
                 pullEnabled = DeviceConfig.pullEnabled(context),
                 pollIntervalSeconds = DeviceConfig.pollIntervalSeconds(context),

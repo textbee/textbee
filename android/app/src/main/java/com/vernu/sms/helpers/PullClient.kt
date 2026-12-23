@@ -107,6 +107,9 @@ object PullClient {
         else -> ClaimId(null)
     }
 
+    // 429 only means too soon after the last claim, so the next finished send asks again
+    fun keepsMore(code: Int): Boolean = code == 429
+
     // A claim reply without a config object leaves the stored config as it is
     fun readsConfig(config: JsonElement?): Boolean = config?.isJsonObject == true
 
@@ -236,7 +239,7 @@ object PullClient {
         ApiKeyStatus.record(context, response.code(), usedApiKey)
 
         if (!response.isSuccessful) {
-            setMore(context, false)
+            if (!keepsMore(response.code())) setMore(context, false)
             Log.w(TAG, "Claim ($reason) failed: ${response.code()}")
             logFailure(context, reason, "http ${response.code()}")
             // The server refuses this device or does not know the route. The

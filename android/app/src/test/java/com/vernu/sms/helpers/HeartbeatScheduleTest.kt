@@ -121,6 +121,17 @@ class HeartbeatScheduleTest {
     }
 
     @Test
+    fun aHeartbeatIsStaleAfterTwoPeriods() {
+        val minute = 60_000L
+        val now = 10_000_000_000L
+        assertFalse(HeartbeatManager.isStale(now - 60 * minute, now, 30))
+        assertTrue(HeartbeatManager.isStale(now - 61 * minute, now, 30))
+        assertFalse(HeartbeatManager.isStale(now - 61 * minute, now, 60))
+        assertFalse("just connected", HeartbeatManager.isStale(null, now, 30))
+        assertFalse("clock set back", HeartbeatManager.isStale(now + minute, now, 30))
+    }
+
+    @Test
     fun onlyTheFirstHeartbeatWithoutPushIsRetried() {
         assertTrue(HeartbeatWorker.retriesFirst(oneShot = true, ok = false, waitsForFirstReply = true, runAttemptCount = 0))
         assertFalse("sent", HeartbeatWorker.retriesFirst(true, true, true, 0))

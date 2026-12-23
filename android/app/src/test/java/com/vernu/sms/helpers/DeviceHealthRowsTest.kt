@@ -374,7 +374,6 @@ class DeviceHealthRowsTest {
         assertEquals("Checks about every 30 minutes", store.detail)
         assertEquals(HealthStatus.GREEN, store.status)
         assertEquals(HealthAction.NONE, store.action)
-        assertEquals("Checks about every 30 minutes", DeviceHealthRows.deliveryRow(polling(seconds = 0)).detail)
     }
 
     @Test
@@ -415,6 +414,30 @@ class DeviceHealthRowsTest {
             DeviceHealthRows.setupNote(polling(sticky = false)))
         assertEquals("This phone does not get Google push messages. textbee now asks the server how this phone can get messages to send.",
             DeviceHealthRows.setupNote(polling(Delivery.UNKNOWN)))
+    }
+
+    @Test
+    fun pushThatDidNotAnswerIsAmber() {
+        val silent = inputs().copy(delivery = Delivery.PUSH, noPush = true)
+        val row = DeviceHealthRows.deliveryRow(silent)
+        assertEquals("Google push did not answer. textbee tries again.", row.detail)
+        assertEquals(HealthStatus.AMBER, row.status)
+        assertEquals(row.detail, DeviceHealthRows.setupNote(silent))
+    }
+
+    @Test
+    fun anInstallThatDoesNotOwnTheDeviceIsNeverGreen() {
+        val text = "This device is connected in another textbee install. To send from here, connect again."
+        for (i in listOf(
+            polling(seconds = 0), polling(seconds = 0, available = false), polling().copy(otherInstall = true),
+            inputs().copy(otherInstall = true),
+        )) {
+            val row = DeviceHealthRows.deliveryRow(i)
+            assertEquals(text, row.detail)
+            assertEquals(HealthStatus.RED, row.status)
+            assertEquals(text, DeviceHealthRows.setupNote(i))
+            assertEquals("This phone cannot get messages to send yet", DeviceHealthRows.setupHeadline(i, true))
+        }
     }
 
     @Test

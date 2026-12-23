@@ -26,9 +26,9 @@ object JobNetwork {
 
     fun runsWithoutNetwork(context: Context): Boolean = runsWithoutNetwork(needsChecked(context), Build.VERSION.SDK_INT)
 
-    fun constraints(context: Context): Constraints {
+    fun constraints(context: Context, needsChecked: Boolean = needsChecked(context)): Constraints {
         val builder = Constraints.Builder()
-        if (needsChecked(context)) return builder.setRequiredNetworkType(NetworkType.CONNECTED).build()
+        if (needsChecked) return builder.setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             // Set by default, and would leave out a phone that is online through a VPN

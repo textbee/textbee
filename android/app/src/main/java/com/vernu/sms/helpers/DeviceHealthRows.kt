@@ -60,6 +60,10 @@ data class HealthInputs(
     val stickyAvailable: Boolean = true,
     val stickyRunning: Boolean = true,
     val delivery: Delivery = Delivery.PUSH,
+    // The last token request gave none
+    val noPush: Boolean = false,
+    // The server said that another install of the app owns this device
+    val otherInstall: Boolean = false,
     val playServicesStatus: Int? = null,
     // Off for a while when the server refused a claim
     val pullEnabled: Boolean = true,
@@ -123,7 +127,7 @@ object DeviceHealthRows {
 
     // How messages to send reach this phone
     fun deliveryRow(i: HealthInputs): HealthRow {
-        if (i.delivery == Delivery.PUSH) return HealthRow("delivery", "Message delivery", "Push", HealthStatus.GREEN)
+        if (hasPush(i)) return HealthRow("delivery", "Message delivery", "Push", HealthStatus.GREEN)
         val fast = "Checks about every ${intervalText(i.pollIntervalSeconds)}"
         val timer = "Checks about every ${everyText(i.periodMinutes)}"
         val tip = RegistrationChecks.playServicesTip(i.playServicesStatus)
@@ -133,14 +137,14 @@ object DeviceHealthRows {
         ) = HealthRow("delivery", "Message delivery", if (tip == null) detail else "${detail.removeSuffix(".")}. $tip",
             status, action, label, counts)
         return when {
-            i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER ->
-                row(cannotSendText(i.delivery), HealthStatus.RED, counts = true)
+            cannotSend(i) -> row(cannotSendText(i), HealthStatus.RED, counts = true)
             !i.gatewayEnabled -> row("Gateway is off")
             // The connection row already counts as the issue, and below the switch and battery rows do
             i.apiKeyRejectedAtMs > 0L -> row("Paused until you reconnect this device.")
+            i.delivery == Delivery.PUSH -> row(PUSH_SILENT_TEXT)
             i.delivery == Delivery.UNKNOWN || !i.pullEnabled ->
                 row("textbee has not checked yet how this phone can get messages. This updates in a few minutes.")
-            !i.stickyAvailable || i.pollIntervalSeconds <= 0 -> row(timer, HealthStatus.GREEN)
+            !i.stickyAvailable -> row(timer, HealthStatus.GREEN)
             !i.snapshot.stickyNotificationEnabled ->
                 row("$timer. Turn on the sticky notification to check about every ${intervalText(i.pollIntervalSeconds)}.",
                     action = HealthAction.TOGGLE_STICKY, label = "Turn on")
@@ -156,16 +160,17 @@ object DeviceHealthRows {
 
     // The note after setup on a phone without push, null on a phone with push
     fun setupNote(i: HealthInputs): String? {
-        if (i.delivery == Delivery.PUSH) return null
-        if (i.delivery == Delivery.NONE) return cannotSendText(i.delivery)
+        if (hasPush(i)) return null
+        if (cannotSend(i) && i.delivery != Delivery.OLD_SERVER) return cannotSendText(i)
+        if (i.delivery == Delivery.PUSH) return PUSH_SILENT_TEXT
         // With the gateway off nothing is asked and nothing is sent
         if (!i.gatewayEnabled && !cannotSend(i)) return NO_PUSH_TEXT
         val slow = "textbee checks for new messages about every ${everyText(i.periodMinutes)}."
         val fast = "about every ${intervalText(i.pollIntervalSeconds)}"
         val text = when {
-            i.delivery == Delivery.OLD_SERVER -> cannotSendText(i.delivery)
+            i.delivery == Delivery.OLD_SERVER -> cannotSendText(i)
             i.delivery == Delivery.UNKNOWN -> "textbee now asks the server how this phone can get messages to send."
-            !i.stickyAvailable || i.pollIntervalSeconds <= 0 -> slow
+            !i.stickyAvailable -> slow
             !i.snapshot.stickyNotificationEnabled -> "$slow Turn on Sticky Notification in Settings to check $fast."
             i.snapshot.hasPostNotificationsPermission ->
                 "textbee checks for new messages $fast. Keep the textbee notification on."
@@ -175,7 +180,7 @@ object DeviceHealthRows {
     }
 
     fun asksForBattery(i: HealthInputs): Boolean =
-        i.delivery == Delivery.POLL && i.ignoringBatteryOptimizations == false
+        i.delivery == Delivery.POLL && !cannotSend(i) && i.ignoringBatteryOptimizations == false
 
     /** The headline of the last setup screen. */
     fun setupHeadline(i: HealthInputs, canSendSms: Boolean): String = when {
@@ -184,7 +189,14 @@ object DeviceHealthRows {
         else -> "You're all set!"
     }
 
-    fun cannotSend(i: HealthInputs): Boolean = i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER
+    fun cannotSend(i: HealthInputs): Boolean =
+        i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER || refusesThisInstall(i)
+
+    // The server sends an interval with every poll, except to an install that does not own the device
+    private fun refusesThisInstall(i: HealthInputs): Boolean =
+        i.otherInstall || (i.delivery == Delivery.POLL && i.pollIntervalSeconds <= 0)
+
+    private fun hasPush(i: HealthInputs): Boolean = i.delivery == Delivery.PUSH && !i.noPush && !i.otherInstall
 
     fun keySavedText(i: HealthInputs): String? = when {
         i.delivery == Delivery.PUSH -> null
@@ -194,9 +206,13 @@ object DeviceHealthRows {
 
     private const val NO_PUSH_TEXT = "This phone does not get Google push messages."
 
-    private fun cannotSendText(delivery: Delivery): String =
-        if (delivery == Delivery.OLD_SERVER) "This server does not support phones without Google push yet."
-        else "This phone cannot get messages to send. Contact support."
+    private const val PUSH_SILENT_TEXT = "Google push did not answer. textbee tries again."
+
+    private fun cannotSendText(i: HealthInputs): String = when {
+        refusesThisInstall(i) -> "This device is connected in another textbee install. To send from here, connect again."
+        i.delivery == Delivery.OLD_SERVER -> "This server does not support phones without Google push yet."
+        else -> "This phone cannot get messages to send. Contact support."
+    }
 
     // "minute", "30 seconds", "5 minutes"
     fun intervalText(seconds: Int): String = when {
