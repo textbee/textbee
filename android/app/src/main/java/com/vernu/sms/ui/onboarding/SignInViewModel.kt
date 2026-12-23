@@ -96,6 +96,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     private var finishJob: Job? = null
     private var codeEndsAtElapsedMs: Long? = null
     private var codeTotalMs = 0L
+    private val pushToken = SetupPushToken(viewModelScope)
 
     /** A sign-in that was in progress when the app was stopped. */
     val hasActiveSession: Boolean get() = session != null
@@ -122,9 +123,9 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.phase == SignInPhase.CREATING) return
         stopAll()
         _state.value = SignInState(phase = SignInPhase.CREATING)
+        // Asked early, so the last step is quick
+        pushToken.start(context)
         createJob = viewModelScope.launch {
-            // Asked early, so the last step is quick. Without a token the sign-in goes on.
-            PushToken.request(context)
             val (code, body) = call { ApiManagerKt.getApiService().createDeviceLink(createInput()) }
             ensureActive()
             when (val result = DeviceLink.createResult(code, body)) {
@@ -211,7 +212,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         val failureText = { message: String? -> DeviceLink.finishFailureText(!approvalUnsaved, message) }
         _state.update { it.copy(phase = SignInPhase.FINISHING, message = null) }
         finishJob = viewModelScope.launch {
-            val push = PushToken.request(context)
+            val push = pushToken.start(context).await()
             val response = try {
                 ApiManagerKt.getApiService().updateDevice(approved.deviceId!!, approved.apiKey!!, finishInput(push, approved.enable))
             } catch (e: Exception) {
@@ -353,7 +354,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         PushState.connected(context, push)
         if (gatewayOn) {
             HeartbeatManager.scheduleHeartbeat(context)
-            HeartbeatManager.triggerHeartbeat(context)
+            // A job can wait for ever on a phone where Google is blocked
+            if (push.token == null) HeartbeatManager.sendDirect(context) else HeartbeatManager.triggerHeartbeat(context)
         }
         Diagnostics.identify(context)
         return name

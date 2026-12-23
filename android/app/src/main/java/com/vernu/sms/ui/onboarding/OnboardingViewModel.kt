@@ -18,11 +18,11 @@ import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
 import com.vernu.sms.helpers.PushState
-import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.serverErrorMessage
 import com.vernu.sms.helpers.ChannelLinks
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class OnboardingState(
     val apiKey: String = "",
@@ -50,6 +51,9 @@ data class OnboardingState(
 
 // A very long single line of text cannot be laid out, so the setup fields keep only this much
 private const val MAX_FIELD_LENGTH = 200
+
+// A push token that takes longer than this must not hold back the answer about a wrong key
+private const val KEY_CHECK_AFTER_MS = 3_000L
 
 class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
 
@@ -84,6 +88,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_ADDING_API_KEY = "adding_api_key"
         private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
     }
+
+    private val pushToken = SetupPushToken(viewModelScope)
 
     private val _registrationSuccess = Channel<Unit>(Channel.CONFLATED)
     val registrationSuccess = _registrationSuccess.receiveAsFlow()
@@ -169,7 +175,14 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val push = PushToken.request(context)
+                val token = pushToken.start(context)
+                val push = withTimeoutOrNull(KEY_CHECK_AFTER_MS) { token.await() } ?: run {
+                    if (isKeyRefused(apiKey)) {
+                        _state.update { it.copy(isLoading = false, errorMessage = refusedKeyText(current.isAddingApiKey)) }
+                        return@launch
+                    }
+                    token.await()
+                }
                 val collectedSimInfo = SimInfoCollectionDTO().apply {
                     lastUpdated = System.currentTimeMillis()
                     sims = TextbeeUtils.collectSimInfo(context)
@@ -228,8 +241,10 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                         )
                     }
                     PushState.connected(context, push)
-                    if (current.isAddingApiKey) HeartbeatManager.triggerHeartbeat(context)
-                    else HeartbeatManager.scheduleHeartbeat(context)
+                    if (!current.isAddingApiKey) HeartbeatManager.scheduleHeartbeat(context)
+                    // A job can wait for ever on a phone where Google is blocked
+                    if (push.token == null) HeartbeatManager.sendDirect(context)
+                    else if (current.isAddingApiKey) HeartbeatManager.triggerHeartbeat(context)
                     Diagnostics.identify(context)
 
                     _state.update {
@@ -247,8 +262,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                             errorMessage = when (response.code()) {
                                 // The ID format is checked before the request, so a 400 is about another field.
                                 400 -> response.serverErrorMessage() ?: "Request failed (400). Please try again."
-                                401 -> if (current.isAddingApiKey) "This API key is not valid. Check that you copied the whole key and nothing more."
-                                       else "Invalid API key. Go back and check that you copied the whole key and nothing more."
+                                401 -> refusedKeyText(current.isAddingApiKey)
                                 404 -> if (current.isAddingApiKey) "This API key belongs to a different account than this device."
                                        else "Device ID not found. Verify it in your dashboard."
                                 429 -> ChannelLinks.deviceLimitText
@@ -261,6 +275,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     }
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 val message = when {
                     e.message == "missing_id" -> "Unexpected server response. Please try again."
                     e.message?.contains("Unable to resolve host") == true ||
@@ -274,4 +289,15 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             }
         }
     }
+
+    private suspend fun isKeyRefused(apiKey: String): Boolean = try {
+        ApiManagerKt.getApiService().whoAmI(apiKey).code() == 401
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        false
+    }
+
+    private fun refusedKeyText(addingApiKey: Boolean) =
+        if (addingApiKey) "This API key is not valid. Check that you copied the whole key and nothing more."
+        else "Invalid API key. Go back and check that you copied the whole key and nothing more."
 }
