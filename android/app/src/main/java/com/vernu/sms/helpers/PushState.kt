@@ -15,11 +15,13 @@ enum class Delivery {
     UNKNOWN;
 
     companion object {
-        // mode is null before the first reply on this connection and empty when the server sent none
-        fun of(mode: String?, noPush: Boolean): Delivery = when {
+        // mode is null before the first reply on this connection and empty when the server sent none.
+        // fastClaims: the server lets this phone claim at an interval, which decides for a mode of a later server.
+        fun of(mode: String?, noPush: Boolean, fastClaims: Boolean): Delivery = when {
             mode == "push" -> PUSH
             mode == "poll" -> POLL
             mode == "none" -> NONE
+            !mode.isNullOrEmpty() && fastClaims -> POLL
             !noPush -> PUSH
             mode == "" -> OLD_SERVER
             else -> UNKNOWN
@@ -27,11 +29,17 @@ enum class Delivery {
     }
 }
 
-// What the app does with its sticky notification when the server decides on fast checks or on push
+// What the app does with its sticky notification when a config arrives
 enum class StickyChange { NONE, TURN_ON, TURN_OFF }
 
 object PushState {
-    fun delivery(context: Context): Delivery = Delivery.of(DeviceConfig.deliveryMode(context), noPush(context))
+    fun delivery(context: Context): Delivery = Delivery.of(
+        DeviceConfig.deliveryMode(context), noPush(context),
+        DeviceConfig.pullEnabled(context) && DeviceConfig.pollIntervalSeconds(context) > 0
+    )
+
+    /** No push, and no reply yet that says how messages reach this phone. */
+    fun waitsForFirstReply(context: Context): Boolean = noPush(context) && DeviceConfig.deliveryMode(context) == null
 
     fun playServicesStatus(context: Context): Int? =
         SharedPreferenceHelper.getSharedPreferenceInt(context, AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY, -1)
@@ -71,10 +79,13 @@ object PushState {
 
     // The user's own choice always stays: the switch is only turned on while it was never touched,
     // and only turned off again when the app turned it on
-    fun stickyChange(mode: String?, fastChecks: Boolean, switchTouched: Boolean, turnedOnByApp: Boolean): StickyChange = when {
-        mode == "poll" && fastChecks && !switchTouched -> StickyChange.TURN_ON
-        mode == "push" && turnedOnByApp -> StickyChange.TURN_OFF
-        else -> StickyChange.NONE
+    fun stickyChange(delivery: Delivery, hasInterval: Boolean, switchTouched: Boolean, turnedOnByApp: Boolean): StickyChange {
+        val needed = delivery == Delivery.POLL && hasInterval
+        return when {
+            needed && !switchTouched -> StickyChange.TURN_ON
+            !needed && turnedOnByApp -> StickyChange.TURN_OFF
+            else -> StickyChange.NONE
+        }
     }
 
     /** Called with each stored server config. Fast checks run in the sticky service. */
@@ -82,19 +93,17 @@ object PushState {
         if (!KeepAlive.AVAILABLE) return
         val prefs = SharedPreferenceHelper.preferences(context)
         val change = stickyChange(
-            config.deliveryMode, config.pollIntervalSeconds != null,
+            Delivery.of(config.deliveryMode.orEmpty(), noPush(context), config.pullEnabled && config.pollIntervalSeconds != null),
+            config.pollIntervalSeconds != null,
             switchTouched = prefs.contains(AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY),
             turnedOnByApp = prefs.getBoolean(AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY, false),
         )
         when (change) {
             StickyChange.NONE -> Unit
-            StickyChange.TURN_ON -> {
-                prefs.edit()
-                    .putBoolean(AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, true)
-                    .putBoolean(AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY, true)
-                    .apply()
-                if (HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) KeepAlive.start(context)
-            }
+            StickyChange.TURN_ON -> prefs.edit()
+                .putBoolean(AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, true)
+                .putBoolean(AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY, true)
+                .apply()
             StickyChange.TURN_OFF -> {
                 // Removed, not false: the user still has not touched the switch
                 prefs.edit()
@@ -104,6 +113,7 @@ object PushState {
                 KeepAlive.stop(context)
             }
         }
+        if (HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) KeepAlive.restartForPolling(context)
     }
 
     /** The user moved the sticky notification switch, so the app never moves it again. */

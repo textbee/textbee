@@ -46,6 +46,7 @@ object PullClient {
     private var pollFailing = false
 
     // One lock for all claims, so a later claim extends it
+    @Volatile
     private var sendHold: PowerManager.WakeLock? = null
 
     // How many messages fit in the window. aheadMs is the sending work
@@ -78,11 +79,32 @@ object PullClient {
     // value of an older build, which counts.
     fun storedUntil(untilMs: Long, setAtMs: Long, nowMs: Long): Long = if (nowMs < setAtMs) 0L else untilMs
 
-    // How long the CPU must stay awake until the last claimed send ran. The first send is expedited
-    // and needs no help.
+    // How long the CPU must stay awake until the last claimed send ran. A send that is due at once
+    // is expedited and needs no help, and one that comes after the longest hold gets none.
     fun sendHoldMs(enqueued: Int, queuedAheadMs: Long, gapMs: Long): Long {
         val lastDueMs = queuedAheadMs - gapMs
-        return if (enqueued == 0 || lastDueMs <= 0) 0L else minOf(lastDueMs + SEND_HOLD_MARGIN_MS, MAX_SEND_HOLD_MS)
+        if (enqueued == 0 || lastDueMs <= 0) return 0L
+        val firstDueMs = lastDueMs - (enqueued - 1) * gapMs
+        val nextDueMs = if (firstDueMs > 0) firstDueMs else gapMs
+        return if (nextDueMs > MAX_SEND_HOLD_MS) 0L else minOf(lastDueMs + SEND_HOLD_MARGIN_MS, MAX_SEND_HOLD_MS)
+    }
+
+    // The id of the next claim, null for a new one. kept: it was already used again for a message
+    // that could not be queued.
+    data class ClaimId(val id: String?, val kept: Boolean = false)
+
+    enum class ClaimEnd {
+        // Ask for the same messages again
+        NO_REPLY,
+        HANDLED,
+        NOT_ALL_QUEUED,
+    }
+
+    // Kept only once, so one message that can never be queued does not hold up all later ones
+    fun nextClaimId(used: ClaimId, end: ClaimEnd): ClaimId = when {
+        end == ClaimEnd.NO_REPLY -> used
+        end == ClaimEnd.NOT_ALL_QUEUED && !used.kept -> used.copy(kept = true)
+        else -> ClaimId(null)
     }
 
     // A claim reply without a config object leaves the stored config as it is
@@ -145,16 +167,24 @@ object PullClient {
         return plan(
             reason, now,
             getLong(context, AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY),
-            storedUntil(
-                getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY),
-                getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY), now
-            ),
+            nextClaimMs(context, now),
             SharedPreferenceHelper.getSharedPreferenceBoolean(
                 context, AppConstants.SHARED_PREFS_PULL_MORE_KEY, false
             ),
             aheadMs(context, now), sendGapMs(context),
             DeviceConfig.claimMinGapSeconds(context) * 1000L,
         )
+    }
+
+    private fun nextClaimMs(context: Context, now: Long): Long = storedUntil(
+        getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY),
+        getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY), now
+    )
+
+    /** How long the server asked to wait, from now. A longer time than allowed is a clock change. */
+    fun nextClaimInMs(context: Context): Long {
+        val now = System.currentTimeMillis()
+        return (nextClaimMs(context, now) - now).takeIf { it in 0..MAX_RETRY_AFTER_MS } ?: 0L
     }
 
     // The send queue timeline, or this client's own booking when that is
@@ -180,10 +210,11 @@ object PullClient {
 
         val usedApiKey = apiKey(context)
         val usedDeviceId = deviceId(context)
+        val claimId = claimId(context)
         val response = try {
             val call = ApiManager.getApiService().claimMessages(
                 usedDeviceId, usedApiKey,
-                ClaimMessagesInputDTO(limit, reason, InstallId.get(context), claimId(context))
+                ClaimMessagesInputDTO(limit, reason, InstallId.get(context), claimId.id.orEmpty())
             )
             call.timeout().timeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             call.execute()
@@ -193,7 +224,7 @@ object PullClient {
             setMore(context, false)
             Log.w(TAG, "Claim ($reason) failed: ${e.message}")
             // Asking again for a reply that cannot be read would hold up every later message
-            if (e !is IOException) SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY)
+            endClaim(context, claimId, if (e is IOException) ClaimEnd.NO_REPLY else ClaimEnd.HANDLED)
             logFailure(context, reason, if (e is IOException) "network" else e.javaClass.simpleName)
             return
         }
@@ -225,6 +256,7 @@ object PullClient {
         val messages = body?.data.orEmpty()
         val aheadBefore = aheadMs(context, receivedAt)
         var enqueued = 0
+        var allQueued = true
         for (payload in messages) {
             val smsId = payload.smsId ?: continue
             val message = payload.message ?: continue
@@ -233,10 +265,12 @@ object PullClient {
                     // Only a queued message takes send time
                     if (SmsSendWorker.enqueue(
                             context, recipient, message, smsId, payload.smsBatchId,
-                            payload.simSubscriptionId, payload.simSlotIndex, receivedAt, usedDeviceId
+                            payload.simSubscriptionId, payload.simSlotIndex, receivedAt, usedDeviceId,
+                            onNotQueued = { allQueued = false }
                         )
                     ) enqueued++
                 } catch (e: Exception) {
+                    allQueued = false
                     TextbeeUtils.logException(e, "Could not queue a claimed message")
                 }
             }
@@ -247,7 +281,7 @@ object PullClient {
             DeviceLog.log(context, "claim_dropped", "$reason: other connection")
             return
         }
-        SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY)
+        endClaim(context, claimId, if (allQueued) ClaimEnd.HANDLED else ClaimEnd.NOT_ALL_QUEUED)
         if (enqueued > 0) {
             setLong(
                 context, AppConstants.SHARED_PREFS_PULL_BOOKED_UNTIL_MS_KEY,
@@ -263,6 +297,7 @@ object PullClient {
         if (readsConfig(body?.config)) {
             DeviceConfig.read(context, body?.config)
             NoticeNotifier.maybeNotify(context)
+            HeartbeatManager.scheduleIfNetworkChanged(context)
         }
 
         Log.d(TAG, "Claim ($reason): ${messages.size} messages, $enqueued sends enqueued")
@@ -270,14 +305,26 @@ object PullClient {
         if (reason != POLL || messages.isNotEmpty()) DeviceLog.log(context, "claim", "$reason: ${messages.size} message(s)")
     }
 
-    // The same id until its reply is handled, also after the process died, so the server can answer again
-    private fun claimId(context: Context): String {
-        val key = AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY
-        val stored = SharedPreferenceHelper.getSharedPreferenceString(context, key, null)
-        if (!stored.isNullOrEmpty()) return stored
-        return UUID.randomUUID().toString().also {
-            SharedPreferenceHelper.preferences(context).edit().putString(key, it).commit()
+    // Saved before the call, so the same id is used again after the process died
+    private fun claimId(context: Context): ClaimId {
+        val stored = SharedPreferenceHelper.getSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY, null
+        )
+        if (!stored.isNullOrEmpty()) {
+            return ClaimId(stored, SharedPreferenceHelper.getSharedPreferenceBoolean(
+                context, AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEPT_KEY, false
+            ))
         }
+        return ClaimId(UUID.randomUUID().toString()).also { save(context, it) }
+    }
+
+    private fun endClaim(context: Context, used: ClaimId, end: ClaimEnd) = save(context, nextClaimId(used, end))
+
+    private fun save(context: Context, claimId: ClaimId) {
+        SharedPreferenceHelper.preferences(context).edit()
+            .putString(AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY, claimId.id)
+            .putBoolean(AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEPT_KEY, claimId.kept)
+            .commit()
     }
 
     private fun logFailure(context: Context, reason: String, detail: String) {
@@ -302,7 +349,10 @@ object PullClient {
         }
     }
 
-    fun acquireWakeLock(context: Context, tag: String, timeoutMs: Long): PowerManager.WakeLock? = try {
+    /** Nothing more is sent, for example after a disconnect. */
+    fun releaseSendHold() = release(sendHold)
+
+    private fun acquireWakeLock(context: Context, tag: String, timeoutMs: Long): PowerManager.WakeLock? = try {
         (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)
             ?.apply {
@@ -314,7 +364,7 @@ object PullClient {
         null
     }
 
-    fun release(wakeLock: PowerManager.WakeLock?) {
+    private fun release(wakeLock: PowerManager.WakeLock?) {
         try {
             if (wakeLock?.isHeld == true) wakeLock.release()
         } catch (e: Exception) {

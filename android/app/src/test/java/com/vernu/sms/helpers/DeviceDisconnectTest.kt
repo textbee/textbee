@@ -48,6 +48,8 @@ class DeviceDisconnectTest {
             AppConstants.SHARED_PREFS_NO_PUSH_KEY,
             AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY,
             AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY,
+            AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEPT_KEY,
+            AppConstants.SHARED_PREFS_APPLIED_ANY_NETWORK_KEY,
             AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY,
             AppConstants.SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY,
         ).forEach { assertTrue(it, it in cleared) }

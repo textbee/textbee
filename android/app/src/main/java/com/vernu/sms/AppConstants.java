@@ -57,6 +57,8 @@ public class AppConstants {
     public static final String SHARED_PREFS_NOTICE_NOTIFIED_IDS_KEY = "NOTICE_NOTIFIED_IDS";
     // The period the periodic job was last enqueued with
     public static final String SHARED_PREFS_APPLIED_PERIOD_MINUTES_KEY = "APPLIED_PERIOD_MINUTES";
+    // True when it was enqueued to run on any network, also one Android did not check
+    public static final String SHARED_PREFS_APPLIED_ANY_NETWORK_KEY = "APPLIED_ANY_NETWORK";
 
     // Send pacing without sleeping inside a worker
     public static final String SHARED_PREFS_NEXT_SEND_SLOT_MS_KEY = "NEXT_SEND_SLOT_MS";
@@ -82,6 +84,8 @@ public class AppConstants {
     public static final String SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY = "CONFIG_DELIVERY_MODE";
     // The id of a claim until its reply is handled, so a lost reply can be asked for again
     public static final String SHARED_PREFS_PULL_CLAIM_ID_KEY = "PULL_CLAIM_ID";
+    // True when the id was kept once for a message that could not be queued
+    public static final String SHARED_PREFS_PULL_CLAIM_ID_KEPT_KEY = "PULL_CLAIM_ID_KEPT";
     // When the two times below were written; they count only while the clock is not earlier
     public static final String SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY = "PULL_NEXT_CLAIM_SET_AT_MS";
     public static final String SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY = "PULL_BOOKED_SET_AT_MS";

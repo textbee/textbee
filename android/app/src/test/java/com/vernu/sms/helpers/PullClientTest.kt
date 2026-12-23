@@ -104,7 +104,28 @@ class PullClientTest {
         assertEquals("no gap", 0L, PullClient.sendHoldMs(25, 0, 0))
         // 25 sends: the last one starts after 24 gaps
         assertEquals(24 * gap + PullClient.SEND_HOLD_MARGIN_MS, PullClient.sendHoldMs(25, 25 * gap, gap))
-        assertEquals(PullClient.MAX_SEND_HOLD_MS, PullClient.sendHoldMs(2, 2 * 3_600_000L, 3_600_000L))
+        // The next send comes only after an hour, so holding the CPU would not help it
+        assertEquals("long gap", 0L, PullClient.sendHoldMs(2, 2 * 3_600_000L, 3_600_000L))
+        assertEquals("behind a long queue", 0L, PullClient.sendHoldMs(1, PullClient.MAX_SEND_HOLD_MS + 2 * gap, gap))
+        assertEquals("some are late", PullClient.MAX_SEND_HOLD_MS, PullClient.sendHoldMs(25, 25 * 60_000L, 60_000L))
+    }
+
+    @Test
+    fun aClaimIdLastsUntilItsReplyIsHandled() {
+        val used = PullClient.ClaimId("a")
+        assertEquals(used, PullClient.nextClaimId(used, PullClient.ClaimEnd.NO_REPLY))
+        assertEquals("a new id", PullClient.ClaimId(null), PullClient.nextClaimId(used, PullClient.ClaimEnd.HANDLED))
+    }
+
+    @Test
+    fun aMessageThatWasNotQueuedIsAskedForOnceMore() {
+        val notQueued = PullClient.ClaimEnd.NOT_ALL_QUEUED
+        val again = PullClient.nextClaimId(PullClient.ClaimId("a"), notQueued)
+        assertEquals(PullClient.ClaimId("a", kept = true), again)
+        // A lost reply in between does not start the count again
+        val afterLoss = PullClient.nextClaimId(again, PullClient.ClaimEnd.NO_REPLY)
+        assertEquals(again, afterLoss)
+        assertEquals(PullClient.ClaimId(null), PullClient.nextClaimId(afterLoss, notQueued))
     }
 
     private fun plan(

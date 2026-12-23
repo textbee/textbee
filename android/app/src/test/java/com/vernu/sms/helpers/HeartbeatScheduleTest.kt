@@ -1,6 +1,7 @@
 package com.vernu.sms.helpers
 
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import com.vernu.sms.workers.HeartbeatWorker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,13 +84,35 @@ class HeartbeatScheduleTest {
     }
 
     @Test
-    fun aDirectHeartbeatWaitsForTheNormalOne() {
-        val minute = 60_000L
-        val now = 10_000_000_000L
-        assertTrue("never sent", HeartbeatManager.directDue(null, now, 30))
-        assertFalse(HeartbeatManager.directDue(now - 31 * minute, now, 30))
-        assertTrue(HeartbeatManager.directDue(now - 36 * minute, now, 30))
-        assertFalse(HeartbeatManager.directDue(now - 36 * minute, now, 60))
-        assertTrue("clock set back", HeartbeatManager.directDue(now + minute, now, 30))
+    fun aChangedNetworkReplacesTheJobOnce() {
+        assertEquals(
+            ScheduleDecision(ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, 30, 30),
+            HeartbeatManager.scheduleDecision(30, 30, afterRun = true, networkChanged = true),
+        )
+        assertEquals(
+            ScheduleDecision(ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, 30, 0),
+            HeartbeatManager.scheduleDecision(30, 30, afterRun = false, networkChanged = true),
+        )
+        assertEquals(
+            ScheduleDecision(ExistingPeriodicWorkPolicy.KEEP, 30, 0),
+            HeartbeatManager.scheduleDecision(30, 30, afterRun = true, networkChanged = false),
+        )
+    }
+
+    @Test
+    fun onlyPushPhonesWaitForACheckedNetwork() {
+        for (delivery in Delivery.values()) {
+            val expected = if (delivery == Delivery.PUSH) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED
+            assertEquals("$delivery", expected, JobNetwork.typeFor(delivery))
+        }
+    }
+
+    @Test
+    fun onlyTheFirstHeartbeatWithoutPushIsRetried() {
+        assertTrue(HeartbeatWorker.retriesFirst(oneShot = true, ok = false, waitsForFirstReply = true, runAttemptCount = 0))
+        assertFalse("sent", HeartbeatWorker.retriesFirst(true, true, true, 0))
+        assertFalse("periodic", HeartbeatWorker.retriesFirst(false, false, true, 0))
+        assertFalse("push, or already answered", HeartbeatWorker.retriesFirst(true, false, false, 0))
+        assertFalse("too many", HeartbeatWorker.retriesFirst(true, false, true, HeartbeatWorker.MAX_FIRST_TRIES - 1))
     }
 }

@@ -4,7 +4,9 @@ package com.vernu.sms.workers
 object WorkerRetryPolicy {
     const val MAX_ATTEMPTS = 26
 
-    fun shouldRetry(responseCode: Int?, runAttemptCount: Int): Boolean {
+    // Without any network a run is no attempt, so it never ends the job
+    fun shouldRetry(responseCode: Int?, runAttemptCount: Int, offline: Boolean = false): Boolean {
+        if (responseCode == null && offline) return true
         if (runAttemptCount + 1 >= MAX_ATTEMPTS) return false
         if (responseCode == null) return true
         return responseCode == 408 || responseCode == 429 || responseCode >= 500

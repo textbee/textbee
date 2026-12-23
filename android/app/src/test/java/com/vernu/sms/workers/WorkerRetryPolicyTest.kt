@@ -25,6 +25,14 @@ class WorkerRetryPolicyTest {
     }
 
     @Test
+    fun runsWithoutANetworkNeverEndTheJob() {
+        val spent = WorkerRetryPolicy.MAX_ATTEMPTS + 100
+        assertTrue(WorkerRetryPolicy.shouldRetry(null, spent, offline = true))
+        assertFalse(WorkerRetryPolicy.shouldRetry(null, spent, offline = false))
+        assertFalse(WorkerRetryPolicy.shouldRetry(400, 0, offline = true))
+    }
+
+    @Test
     fun stopsAfterMaxAttempts() {
         val lastAllowedRetry = WorkerRetryPolicy.MAX_ATTEMPTS - 2
         assertTrue(WorkerRetryPolicy.shouldRetry(500, lastAllowedRetry))

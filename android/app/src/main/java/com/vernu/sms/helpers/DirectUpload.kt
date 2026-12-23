@@ -269,18 +269,15 @@ object DirectUpload {
             uploader ?: create(context.applicationContext).also { uploader = it }
         }
 
-    private fun create(
-        appContext: Context, network: AndroidNetworkCheck = AndroidNetworkCheck(appContext),
-    ): DirectUploader = DirectUploader(
+    private fun create(appContext: Context): DirectUploader = DirectUploader(
         jobs = WorkJobQueue(appContext),
         transport = ApiTransport(appContext),
         clock = UploadClock { SystemClock.elapsedRealtime() },
-        network = network,
+        network = AndroidNetworkCheck(appContext),
         pool = ThreadPoolExecutor(
             POOL_THREADS, POOL_THREADS, 30L, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(POOL_QUEUE)
         ).apply { allowCoreThreadTimeOut(true) },
-        // The queued job waits for a validated network, which can never come where Google is blocked
-        enabled = { DeviceConfig.directUploadEnabled(appContext) || (polls(appContext) && !network.isValidated()) },
+        enabled = { DeviceConfig.directUploadEnabled(appContext) },
         events = UploadEvents { event, detail, smsId -> DeviceLog.log(appContext, event, detail, smsId) },
         onError = { Log.w(TAG, "Direct upload task failed, the queued job will upload", it) },
         retryDelayMs = { DeviceConfig.directUploadRetryDelaySeconds(appContext) * 1000L },
@@ -288,8 +285,6 @@ object DirectUpload {
             SharedPreferenceHelper.getSharedPreferenceString(appContext, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, "")
         },
     )
-
-    private fun polls(context: Context): Boolean = PushState.delivery(context) == Delivery.POLL
 
     private class WorkJobQueue(private val context: Context) : UploadJobQueue {
         override fun enqueue(upload: Upload, startDelayMs: Long, directTried: Boolean): UUID =
@@ -323,19 +318,14 @@ object DirectUpload {
     }
 
     private class AndroidNetworkCheck(private val context: Context) : NetworkCheck {
-        // A phone in poll tries any network with internet, checked by Android or not
-        override fun hasValidatedInternet(): Boolean = hasInternet(needValidated = !polls(context))
-
-        fun isValidated(): Boolean = hasInternet(needValidated = true)
-
-        private fun hasInternet(needValidated: Boolean): Boolean {
+        override fun hasValidatedInternet(): Boolean {
             return try {
                 val cm: ConnectivityManager = context.getSystemService(ConnectivityManager::class.java)
                     ?: return false
                 val network = cm.activeNetwork ?: return false
                 val caps = cm.getNetworkCapabilities(network) ?: return false
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    (!needValidated || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             } catch (e: SecurityException) {
                 // The check is only a shortcut. Try the call; the queued job covers a failure.
                 true
