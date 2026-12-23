@@ -2280,6 +2280,11 @@
             "description": "How messages reach this device. push: textbee pushes each message to the device. poll: the device has no push connection, so it asks textbee for its messages, and sending can take longer. none: the device has no push connection and cannot ask, so sends to it fail. Update the textbee app on the device and open it to fix that.",
             "example": "push"
           },
+          "latestAppVersionCode": {
+            "type": "number",
+            "description": "Version code of the latest textbee app for this device. Returned by the device list only, for a device with deliveryMode poll.",
+            "example": 27
+          },
           "offlineAlertsEnabled": {
             "type": "boolean",
             "description": "Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts."

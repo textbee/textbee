@@ -1188,6 +1188,15 @@ export class DeviceDTO {
   deliveryMode?: DeliveryMode
 
   @ApiProperty({
+    type: Number,
+    required: false,
+    description:
+      'Version code of the latest textbee app for this device. Returned by the device list only, for a device with deliveryMode poll.',
+    example: 27,
+  })
+  latestAppVersionCode?: number
+
+  @ApiProperty({
     type: Boolean,
     required: false,
     description:

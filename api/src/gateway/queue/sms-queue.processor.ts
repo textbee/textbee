@@ -25,6 +25,7 @@ import { SmsBatchStatusService } from '../sms-batch-status.service'
 import {
   FCM_SEND_TIMEOUT_ERROR_CODE,
   FcmSendTimeoutError,
+  SEND_JOB_TIMEOUT_MS,
   withSendTimeout,
 } from './send-timeout'
 import { RECOVERY_MIN_VERSION_CODE } from '../device-config'
@@ -50,7 +51,11 @@ import {
   releaseDispatchUpdate,
   resolveSendDelaySeconds,
 } from './dispatch-pacing'
-import { BulkWaveControl } from '../bulk-jobs/bulk-wave-control'
+import {
+  BulkWaveControl,
+  MAX_WAVE_RETRY_MS,
+  WAVE_RETRY_MS,
+} from '../bulk-jobs/bulk-wave-control'
 import { PARKED, UNPARK_RUN, UNSENT, WAVE_RUN } from '../bulk-jobs/bulk-sms-state'
 
 function getFcmErrorCode(error: { code?: string; message?: string } | null): string {
@@ -580,12 +585,50 @@ export class SmsQueueProcessor {
     try {
       await this.deviceModel.updateOne({ _id: device._id }, mark, { timestamps: false })
       await this.smsModel.updateMany(filter, update)
+      if (job.data.bulkJobId) await this.bulkWaves?.parkLeftIfPaused(job.data as any)
+    } catch (error) {
+      // Nothing was pushed, and a repeat changes only rows this run missed
+      this.logger.warn(`Messages of job ${job.id} not left for a claim: ${error?.message}`)
+      const again = await this.retryLeaving(job).catch(() => false)
+      // No later run comes, so the messages must not wait for one
+      if (!again) {
+        await this.failRows(job, device, DISPATCH_FAILED_ERROR_CODE, error?.message ?? 'Unknown error')
+      }
     } finally {
       // The server plans no send time for them: the phone paces what it claims
       await this.releaseDeviceBacklog(job, device, fcmMessages.length)
       await this.batchStatus.refresh([smsBatchId])
     }
     return { successCount: 0, failureCount: 0, responses: [] }
+  }
+
+  // Later each time, for as long as a claim could still take the messages.
+  // Answers whether another run comes.
+  private async retryLeaving(job: Job<any>): Promise<boolean> {
+    const now = Date.now()
+    const tries = Number(job.data.leaveRetry ?? 0)
+    const since = Number(job.data.leaveRetrySince ?? now)
+    const delay = Math.min(WAVE_RETRY_MS * 2 ** tries, MAX_WAVE_RETRY_MS)
+    if (now + delay - since > RECOVERY_WINDOW_MS) return false
+    await job.queue.add(
+      'send-sms',
+      {
+        ...job.data,
+        // This run gave the reserved time back
+        inDeviceBacklog: false,
+        leaveRetry: tries + 1,
+        leaveRetrySince: since,
+      },
+      {
+        priority: 1,
+        attempts: 1,
+        delay,
+        timeout: SEND_JOB_TIMEOUT_MS,
+        removeOnComplete: { age: 24 * 3600 },
+        removeOnFail: { age: 72 * 3600 },
+      },
+    )
+    return true
   }
 
   private async leftForClaimIds(fcmMessages: any[]): Promise<Set<string>> {
@@ -600,7 +643,12 @@ export class SmsQueueProcessor {
   }
 
   // Neither a push nor a claim can bring these messages to the device
-  private async failUnreachable(job: Job<any>, device: any) {
+  private failUnreachable(job: Job<any>, device: any) {
+    return this.failRows(job, device, PUSH_UNAVAILABLE_ERROR_CODE, PUSH_UNAVAILABLE_MESSAGE)
+  }
+
+  // Fails the messages of a job that nothing has yet, with their webhooks
+  private async failRows(job: Job<any>, device: any, errorCode: string, errorMessage: string) {
     const { fcmMessages, smsBatchId } = job.data
     const ids = fcmMessages.map(smsIdOf).filter(Boolean)
     const failedAt = new Date()
@@ -610,11 +658,11 @@ export class SmsQueueProcessor {
         literalSetStage({
           status: 'failed',
           failedAt,
-          errorCode: PUSH_UNAVAILABLE_ERROR_CODE,
-          errorMessage: PUSH_UNAVAILABLE_MESSAGE,
+          errorCode,
+          errorMessage,
         }),
         errorHistoryAppend(
-          { code: PUSH_UNAVAILABLE_ERROR_CODE, message: PUSH_UNAVAILABLE_MESSAGE, source: 'server' },
+          { code: errorCode, message: errorMessage, source: 'server' },
           failedAt,
         ),
       ].filter(Boolean),

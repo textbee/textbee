@@ -174,7 +174,7 @@ import {
 } from './part-report'
 import { presentSmsBatch } from './sms-batch-response'
 import { insertSkippingDuplicates } from './bulk-jobs/insert-new'
-import { PARKED, UNSENT, WAVE_RUN } from './bulk-jobs/bulk-sms-state'
+import { PARKED, UNSENT, WAVE_RUN, parkLeftUpdate } from './bulk-jobs/bulk-sms-state'
 import { BulkJob } from './bulk-jobs/schemas/bulk-job.schema'
 
 export type BulkJobQueueInput = {
@@ -668,6 +668,10 @@ export class GatewayService {
         turnedOffByAccount(device) && {
           disconnectedAt: device.turnedOffAt ?? null,
         }),
+      // Tells an owner whether an update would make sending faster
+      ...(deliveryMode(device) === 'poll' && {
+        latestAppVersionCode: deviceConfigFor(device).latestVersionCode,
+      }),
     }))
   }
 
@@ -1345,12 +1349,11 @@ export class GatewayService {
     filter: Record<string, unknown>,
     errorMessage: string,
     errorCode = DISPATCH_FAILED_ERROR_CODE,
-    status = 'pending',
   ): Promise<void> {
     try {
       const failedAt = new Date()
       await this.smsModel.updateMany(
-        { ...filter, status } as any,
+        { ...filter, status: 'pending' } as any,
         [
           literalSetStage({
             status: 'failed',
@@ -1371,7 +1374,7 @@ export class GatewayService {
   }
 
   // A direct send to a device no push and no claim can reach fails at once
-  private async refuseUnreachable(smsBatchId: Types.ObjectId): Promise<never> {
+  private async failUnreachable(smsBatchId: Types.ObjectId): Promise<void> {
     await this.failUnsentMessages(
       { smsBatch: smsBatchId },
       PUSH_UNAVAILABLE_MESSAGE,
@@ -1383,14 +1386,6 @@ export class GatewayService {
       }),
     )
     await this.batchStatus.refresh([smsBatchId])
-    throw new HttpException(
-      {
-        success: false,
-        error: PUSH_UNAVAILABLE_MESSAGE,
-        errorCode: PUSH_UNAVAILABLE_ERROR_CODE,
-      },
-      HttpStatus.BAD_REQUEST,
-    )
   }
 
   // A direct send to a device in poll mode: its next claim takes the messages
@@ -1979,7 +1974,15 @@ export class GatewayService {
 
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     if (!skipped && deviceIsUnreachable(device)) {
-      return this.refuseUnreachable(smsBatch._id)
+      await this.failUnreachable(smsBatch._id)
+      throw new HttpException(
+        {
+          success: false,
+          error: PUSH_UNAVAILABLE_MESSAGE,
+          errorCode: PUSH_UNAVAILABLE_ERROR_CODE,
+        },
+        HttpStatus.BAD_REQUEST,
+      )
     }
 
     let pushed = false
@@ -2312,14 +2315,43 @@ export class GatewayService {
     const fcmResponses: BatchResponse[] = []
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     if (!skipped && deviceIsUnreachable(device)) {
-      return this.refuseUnreachable(smsBatch._id)
+      await this.failUnreachable(smsBatch._id)
+      return {
+        success: false,
+        successCount: 0,
+        failureCount: fcmMessages.length,
+        fcmResponses: fcmMessages.map(() => ({
+          successCount: 0,
+          failureCount: 1,
+          responses: [
+            {
+              success: false,
+              error: { code: PUSH_UNAVAILABLE_ERROR_CODE, message: PUSH_UNAVAILABLE_MESSAGE },
+            },
+          ],
+        })),
+      }
     }
     if (!skipped && deliveryMode(device) === 'poll') {
-      return this.leaveMessagesForClaim(
-        device,
-        fcmMessagesWithDelays.map(({ smsId }) => smsId),
-        smsBatch._id,
-      )
+      try {
+        return await this.leaveMessagesForClaim(
+          device,
+          fcmMessagesWithDelays.map(({ smsId }) => smsId),
+          smsBatch._id,
+        )
+      } catch (e) {
+        await this.quietly('fail unsent messages', () =>
+          this.failUnsentMessages({ smsBatch: smsBatch._id }, e.message),
+        )
+        await this.quietly('record the sms batch error', () =>
+          this.smsBatchModel.findByIdAndUpdate(smsBatch._id, { $set: { error: e.message } }),
+        )
+        await this.batchStatus.refresh([smsBatch._id])
+        throw new HttpException(
+          { success: false, error: 'Failed to send SMS', additionalInfo: e },
+          HttpStatus.BAD_REQUEST,
+        )
+      }
     }
 
     if (skipped) {
@@ -3711,8 +3743,9 @@ export class GatewayService {
           filter = withoutHeld()
           continue
         }
-        if (await this.heldByBulkJob(sms, statuses)) {
-          await this.returnClaim(sms, now)
+        const hold = await this.heldByBulkJob(sms, statuses)
+        if (hold) {
+          await this.returnClaim(sms, now, hold === 'paused')
           held.push(sms.smsBatch)
           filter = withoutHeld()
           continue
@@ -3772,7 +3805,7 @@ export class GatewayService {
   private async heldByBulkJob(
     sms: any,
     statuses: Map<string, Promise<string | null>>,
-  ): Promise<boolean> {
+  ): Promise<string | false> {
     const jobId = sms.metadata?.bulkJob
     if (!jobId || !this.bulkJobModel) return false
     if (sms.metadata?.pushJob || sms.metadata?.bulkWaveRun) return false
@@ -3792,11 +3825,14 @@ export class GatewayService {
       )
     }
     const status = await statuses.get(key)
-    return status === null || HELD_BULK_STATUSES.includes(status)
+    if (status === null) return 'unread'
+    return HELD_BULK_STATUSES.includes(status) && status
   }
 
-  // Gives back a claim the phone never got, as the row was before it
-  private async returnClaim(sms: any, now: Date) {
+  // Gives back a claim the phone never got, as the row was before it. A message
+  // left for a claim is parked while its job is paused, as the pause does.
+  private async returnClaim(sms: any, now: Date, paused = false) {
+    const park = paused && sms.metadata?.transport === PULL_TRANSPORT
     const fields = {
       status: sms.status,
       dispatchedAt: sms.dispatchedAt,
@@ -3815,7 +3851,23 @@ export class GatewayService {
       if (value === undefined) $unset[field] = ''
       else $set[field] = value
     }
+    if (park) {
+      const parked = parkLeftUpdate(now.getTime())
+      for (const field of Object.keys(parked.$unset)) {
+        delete $set[field]
+        $unset[field] = ''
+      }
+      for (const field of Object.keys(parked.$set)) delete $unset[field]
+      Object.assign($set, parked.$set)
+    }
     try {
+      // The flag first, so a resume and the stall sweep look for the row
+      if (park) {
+        await this.bulkJobModel.updateOne(
+          { _id: sms.metadata.bulkJob },
+          { $set: { hasParked: true } },
+        )
+      }
       await this.smsModel.updateOne(
         { _id: sms._id, status: 'dispatched', 'metadata.recoveredAt': now },
         { $set, $unset },
@@ -4654,13 +4706,6 @@ export class GatewayService {
     const batchIds = await this.smsModel.distinct('smsBatch', { ...queued, status: 'pending' })
     // Without this they would wait for a device that no longer asks
     await this.failUnsentMessages(queued, 'Device disconnected')
-    // One left for a claim turns unknown while it waits, and could still be taken
-    await this.failUnsentMessages(
-      { ...queued, 'metadata.transport': PULL_TRANSPORT, 'metadata.handedTo': { $exists: false } },
-      'Device disconnected',
-      DISPATCH_FAILED_ERROR_CODE,
-      'unknown',
-    )
     if (batchIds.length > 0) await this.batchStatus.refresh(batchIds)
     this.userRollup.refreshQuietly(device.user as any)
     return true

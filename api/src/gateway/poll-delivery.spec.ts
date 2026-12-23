@@ -3,6 +3,7 @@ import * as firebaseAdmin from 'firebase-admin'
 import { NestedModel } from '../../test/nested-model'
 import { Row } from '../../test/in-memory-model'
 import { GatewayService } from './gateway.service'
+import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
 import { SmsQueueProcessor } from './queue/sms-queue.processor'
 import { decideStatusReport } from './status-report-decision'
 import { SmsStatusUpdateTask } from './tasks/sms-status-update.task'
@@ -1030,18 +1031,6 @@ describe('devices without push', () => {
   })
 
   describe('bulk jobs', () => {
-    it('holds messages of a paused job back from a claim, and gives them out after a resume', async () => {
-      const job = bulkJobs.seed({ status: 'running' })
-      const row = message({ metadata: { bulkJob: job._id } })
-      await run([row], { bulkJobId: String(job._id) })
-      job.status = 'paused'
-      expect((await claim()).ids).toEqual([])
-      expect(row.status).toBe('pending')
-      expect(device.sentSMSCount).toBe(0)
-      job.status = 'running'
-      expect((await claim()).ids).toEqual([String(row._id)])
-    })
-
     it('clears the parked state of a resumed message', async () => {
       const row = message({
         dispatchDueAt: new Date(Date.now() + 1000 * HOUR),
@@ -1050,6 +1039,156 @@ describe('devices without push', () => {
       await run([row], { bulkJobId: 'job' })
       expect(row.metadata).not.toHaveProperty('bulkParked')
       expect(row.dispatchDueAt.getTime()).toBeLessThanOrEqual(Date.now())
+    })
+  })
+
+  describe('a bulk job that is paused', () => {
+    let job: Row
+    let waves: BulkWaveControl
+    const wave = (row: Row) =>
+      run([row], { bulkJobId: String(job._id), smsBatchId: String(row.smsBatch) })
+    const later = (row: Row, hours: number) => {
+      const at = new Date(Date.now() - hours * HOUR)
+      for (const field of ['requestedAt', 'dispatchDueAt']) {
+        if (row[field] && row[field] < new Date(Date.now() + HOUR)) row[field] = at
+      }
+      if (row.metadata.claimableAt) row.metadata.claimableAt = at
+    }
+
+    beforeEach(() => {
+      job = bulkJobs.seed({ status: 'running' })
+      waves = new BulkWaveControl(
+        bulkJobs as any,
+        sms as any,
+        { add: jest.fn() } as any,
+        batchStatus as any,
+        { add: jest.fn() } as any,
+      )
+      processor = new SmsQueueProcessor(
+        devices as any,
+        sms as any,
+        webhooks as any,
+        users as any,
+        batchStatus as any,
+        waves,
+      )
+    })
+
+    it('loses no message in a pause of a week, and sends them once after it', async () => {
+      const row = message({ metadata: { bulkJob: job._id } })
+      await wave(row)
+      job.status = 'paused'
+      await waves.parkLeft(job._id, row.smsBatch)
+      expect(row).toMatchObject({ status: 'pending', metadata: { bulkParked: true } })
+      expect(job.hasParked).toBe(true)
+      later(row, 168)
+      await sweep.handlePendingSmsTimeout()
+      expect((await claim()).ids).toEqual([])
+      expect(row.status).toBe('pending')
+
+      // The resume queues it again
+      job.status = 'running'
+      await wave(row)
+      expect((await claim()).ids).toEqual([String(row._id)])
+      expect((await claim()).ids).toEqual([])
+    })
+
+    it('pushes a parked message after the resume when push is back', async () => {
+      process.env.RECOVERABLE_PUSH_FAILURES_ENABLED = 'true'
+      const row = message({ metadata: { bulkJob: job._id } })
+      await wave(row)
+      job.status = 'paused'
+      await waves.parkLeft(job._id, row.smsBatch)
+      job.status = 'running'
+      device.fcmToken = 'token'
+      await wave(row)
+      expect(sendEach).toHaveBeenCalledTimes(1)
+      expect(row.status).toBe('dispatched')
+    })
+
+    it('parks a message a claim meets, when the pause missed it', async () => {
+      const row = message({ metadata: { bulkJob: job._id } })
+      await wave(row)
+      job.status = 'paused'
+      expect((await claim()).ids).toEqual([])
+      expect(row).toMatchObject({ status: 'pending', metadata: { bulkParked: true } })
+      expect(row.metadata).not.toHaveProperty('claimableAt')
+      expect(row.metadata).not.toHaveProperty('handedTo')
+      expect(job.hasParked).toBe(true)
+    })
+
+    it('parks the messages of a wave that ran into the pause', async () => {
+      const row = message({ metadata: { bulkJob: job._id } })
+      jest.spyOn(waves, 'apply').mockImplementation(async () => {
+        job.status = 'paused'
+        return 'send'
+      })
+      await wave(row)
+      expect(row.metadata).toMatchObject({ bulkParked: true })
+    })
+
+    it('cancels the messages the device did not take yet', async () => {
+      const [taken, waiting] = [message(), message()]
+      await wave(taken)
+      await claim()
+      await wave(waiting)
+      expect(await waves.cancelRows({ device: device._id }, new Date())).toBe(1)
+      expect(waiting.status).toBe('cancelled')
+      expect((await claim()).ids).toEqual([])
+    })
+  })
+
+  describe('an error while messages are left for a claim', () => {
+    const failing = () =>
+      jest.spyOn(sms, 'updateMany').mockImplementationOnce(() => {
+        throw new Error('down')
+      })
+    const runWith = (row: Row, add: jest.Mock) =>
+      processor.handleSendSms({
+        id: 1,
+        queue: { add },
+        data: {
+          deviceId: String(device._id),
+          smsBatchId: String(row.smsBatch),
+          fcmMessages: [{ data: { smsData: JSON.stringify({ smsId: String(row._id) }) } }],
+          inDeviceBacklog: true,
+        },
+      } as any)
+
+    it('runs the job again later, and then the device gets them', async () => {
+      const row = message()
+      const add = jest.fn()
+      failing()
+      await runWith(row, add)
+      const [name, data, options] = add.mock.calls[0]
+      expect(name).toBe('send-sms')
+      expect(data).toMatchObject({ leaveRetry: 1, inDeviceBacklog: false })
+      expect(options.delay).toBe(60_000)
+      await processor.handleSendSms({ id: 2, queue: { add }, data } as any)
+      expect(add).toHaveBeenCalledTimes(1)
+      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
+    it('fails them when no later run can be queued', async () => {
+      const row = message()
+      failing()
+      await runWith(row, jest.fn().mockRejectedValue(new Error('no queue')))
+      expect(row).toMatchObject({ status: 'failed', errorCode: 'DISPATCH_FAILED' })
+      expect(webhooks.deliverNotification).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['sendSMS', 'sendBulkSMS'] as const)('fails a direct %s with a 400', async (send) => {
+      jest.spyOn(gateway as any, 'getRecipientsPreview').mockReturnValue('')
+      failing()
+      const recipients = ['+15555550123']
+      await expect(
+        gateway[send](String(device._id), {
+          message: 'a',
+          recipients,
+          messages: [{ message: 'b', recipients }],
+        } as any),
+      ).rejects.toMatchObject({ status: 400, response: { error: 'Failed to send SMS' } })
+      expect(sms.rows.map((row) => row.status)).toEqual(['failed'])
     })
   })
 
@@ -1075,26 +1214,21 @@ describe('devices without push', () => {
       expect(device.sentSMSCount).toBe(4)
     })
 
-    it('answers 400 with the reason when nothing can reach the device', async () => {
+    it('fails at once with the reason when nothing can reach the device', async () => {
       device.pullInfo = undefined
-      const sends = [
-        () =>
-          gateway.sendSMS(String(device._id), {
-            message: 'a',
-            recipients,
-          } as any),
-        () =>
-          gateway.sendBulkSMS(String(device._id), {
-            messageTemplate: 'b',
-            messages: [{ message: 'b', recipients }],
-          } as any),
-      ]
-      for (const send of sends) {
-        await expect(send()).rejects.toMatchObject({
-          status: 400,
-          response: { errorCode: 'PUSH_UNAVAILABLE' },
-        })
-      }
+      await expect(
+        gateway.sendSMS(String(device._id), { message: 'a', recipients } as any),
+      ).rejects.toMatchObject({
+        status: 400,
+        response: { errorCode: 'PUSH_UNAVAILABLE' },
+      })
+      // A bulk send answers as it does when every push fails
+      const many = await gateway.sendBulkSMS(String(device._id), {
+        messageTemplate: 'b',
+        messages: [{ message: 'b', recipients }],
+      } as any)
+      expect(many).toMatchObject({ success: false, successCount: 0, failureCount: 2 })
+      expect(many.fcmResponses).toHaveLength(2)
       expect(sms.rows.map((row) => row.errorCode)).toEqual(
         Array(4).fill('PUSH_UNAVAILABLE'),
       )
@@ -1108,16 +1242,33 @@ describe('devices without push', () => {
       row.metadata.claimableAt = at
     }
 
-    it('gets the time of a pushed message before the status turns unknown', async () => {
+    it('keeps the message pending for as long as it can be claimed', async () => {
+      const row = message()
+      const batch = batches.seed({ _id: row.smsBatch, status: 'processing' })
+      await run([row])
+      for (const hours of [3, 71]) {
+        age(row, hours)
+        batch.createdAt = row.requestedAt
+        await sweep.handlePendingSmsTimeout()
+        expect(row.status).toBe('pending')
+        expect(batch.status).toBe('processing')
+      }
+      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
+    it('looks at no message older than 8 days in the final sweep', async () => {
       const row = message()
       await run([row])
-      age(row, 1)
+      age(row, 9 * 24)
       await sweep.handlePendingSmsTimeout()
       expect(row.status).toBe('pending')
-      age(row, 3)
-      await sweep.handlePendingSmsTimeout()
-      expect(row.status).toBe('unknown')
-      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
+    it('makes a message pending again that the sweep gave up on before its turn', async () => {
+      const row = message({ status: 'unknown', errorMessage: 'timeout' })
+      await run([row])
+      expect(row.status).toBe('pending')
+      expect(row).not.toHaveProperty('errorMessage')
     })
 
     it('fails the message after 73 hours, also with the switch for rejected pushes off', async () => {
@@ -1187,8 +1338,7 @@ describe('devices without push', () => {
     it('loses its waiting messages when the device is disconnected', async () => {
       const row = message()
       await run([row])
-      row.status = 'unknown'
-      device.ownerInstallId = INSTALL
+      batchStatus.refresh.mockClear()
       await gateway.disconnectDevice(String(device._id), undefined, {
         installId: INSTALL,
       })
@@ -1196,6 +1346,7 @@ describe('devices without push', () => {
         status: 'failed',
         errorMessage: 'Device disconnected',
       })
+      expect(batchStatus.refresh).toHaveBeenCalledWith([row.smsBatch])
       expect(device.pullInfo).not.toHaveProperty('pullCapable')
     })
   })

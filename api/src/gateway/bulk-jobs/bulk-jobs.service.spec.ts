@@ -673,6 +673,16 @@ describe('BulkJobsService', () => {
         ...fields,
       })
 
+    it('parks the messages that wait for a claim, and still pauses when that fails', async () => {
+      const park = jest.spyOn(BulkWaveControl.prototype, 'parkLeft')
+      const id = String(runningJob({ smsBatch: new Types.ObjectId() })._id)
+      park.mockRejectedValueOnce(new Error('down'))
+      const paused = await service.pause(user, id)
+      expect(paused.data.status).toBe('paused')
+      expect(park).toHaveBeenCalledWith(jobRow(id)._id, jobRow(id).smsBatch)
+      park.mockRestore()
+    })
+
     it('pauses a running job and queues its parked messages on resume', async () => {
       const job = runningJob()
       const id = String(job._id)
