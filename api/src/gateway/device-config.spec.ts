@@ -173,6 +173,7 @@ describe('device config', () => {
       (key) => APP_SETTINGS[key].target === 'server',
     )
     expect(serverKeys).toEqual([
+      'pollModeEnabled',
       'carrierVerdictEnabled',
       'multipartFailureFinalEnabled',
       'partReportsStoreEnabled',
