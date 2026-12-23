@@ -23,7 +23,7 @@ textbee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jet
 | `dtos/GatewayStatsResponse.kt` | Nullable stats DTO |
 | `dtos/SubscriptionResponse.kt` | Plan, usage, renewal DTO |
 | `dtos/UserProfileResponse.kt` | `name`, `email` from `/auth/who-am-i` |
-| `dtos/MessagesResponse.kt` | `SmsMessage`, `PaginationMeta`, `SendSmsRequest` |
+| `dtos/MessagesResponse.kt` | `SmsMessage`, `PaginationMeta` |
 
 ### UI — Onboarding
 | File | Notes |
@@ -41,13 +41,11 @@ textbee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jet
 | File | Notes |
 |---|---|
 | `ui/splash/SplashActivity.kt` | Routes to legacy/onboarding/main based on SharedPrefs |
-| `ui/main/NewMainActivity.kt` | Bottom nav (Dashboard / Messages / Settings) + compose + filters routes |
+| `ui/main/NewMainActivity.kt` | Bottom nav (Dashboard / Messages / Settings) + filters route |
 | `ui/dashboard/DashboardScreen.kt` | Device card, stats, subscription, quick actions |
 | `ui/dashboard/DashboardViewModel.kt` | Stats, subscription, user profile, gateway toggle |
-| `ui/messages/MessagesScreen.kt` | Filter chips, message list, detail dialog, FAB |
+| `ui/messages/MessagesScreen.kt` | Filter chips, message list, detail dialog |
 | `ui/messages/MessagesViewModel.kt` | Paginated message fetch, filter state |
-| `ui/messages/ComposeScreen.kt` | Multi-recipient input, message field, send with snackbar feedback |
-| `ui/messages/ComposeViewModel.kt` | Send SMS, error body parsing, success/error state |
 | `ui/settings/SettingsScreen.kt` | Account, Gateway, SMS, Legal, System, UI sections |
 | `ui/settings/SettingsViewModel.kt` | Device name save, gateway toggle, SIM picker |
 
@@ -57,7 +55,7 @@ textbee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jet
 | `ui/settings/SMSFilterScreen.kt` | Full Compose SMS filter screen: enable switch, allow/block mode chips, rule list with FAB, add/edit dialog |
 | `ui/settings/SMSFilterViewModel.kt` | `AndroidViewModel` — loads/saves `FilterConfig` via StateFlow; deep-copies config on each mutation |
 
-`SMSFilterActivity.java` is still present for the legacy UI. The new UI navigates to the `"filters"` composable route inside `NewMainActivity`; bottom bar is hidden on both `"compose"` and `"filters"` routes.
+`SMSFilterActivity.java` is still present for the legacy UI. The new UI navigates to the `"filters"` composable route inside `NewMainActivity`; bottom bar is hidden on the `"filters"` route.
 
 ### Data Layer — Kotlin Stubs (Phase 4) ✅
 

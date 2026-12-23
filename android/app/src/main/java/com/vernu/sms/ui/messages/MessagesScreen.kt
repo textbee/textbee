@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
@@ -19,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -47,10 +47,7 @@ import com.vernu.sms.ui.components.AppFilterChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MessagesScreen(
-    viewModel: MessagesViewModel = viewModel(),
-    onNavigateToCompose: () -> Unit = {}
-) {
+fun MessagesScreen(viewModel: MessagesViewModel = viewModel()) {
     val state by viewModel.state.collectAsState()
     var selectedMessage by remember { mutableStateOf<SmsMessage?>(null) }
     val context = LocalContext.current
@@ -99,18 +96,6 @@ fun MessagesScreen(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onNavigateToCompose,
-                containerColor = MaterialTheme.colorScheme.primary
-            ) {
-                Icon(
-                    Icons.Default.Create,
-                    contentDescription = "Compose",
-                    tint = MaterialTheme.colorScheme.onPrimary
-                )
-            }
         }
     ) { padding ->
         Column(
@@ -165,7 +150,10 @@ fun MessagesScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Icon(
                                 Icons.Default.Forum,
                                 contentDescription = null,
@@ -176,6 +164,13 @@ fun MessagesScreen(
                             Text(
                                 text = "No messages yet",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Send and read texts on your computer in the textbee web dashboard.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -211,8 +206,6 @@ fun MessagesScreen(
                                 }
                             }
                         }
-
-                        item { Spacer(modifier = Modifier.height(80.dp)) }
                     }
                 }
             }
@@ -264,7 +257,6 @@ private fun EventsList(events: List<LogEntry>) {
             }
             Divider()
         }
-        item { Spacer(modifier = Modifier.height(80.dp)) }
     }
 }
 
