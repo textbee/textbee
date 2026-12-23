@@ -29,6 +29,8 @@ const EXPIRE_MAX_ROUNDS = 20;
 export const PENDING_TIMEOUT_MINUTES = 20;
 // One hour past the window in which a phone may still claim a message
 export const FINAL_FAILURE_AFTER_MS = 73 * 60 * 60 * 1000;
+// Older rows were failed long ago or stay as they are, so the sweep skips them
+export const FINAL_FAILURE_LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
 const FINAL_FAILURE_CHUNK_SIZE = 500;
 const DEFAULT_DISPATCHED_TIMEOUT_MINUTES = 120;
 
@@ -79,7 +81,8 @@ export class SmsStatusUpdateTask {
             { dispatchDueAt: { $exists: false } },
             { dispatchDueAt: { $lt: pendingCutoff } },
           ],
-          // Left for the device's next claim: handled below
+          // Left for the device's next claim: pending until it is claimed,
+          // cancelled or failed below
           'metadata.transport': { $ne: PULL_TRANSPORT },
         },
         STATUS_TIMEOUT_PENDING_MESSAGE,
@@ -92,16 +95,6 @@ export class SmsStatusUpdateTask {
         {
           status: 'dispatched',
           dispatchedAt: { $lt: dispatchedCutoff },
-        },
-        STATUS_TIMEOUT_DISPATCHED_MESSAGE,
-      );
-      // A device without push may ask only every 30 minutes, so a message that
-      // waits for it gets as long as a pushed one. It can still be claimed after.
-      await this.expireMessages(
-        {
-          status: 'pending',
-          'metadata.transport': PULL_TRANSPORT,
-          'metadata.claimableAt': { $lt: dispatchedCutoff },
         },
         STATUS_TIMEOUT_DISPATCHED_MESSAGE,
       );
@@ -155,7 +148,10 @@ export class SmsStatusUpdateTask {
     const cutoff = new Date(now.getTime() - FINAL_FAILURE_AFTER_MS);
     const filter: Record<string, any> = {
       status: { $in: ['pending', 'unknown'] },
-      'metadata.claimableAt': { $lt: cutoff },
+      'metadata.claimableAt': {
+        $gte: new Date(now.getTime() - FINAL_FAILURE_LOOKBACK_MS),
+        $lt: cutoff,
+      },
       'metadata.handedTo': { $exists: false },
       'metadata.fcmMessageId': { $exists: false },
       requestedAt: { $lt: cutoff },
@@ -178,7 +174,10 @@ export class SmsStatusUpdateTask {
         status: { $in: ['dispatched', 'unknown'] },
         // The last lease ended. An interrupted send has no claim time: it may
         // have gone out, and stays as the phone reported it.
-        'metadata.claimableAt': { $lt: now },
+        'metadata.claimableAt': {
+          $gte: new Date(now.getTime() - FINAL_FAILURE_LOOKBACK_MS),
+          $lt: now,
+        },
         'metadata.handedTo': { $exists: true },
         'metadata.transport': PULL_TRANSPORT,
         'metadata.pushJob': { $exists: false },

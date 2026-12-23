@@ -846,7 +846,7 @@
     "source": "server",
     "code": "SEND_TIMEOUT",
     "name": "SEND_TIMEOUT",
-    "message": "The phone did not collect the message in time. The message was not sent. Send it again.",
+    "message": "The device did not collect the message in time, so it was not sent. Open the textbee app on the device, then send it again.",
     "docsAnchor": null,
     "retryable": true
   },
@@ -854,7 +854,7 @@
     "source": "server",
     "code": "PUSH_UNAVAILABLE",
     "name": "PUSH_UNAVAILABLE",
-    "message": "This device cannot get messages: it has no push connection, and its app does not check for messages. Update the textbee app, open it, then send the message again.",
+    "message": "This device has no push connection and does not check for messages, so the message was not sent. Open the textbee app on the device and update it if you can, then send the message again.",
     "docsAnchor": null,
     "retryable": false
   },
@@ -862,7 +862,7 @@
     "source": "server",
     "code": "NO_STATUS_REPORT",
     "name": "NO_STATUS_REPORT",
-    "message": "The device took this message but did not report a result in time. It may have been sent, so check before you send it again.",
+    "message": "The device took this message but did not report a result in time. It may have been sent. Check with the recipient before you send it again.",
     "docsAnchor": null,
     "retryable": false
   }

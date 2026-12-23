@@ -7,6 +7,7 @@ import {
   PUSH_UNAVAILABLE_ERROR_CODE,
   PUSH_UNAVAILABLE_MESSAGE,
   SEND_INTERRUPTED_MESSAGE,
+  SEND_TIMEOUT_MESSAGE,
 } from './error-history'
 import { currentFailureSource } from './status-report-decision'
 
@@ -765,8 +766,7 @@ export const SMS_ERRORS: readonly SmsError[] = [
     source: 'server',
     code: 'SEND_TIMEOUT',
     name: 'SEND_TIMEOUT',
-    message:
-      'The phone did not collect the message in time. The message was not sent. Send it again.',
+    message: SEND_TIMEOUT_MESSAGE,
     retryable: true,
   },
   {
