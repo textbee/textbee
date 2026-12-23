@@ -20,22 +20,38 @@ object PushToken {
     // Google Play services can hang; a setup screen must not wait for ever
     private const val REQUEST_LIMIT_MS = 30_000L
 
-    // The token for a registration or a heartbeat; deletes the token of a disconnect first, so a dead token is never stored
+    private var resetting: Task<String>? = null
+
+    // The token for a registration; deletes the token of a disconnect first, so a dead token is never stored
     fun get(context: Context): Task<String> {
         val app = context.applicationContext
-        val status = playServicesStatus(app)
-        if (PushFacts.blocksPush(status)) return Tasks.forException(IOException("PLAY_SERVICES_STATUS_$status"))
-        return try {
-            val messaging = FirebaseMessaging.getInstance()
+        return ask(app) { messaging ->
             if (!SharedPreferenceHelper.getSharedPreferenceBoolean(app, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY, false)) {
                 messaging.token
             } else {
-                // A failed delete keeps the flag and still returns the current token
-                messaging.deleteToken().continueWithTask { delete ->
-                    if (delete.isSuccessful) resetDone(app)
-                    messaging.token
-                }
+                reset(app, messaging)
             }
+        }
+    }
+
+    // One at a time, or a second delete would remove the token the first one just fetched
+    @Synchronized
+    private fun reset(app: Context, messaging: FirebaseMessaging): Task<String> {
+        resetting?.takeIf { !it.isComplete }?.let { return it }
+        // A failed delete keeps the flag and still returns the current token
+        val task: Task<String> = messaging.deleteToken().continueWithTask { delete ->
+            if (delete.isSuccessful) resetDone(app)
+            messaging.token
+        }
+        resetting = task
+        return task
+    }
+
+    private fun ask(context: Context, request: (FirebaseMessaging) -> Task<String>): Task<String> {
+        val status = playServicesStatus(context)
+        if (PushFacts.blocksPush(status)) return Tasks.forException(IOException("PLAY_SERVICES_STATUS_$status"))
+        return try {
+            request(FirebaseMessaging.getInstance())
         } catch (e: Exception) {
             Tasks.forException(e)
         }
@@ -60,11 +76,11 @@ object PushToken {
         }
     }
 
-    /** The facts for a heartbeat. Blocks for up to [seconds], so never on the main thread. */
+    /** The facts for a heartbeat, which never deletes a token. Blocks for up to [seconds], so never on the main thread. */
     fun readBlocking(context: Context, seconds: Long): PushFacts {
         val status = playServicesStatus(context)
         return try {
-            PushFacts(Tasks.await(get(context), seconds, TimeUnit.SECONDS), null, status)
+            PushFacts(Tasks.await(ask(context) { it.token }, seconds, TimeUnit.SECONDS), null, status)
         } catch (e: Exception) {
             PushFacts(null, PushFacts.errorName(e), status)
         }

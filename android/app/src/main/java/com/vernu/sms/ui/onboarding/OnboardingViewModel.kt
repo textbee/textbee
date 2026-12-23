@@ -18,6 +18,7 @@ import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
 import com.vernu.sms.helpers.PushState
+import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.serverErrorMessage
@@ -175,13 +176,14 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val token = pushToken.start(context)
-                val push = withTimeoutOrNull(KEY_CHECK_AFTER_MS) { token.await() } ?: run {
+                val app = context.applicationContext
+                pushToken.start { PushToken.request(app) }
+                val push = withTimeoutOrNull(KEY_CHECK_AFTER_MS) { pushToken.take { PushToken.request(app) } } ?: run {
                     if (isKeyRefused(apiKey)) {
                         _state.update { it.copy(isLoading = false, errorMessage = refusedKeyText(current.isAddingApiKey)) }
                         return@launch
                     }
-                    token.await()
+                    pushToken.take { PushToken.request(app) }
                 }
                 val collectedSimInfo = SimInfoCollectionDTO().apply {
                     lastUpdated = System.currentTimeMillis()
@@ -242,9 +244,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     }
                     PushState.connected(context, push)
                     if (!current.isAddingApiKey) HeartbeatManager.scheduleHeartbeat(context)
-                    // A job can wait for ever on a phone where Google is blocked
-                    if (push.token == null) HeartbeatManager.sendDirect(context)
-                    else if (current.isAddingApiKey) HeartbeatManager.triggerHeartbeat(context)
+                    // Without a token this one also retries until the server said how messages arrive
+                    if (current.isAddingApiKey || push.token == null) HeartbeatManager.triggerHeartbeat(context)
                     Diagnostics.identify(context)
 
                     _state.update {

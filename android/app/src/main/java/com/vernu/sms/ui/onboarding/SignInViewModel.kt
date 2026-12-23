@@ -124,7 +124,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         stopAll()
         _state.value = SignInState(phase = SignInPhase.CREATING)
         // Asked early, so the last step is quick
-        pushToken.start(context)
+        pushToken.start { PushToken.request(context) }
         createJob = viewModelScope.launch {
             val (code, body) = call { ApiManagerKt.getApiService().createDeviceLink(createInput()) }
             ensureActive()
@@ -212,7 +212,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         val failureText = { message: String? -> DeviceLink.finishFailureText(!approvalUnsaved, message) }
         _state.update { it.copy(phase = SignInPhase.FINISHING, message = null) }
         finishJob = viewModelScope.launch {
-            val push = pushToken.start(context).await()
+            val push = pushToken.take { PushToken.request(context) }
             val response = try {
                 ApiManagerKt.getApiService().updateDevice(approved.deviceId!!, approved.apiKey!!, finishInput(push, approved.enable))
             } catch (e: Exception) {
@@ -354,8 +354,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         PushState.connected(context, push)
         if (gatewayOn) {
             HeartbeatManager.scheduleHeartbeat(context)
-            // A job can wait for ever on a phone where Google is blocked
-            if (push.token == null) HeartbeatManager.sendDirect(context) else HeartbeatManager.triggerHeartbeat(context)
+            HeartbeatManager.triggerHeartbeat(context)
         }
         Diagnostics.identify(context)
         return name
