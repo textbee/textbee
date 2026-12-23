@@ -75,3 +75,26 @@ export function movedConfig(config: DeviceConfig): DeviceConfig {
   delete moved.pollIntervalSeconds
   return moved
 }
+
+// For an install that asks for the messages of a device in poll mode that
+// another install connected
+// The app knows both states by the notice id alone, so neither id may change
+export const REFUSED_NOTICE: AppNotice = {
+  id: 'device-other-install',
+  level: 'warning',
+  text: 'This device is connected in another textbee install. To send from here, connect again.',
+  dismissible: true,
+}
+
+// The config for such an install: it is told why, and that this device sends
+// nothing through it, so its app shows no working connection
+export function refusedConfig(config: DeviceConfig): DeviceConfig {
+  const refused: DeviceConfig = {
+    ...config,
+    pullEnabled: false,
+    deliveryMode: 'none',
+    notices: [{ ...REFUSED_NOTICE }, ...config.notices],
+  }
+  delete refused.pollIntervalSeconds
+  return refused
+}

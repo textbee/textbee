@@ -2285,6 +2285,11 @@
             "description": "Version code of the latest textbee app for this device. Returned by the device list only, for a device with deliveryMode poll.",
             "example": 27
           },
+          "pollIntervalSeconds": {
+            "type": "integer",
+            "description": "Seconds between two checks for messages of an app that runs its always-on service. Returned by the device list only, for a device with deliveryMode poll.",
+            "example": 60
+          },
           "offlineAlertsEnabled": {
             "type": "boolean",
             "description": "Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts."

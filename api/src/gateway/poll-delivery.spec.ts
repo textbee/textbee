@@ -6,6 +6,8 @@ import { GatewayService } from './gateway.service'
 import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
 import { SmsQueueProcessor } from './queue/sms-queue.processor'
 import { decideStatusReport } from './status-report-decision'
+import { validNotice } from './app-settings'
+import { MOVED_NOTICE, REFUSED_NOTICE } from './replaced-install'
 import { SmsStatusUpdateTask } from './tasks/sms-status-update.task'
 
 jest.mock('firebase-admin', () => ({
@@ -622,8 +624,23 @@ describe('devices without push', () => {
       expect((await heartbeat({})).config.deliveryMode).toBe('poll')
     })
 
+    it('keeps the install known that held the token it removes', async () => {
+      device.ownerInstallId = 'install-old'
+      const row = message()
+      const reply = await heartbeat({
+        pushUnavailable: true,
+        playServicesStatus: 1,
+      })
+      expect(device.ownerInstallId).toBe(INSTALL)
+      expect(reply.config.notices).toEqual([])
+      await run([row])
+      expect((await claim('install-old')).ids).toEqual([])
+      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
     it('changes no push or claim fact for another install after a dashboard disconnect', async () => {
       Object.assign(device, {
+        ownerInstallId: 'other',
         turnedOffBy: 'dashboard-disconnect',
         turnedOffInstallId: 'other',
         pushInfo: undefined,
@@ -633,6 +650,7 @@ describe('devices without push', () => {
       expect(device.fcmToken).toBe('token')
       expect(device.pushInfo).toBeUndefined()
       expect(device.pullInfo).toEqual({})
+      expect(device.ownerInstallId).toBe('other')
       expect(device.lastHeartbeat).toBeInstanceOf(Date)
     })
   })
@@ -794,8 +812,13 @@ describe('devices without push', () => {
     it('gives another install nothing, and does not tell it to ask often', async () => {
       const reply = await claim('install-b')
       expect(reply).toMatchObject({ data: [], more: false })
+      const refused = {
+        pullEnabled: false,
+        deliveryMode: 'none',
+        notices: [REFUSED_NOTICE],
+      }
+      expect(reply.config).toMatchObject(refused)
       expect(reply.config).not.toHaveProperty('pollIntervalSeconds')
-      expect(reply.config.notices).toEqual([])
       const beat = await gateway.heartbeat(
         String(device._id),
         { installId: 'install-b', pullCapable: true } as any,
@@ -803,8 +826,93 @@ describe('devices without push', () => {
         { installId: 'install-b' },
       )
       expect(beat.pendingCount).toBe(0)
+      expect(beat.config).toMatchObject(refused)
       expect(beat.config).not.toHaveProperty('pollIntervalSeconds')
-      expect((await claim()).ids).toEqual([String(row._id)])
+      const own = await claim()
+      expect(own.ids).toEqual([String(row._id)])
+      expect(own.config).toMatchObject({ deliveryMode: 'poll', notices: [] })
+      expect((await heartbeat({})).config).toMatchObject({
+        deliveryMode: 'poll',
+        notices: [],
+      })
+    })
+
+    it('has a notice for a refused install that every app build accepts', () => {
+      expect(validNotice(REFUSED_NOTICE)).toEqual(REFUSED_NOTICE)
+    })
+
+    it('keeps the notice ids that released apps look for', () => {
+      expect(REFUSED_NOTICE.id).toBe('device-other-install')
+      expect(MOVED_NOTICE.id).toBe('device-moved')
+    })
+
+    it('shows no such notice on a device with push', async () => {
+      Object.assign(device, { fcmToken: 'token', pushInstallId: INSTALL })
+      // Refused as well while the messages left before are collected
+      const reply = await claim('install-b')
+      expect(reply).toMatchObject({ data: [], config: { notices: [] } })
+      const beat = await gateway.heartbeat(
+        String(device._id),
+        { installId: 'install-b', pullCapable: true } as any,
+        undefined,
+        { installId: 'install-b' },
+      )
+      expect(beat.config).toMatchObject({ deliveryMode: 'push', notices: [] })
+    })
+
+    describe('when another phone with push still reports', () => {
+      const beat = (header: Row) =>
+        gateway.heartbeat(
+          String(device._id),
+          {
+            installId: 'install-a2',
+            fcmToken: 'token-a2',
+            appVersionCode: 27,
+            pullCapable: true,
+          } as any,
+          undefined,
+          header,
+        )
+
+      // Build 2.10.0 sends its id in the body only
+      it.each([[{ installId: 'install-a2' }], [{}]])(
+        'its heartbeat does not take the messages over, with headers %o',
+        async (header) => {
+          const reply = await beat(header)
+          expect(device).not.toHaveProperty('fcmToken')
+          expect(device).not.toHaveProperty('pushInstallId')
+          expect(device.ownerInstallId).toBe(INSTALL)
+          expect(reply).toMatchObject({
+            fcmTokenUpdated: false,
+            config: { notices: [REFUSED_NOTICE] },
+          })
+          expect((await claim()).ids).toEqual([String(row._id)])
+        },
+      )
+
+      it('its reconnect does', async () => {
+        await gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-a2', installId: 'install-a2' } as any,
+          {
+            phone: { installId: 'install-a2' },
+            requestKeyId: new Types.ObjectId(),
+          },
+        )
+        expect(device).toMatchObject({
+          fcmToken: 'token-a2',
+          ownerInstallId: 'install-a2',
+        })
+      })
+
+      it('its heartbeat brings the token as before when no owner is known', async () => {
+        delete device.ownerInstallId
+        expect((await beat({})).fcmTokenUpdated).toBe(true)
+        expect(device).toMatchObject({
+          fcmToken: 'token-a2',
+          pushInstallId: 'install-a2',
+        })
+      })
     })
 
     it('serves the install that brought the last push token', async () => {
@@ -1160,6 +1268,63 @@ describe('devices without push', () => {
       expect(job.hasParked).toBe(true)
     })
 
+    describe('after the device took a message and did not report', () => {
+      let row: Row
+      beforeEach(async () => {
+        row = message({ metadata: { bulkJob: job._id } })
+        await wave(row)
+        expect((await claim()).ids).toEqual([String(row._id)])
+        row.metadata.claimableAt = new Date(Date.now() - 1000)
+        job.status = 'paused'
+        await waves.parkLeft(job._id, row.smsBatch)
+        expect((await claim()).ids).toEqual([])
+        // Not parked: no resume would find it
+        expect(row.metadata).not.toHaveProperty('bulkParked')
+        expect(row.metadata.handedTo).toBe(INSTALL)
+      })
+
+      it('offers it again after the resume', async () => {
+        job.status = 'running'
+        expect((await claim()).ids).toEqual([String(row._id)])
+      })
+
+      it('does not offer it after a cancel, and ends it at 73 hours', async () => {
+        job.status = 'cancelled'
+        await waves.cancelRows({ smsBatch: row.smsBatch }, new Date())
+        expect((await claim()).ids).toEqual([])
+        later(row, 74)
+        await sweep.handlePendingSmsTimeout()
+        expect(row).toMatchObject({
+          status: 'failed',
+          errorCode: 'NO_STATUS_REPORT',
+        })
+      })
+
+      it('ends it at 73 hours also while the job is still paused', async () => {
+        later(row, 74)
+        await sweep.handlePendingSmsTimeout()
+        expect(row).toMatchObject({
+          status: 'failed',
+          errorCode: 'NO_STATUS_REPORT',
+        })
+        expect(webhooks.deliverNotification).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    it('drops the old claim time when a repeated wave parks a message', async () => {
+      const row = message({ metadata: { bulkJob: job._id } })
+      await wave(row)
+      jest.spyOn(bulkJobs, 'findOne').mockImplementationOnce(() => {
+        throw new Error('down')
+      })
+      await wave(row)
+      expect(row.metadata).toMatchObject({ bulkParked: true })
+      expect(row.metadata).not.toHaveProperty('claimableAt')
+      // The next wave leaves it again
+      await wave(row)
+      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
     it('parks the messages of a wave that ran into the pause', async () => {
       const row = message({ metadata: { bulkJob: job._id } })
       jest.spyOn(waves, 'apply').mockImplementation(async () => {
@@ -1346,12 +1511,12 @@ describe('devices without push', () => {
       expect((await claim()).ids).toEqual([])
     })
 
-    describe('after it took a message on every attempt', () => {
+    describe.each([1, 3])('after it took a message %s times', (attempts) => {
       let row: Row
       beforeEach(async () => {
         row = message()
         await run([row])
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < attempts; attempt++) {
           row.metadata.claimableAt = new Date(Date.now() - 1000)
           expect((await claim()).ids).toHaveLength(1)
         }
@@ -1384,7 +1549,6 @@ describe('devices without push', () => {
           'is younger than 73 hours',
           () => (row.requestedAt = new Date(Date.now() - 72 * HOUR)),
         ],
-        ['has attempts left', () => (row.dispatchAttempts = 2)],
         ['was pushed', () => (row.metadata.pushJob = 'run')],
         ['was interrupted on the phone', () => delete row.metadata.claimableAt],
         ['was sent', () => (row.status = 'sent')],

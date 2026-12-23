@@ -810,6 +810,27 @@ describe('GatewayService', () => {
       expect(device).not.toHaveProperty('apiKey')
     })
 
+    it('says how often a device without push asks, and only for such a device', async () => {
+      const capable = { appVersionCode: 27, pullInfo: { pullCapable: true } }
+      findDevices([
+        stored({
+          ...capable,
+          _id: new Types.ObjectId(),
+          pushInfo: { checkedAt: new Date() },
+          configOverrides: { pollIntervalSeconds: 120, latestVersionCode: 30 },
+        }),
+        stored({ ...capable, _id: new Types.ObjectId(), fcmToken: 'push-token' }),
+      ])
+      const [poll, push] = await service.getDevicesForUser(mockUser)
+      expect(poll).toMatchObject({
+        deliveryMode: 'poll',
+        pollIntervalSeconds: 120,
+        latestAppVersionCode: 30,
+      })
+      expect(push).not.toHaveProperty('pollIntervalSeconds')
+      expect(push).not.toHaveProperty('latestAppVersionCode')
+    })
+
     it('names the key source only for a device whose key is a phone sign-in key', async () => {
       const signInKeyId = new Types.ObjectId()
       const handMadeKeyId = new Types.ObjectId()

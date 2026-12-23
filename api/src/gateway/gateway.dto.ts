@@ -1197,6 +1197,15 @@ export class DeviceDTO {
   latestAppVersionCode?: number
 
   @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Seconds between two checks for messages of an app that runs its always-on service. Returned by the device list only, for a device with deliveryMode poll.',
+    example: 60,
+  })
+  pollIntervalSeconds?: number
+
+  @ApiProperty({
     type: Boolean,
     required: false,
     description:

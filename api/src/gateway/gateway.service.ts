@@ -74,7 +74,6 @@ import { SimPayload, resolveSimRequest } from './sim-request'
 import { assertMessageFits } from './message-size'
 import { mergeSimNumbers } from './sim-numbers'
 import {
-  DeviceConfig,
   RECOVERY_MIN_VERSION_CODE,
   cleanClosedNoticeIds,
   deviceConfigFor,
@@ -213,6 +212,7 @@ import {
   dropsReceivedSms,
   fromReplacedInstall,
   movedConfig,
+  refusedConfig,
 } from './replaced-install'
 
 // Tries before a report that keeps losing races keeps only its history entry
@@ -277,6 +277,7 @@ const PUSH_OWNER_FIELDS = [
   'fcmToken',
   'fcmTokenUpdatedAt',
   'pushInstallId',
+  'ownerInstallId',
   'installId',
   'apiKey',
   'pushInfo.playServicesStatus',
@@ -315,13 +316,6 @@ const REPLACED_INSTALL_DROPPED_FIELDS = [
   'initiatingPackage',
   'appLastUpdateTime',
 ] as const
-
-// For an install that does not own a device in poll mode
-function withoutFastPolling(config: DeviceConfig): DeviceConfig {
-  const slow = { ...config }
-  delete slow.pollIntervalSeconds
-  return slow
-}
 
 // Off since the account turned it off outside the app; it gets no messages
 function offByAccount(device: { enabled?: boolean; turnedOffBy?: string }): boolean {
@@ -668,11 +662,18 @@ export class GatewayService {
         turnedOffByAccount(device) && {
           disconnectedAt: device.turnedOffAt ?? null,
         }),
-      // Tells an owner whether an update would make sending faster
-      ...(deliveryMode(device) === 'poll' && {
-        latestAppVersionCode: deviceConfigFor(device).latestVersionCode,
-      }),
+      // Tells an owner how often the device asks, and whether an update helps
+      ...(deliveryMode(device) === 'poll' && this.pollFacts(device)),
     }))
+  }
+
+  private pollFacts(device: any) {
+    const { pollIntervalSeconds, latestVersionCode } = deviceConfigFor(device)
+    return {
+      // The claim reply can ask every app to wait longer
+      pollIntervalSeconds: Math.max(pollIntervalSeconds, claimRetryAfterSeconds()),
+      latestAppVersionCode: latestVersionCode,
+    }
   }
 
   async getDeviceById(
@@ -3550,7 +3551,8 @@ export class GatewayService {
         data: [],
         more: false,
         retryAfterSeconds,
-        config: withoutFastPolling(config),
+        // While waiting messages are collected the device has push, so no notice
+        config: collecting ? config : refusedConfig(config),
       }
     }
     const takesOwnership = polls && !device.ownerInstallId && !device.pushInstallId
@@ -3830,9 +3832,11 @@ export class GatewayService {
   }
 
   // Gives back a claim the phone never got, as the row was before it. A message
-  // left for a claim is parked while its job is paused, as the pause does.
+  // left for a claim is parked while its job is paused, as the pause does. One
+  // an install had before is not: a resume queues only messages nobody had.
   private async returnClaim(sms: any, now: Date, paused = false) {
-    const park = paused && sms.metadata?.transport === PULL_TRANSPORT
+    const park =
+      paused && sms.metadata?.transport === PULL_TRANSPORT && !sms.metadata.handedTo
     const fields = {
       status: sms.status,
       dispatchedAt: sms.dispatchedAt,
@@ -4178,6 +4182,11 @@ export class GatewayService {
     const requestInstallId = phone.installId || installId
     let dropToken =
       !!device.fcmToken && heartbeatDropsToken(input, device, requestInstallId)
+    // The token names this install as the one that gets the messages, so the
+    // install must stay known when the token goes
+    if (dropToken && requestInstallId && device.pushInstallId === requestInstallId) {
+      updateData.ownerInstallId = requestInstallId
+    }
     // Another install knows nothing about the push of the one that holds the token
     if (input.fcmToken || holdsToken(device, requestInstallId)) {
       Object.assign(
@@ -4217,7 +4226,13 @@ export class GatewayService {
       requestInstallId !== device.turnedOffInstallId
     const revokedKey =
       signIn && !!device.turnedOffKeyId && String(device.turnedOffKeyId) === String(apiKeyId)
-    if (otherInstall || revokedKey) dropPushOwner()
+    // The device lives without push and belongs to another install, so a token
+    // of this one must not take the messages away. A reconnect still does.
+    const notOwner =
+      !device.fcmToken &&
+      !!device.ownerInstallId &&
+      device.ownerInstallId !== requestInstallId
+    if (otherInstall || revokedKey || notOwner) dropPushOwner()
 
     const versionChange = appVersionHistoryChange(
       device,
@@ -4308,7 +4323,7 @@ export class GatewayService {
     // Without push only the owner is told to ask often, and what waits for it
     const owns = ownsClaims(device, installId)
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'
-    const config = notServed ? withoutFastPolling(ownConfig) : ownConfig
+    const config = notServed ? refusedConfig(ownConfig) : ownConfig
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     // Push is back, and messages left for a claim before that still wait: the
     // app keeps asking until it has them
