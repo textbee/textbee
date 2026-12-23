@@ -79,6 +79,34 @@ class PullClientTest {
         assertEquals(25, plan(PullClient.DRAIN, more = true, aheadMs = window / 2))
     }
 
+    @Test
+    fun aClockSetBackDoesNotBlockClaims() {
+        val minute = 60_000L
+        val until = now + 45 * minute
+        assertEquals(until, PullClient.storedUntil(until, now, now))
+        assertEquals(until, PullClient.storedUntil(until, now, now + minute))
+        assertEquals("an older build stored no time", until, PullClient.storedUntil(until, 0, now))
+        for (back in listOf(30 * minute, 5 * 60 * minute)) {
+            val earlier = now - back
+            assertEquals("back $back", 0L, PullClient.storedUntil(until, now, earlier))
+            // Without the check a retry time could hold a claim for up to an hour
+            assertEquals("back $back", 25, PullClient.plan(
+                "timer", earlier, now, PullClient.storedUntil(now + minute, now, earlier), false, 0, 5_000))
+        }
+        assertEquals(0, PullClient.plan("timer", now - 30 * minute, now, now + minute, false, 0, 5_000))
+    }
+
+    @Test
+    fun theCpuStaysAwakeOnlyForSendsThatWait() {
+        val gap = 5_000L
+        assertEquals("nothing queued", 0L, PullClient.sendHoldMs(0, 10 * gap, gap))
+        assertEquals("one send, due now", 0L, PullClient.sendHoldMs(1, gap, gap))
+        assertEquals("no gap", 0L, PullClient.sendHoldMs(25, 0, 0))
+        // 25 sends: the last one starts after 24 gaps
+        assertEquals(24 * gap + PullClient.SEND_HOLD_MARGIN_MS, PullClient.sendHoldMs(25, 25 * gap, gap))
+        assertEquals(PullClient.MAX_SEND_HOLD_MS, PullClient.sendHoldMs(2, 2 * 3_600_000L, 3_600_000L))
+    }
+
     private fun plan(
         reason: String, lastClaimMs: Long = 0, nextClaimMs: Long = 0,
         more: Boolean = false, aheadMs: Long = 0,

@@ -7,6 +7,7 @@ class ClaimMessagesInputDTO(
     @JvmField val limit: Int,
     @JvmField val source: String,
     @JvmField val installId: String,
+    @JvmField val claimId: String,
 )
 
 class ClaimMessagesResponseDTO {

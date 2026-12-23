@@ -10,6 +10,7 @@ import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.dtos.ClaimMessagesInputDTO
 import com.vernu.sms.workers.SmsSendWorker
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,7 +35,18 @@ object PullClient {
 
     private val PULL_OFF_CODES = setOf(403, 404, 405, 410)
 
+    // Longest time the CPU stays awake for the sends of one claim, and the time after the last one
+    const val MAX_SEND_HOLD_MS = WINDOW_MS + 60_000L
+    const val SEND_HOLD_MARGIN_MS = 30_000L
+
     private val running = AtomicBoolean(false)
+
+    // Polls repeat every minute, so only the first failure in a row is logged
+    @Volatile
+    private var pollFailing = false
+
+    // One lock for all claims, so a later claim extends it
+    private var sendHold: PowerManager.WakeLock? = null
 
     // How many messages fit in the window. aheadMs is the sending work
     // already queued. An idle queue always gets at least one.
@@ -60,6 +72,17 @@ object PullClient {
             return 0
         }
         return claimLimit(aheadMs, gapMs)
+    }
+
+    // A time stored before the clock was set back lies too far in the future. 0 for setAtMs means a
+    // value of an older build, which counts.
+    fun storedUntil(untilMs: Long, setAtMs: Long, nowMs: Long): Long = if (nowMs < setAtMs) 0L else untilMs
+
+    // How long the CPU must stay awake until the last claimed send ran. The first send is expedited
+    // and needs no help.
+    fun sendHoldMs(enqueued: Int, queuedAheadMs: Long, gapMs: Long): Long {
+        val lastDueMs = queuedAheadMs - gapMs
+        return if (enqueued == 0 || lastDueMs <= 0) 0L else minOf(lastDueMs + SEND_HOLD_MARGIN_MS, MAX_SEND_HOLD_MS)
     }
 
     // A claim reply without a config object leaves the stored config as it is
@@ -89,7 +112,7 @@ object PullClient {
                 running.set(false)
                 return
             }
-            wakeLock = acquireWakeLock(appContext)
+            wakeLock = acquireWakeLock(appContext, "textbee:pull-claim", WAKELOCK_MS)
             val heldLock = wakeLock
             val work = Runnable {
                 try {
@@ -122,7 +145,10 @@ object PullClient {
         return plan(
             reason, now,
             getLong(context, AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY),
-            getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY),
+            storedUntil(
+                getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY),
+                getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY), now
+            ),
             SharedPreferenceHelper.getSharedPreferenceBoolean(
                 context, AppConstants.SHARED_PREFS_PULL_MORE_KEY, false
             ),
@@ -134,7 +160,10 @@ object PullClient {
     // The send queue timeline, or this client's own booking when that is
     // later (no send gap, or old chained jobs from before 2.10 that book no slots)
     private fun aheadMs(context: Context, now: Long): Long {
-        val booked = getLong(context, AppConstants.SHARED_PREFS_PULL_BOOKED_UNTIL_MS_KEY) - now
+        val booked = storedUntil(
+            getLong(context, AppConstants.SHARED_PREFS_PULL_BOOKED_UNTIL_MS_KEY),
+            getLong(context, AppConstants.SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY), now
+        ) - now
         val bookedAhead = if (booked in 0..SendSlotScheduler.MAX_SLOT_AHEAD_MS) booked else 0L
         return maxOf(SendSlotScheduler.queuedAheadMs(context, now), bookedAhead)
     }
@@ -154,7 +183,7 @@ object PullClient {
         val response = try {
             val call = ApiManager.getApiService().claimMessages(
                 usedDeviceId, usedApiKey,
-                ClaimMessagesInputDTO(limit, reason, InstallId.get(context))
+                ClaimMessagesInputDTO(limit, reason, InstallId.get(context), claimId(context))
             )
             call.timeout().timeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             call.execute()
@@ -163,7 +192,9 @@ object PullClient {
             if (e is IOException) setLong(context, AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY, 0L)
             setMore(context, false)
             Log.w(TAG, "Claim ($reason) failed: ${e.message}")
-            DeviceLog.log(context, "claim_failed", "$reason: ${if (e is IOException) "network" else e.javaClass.simpleName}")
+            // Asking again for a reply that cannot be read would hold up every later message
+            if (e !is IOException) SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY)
+            logFailure(context, reason, if (e is IOException) "network" else e.javaClass.simpleName)
             return
         }
         // A reply for a connection that ended while the claim waited is dropped whole
@@ -176,7 +207,7 @@ object PullClient {
         if (!response.isSuccessful) {
             setMore(context, false)
             Log.w(TAG, "Claim ($reason) failed: ${response.code()}")
-            DeviceLog.log(context, "claim_failed", "$reason: http ${response.code()}")
+            logFailure(context, reason, "http ${response.code()}")
             // The server refuses this device or does not know the route. The
             // next heartbeat config decides again; until then the recovery
             // poll is back in charge.
@@ -187,6 +218,7 @@ object PullClient {
             return
         }
 
+        pollFailing = false
         val body = response.body()
         // Stamped after the reply, since the server hands the messages out while answering
         val receivedAt = System.currentTimeMillis()
@@ -210,15 +242,24 @@ object PullClient {
             }
         }
 
+        // Queueing takes time, and a disconnect meanwhile cleared what is written below
+        if (!RegistrationChecks.isCurrentDevice(usedDeviceId, deviceId(context))) {
+            DeviceLog.log(context, "claim_dropped", "$reason: other connection")
+            return
+        }
+        SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY)
         if (enqueued > 0) {
             setLong(
                 context, AppConstants.SHARED_PREFS_PULL_BOOKED_UNTIL_MS_KEY,
                 receivedAt + aheadBefore + enqueued * maxOf(sendGapMs(context), MIN_SEND_GAP_MS)
             )
+            setLong(context, AppConstants.SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY, receivedAt)
+            holdForSends(context, enqueued)
         }
         setMore(context, body?.more == true)
         val retryAfterMs = ((body?.retryAfterSeconds ?: 0.0) * 1000).toLong().coerceIn(0L, MAX_RETRY_AFTER_MS)
         setLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY, receivedAt + retryAfterMs)
+        setLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY, receivedAt)
         if (readsConfig(body?.config)) {
             DeviceConfig.read(context, body?.config)
             NoticeNotifier.maybeNotify(context)
@@ -229,19 +270,51 @@ object PullClient {
         if (reason != POLL || messages.isNotEmpty()) DeviceLog.log(context, "claim", "$reason: ${messages.size} message(s)")
     }
 
-    private fun acquireWakeLock(context: Context): PowerManager.WakeLock? = try {
+    // The same id until its reply is handled, also after the process died, so the server can answer again
+    private fun claimId(context: Context): String {
+        val key = AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY
+        val stored = SharedPreferenceHelper.getSharedPreferenceString(context, key, null)
+        if (!stored.isNullOrEmpty()) return stored
+        return UUID.randomUUID().toString().also {
+            SharedPreferenceHelper.preferences(context).edit().putString(key, it).commit()
+        }
+    }
+
+    private fun logFailure(context: Context, reason: String, detail: String) {
+        if (reason == POLL) {
+            if (pollFailing) return
+            pollFailing = true
+        }
+        DeviceLog.log(context, "claim_failed", "$reason: $detail")
+    }
+
+    // Without push nothing keeps the CPU awake between the sends of a claim, and their timers stop with it
+    private fun holdForSends(context: Context, enqueued: Int) {
+        if (PushState.delivery(context) != Delivery.POLL) return
+        val holdMs = sendHoldMs(enqueued, SendSlotScheduler.queuedAheadMs(context), sendGapMs(context))
+        if (holdMs <= 0L) return
+        try {
+            val lock = sendHold
+            if (lock == null) sendHold = acquireWakeLock(context, "textbee:claimed-sends", holdMs)
+            else lock.acquire(holdMs)
+        } catch (e: Exception) {
+            Log.w(TAG, "No wakelock for the sends: ${e.message}")
+        }
+    }
+
+    fun acquireWakeLock(context: Context, tag: String, timeoutMs: Long): PowerManager.WakeLock? = try {
         (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
-            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "textbee:pull-claim")
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)
             ?.apply {
                 setReferenceCounted(false)
-                acquire(WAKELOCK_MS)
+                acquire(timeoutMs)
             }
     } catch (e: Exception) {
         Log.w(TAG, "No wakelock for the claim: ${e.message}")
         null
     }
 
-    private fun release(wakeLock: PowerManager.WakeLock?) {
+    fun release(wakeLock: PowerManager.WakeLock?) {
         try {
             if (wakeLock?.isHeld == true) wakeLock.release()
         } catch (e: Exception) {
