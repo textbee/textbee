@@ -46,6 +46,7 @@ import {
 import { smsPermissionGuideUrl } from '@/config/external-links'
 import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import RecipientInput from './recipient-input'
+import { DeviceSendHint, sendHintId } from '../devices/no-push'
 import { SimPicker } from '../sim-picker'
 import {
   extractTemplateVariables,
@@ -204,7 +205,10 @@ export default function SendSms() {
                   }}
                   value={field.value ?? ''}
                 >
-                  <SelectTrigger id='sms-device'>
+                  <SelectTrigger
+                    id='sms-device'
+                    aria-describedby={sendHintId('sms-device-hint', selectedDevice)}
+                  >
                     <SelectValue
                       placeholder={
                         devicesPending ? 'Loading devices...' : 'Select a device'
@@ -235,6 +239,7 @@ export default function SendSms() {
                 {errors.deviceId.message}
               </p>
             )}
+            <DeviceSendHint id='sms-device-hint' device={selectedDevice} />
           </div>
 
           {/* On the device ID, not the device, so a set value never hides

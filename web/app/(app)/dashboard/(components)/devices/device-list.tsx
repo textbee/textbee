@@ -61,6 +61,7 @@ import AddDeviceDialog, { type AddDeviceHandle } from './add-device-dialog'
 import GenerateApiKey, {
   type GenerateApiKeyHandle,
 } from '../api-keys/generate-api-key'
+import { NoPushTag, showsNoPush } from './no-push'
 import { SimNumbersDialog } from './sim-numbers-dialog'
 import { savedSimNumbers } from '@/lib/sim-slots'
 import {
@@ -176,14 +177,15 @@ const PRESENCE_DOT: Record<DevicePresence, string> = {
 function DeviceTags({ device }: { device: Device }) {
   const smsOff = reportsSmsPermissionOff(device)
   const outdated = isDeviceOutdated(device as DeviceVersionCandidate)
-  if (!device.isDefault && !smsOff && !outdated) return null
+  const noPush = showsNoPush(device)
+  if (!device.isDefault && !smsOff && !outdated && !noPush) return null
 
   return (
     <div
       className={cn(
         'mt-1 flex flex-wrap items-center gap-1 max-md:mt-0',
         // The Update chip is phone only, so without other tags the line is empty on desktop.
-        !device.isDefault && !smsOff && 'md:hidden'
+        !device.isDefault && !smsOff && !noPush && 'md:hidden'
       )}
     >
       {device.isDefault && (
@@ -214,6 +216,7 @@ function DeviceTags({ device }: { device: Device }) {
           SMS permission off
         </Badge>
       )}
+      <NoPushTag device={device} />
       {outdated && (
         <a
           href={Routes.downloadAndroidApp}

@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { InjectQueue } from '@nestjs/bull'
 import { Queue } from 'bull'
-import { Model } from 'mongoose'
+import { Model, Types } from 'mongoose'
 import { SMS } from '../schemas/sms.schema'
 import { SmsBatchStatusService } from '../sms-batch-status.service'
 import { RECOVERY_WINDOW_MS } from '../pending-recovery'
@@ -16,7 +16,9 @@ import {
   UNSENT,
   WAITING,
   WAVE_RUN,
+  parkLeftUpdate,
 } from './bulk-sms-state'
+import { PULL_TRANSPORT } from '../push-ownership'
 
 export type WaveDecision = 'send' | 'cancel' | 'park'
 
@@ -161,6 +163,31 @@ export class BulkWaveControl {
   }
 
   /**
+   * Parks the messages of a paused job that wait for a claim of their device,
+   * so no pause, however long, lets them run out of time. A resume queues them
+   * again. Rows the device took already are left alone.
+   */
+  async parkLeft(bulkJobId: unknown, smsBatchId: unknown, now = Date.now()) {
+    const left: any = {
+      smsBatch: new Types.ObjectId(String(smsBatchId)),
+      'metadata.transport': PULL_TRANSPORT,
+      ...UNSENT,
+    }
+    if (!(await this.smsModel.exists(left))) return
+    await this.markParked(bulkJobId)
+    await this.smsModel.updateMany(left, parkLeftUpdate(now) as any)
+    // Again: an unpark run may have cleared it before these rows were parked
+    await this.markParked(bulkJobId)
+  }
+
+  /** After a wave left its messages for a claim: a pause may have come first. */
+  async parkLeftIfPaused(data: Record<string, any>) {
+    if (decideWave(await this.readJob(data.bulkJobId)) !== 'park') return
+    await this.parkLeft(data.bulkJobId, data.smsBatchId)
+    await this.batchStatus.refresh([data.smsBatchId])
+  }
+
+  /**
    * Parks rows a wave took but never pushed, so the stall sweep queues them
    * again. Only rows still held by that wave's run token.
    */
@@ -211,14 +238,10 @@ export class BulkWaveControl {
   // clear it
   private async parkRows(bulkJobId: unknown, ids: string[], now: number) {
     await this.markParked(bulkJobId)
-    await this.smsModel.updateMany({ _id: { $in: ids }, ...UNSENT } as any, {
-      $set: {
-        ...WAITING,
-        [PARKED]: true,
-        dispatchDueAt: new Date(now + PARKED_DUE_MS),
-      },
-      $unset: { [UNPARK_RUN]: 1, errorMessage: 1 },
-    })
+    await this.smsModel.updateMany(
+      { _id: { $in: ids }, ...UNSENT } as any,
+      parkLeftUpdate(now) as any,
+    )
   }
 
   private markParked(bulkJobId: unknown) {

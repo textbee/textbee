@@ -1,5 +1,12 @@
 import { createHash } from 'crypto'
 import {
+  DeliveryDevice,
+  DeliveryMode,
+  RECOVERY_MIN_VERSION_CODE,
+  deliveryMode,
+  deviceIsPullCapable,
+} from './delivery-mode'
+import {
   APP_SETTINGS,
   AppNotice,
   NOTICE_ID,
@@ -24,6 +31,10 @@ export type DeviceConfig = {
   updateNotificationsEnabled: boolean
   directUploadEnabled: boolean
   pullEnabled: boolean
+  // Only for a build that can claim; it tells "switched off" from "old server"
+  deliveryMode?: DeliveryMode
+  // Only for a device in poll mode; without it the app does not poll fast
+  pollIntervalSeconds?: number
   partReportsEnabled: boolean
   latestVersionCode: number
   latestVersionName: string
@@ -34,12 +45,10 @@ export type DeviceConfig = {
   notices: AppNotice[]
 }
 
-type ConfigDevice = {
+type ConfigDevice = DeliveryDevice & {
   _id?: unknown
-  appVersionCode?: number
   appVersionName?: string
   appVersionInfo?: { versionCode?: number; versionName?: string } | null
-  configOverrides?: Record<string, unknown> | null
 }
 
 // What the server knows about the device; a build of 0 is unknown
@@ -57,9 +66,7 @@ export type NoticeSettings = {
   notice?: AppNotice | AppNotice[] | null
 }
 
-// versionCode of the first build that carries the send dedupe store. The
-// pending-message endpoint refuses older builds.
-export const RECOVERY_MIN_VERSION_CODE = 20
+export { RECOVERY_MIN_VERSION_CODE }
 
 export const UNSUPPORTED_NOTICE_TEXT =
   'This version of textbee is no longer supported. Update to get fixes and support.'
@@ -219,6 +226,10 @@ export function deviceConfigFor(
     if (target === 'tuning') tuning[key] = resolveSetting(key, overrides)
   }
   config.tuning = tuning
+  const mode = deliveryMode(device)
+  if (deviceIsPullCapable(device)) config.deliveryMode = mode
+  if (mode === 'poll') config.pullEnabled = true
+  else delete config.pollIntervalSeconds
 
   const facts = deviceFacts(device)
   const latestVersionCode = config.latestVersionCode as number

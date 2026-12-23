@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/select'
 import { formatDeviceName } from '@/lib/utils'
 import StepShell from './step-shell'
+import { DeviceSendHint, sendHintId } from '../devices/no-push'
 import { SimPicker } from '../sim-picker'
 import { SIM_ID_ERROR } from '@/lib/sim-id'
 import type { BulkSendState } from './use-bulk-send'
@@ -75,7 +76,10 @@ export default function MapStep({ bulk }: { bulk: BulkSendState }) {
                 setSimSubscriptionId(undefined)
               }}
             >
-              <SelectTrigger id='device-select'>
+              <SelectTrigger
+                id='device-select'
+                aria-describedby={sendHintId('device-select-hint', selectedDevice)}
+              >
                 <SelectValue placeholder='Select a device' />
               </SelectTrigger>
               <SelectContent>
@@ -95,6 +99,7 @@ export default function MapStep({ bulk }: { bulk: BulkSendState }) {
                 ))}
               </SelectContent>
             </Select>
+            <DeviceSendHint id='device-select-hint' device={selectedDevice} />
           </div>
 
           {/* Full width: half a grid cell squeezes the warning */}

@@ -216,11 +216,11 @@ describe('SmsStatusUpdateTask', () => {
     const heldFilters = () =>
       smsModel.find.mock.calls
         .map(([filter]) => filter)
-        .filter((filter) => filter['metadata.claimableAt']);
+        .filter((filter) => filter['metadata.handedTo']?.$exists === false);
 
-    it('does not look for them when the switch is off', async () => {
+    it('looks only for messages of devices without push when the switch is off', async () => {
       await task.handlePendingSmsTimeout();
-      expect(heldFilters()).toHaveLength(0);
+      expect(heldFilters().map((filter) => filter['metadata.transport'])).toEqual(['pull']);
       expect(webhookService.deliverNotification).not.toHaveBeenCalled();
     });
 
@@ -232,7 +232,7 @@ describe('SmsStatusUpdateTask', () => {
         depopulate: jest.fn(),
       };
       smsModel.find.mockImplementation((filter) => {
-        if (filter['metadata.claimableAt']) {
+        if (filter['metadata.handedTo']?.$exists === false) {
           return {
             limit: () => ({ lean: async () => [{ _id: 'sms-9', smsBatch: 'batch-9' }] }),
           };
@@ -251,12 +251,13 @@ describe('SmsStatusUpdateTask', () => {
       expect(filter.status).toEqual({ $in: ['pending', 'unknown'] });
       expect(filter['metadata.handedTo']).toEqual({ $exists: false });
       expect(filter['metadata.fcmMessageId']).toEqual({ $exists: false });
+      expect(filter).not.toHaveProperty(['metadata.transport']);
       const cutoff = filter.requestedAt.$lt.getTime();
       expect(after - cutoff).toBeGreaterThanOrEqual(73 * 3600 * 1000);
       expect(filter.$or[1].dispatchDueAt.$lt.getTime()).toBe(cutoff);
 
       const [, update] = smsModel.updateMany.mock.calls.find(
-        ([updateFilter]) => updateFilter['metadata.claimableAt'],
+        ([updateFilter]) => updateFilter['metadata.handedTo']?.$exists === false,
       );
       expect(update[0].$set.status).toEqual({ $literal: 'failed' });
       expect(update[0].$set.errorCode).toEqual({ $literal: 'SEND_TIMEOUT' });

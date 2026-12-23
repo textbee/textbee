@@ -20,6 +20,7 @@ import { useSendSms, type Device, type MessageTemplate } from '@/lib/api'
 import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import { formatDeviceName } from '@/lib/utils'
 import { formatError } from '@/lib/utils/errorHandler'
+import { DeviceSendHint, sendHintId } from '../devices/no-push'
 import { SimPicker } from '../sim-picker'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
@@ -183,6 +184,7 @@ export default function ReplyBox({
                 variant='ghost'
                 size='sm'
                 className='h-7 min-w-0 max-w-full gap-1.5 px-2 text-xs text-muted-foreground'
+                aria-describedby={sendHintId('reply-device-hint', device)}
                 aria-label={`Send from ${device ? formatDeviceName(device) : 'no device'}, ${simText(choice)}. Change`}
               >
                 <Smartphone className='h-3.5 w-3.5 shrink-0' aria-hidden />
@@ -246,6 +248,7 @@ export default function ReplyBox({
         </Button>
       </div>
 
+      <DeviceSendHint id='reply-device-hint' device={device} />
       {unfilled && <p className='text-xs text-destructive'>{unfilled}</p>}
       {segments.length >= MAX_REPLY_LENGTH && (
         <p className='text-xs text-warning'>Maximum {MAX_REPLY_LENGTH} characters.</p>

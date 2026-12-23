@@ -64,6 +64,7 @@ describe('SmsQueueProcessor push ownership', () => {
     }
     device = {
       _id: deviceId,
+      fcmToken: 'fcm-token',
       user: { _id: 'user123' },
       appVersionInfo: { versionCode: 20 },
       lastHeartbeat: new Date(),

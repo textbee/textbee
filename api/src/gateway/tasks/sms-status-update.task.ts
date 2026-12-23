@@ -6,6 +6,8 @@ import { SMS } from '../schemas/sms.schema';
 import { SMSBatch } from '../schemas/sms-batch.schema';
 import { SmsBatchStatusService } from '../sms-batch-status.service';
 import {
+  NO_STATUS_REPORT_ERROR_CODE,
+  NO_STATUS_REPORT_MESSAGE,
   SEND_TIMEOUT_ERROR_CODE,
   SEND_TIMEOUT_MESSAGE,
   STATUS_TIMEOUT_DISPATCHED_MESSAGE,
@@ -13,7 +15,7 @@ import {
   errorHistoryAppend,
   literalSetStage,
 } from '../error-history';
-import { finalFailureEnabled } from '../push-ownership';
+import { PULL_TRANSPORT, finalFailureEnabled } from '../push-ownership';
 import { WebhookService } from '../../webhook/webhook.service';
 import { WebhookEvent } from '../../webhook/webhook-event.enum';
 import { MonitoredJob, pingJob } from '../../common/job-monitor';
@@ -26,6 +28,8 @@ const EXPIRE_MAX_ROUNDS = 20;
 export const PENDING_TIMEOUT_MINUTES = 20;
 // One hour past the window in which a phone may still claim a message
 export const FINAL_FAILURE_AFTER_MS = 73 * 60 * 60 * 1000;
+// Older rows were failed long ago or stay as they are, so the sweep skips them
+export const FINAL_FAILURE_LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
 const FINAL_FAILURE_CHUNK_SIZE = 500;
 const DEFAULT_DISPATCHED_TIMEOUT_MINUTES = 120;
 
@@ -76,6 +80,9 @@ export class SmsStatusUpdateTask {
             { dispatchDueAt: { $exists: false } },
             { dispatchDueAt: { $lt: pendingCutoff } },
           ],
+          // Left for the device's next claim: pending until it is claimed,
+          // cancelled or failed below
+          'metadata.transport': { $ne: PULL_TRANSPORT },
         },
         STATUS_TIMEOUT_PENDING_MESSAGE,
       );
@@ -94,16 +101,15 @@ export class SmsStatusUpdateTask {
         `Updated ${dispatchedCount} SMS messages from 'dispatched' to 'unknown' status`,
       );
 
-      if (finalFailureEnabled()) {
-        // Its own guard, so an error here does not stop the batch expiry below
-        try {
-          const failedCount = await this.failUnclaimedMessages();
-          this.logger.log(
-            `Updated ${failedCount} SMS messages that no phone collected to 'failed' status`,
-          );
-        } catch (error) {
-          this.logger.error('Error failing SMS messages no phone collected', error);
-        }
+      // Its own guard, so an error here does not stop the batch expiry below
+      try {
+        const failedCount =
+          (await this.failUnclaimedMessages()) + (await this.failUnreportedMessages());
+        this.logger.log(
+          `Updated ${failedCount} SMS messages that no phone collected to 'failed' status`,
+        );
+      } catch (error) {
+        this.logger.error('Error failing SMS messages no phone collected', error);
       }
 
       const batchResult = await this.smsBatchModel.updateMany(
@@ -135,11 +141,16 @@ export class SmsStatusUpdateTask {
 
   // A message whose push was rejected waits for the phone to claim it. When no
   // phone took it in time it fails, since it was never handed to any phone.
+  // The switch covers rejected pushes; a message for a device without push
+  // always ends this way.
   private async failUnclaimedMessages(now: Date = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - FINAL_FAILURE_AFTER_MS);
     const filter: Record<string, any> = {
       status: { $in: ['pending', 'unknown'] },
-      'metadata.claimableAt': { $lt: cutoff },
+      'metadata.claimableAt': {
+        $gte: new Date(now.getTime() - FINAL_FAILURE_LOOKBACK_MS),
+        $lt: cutoff,
+      },
       'metadata.handedTo': { $exists: false },
       'metadata.fcmMessageId': { $exists: false },
       requestedAt: { $lt: cutoff },
@@ -147,7 +158,42 @@ export class SmsStatusUpdateTask {
         { dispatchDueAt: { $exists: false } },
         { dispatchDueAt: { $lt: cutoff } },
       ],
+      ...(!finalFailureEnabled() && { 'metadata.transport': PULL_TRANSPORT }),
     };
+    return this.failMessages(filter, SEND_TIMEOUT_ERROR_CODE, SEND_TIMEOUT_MESSAGE);
+  }
+
+  // A device without push took a message and never reported on it. After the
+  // claim window no claim returns it, so it would stay unknown for good. A
+  // message that was pushed keeps its status: pushJob or an fcmMessageId names it.
+  private async failUnreportedMessages(now: Date = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - FINAL_FAILURE_AFTER_MS);
+    return this.failMessages(
+      {
+        status: { $in: ['dispatched', 'unknown'] },
+        // The last lease ended. An interrupted send has no claim time: it may
+        // have gone out, and stays as the phone reported it.
+        'metadata.claimableAt': {
+          $gte: new Date(now.getTime() - FINAL_FAILURE_LOOKBACK_MS),
+          $lt: now,
+        },
+        'metadata.handedTo': { $exists: true },
+        'metadata.transport': PULL_TRANSPORT,
+        'metadata.pushJob': { $exists: false },
+        'metadata.fcmMessageId': { $exists: false },
+        requestedAt: { $lt: cutoff },
+        dispatchDueAt: { $lt: cutoff },
+      },
+      NO_STATUS_REPORT_ERROR_CODE,
+      NO_STATUS_REPORT_MESSAGE,
+    );
+  }
+
+  private async failMessages(
+    filter: Record<string, any>,
+    errorCode: string,
+    errorMessage: string,
+  ): Promise<number> {
     let modified = 0;
     for (let round = 0; round < EXPIRE_MAX_ROUNDS; round++) {
       const rows = await this.smsModel
@@ -163,11 +209,11 @@ export class SmsStatusUpdateTask {
           literalSetStage({
             status: 'failed',
             failedAt,
-            errorCode: SEND_TIMEOUT_ERROR_CODE,
-            errorMessage: SEND_TIMEOUT_MESSAGE,
+            errorCode,
+            errorMessage,
           }),
           errorHistoryAppend(
-            { code: SEND_TIMEOUT_ERROR_CODE, message: SEND_TIMEOUT_MESSAGE, source: 'server' },
+            { code: errorCode, message: errorMessage, source: 'server' },
             failedAt,
           ),
         ],

@@ -156,6 +156,80 @@ describe('DeviceList presence', () => {
   })
 })
 
+describe('DeviceList push label', () => {
+  const open = async (over: Partial<Device>) => {
+    devices = [device({ lastHeartbeat: ago(5), appVersionCode: 27, ...over })]
+    render(<DeviceList />)
+    fireEvent.click(within(row(/Pixel 8/)).getByRole('button', { name: 'No push' }))
+  }
+  const label = (over: Partial<Device>) => {
+    devices = [device({ lastHeartbeat: ago(5), appVersionCode: 27, ...over })]
+    render(<DeviceList />)
+    return within(row(/Pixel 8/)).queryByRole('button', { name: 'No push' })
+  }
+
+  it('says how a device without push gets its messages', async () => {
+    await open({ deliveryMode: 'poll', appStateInfo: { stickyNotificationEnabled: true } })
+    expect(
+      await screen.findByText(
+        'This device checks for messages often, about every minute by default. Sending can take a little longer.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    [60, 'about every minute.'],
+    [90, 'about every 90 seconds.'],
+    [300, 'about every 5 minutes.'],
+  ])('names the interval in force: %s seconds', async (pollIntervalSeconds, text) => {
+    await open({ deliveryMode: 'poll', pollIntervalSeconds })
+    expect(await screen.findByText(new RegExp(`checks for messages ${text}`))).toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'the notification is off',
+      { appStateInfo: { stickyNotificationEnabled: false } },
+      'This device checks for messages about every 30 minutes. To send faster, keep the textbee notification on.',
+    ],
+    [
+      'a faster build is published',
+      { appVersionCode: 26, latestAppVersionCode: 27 },
+      'This device checks for messages about every 30 minutes. To send faster, update the textbee app and keep its notification on.',
+    ],
+    [
+      'no faster build is published yet',
+      { appVersionCode: 26, latestAppVersionCode: 26 },
+      'This device checks for messages about every 30 minutes. Sending can take longer.',
+    ],
+    [
+      'the device is offline',
+      { lastHeartbeat: ago(300) },
+      'This device has no push. It gets waiting messages when it is online again.',
+    ],
+  ])('has its own text when %s', async (_name, over, text) => {
+    await open({ deliveryMode: 'poll', ...over })
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
+  it('says what to do when no message can reach the device', async () => {
+    await open({ deliveryMode: 'none' })
+    expect(
+      await screen.findByText(/If that does not help, contact support\.$/)
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['a push device', { deliveryMode: 'push' }],
+    ['an older API', {}],
+    ['a disabled device', { deliveryMode: 'poll', enabled: false }],
+    ['a revoked key', { deliveryMode: 'poll', apiKeyRevoked: true }],
+    ['a device that has not reported yet', { deliveryMode: 'none', lastHeartbeat: null }],
+  ] as [string, Partial<Device>][])('shows no label for %s', (_name, over) => {
+    expect(label(over)).not.toBeInTheDocument()
+  })
+})
+
 describe('DeviceList status explanation', () => {
   const hint = /^Not seen for 5 hours\./
   const status = () => {
