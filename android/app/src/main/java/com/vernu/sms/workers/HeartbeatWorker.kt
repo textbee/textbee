@@ -9,6 +9,7 @@ import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PullClient
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.services.KeepAlive
 
 class HeartbeatWorker(context: Context, workerParams: WorkerParameters) : Worker(context, workerParams) {
     companion object {
@@ -31,8 +32,9 @@ class HeartbeatWorker(context: Context, workerParams: WorkerParameters) : Worker
         // The periodic run is also the claim timer; a one-shot never claims
         if (!oneShot) PullClient.claimBlocking(context, "timer")
 
-        // Last: a new period from the reply replaces the periodic job, which may stop this run
         val eligible = HeartbeatHelper.isDeviceEligibleForHeartbeat(context)
+        if (eligible) KeepAlive.restartForPolling(context)
+        // Last: a new period from the reply replaces the periodic job, which may stop this run
         if (reschedulesAfterRun(isStopped, eligible)) HeartbeatManager.scheduleHeartbeat(context, afterRun = true)
         // Never retry: a backoff would also hold back the claim timer
         return Result.success()

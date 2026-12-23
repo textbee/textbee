@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.vernu.sms.AppConstants
+import com.vernu.sms.helpers.DeviceConfig
 import com.vernu.sms.helpers.DeviceHealth
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
@@ -39,6 +40,13 @@ object KeepAlive {
             return
         }
         Log.i(TAG, "Starting sticky notification service")
+    }
+
+    // Fast claims stop with the service when Android ends it. Android 12 and newer refuse this start
+    // unless battery usage is unrestricted.
+    fun restartForPolling(context: Context) {
+        if (StickyNotificationService.running || DeviceConfig.pollIntervalSeconds(context) == 0) return
+        start(context)
     }
 
     fun stop(context: Context) {

@@ -76,6 +76,8 @@ public class AppConstants {
     public static final String SHARED_PREFS_CONFIG_PULL_KEY = "CONFIG_PULL_ENABLED";
     public static final String SHARED_PREFS_CONFIG_PART_REPORTS_KEY = "CONFIG_PART_REPORTS_ENABLED";
     public static final String SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY = "CONFIG_REFUSE_SEND_WITH_REJECTED_KEY";
+    // Seconds between the claims of the sticky service, missing when the server wants none
+    public static final String SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY = "CONFIG_POLL_INTERVAL_SECONDS";
     public static final String SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY = "PULL_LAST_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY = "PULL_NEXT_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_MORE_KEY = "PULL_MORE";

@@ -53,6 +53,7 @@ class DeviceConfigReadTest {
           "deviceLogMaxEntries": 5000,
           "analyticsEnabled": false,
           "refuseSendWithRejectedKey": false,
+          "pollIntervalSeconds": 120,
           "tuning": {
             "claimMinGapSeconds": 120,
             "directUploadRetryDelaySeconds": 60,
@@ -76,6 +77,7 @@ class DeviceConfigReadTest {
         directUploadRetryDelaySeconds = 60,
         sendingMarkerYoungMinutes = 10,
         refuseSendWithRejectedKey = false,
+        pollIntervalSeconds = 120,
     )
 
     private enum class Kind { BOOLEAN, INTEGER, STRING }
@@ -92,6 +94,8 @@ class DeviceConfigReadTest {
         // Missing means off
         Key("pullEnabled", Kind.BOOLEAN) { it.copy(pullEnabled = false) },
         Key("partReportsEnabled", Kind.BOOLEAN) { it.copy(partReportsEnabled = false) },
+        // Missing means no fast claims
+        Key("pollIntervalSeconds", Kind.INTEGER) { it.copy(pollIntervalSeconds = null) },
         // New keys go back to the built-in default
         Key("periodicJobMinutes", Kind.INTEGER) { it.copy(periodicJobMinutes = 30) },
         Key("deviceLogMaxEntries", Kind.INTEGER) { it.copy(deviceLogMaxEntries = 10_000) },
@@ -225,6 +229,15 @@ class DeviceConfigReadTest {
                 parseBoth(withValue(distinct, path, given)).forEach {
                     assertEquals("$path = $given", expected, value(it))
                 }
+            }
+        }
+    }
+
+    @Test
+    fun thePollIntervalIsClampedAndZeroMeansOff() {
+        for ((given, expected) in listOf("-5" to null, "0" to null, "1" to 30, "30" to 30, "900" to 900, "901" to 900)) {
+            parseBoth(withValue(distinct, "pollIntervalSeconds", given)).forEach {
+                assertEquals("pollIntervalSeconds = $given", expected, it.pollIntervalSeconds)
             }
         }
     }

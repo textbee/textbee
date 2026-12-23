@@ -9,4 +9,6 @@ object KeepAlive {
     fun start(context: Context) {}
 
     fun stop(context: Context) {}
+
+    fun restartForPolling(context: Context) {}
 }

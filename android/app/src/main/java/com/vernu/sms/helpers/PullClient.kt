@@ -26,6 +26,8 @@ object PullClient {
     const val MIN_SEND_GAP_MS = 6_000L
     const val MAX_RETRY_AFTER_MS = 60 * 60 * 1000L
     const val DRAIN = "drain"
+    // The interval of the sticky service
+    const val POLL = "poll"
     private const val WAKELOCK_MS = 30_000L
     // Shorter than the wakelock, so the reply is handled while it is held
     private const val CALL_TIMEOUT_SECONDS = 25L
@@ -223,7 +225,8 @@ object PullClient {
         }
 
         Log.d(TAG, "Claim ($reason): ${messages.size} messages, $enqueued sends enqueued")
-        DeviceLog.log(context, "claim", "$reason: ${messages.size} message(s)")
+        // An empty claim every minute would push everything else out of the log
+        if (reason != POLL || messages.isNotEmpty()) DeviceLog.log(context, "claim", "$reason: ${messages.size} message(s)")
     }
 
     private fun acquireWakeLock(context: Context): PowerManager.WakeLock? = try {
