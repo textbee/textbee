@@ -41,6 +41,8 @@ export const APP_SETTINGS = {
   updateNotificationsEnabled: { type: 'boolean', env: 'UPDATE_NOTIFICATIONS_ENABLED', default: false, target: 'phone', deviceOverride: true },
   directUploadEnabled: { type: 'boolean', env: 'DIRECT_UPLOAD_ENABLED', default: false, target: 'phone', deviceOverride: true },
   pullEnabled: { type: 'boolean', env: 'PULL_ENABLED', default: false, target: 'phone', deviceOverride: true },
+  // Seconds between two claims of a device in poll mode; sent to no other device
+  pollIntervalSeconds: { type: 'integer', env: 'POLL_INTERVAL_SECONDS', default: 60, min: 30, max: 900, target: 'phone', deviceOverride: true },
   partReportsEnabled: { type: 'boolean', env: 'PART_REPORTS_ENABLED', default: true, target: 'phone', deviceOverride: true },
   latestVersionCode: { type: 'integer', env: 'LATEST_APP_VERSION_CODE', default: 18, min: 1, max: INT32_MAX, target: 'phone', deviceOverride: true },
   latestVersionName: { type: 'string', env: 'LATEST_APP_VERSION_NAME', default: '2.8.0', maxLength: 32, target: 'phone', deviceOverride: true },

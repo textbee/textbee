@@ -846,8 +846,16 @@
     "source": "server",
     "code": "SEND_TIMEOUT",
     "name": "SEND_TIMEOUT",
-    "message": "The push to the phone was rejected and the phone did not collect the message in time. The message was not sent. Send it again.",
+    "message": "The phone did not collect the message in time. The message was not sent. Send it again.",
     "docsAnchor": null,
     "retryable": true
+  },
+  {
+    "source": "server",
+    "code": "PUSH_UNAVAILABLE",
+    "name": "PUSH_UNAVAILABLE",
+    "message": "This device cannot get messages: it has no push connection, and its app does not check for messages. Update the textbee app, open it, then send the message again.",
+    "docsAnchor": null,
+    "retryable": false
   }
 ]

@@ -55,6 +55,25 @@
         1
       ]
     },
+    "pollIntervalSeconds": {
+      "type": "integer",
+      "env": "POLL_INTERVAL_SECONDS",
+      "default": 60,
+      "min": 30,
+      "max": 900,
+      "maxLength": null,
+      "target": "phone",
+      "deviceOverride": true,
+      "accept": [
+        30,
+        900
+      ],
+      "reject": [
+        29,
+        901,
+        "60"
+      ]
+    },
     "recoveryPollEnabled": {
       "type": "boolean",
       "env": "RECOVERY_POLL_ENABLED",

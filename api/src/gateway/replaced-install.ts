@@ -68,7 +68,9 @@ export function dropsReceivedSms(
   return !!device?.replacingInstallReceivesAt
 }
 
-// The config for a replaced install: the moved notice is its only notice
+// The config for a replaced install: the moved notice is its only notice, and
+// it does not poll for messages it cannot get
 export function movedConfig(config: DeviceConfig): DeviceConfig {
-  return { ...config, notices: [{ ...MOVED_NOTICE }] }
+  const { pollIntervalSeconds: _, ...rest } = config
+  return { ...rest, notices: [{ ...MOVED_NOTICE }] }
 }

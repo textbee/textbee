@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document, SchemaTypes, Types } from 'mongoose'
 import { User } from '../../users/schemas/user.schema'
 import type { AppVersionHistoryEntry } from '../app-version-history'
+import { deliveryMode } from '../delivery-mode'
 import { INSTALL_SOURCES, InstallSource } from '../install-source'
 
 export type DeviceDocument = Device & Document
@@ -371,6 +372,22 @@ export class Device {
     lastUpdated?: Date
   }
 
+  // What the app last reported about push on the phone, as raw values
+  @Prop({
+    type: {
+      playServicesStatus: Number,
+      tokenError: String,
+      checkedAt: Date,
+    },
+  })
+  pushInfo?: {
+    // Android's own code: 0 works, 1 missing, 2 update needed, 3 turned off,
+    // 9 not genuine, 18 updating
+    playServicesStatus?: number | null
+    tokenError?: string | null
+    checkedAt?: Date
+  }
+
   // Last time the app claimed messages through the claim endpoint
   @Prop({ type: Date })
   lastClaimAt?: Date
@@ -502,6 +519,7 @@ export const DEVICE_HIDDEN_FIELDS = [
   'installId',
   'pushInstallId',
   'pullInfo',
+  'pushInfo',
   'lastClaimAt',
   'dispatchBusyUntil',
   'dispatchPriorityBusyUntil',
@@ -537,8 +555,22 @@ export const DISCONNECT_RECORD_UNSET = {
   turnedOffKeyId: 1,
 } as const
 
+// What deliveryMode is computed from
+const DELIVERY_MODE_FIELDS = [
+  'fcmToken',
+  'fcmTokenInvalidatedAt',
+  'pullInfo',
+  'configOverrides',
+  'appVersionInfo',
+  'appVersionCode',
+]
+
 DeviceSchema.set('toJSON', {
-  transform: (_doc, ret) => {
+  transform: (doc, ret: Record<string, any>) => {
+    // Left out when the query did not load every field it needs
+    if (DELIVERY_MODE_FIELDS.every((field) => doc.isSelected(field))) {
+      ret.deliveryMode = deliveryMode(ret)
+    }
     for (const field of DEVICE_HIDDEN_FIELDS) delete ret[field]
     return ret
   },

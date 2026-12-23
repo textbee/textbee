@@ -4,6 +4,7 @@ import {
   getSchemaPath,
   OmitType,
 } from '@nestjs/swagger'
+import { DELIVERY_MODES, DeliveryMode } from './delivery-mode'
 import { SMSType } from './sms-type.enum'
 import { SIM_SELECTIONS } from './sim-report'
 
@@ -285,9 +286,46 @@ export class RegisterDeviceInputDTO {
     type: String,
     required: false,
     description:
-      'Random id of this app install, sent by the textbee app with fcmToken. Not stored on the device as sent.',
+      'Random id of this app install, sent by the textbee app with fcmToken or pushUnavailable. Not stored on the device as sent.',
   })
   installId?: string
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the app asked for a push token and got none. Send it without fcmToken: the stored push token is then removed, and an app that can claim messages gets them by asking the server. Ignored when fcmToken is sent. Omit it to change nothing.',
+  })
+  pushUnavailable?: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 0,
+    maximum: 1000,
+    description:
+      'State of Google Play services on the device, as the raw code from Android: 0 works, 1 missing, 2 update needed, 3 turned off, 9 not genuine, 18 updating. A value that is not a whole number from 0 to 1000 is ignored. Omit it to keep the stored value.',
+    example: 0,
+  })
+  playServicesStatus?: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    maxLength: 200,
+    description:
+      'Raw error name of the failed push token request, without any token. Cut at 200 characters. Cleared when a push token arrives. Omit it to keep the stored value.',
+    example: 'SERVICE_NOT_AVAILABLE',
+  })
+  pushTokenError?: string
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'Whether this app build can claim messages from the server. Omit it to keep the stored value.',
+  })
+  pullCapable?: boolean
 
   @ApiProperty({
     type: String,
@@ -344,6 +382,11 @@ const DEVICE_WRITABLE_FIELDS = [
   'simInfo',
   // Read by the service to record which install holds fcmToken, never $set as is
   'installId',
+  // Read by the service to work out how messages reach the phone, never $set as is
+  'pushUnavailable',
+  'playServicesStatus',
+  'pushTokenError',
+  'pullCapable',
   // Read by the service to record the app version history, never written as given
   'installerPackage',
   'initiatingPackage',
@@ -1135,6 +1178,16 @@ export class DeviceDTO {
   lastHeartbeat?: Date
 
   @ApiProperty({
+    type: String,
+    required: false,
+    enum: DELIVERY_MODES,
+    description:
+      'How messages reach this device. push: textbee pushes each message to the device. poll: the device has no push connection, so it asks textbee for its messages, and sending can take longer. none: the device has no push connection and cannot ask, so sends to it fail. Update the textbee app on the device and open it to fix that.',
+    example: 'push',
+  })
+  deliveryMode?: DeliveryMode
+
+  @ApiProperty({
     type: Boolean,
     required: false,
     description:
@@ -1249,7 +1302,7 @@ export class IssueHistoryEntryDTO {
   @ApiProperty({
     type: String,
     description:
-      'Failure code. UNKNOWN when none was reported. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED, or CARRIER_ and the carrier status in hex (for example CARRIER_0x41) when the carrier reported that it could not deliver the SMS. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED or SEND_TIMEOUT.',
+      'Failure code. UNKNOWN when none was reported. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED, or CARRIER_ and the carrier status in hex (for example CARRIER_0x41) when the carrier reported that it could not deliver the SMS. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED, SEND_TIMEOUT or PUSH_UNAVAILABLE.',
     example: 'PERMISSION_DENIED',
   })
   code: string
@@ -1507,7 +1560,7 @@ export class RetrieveSMSDTO {
     type: String,
     required: false,
     description:
-      'Code of the current failure, from the phone, the push service or the server. Present only while status is failed. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED or SEND_TIMEOUT.',
+      'Code of the current failure, from the phone, the push service or the server. Present only while status is failed. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED, SEND_TIMEOUT or PUSH_UNAVAILABLE.',
     example: 'PERMISSION_DENIED',
   })
   errorCode?: string
@@ -2057,6 +2110,35 @@ export class HeartbeatInputDTO {
   @ApiProperty({ type: Boolean, required: false, description: 'The app can claim messages from the server' })
   pullCapable?: boolean
 
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      'True when the app asked for a push token and got none. The stored push token is removed only when playServicesStatus is 1, 3 or 9, because any other failure can be a short network problem. Ignored when fcmToken is sent. Omit it to change nothing.',
+  })
+  pushUnavailable?: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 0,
+    maximum: 1000,
+    description:
+      'State of Google Play services on the device, as the raw code from Android: 0 works, 1 missing, 2 update needed, 3 turned off, 9 not genuine, 18 updating. A value that is not a whole number from 0 to 1000 is ignored. Omit it to keep the stored value.',
+    example: 0,
+  })
+  playServicesStatus?: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    maxLength: 200,
+    description:
+      'Raw error name of the failed push token request, without any token. Cut at 200 characters. Cleared when a push token arrives. Omit it to keep the stored value.',
+    example: 'SERVICE_NOT_AVAILABLE',
+  })
+  pushTokenError?: string
+
   @ApiProperty({ type: Number, required: false, description: 'Time of the last message push the app received, in epoch milliseconds' })
   lastPushReceivedAt?: number
 
@@ -2211,6 +2293,27 @@ export class DeviceConfigDTO {
 
   @ApiProperty({ type: Boolean, description: 'Claim waiting messages from the server' })
   pullEnabled: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 30,
+    maximum: 900,
+    description:
+      'Seconds between two claims while the always-on service runs. Sent only to a device that gets its messages by asking the server (deliveryMode poll). Missing means no fast polling.',
+    example: 60,
+  })
+  pollIntervalSeconds?: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    enum: DELIVERY_MODES,
+    description:
+      'How messages reach this device, as deliveryMode of the device. Sent only to an app build that can claim messages. none means that claiming is switched off for the device.',
+    example: 'poll',
+  })
+  deliveryMode?: DeliveryMode
 
   @ApiProperty({
     type: Boolean,

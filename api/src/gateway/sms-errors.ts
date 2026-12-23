@@ -2,6 +2,8 @@ import {
   ErrorHistorySource,
   isStatusTimeoutNote,
   storedErrorHistory,
+  PUSH_UNAVAILABLE_ERROR_CODE,
+  PUSH_UNAVAILABLE_MESSAGE,
   SEND_INTERRUPTED_MESSAGE,
 } from './error-history'
 import { currentFailureSource } from './status-report-decision'
@@ -762,8 +764,15 @@ export const SMS_ERRORS: readonly SmsError[] = [
     code: 'SEND_TIMEOUT',
     name: 'SEND_TIMEOUT',
     message:
-      'The push to the phone was rejected and the phone did not collect the message in time. The message was not sent. Send it again.',
+      'The phone did not collect the message in time. The message was not sent. Send it again.',
     retryable: true,
+  },
+  {
+    source: 'server',
+    code: PUSH_UNAVAILABLE_ERROR_CODE,
+    name: PUSH_UNAVAILABLE_ERROR_CODE,
+    message: PUSH_UNAVAILABLE_MESSAGE,
+    retryable: false,
   },
 ]
 

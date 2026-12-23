@@ -1,0 +1,192 @@
+import { model } from 'mongoose'
+import { setPlatformValues } from './app-settings'
+import {
+  PUSH_TOKEN_ERROR_MAX,
+  deliveryMode,
+  heartbeatDropsToken,
+  pushInfoReport,
+  reportsNoPush,
+} from './delivery-mode'
+import { deviceConfigFor, fleetDeviceConfig } from './device-config'
+import { deviceIsUnreachable, leaveForClaim } from './push-ownership'
+import { movedConfig } from './replaced-install'
+import { DeviceSchema } from './schemas/device.schema'
+
+const now = new Date('2026-12-23T10:00:00Z')
+const capable = { appVersionCode: 27, pullInfo: { pullCapable: true } }
+
+describe('deliveryMode', () => {
+  it.each([
+    ['a token', { fcmToken: 't' }, 'push'],
+    ['a token and claiming', { ...capable, fcmToken: 't' }, 'push'],
+    ['a rejected token and an old build', { fcmToken: 't', fcmTokenInvalidatedAt: now }, 'none'],
+    ['a rejected token and claiming', { ...capable, fcmToken: 't', fcmTokenInvalidatedAt: now }, 'poll'],
+    ['no token and claiming', capable, 'poll'],
+    ['an empty token and claiming', { ...capable, fcmToken: '' }, 'poll'],
+    ['claiming switched off for it', { ...capable, configOverrides: { pullEnabled: false } }, 'none'],
+    ['claiming switched on for it', { ...capable, configOverrides: { pullEnabled: true } }, 'poll'],
+    ['a build without send memory', { appVersionCode: 18, pullInfo: { pullCapable: true } }, 'none'],
+    [
+      'a phone that went back to an old build',
+      { ...capable, appVersionInfo: { versionCode: 18 } },
+      'none',
+    ],
+    ['nothing known', {}, 'none'],
+  ])('with %s is %s', (_name, device: any, mode) => {
+    expect(deliveryMode(device)).toBe(mode)
+  })
+
+  it('is none for no device', () => {
+    expect(deliveryMode(null)).toBe('none')
+  })
+})
+
+describe('the config of a device in poll mode', () => {
+  afterEach(() => setPlatformValues({}))
+
+  it('turns claiming on and carries the interval', () => {
+    expect(deviceConfigFor(capable)).toMatchObject({
+      pullEnabled: true,
+      pollIntervalSeconds: 60,
+      deliveryMode: 'poll',
+    })
+  })
+
+  it('reads the interval from the platform and the device, in range only', () => {
+    setPlatformValues({ pollIntervalSeconds: 120 })
+    expect(deviceConfigFor(capable).pollIntervalSeconds).toBe(120)
+    const own = (pollIntervalSeconds: number) =>
+      deviceConfigFor({ ...capable, configOverrides: { pollIntervalSeconds } }).pollIntervalSeconds
+    expect(own(300)).toBe(300)
+    expect(own(5)).toBe(120)
+  })
+
+  it('stays as it was for push, with only the mode added for a build that can claim', () => {
+    const push = deviceConfigFor({ ...capable, fcmToken: 't' })
+    expect(push).toMatchObject({ pullEnabled: false, deliveryMode: 'push' })
+    expect(push).not.toHaveProperty('pollIntervalSeconds')
+    const old = deviceConfigFor({ appVersionCode: 21, fcmToken: 't' })
+    expect(old).not.toHaveProperty('deliveryMode')
+    expect(old).not.toHaveProperty('pollIntervalSeconds')
+    expect(fleetDeviceConfig()).not.toHaveProperty('pollIntervalSeconds')
+  })
+
+  it('says none when claiming is switched off for the device', () => {
+    const config = deviceConfigFor({ ...capable, configOverrides: { pullEnabled: false } })
+    expect(config).toMatchObject({ pullEnabled: false, deliveryMode: 'none' })
+    expect(config).not.toHaveProperty('pollIntervalSeconds')
+  })
+
+  it('gives a replaced install no fast polling', () => {
+    expect(movedConfig(deviceConfigFor(capable))).not.toHaveProperty('pollIntervalSeconds')
+  })
+})
+
+describe('push reports', () => {
+  it('a token makes the call a push call', () => {
+    expect(reportsNoPush({ pushUnavailable: true })).toBe(true)
+    expect(reportsNoPush({ pushUnavailable: true, fcmToken: 't' })).toBe(false)
+    expect(reportsNoPush({ pushUnavailable: 'true' as any })).toBe(false)
+    expect(reportsNoPush({})).toBe(false)
+  })
+
+  it.each([
+    [0, false],
+    [1, true],
+    [2, false],
+    [3, true],
+    [9, true],
+    [18, false],
+    [undefined, false],
+  ])('a heartbeat with status %s drops the token: %s', (playServicesStatus, drops) => {
+    expect(heartbeatDropsToken({ pushUnavailable: true, playServicesStatus })).toBe(drops)
+    expect(heartbeatDropsToken({ pushUnavailable: true, playServicesStatus, fcmToken: 't' })).toBe(
+      false,
+    )
+  })
+
+  it('stores checked and bounded facts', () => {
+    expect(pushInfoReport({ playServicesStatus: 1, pushTokenError: ' E ' }, now)).toEqual({
+      playServicesStatus: 1,
+      tokenError: 'E',
+      checkedAt: now,
+    })
+    expect(pushInfoReport({ pushTokenError: 'x'.repeat(500) }, now).tokenError).toHaveLength(
+      PUSH_TOKEN_ERROR_MAX,
+    )
+    for (const playServicesStatus of [-1, 1001, 1.5, '1', null] as any[]) {
+      expect(pushInfoReport({ playServicesStatus }, now)).toBeUndefined()
+    }
+    expect(pushInfoReport({ pushTokenError: { $gt: '' } as any }, now)).toBeUndefined()
+    expect(pushInfoReport({ fcmToken: 't' }, now)).toBeUndefined()
+  })
+
+  it('a token ends the stored problem', () => {
+    const stored = { playServicesStatus: 1, tokenError: 'E' }
+    expect(pushInfoReport({ fcmToken: 't' }, now, stored)).toEqual({
+      playServicesStatus: null,
+      tokenError: null,
+      checkedAt: now,
+    })
+    expect(
+      pushInfoReport({ fcmToken: 't' }, now, { playServicesStatus: null, tokenError: null }),
+    ).toBeUndefined()
+  })
+})
+
+describe('deviceIsUnreachable', () => {
+  afterEach(() => setPlatformValues({}))
+
+  it('holds only without any token and without any way to ask', () => {
+    expect(deviceIsUnreachable({ appVersionCode: 18 })).toBe(true)
+    expect(deviceIsUnreachable({ appVersionCode: 18, fcmToken: 't' })).toBe(false)
+    // A stored token the push service rejected is tried, as before
+    expect(
+      deviceIsUnreachable({ appVersionCode: 18, fcmToken: 't', fcmTokenInvalidatedAt: now }),
+    ).toBe(false)
+    expect(deviceIsUnreachable(capable)).toBe(false)
+    expect(deviceIsUnreachable(null)).toBe(false)
+  })
+
+  it('leaves a build that asks through the older endpoint as it was', () => {
+    setPlatformValues({ recoveryPollEnabled: true })
+    expect(deviceIsUnreachable({ appVersionCode: 20, lastHeartbeat: new Date() })).toBe(false)
+  })
+})
+
+it('leaveForClaim takes only rows nothing has, and stamps the build that will claim', () => {
+  const { filter, update } = leaveForClaim(['a'], capable, now)
+  expect(filter).toMatchObject({
+    'metadata.pushJob': { $exists: false },
+    'metadata.handedTo': { $exists: false },
+    'metadata.claimableAt': { $exists: false },
+  })
+  expect(update.$set).toEqual({
+    'metadata.claimableAt': now,
+    'metadata.transport': 'pull',
+    'metadata.appVersionCode': 27,
+    dispatchDueAt: now,
+  })
+})
+
+describe('deliveryMode in device replies', () => {
+  const DeviceModel = model('DeliveryModeDevice', DeviceSchema)
+
+  it('is there, without the token, the install ids and the raw facts', () => {
+    const json: any = new DeviceModel({
+      ...capable,
+      fcmToken: 'secret',
+      pushInstallId: 'install',
+      pushInfo: { playServicesStatus: 0 },
+    } as any).toJSON()
+    expect(json.deliveryMode).toBe('push')
+    for (const hidden of ['fcmToken', 'pushInstallId', 'installId', 'ownerInstallId', 'pushInfo']) {
+      expect(json).not.toHaveProperty(hidden)
+    }
+  })
+
+  it('is left out when the token was not loaded', () => {
+    const partial = DeviceModel.hydrate({ ...capable } as any, { fcmToken: 0 } as any)
+    expect(partial.toJSON()).not.toHaveProperty('deliveryMode')
+  })
+})
