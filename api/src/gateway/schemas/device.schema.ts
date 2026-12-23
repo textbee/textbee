@@ -378,6 +378,7 @@ export class Device {
       playServicesStatus: Number,
       tokenError: String,
       checkedAt: Date,
+      unavailableSince: Date,
     },
   })
   pushInfo?: {
@@ -386,6 +387,9 @@ export class Device {
     playServicesStatus?: number | null
     tokenError?: string | null
     checkedAt?: Date
+    // Start of the reports in a row that the app got no token, while the
+    // stored token stays
+    unavailableSince?: Date | null
   }
 
   // Last time the app claimed messages through the claim endpoint
@@ -560,6 +564,7 @@ const DELIVERY_MODE_FIELDS = [
   'fcmToken',
   'fcmTokenInvalidatedAt',
   'pullInfo',
+  'pushInfo',
   'configOverrides',
   'appVersionInfo',
   'appVersionCode',

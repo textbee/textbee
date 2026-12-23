@@ -3,7 +3,8 @@ import { deviceOverride } from './app-settings'
 // How messages reach a device. Always computed from what the device last
 // reported, never stored, so it cannot be out of date.
 //   push: the device has a push token the push service has not rejected
-//   poll: no usable token, and the app asks the server for its messages
+//   poll: no usable token, or the app got none for hours, and the app asks
+//         the server for its messages
 //   none: no usable token, and the app cannot ask
 export const DELIVERY_MODES = ['push', 'poll', 'none'] as const
 export type DeliveryMode = (typeof DELIVERY_MODES)[number]
@@ -22,6 +23,7 @@ export type DeliveryDevice = VersionedDevice & {
   fcmTokenInvalidatedAt?: Date | null
   pullInfo?: { pullCapable?: boolean } | null
   configOverrides?: Record<string, unknown> | null
+  pushInfo?: { unavailableSince?: Date | null; checkedAt?: Date | null } | null
 }
 
 export function deviceVersionCode(device: VersionedDevice | null | undefined): number {
@@ -46,9 +48,28 @@ export function deviceMayPoll(device: DeliveryDevice | null | undefined): boolea
   )
 }
 
+// A phone that keeps its token but gets no answer from the push service for
+// this long is taken as cut off from it
+export const PUSH_OUTAGE_MS = 6 * 60 * 60 * 1000
+// Reports further apart are not in a row. Longer than the longest heartbeat
+// interval, 4 hours, so a phone that was offline does not count as cut off.
+export const PUSH_OUTAGE_GAP_MS = 5 * 60 * 60 * 1000
+
+// Measured up to the last report, so silence alone never changes the mode
+function pushIsOut(device: DeliveryDevice): boolean {
+  const { unavailableSince, checkedAt } = device.pushInfo ?? {}
+  return (
+    !!unavailableSince &&
+    !!checkedAt &&
+    new Date(checkedAt).getTime() - new Date(unavailableSince).getTime() >= PUSH_OUTAGE_MS
+  )
+}
+
 export function deliveryMode(device: DeliveryDevice | null | undefined): DeliveryMode {
-  if (device?.fcmToken && !device.fcmTokenInvalidatedAt) return 'push'
-  return deviceMayPoll(device) ? 'poll' : 'none'
+  const usableToken = !!device?.fcmToken && !device.fcmTokenInvalidatedAt
+  if (usableToken && !pushIsOut(device)) return 'push'
+  if (deviceMayPoll(device)) return 'poll'
+  return usableToken ? 'push' : 'none'
 }
 
 // Play services states in which a phone cannot get a push token: missing,
@@ -71,6 +92,37 @@ export function reportsNoPush(input: PushReport | null | undefined): boolean {
 // A heartbeat takes the stored token away only when the phone cannot have one
 export function heartbeatDropsToken(input: PushReport | null | undefined): boolean {
   return reportsNoPush(input) && NO_PUSH_STATUSES.includes(input.playServicesStatus)
+}
+
+// A registration also takes it away when another install, or an unknown one,
+// brought it: that token is not this phone's app
+export function registrationDropsToken(
+  input: PushReport | null | undefined,
+  device: { pushInstallId?: string | null },
+  installId: string,
+): boolean {
+  return (
+    heartbeatDropsToken(input) ||
+    (reportsNoPush(input) && (!installId || device.pushInstallId !== installId))
+  )
+}
+
+// When the app started to report no push while the token stays. null clears
+// the stored time, undefined leaves it.
+export function pushUnavailableSince(
+  input: PushReport,
+  device: DeliveryDevice,
+  dropToken: boolean,
+  now: Date,
+): Date | null | undefined {
+  if (!input.fcmToken && !reportsNoPush(input)) return undefined
+  const { unavailableSince, checkedAt } = device.pushInfo ?? {}
+  if (input.fcmToken || dropToken || !device.fcmToken) return unavailableSince ? null : undefined
+  const inARow =
+    !!unavailableSince &&
+    !!checkedAt &&
+    now.getTime() - new Date(checkedAt).getTime() <= PUSH_OUTAGE_GAP_MS
+  return inARow ? undefined : now
 }
 
 export const PUSH_TOKEN_ERROR_MAX = 200
@@ -103,7 +155,7 @@ export function pushInfoReport(
   }
   const problemOver =
     !!input?.fcmToken && !!(error || stored?.tokenError || stored?.playServicesStatus)
-  if (Object.keys(facts).length === 0 && !problemOver) return undefined
+  if (Object.keys(facts).length === 0 && !problemOver && !reportsNoPush(input)) return undefined
   return {
     ...(problemOver && { playServicesStatus: null }),
     ...facts,

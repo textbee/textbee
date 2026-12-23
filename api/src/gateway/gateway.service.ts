@@ -83,6 +83,8 @@ import {
   deviceMayPoll,
   heartbeatDropsToken,
   pushInfoReport,
+  pushUnavailableSince,
+  registrationDropsToken,
   reportsNoPush,
 } from './delivery-mode'
 import {
@@ -272,6 +274,7 @@ const PUSH_OWNER_FIELDS = [
   'pushInfo.playServicesStatus',
   'pushInfo.tokenError',
   'pushInfo.checkedAt',
+  'pushInfo.unavailableSince',
 ]
 
 // Clears a push token with everything stored about it
@@ -911,10 +914,17 @@ export class GatewayService {
       }
     }
     for (const field of PUSH_REPORT_FIELDS) delete updateData[field]
+    // An empty token in the call never replaces a stored one
+    if (noPush) delete updateData.fcmToken
+    const dropToken = registrationDropsToken(input, device, requestInstallId)
     Object.assign(
       updateData,
       underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
     )
+    const unavailableSince = pushUnavailableSince(input, device, dropToken, now)
+    if (unavailableSince !== undefined) {
+      updateData['pushInfo.unavailableSince'] = unavailableSince
+    }
     if (typeof input.pullCapable === 'boolean') {
       updateData['pullInfo.pullCapable'] = input.pullCapable
       updateData['pullInfo.lastUpdated'] = now
@@ -1016,7 +1026,7 @@ export class GatewayService {
     Object.assign(updateData, apiKeyUsageUpdate(undefined, usedKeyId), ownerUpdate(input, owner))
 
     const update = this.withFlapCount(
-      this.tokenUpdate(device, input.fcmToken, updateData, noPush),
+      this.tokenUpdate(device, input.fcmToken, updateData, dropToken),
       versionChange,
     )
     // The disconnect record ends when enabled is set any other way, and when
@@ -1099,12 +1109,8 @@ export class GatewayService {
     updateData: Record<string, unknown>,
     dropToken = false,
   ) {
-    if (dropToken) {
-      // An empty token in the call must not be set and unset at once
-      const { fcmToken: _, ...rest } = updateData
-      return { $set: rest, $unset: { ...PUSH_TOKEN_UNSET } } as Record<string, unknown>
-    }
     const update: Record<string, unknown> = { $set: updateData }
+    if (dropToken) update.$unset = { ...PUSH_TOKEN_UNSET }
     if (fcmToken && device.fcmTokenInvalidatedAt) {
       update.$unset = { fcmTokenInvalidatedAt: 1, fcmTokenInvalidReason: 1 }
     }
@@ -4052,6 +4058,11 @@ export class GatewayService {
       updateData,
       underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
     )
+    let dropToken = !!device.fcmToken && heartbeatDropsToken(input)
+    const unavailableSince = pushUnavailableSince(input, device, dropToken, now)
+    if (unavailableSince !== undefined) {
+      updateData['pushInfo.unavailableSince'] = unavailableSince
+    }
 
     // A list that is absent or not valid leaves the stored one alone
     const closedNoticeIds = cleanClosedNoticeIds(input.closedNoticeIds)
@@ -4063,7 +4074,6 @@ export class GatewayService {
     // install, or the revoked sign-in key, cannot make itself the device's
     // push address, install or key. The other fields still update.
     let pushToken = input.fcmToken
-    let dropToken = !!device.fcmToken && heartbeatDropsToken(input)
     const dropPushOwner = () => {
       for (const field of PUSH_OWNER_FIELDS) delete updateData[field]
       pushToken = undefined

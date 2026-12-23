@@ -5,6 +5,7 @@ import {
   deliveryMode,
   heartbeatDropsToken,
   pushInfoReport,
+  pushUnavailableSince,
   reportsNoPush,
 } from './delivery-mode'
 import { deviceConfigFor, fleetDeviceConfig } from './device-config'
@@ -119,6 +120,7 @@ describe('push reports', () => {
     }
     expect(pushInfoReport({ pushTokenError: { $gt: '' } as any }, now)).toBeUndefined()
     expect(pushInfoReport({ fcmToken: 't' }, now)).toBeUndefined()
+    expect(pushInfoReport({ pushUnavailable: true }, now)).toEqual({ checkedAt: now })
   })
 
   it('a token ends the stored problem', () => {
@@ -151,6 +153,48 @@ describe('deviceIsUnreachable', () => {
   it('leaves a build that asks through the older endpoint as it was', () => {
     setPlatformValues({ recoveryPollEnabled: true })
     expect(deviceIsUnreachable({ appVersionCode: 20, lastHeartbeat: new Date() })).toBe(false)
+  })
+})
+
+describe('a token whose phone reports no push for hours', () => {
+  const at = (hours: number) => new Date(now.getTime() + hours * 3600 * 1000)
+  const reported = (since: number, last: number, over = {}) =>
+    deliveryMode({
+      ...capable,
+      fcmToken: 't',
+      pushInfo: { unavailableSince: at(since), checkedAt: at(last) },
+      ...over,
+    })
+
+  it('changes to poll after 6 hours of reports', () => {
+    expect(reported(0, 5.9)).toBe('push')
+    expect(reported(0, 6)).toBe('poll')
+  })
+
+  it('stays push when the app cannot ask, so nothing gets lost', () => {
+    expect(reported(0, 9, { pullInfo: {} })).toBe('push')
+    expect(reported(0, 9, { configOverrides: { pullEnabled: false } })).toBe('push')
+  })
+
+  const report = { pushUnavailable: true, playServicesStatus: 0 }
+  const device = (since?: number, last?: number) => ({
+    fcmToken: 't',
+    pushInfo:
+      since === undefined ? undefined : { unavailableSince: at(since), checkedAt: at(last) },
+  })
+
+  it('counts reports in a row only', () => {
+    expect(pushUnavailableSince(report, device(), false, at(0))).toEqual(at(0))
+    expect(pushUnavailableSince(report, device(0, 1), false, at(2))).toBeUndefined()
+    // The phone was offline in between
+    expect(pushUnavailableSince(report, device(0, 1), false, at(9))).toEqual(at(9))
+  })
+
+  it('ends with a token or without a stored one, and ignores other calls', () => {
+    expect(pushUnavailableSince({ fcmToken: 't' }, device(0, 1), false, at(2))).toBeNull()
+    expect(pushUnavailableSince(report, device(0, 1), true, at(2))).toBeNull()
+    expect(pushUnavailableSince({ fcmToken: 't' }, device(), false, at(2))).toBeUndefined()
+    expect(pushUnavailableSince({}, device(0, 1), false, at(2))).toBeUndefined()
   })
 })
 

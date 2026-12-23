@@ -233,6 +233,37 @@ describe('devices without push', () => {
       expect(device.apiKey).toBeDefined()
     })
 
+    describe('from the install that holds the token', () => {
+      beforeEach(() => {
+        device.pushInstallId = INSTALL
+        delete device.fcmTokenInvalidatedAt
+      })
+
+      it.each([0, 2, 18, undefined])('keeps the token at status %s and starts to count', async (status) => {
+        await update({ ...noPush, playServicesStatus: status, fcmToken: '' })
+        expect(device).toMatchObject({
+          fcmToken: 'old',
+          pushInstallId: INSTALL,
+          // It still speaks for the device
+          ownerInstallId: INSTALL,
+          pushInfo: { unavailableSince: expect.any(Date), checkedAt: expect.any(Date) },
+        })
+        expect(device.apiKey).toBeDefined()
+      })
+
+      it.each([1, 3, 9])('removes the token at status %s', async (playServicesStatus) => {
+        await update({ ...noPush, playServicesStatus })
+        expect(device).not.toHaveProperty('fcmToken')
+        expect(device.pushInfo).not.toHaveProperty('unavailableSince')
+      })
+    })
+
+    it('removes a token no install is known for', async () => {
+      delete device.pushInstallId
+      await update(noPush)
+      expect(device).not.toHaveProperty('fcmToken')
+    })
+
     it('changes nothing about push when the fields are missing', async () => {
       await update({ name: 'Office' })
       expect(device).toMatchObject({
@@ -364,6 +395,45 @@ describe('devices without push', () => {
       const reply = await heartbeat({ fcmToken: 'new' })
       expect(reply).toMatchObject({ fcmTokenUpdated: true, config: { deliveryMode: 'push' } })
       expect(device.pushInfo).toMatchObject({ playServicesStatus: null, tokenError: null })
+    })
+
+    it('changes to poll after 6 hours without an answer, and back with a token', async () => {
+      const report = { pushUnavailable: true, playServicesStatus: 0 }
+      expect((await heartbeat(report)).config.deliveryMode).toBe('push')
+      const inFlight = message()
+      await run([inFlight])
+      expect(sendEach).toHaveBeenCalledTimes(1)
+
+      device.pushInfo.unavailableSince = new Date(Date.now() - 6 * HOUR)
+      const reply = await heartbeat(report)
+      expect(reply.config).toMatchObject({ deliveryMode: 'poll', pollIntervalSeconds: 60 })
+      expect(device.fcmToken).toBe('token')
+
+      const waiting = message()
+      await run([waiting])
+      expect(sendEach).toHaveBeenCalledTimes(1)
+      // The pushed one may still arrive, so no claim gets it
+      expect((await claim()).ids).toEqual([String(waiting._id)])
+
+      const back = await heartbeat({ fcmToken: 'token' })
+      expect(back.config.deliveryMode).toBe('push')
+      expect(device.pushInfo.unavailableSince).toBeNull()
+    })
+
+    it('says poll in the first heartbeat after a registration without a token', async () => {
+      const created = await gateway.registerDevice(
+        { pushUnavailable: true, playServicesStatus: 0, pullCapable: true, appVersionCode: 27 } as any,
+        user,
+        undefined,
+        { installId: INSTALL },
+      )
+      device = devices.rows.find((row) => String(row._id) === String(created._id))!
+      const reply = await heartbeat({ pushUnavailable: true, playServicesStatus: 0 })
+      expect(reply.config).toMatchObject({
+        deliveryMode: 'poll',
+        pullEnabled: true,
+        pollIntervalSeconds: 60,
+      })
     })
 
     it('never removes a token stored after it read the device', async () => {
