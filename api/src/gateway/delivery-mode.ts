@@ -70,14 +70,14 @@ const timeOf = (value: Date | null | undefined) =>
   value ? new Date(value).getTime() : 0
 
 // Measured up to the last report, so silence alone never changes the mode. A
-// push that arrived meanwhile proves that push works.
+// push that arrived meanwhile proves that push works; a time after the last
+// report is a wrong clock on the phone and proves nothing.
 function pushIsOut(device: DeliveryDevice): boolean {
   const since = timeOf(device.pushInfo?.unavailableSince)
-  return (
-    since > 0 &&
-    timeOf(device.pushInfo?.checkedAt) - since >= PUSH_OUTAGE_MS &&
-    timeOf(device.pullInfo?.lastPushReceivedAt) <= since
-  )
+  const until = timeOf(device.pushInfo?.checkedAt)
+  const lastPush = timeOf(device.pullInfo?.lastPushReceivedAt)
+  const pushArrived = lastPush > since && lastPush <= until
+  return since > 0 && until - since >= PUSH_OUTAGE_MS && !pushArrived
 }
 
 export function deliveryMode(

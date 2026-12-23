@@ -148,7 +148,8 @@ export function deviceIsUnreachable(
   return (
     !!device &&
     deliveryMode(device) === 'none' &&
-    !deviceCanClaim(device, now)
+    // Without push ownership a rejected push is not kept for the app to ask for
+    !(pushOwnershipEnabled() && deviceCanClaim(device, now))
   )
 }
 

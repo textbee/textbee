@@ -238,14 +238,10 @@ export class BulkWaveControl {
   // clear it
   private async parkRows(bulkJobId: unknown, ids: string[], now: number) {
     await this.markParked(bulkJobId)
-    await this.smsModel.updateMany({ _id: { $in: ids }, ...UNSENT } as any, {
-      $set: {
-        ...WAITING,
-        [PARKED]: true,
-        dispatchDueAt: new Date(now + PARKED_DUE_MS),
-      },
-      $unset: { [UNPARK_RUN]: 1, errorMessage: 1 },
-    })
+    await this.smsModel.updateMany(
+      { _id: { $in: ids }, ...UNSENT } as any,
+      parkLeftUpdate(now) as any,
+    )
   }
 
   private markParked(bulkJobId: unknown) {

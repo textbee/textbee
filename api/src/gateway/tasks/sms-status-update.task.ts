@@ -15,7 +15,6 @@ import {
   errorHistoryAppend,
   literalSetStage,
 } from '../error-history';
-import { MAX_DISPATCH_ATTEMPTS } from '../pending-recovery';
 import { PULL_TRANSPORT, finalFailureEnabled } from '../push-ownership';
 import { WebhookService } from '../../webhook/webhook.service';
 import { WebhookEvent } from '../../webhook/webhook-event.enum';
@@ -164,8 +163,8 @@ export class SmsStatusUpdateTask {
     return this.failMessages(filter, SEND_TIMEOUT_ERROR_CODE, SEND_TIMEOUT_MESSAGE);
   }
 
-  // A device without push took a message as often as it may and never reported
-  // on it. No claim returns it again, so it would stay unknown for good. A
+  // A device without push took a message and never reported on it. After the
+  // claim window no claim returns it, so it would stay unknown for good. A
   // message that was pushed keeps its status: pushJob or an fcmMessageId names it.
   private async failUnreportedMessages(now: Date = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - FINAL_FAILURE_AFTER_MS);
@@ -182,7 +181,6 @@ export class SmsStatusUpdateTask {
         'metadata.transport': PULL_TRANSPORT,
         'metadata.pushJob': { $exists: false },
         'metadata.fcmMessageId': { $exists: false },
-        dispatchAttempts: { $gte: MAX_DISPATCH_ATTEMPTS },
         requestedAt: { $lt: cutoff },
         dispatchDueAt: { $lt: cutoff },
       },

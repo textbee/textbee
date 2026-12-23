@@ -267,10 +267,13 @@ describe('deviceIsUnreachable', () => {
   })
 
   it('leaves a build that asks through the older endpoint as it was', () => {
+    const device = { appVersionCode: 20, lastHeartbeat: new Date() }
     setPlatformValues({ recoveryPollEnabled: true })
-    expect(
-      deviceIsUnreachable({ appVersionCode: 20, lastHeartbeat: new Date() }),
-    ).toBe(false)
+    // A rejected push is not kept for it, so asking would bring nothing
+    expect(deviceIsUnreachable(device)).toBe(true)
+    process.env.RECOVERABLE_PUSH_FAILURES_ENABLED = 'true'
+    expect(deviceIsUnreachable(device)).toBe(false)
+    delete process.env.RECOVERABLE_PUSH_FAILURES_ENABLED
   })
 })
 
@@ -295,6 +298,8 @@ describe('a token whose phone reports no push for hours', () => {
     })
     expect(reported(0, 9, pullInfo(4))).toBe('push')
     expect(reported(0, 9, pullInfo(-1))).toBe('poll')
+    // The clock of the phone is ahead
+    expect(reported(0, 9, pullInfo(500))).toBe('poll')
   })
 
   it('stays push when the app cannot ask, so nothing gets lost', () => {
