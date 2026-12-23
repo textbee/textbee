@@ -315,6 +315,27 @@ describe('devices without push', () => {
       expect(row.metadata.transport).toBe('pull')
     })
 
+    it.each(['', null])(
+      'does not poll on old reports after a call emptied the token with %p',
+      async (fcmToken) => {
+        delete device.fcmTokenInvalidatedAt
+        device.pushInstallId = INSTALL
+        device.pushInfo = {
+          checkedAt: new Date(),
+          unavailableSince: new Date(),
+        }
+        await update({ fcmToken })
+        expect(device.fcmToken).toBeFalsy()
+        const row = message()
+        await run([row])
+        expect(row.errorCode).toBe('PUSH_UNAVAILABLE')
+        // A new report counts again
+        expect(
+          (await heartbeat({ pushUnavailable: true })).config.deliveryMode,
+        ).toBe('poll')
+      },
+    )
+
     it('keeps the token and the push facts for a call without an install id', async () => {
       for (const pushInstallId of ['install-old', undefined]) {
         device.pushInstallId = pushInstallId
@@ -721,6 +742,18 @@ describe('devices without push', () => {
         expect((await claim()).ids).toEqual([String(row._id)])
       })
 
+      it('never pushes a claimed message again when the app can no longer claim', async () => {
+        const row = message()
+        await run([row])
+        await claim()
+        Object.assign(device, {
+          fcmToken: 'new',
+          pullInfo: { pullCapable: false },
+        })
+        await run([row])
+        expect(sendEach).not.toHaveBeenCalled()
+      })
+
       it('never offers a pushed message to a claim after push is gone', async () => {
         device.fcmToken = 'token'
         const row = message()
@@ -890,6 +923,23 @@ describe('devices without push', () => {
         },
       )
 
+      it('its old build does not stop the claims of the owner', async () => {
+        await gateway.heartbeat(
+          String(device._id),
+          {
+            fcmToken: 'token-a2',
+            appVersionCode: 11,
+            appVersionName: '2.5.0',
+          } as any,
+          undefined,
+          {},
+        )
+        expect(device.appVersionCode).toBe(27)
+        expect(device).not.toHaveProperty('appVersionInfo')
+        expect(device).not.toHaveProperty('appVersionHistory')
+        expect((await claim()).ids).toEqual([String(row._id)])
+      })
+
       it('its reconnect does', async () => {
         await gateway.updateDevice(
           String(device._id),
@@ -921,6 +971,17 @@ describe('devices without push', () => {
         pushInstallId: INSTALL,
       })
       expect((await claim('install-b')).ids).toEqual([])
+      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
+    it('gives another install nothing after push is back with claiming on', async () => {
+      process.env.PULL_ENABLED = 'true'
+      Object.assign(device, { fcmToken: 'token', pushInstallId: INSTALL })
+      const reply = await claim('install-b')
+      expect(reply).toMatchObject({
+        data: [],
+        config: { deliveryMode: 'push', notices: [] },
+      })
       expect((await claim()).ids).toEqual([String(row._id)])
     })
 
@@ -1268,6 +1329,20 @@ describe('devices without push', () => {
       expect(job.hasParked).toBe(true)
     })
 
+    it('keeps the flag of the job when a resume clears it while a claim parks a message', async () => {
+      const row = message({ metadata: { bulkJob: job._id } })
+      await wave(row)
+      job.status = 'paused'
+      const write = sms.updateOne
+      jest.spyOn(sms, 'updateOne').mockImplementation((...args) => {
+        delete job.hasParked
+        return write(...args)
+      })
+      await claim()
+      expect(row.metadata).toMatchObject({ bulkParked: true })
+      expect(job.hasParked).toBe(true)
+    })
+
     describe('after the device took a message and did not report', () => {
       let row: Row
       beforeEach(async () => {
@@ -1382,7 +1457,9 @@ describe('devices without push', () => {
     it('fails them when no later run can be queued', async () => {
       const row = message()
       failing()
+      const released = jest.spyOn(processor as any, 'releaseDeviceBacklog')
       await runWith(row, jest.fn().mockRejectedValue(new Error('no queue')))
+      expect(released).toHaveBeenCalledTimes(1)
       expect(row).toMatchObject({
         status: 'failed',
         errorCode: 'DISPATCH_FAILED',

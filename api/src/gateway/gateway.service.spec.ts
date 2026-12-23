@@ -825,6 +825,7 @@ describe('GatewayService', () => {
       expect(poll).toMatchObject({
         deliveryMode: 'poll',
         pollIntervalSeconds: 120,
+        periodicJobMinutes: 30,
         latestAppVersionCode: 30,
       })
       expect(push).not.toHaveProperty('pollIntervalSeconds')

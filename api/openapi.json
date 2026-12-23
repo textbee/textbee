@@ -2290,6 +2290,11 @@
             "description": "Seconds between two checks for messages of an app that runs its always-on service. Returned by the device list only, for a device with deliveryMode poll.",
             "example": 60
           },
+          "periodicJobMinutes": {
+            "type": "integer",
+            "description": "Minutes between two checks for messages of an app that does not run its always-on service. Returned by the device list only, for a device with deliveryMode poll.",
+            "example": 30
+          },
           "offlineAlertsEnabled": {
             "type": "boolean",
             "description": "Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts."
