@@ -165,13 +165,15 @@ fun MessagesScreen(viewModel: MessagesViewModel = viewModel()) {
                                 text = "No messages yet",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Send and read texts on your computer in the textbee web dashboard.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
+                            if (state.filter != "received") {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Send and read texts on your computer in the textbee web dashboard.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
