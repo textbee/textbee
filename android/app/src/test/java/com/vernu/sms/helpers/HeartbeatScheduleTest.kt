@@ -81,4 +81,15 @@ class HeartbeatScheduleTest {
         assertFalse(HeartbeatWorker.reschedulesAfterRun(stopped = false, eligible = false))
         assertFalse(HeartbeatWorker.reschedulesAfterRun(stopped = true, eligible = false))
     }
+
+    @Test
+    fun aDirectHeartbeatWaitsForTheNormalOne() {
+        val minute = 60_000L
+        val now = 10_000_000_000L
+        assertTrue("never sent", HeartbeatManager.directDue(null, now, 30))
+        assertFalse(HeartbeatManager.directDue(now - 31 * minute, now, 30))
+        assertTrue(HeartbeatManager.directDue(now - 36 * minute, now, 30))
+        assertFalse(HeartbeatManager.directDue(now - 36 * minute, now, 60))
+        assertTrue("clock set back", HeartbeatManager.directDue(now + minute, now, 30))
+    }
 }

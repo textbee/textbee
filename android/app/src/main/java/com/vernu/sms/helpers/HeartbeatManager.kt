@@ -1,11 +1,13 @@
 package com.vernu.sms.helpers
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.work.*
 import com.vernu.sms.AppConstants
 import com.vernu.sms.workers.HeartbeatWorker
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 // CANCEL_AND_REENQUEUE or KEEP for the periodic job, its period, and the start delay
 data class ScheduleDecision(
@@ -23,6 +25,15 @@ object HeartbeatManager {
     private const val TRIGGER_DELAY_SECONDS = 3L
     // Stops a failing heartbeat from repeating on every screen resume
     private const val RESUME_RETRY_MS = 10 * 60 * 1000L
+    // The periodic job gets this long before a direct heartbeat takes its place
+    private const val DIRECT_SLACK_MS = 5 * 60 * 1000L
+    private const val DIRECT_RETRY_MS = 5 * 60 * 1000L
+    private const val DIRECT_WAKELOCK_MS = 60_000L
+
+    private val directRunning = AtomicBoolean(false)
+    // On the uptime clock, 0 before the first one in this process
+    @Volatile
+    private var directTriedAtMs = 0L
 
     // Only a run that just sent a heartbeat delays the replaced job by one period
     fun scheduleDecision(wantedMinutes: Int, appliedMinutes: Int?, afterRun: Boolean): ScheduleDecision {
@@ -103,6 +114,60 @@ object HeartbeatManager {
 
         WorkManager.getInstance(appContext)
             .enqueueUniqueWork(TRIGGER_WORK_NAME, ExistingWorkPolicy.REPLACE, work)
+    }
+
+    // A last heartbeat in the future means the clock changed
+    fun directDue(lastHeartbeatMs: Long?, nowMs: Long, periodMinutes: Int): Boolean {
+        val age = nowMs - (lastHeartbeatMs ?: return true)
+        return age < 0 || age > periodMinutes * 60_000L + DIRECT_SLACK_MS
+    }
+
+    /**
+     * For a phone without push: sends a heartbeat when the last one is late. The jobs wait until
+     * Android has checked the network with a Google address, which can be blocked.
+     */
+    @JvmStatic
+    fun sendDirectIfDue(context: Context) {
+        val appContext = context.applicationContext
+        if (PushState.delivery(appContext) == Delivery.PUSH) return
+        val tried = directTriedAtMs
+        if (tried > 0L && SystemClock.elapsedRealtime() - tried < DIRECT_RETRY_MS) return
+        val last = SharedPreferenceHelper.getSharedPreferenceString(
+            appContext, AppConstants.SHARED_PREFS_LAST_HEARTBEAT_MS_KEY, ""
+        )?.toLongOrNull()
+        val period = appliedPeriodMinutes(appContext) ?: DeviceConfig.periodicJobMinutes(appContext)
+        if (directDue(last, System.currentTimeMillis(), period)) sendDirect(appContext)
+    }
+
+    /** Sends one heartbeat now on its own thread, not through a job. */
+    fun sendDirect(context: Context) {
+        val appContext = context.applicationContext
+        if (!HeartbeatHelper.isDeviceEligibleForHeartbeat(appContext)) return
+        if (!directRunning.compareAndSet(false, true)) return
+        directTriedAtMs = SystemClock.elapsedRealtime()
+        val wakeLock = PullClient.acquireWakeLock(appContext, "textbee:heartbeat", DIRECT_WAKELOCK_MS)
+        try {
+            Thread({
+                try {
+                    HeartbeatHelper.sendHeartbeat(
+                        appContext,
+                        SharedPreferenceHelper.getSharedPreferenceString(
+                            appContext, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
+                        ).orEmpty(),
+                        SharedPreferenceHelper.getSharedPreferenceString(
+                            appContext, AppConstants.SHARED_PREFS_API_KEY_KEY, ""
+                        ).orEmpty()
+                    )
+                } finally {
+                    PullClient.release(wakeLock)
+                    directRunning.set(false)
+                }
+            }, "direct-heartbeat").start()
+        } catch (e: Throwable) {
+            PullClient.release(wakeLock)
+            directRunning.set(false)
+            Log.w(TAG, "Direct heartbeat not started: ${e.message}")
+        }
     }
 
     /** Sends a heartbeat if a user-controlled value changed since the last one, e.g. in system settings. */
