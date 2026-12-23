@@ -42,7 +42,9 @@ describe('SmsStatusUpdateTask', () => {
     findResults = { pending: [], dispatched: [] };
     smsModel.find.mockImplementation((filter) => ({
       limit: () => ({
-        lean: async () => findResults[filter.status].shift() ?? [],
+        // The final sweeps ask for several statuses and find nothing here
+        lean: async () =>
+          typeof filter.status === 'string' ? (findResults[filter.status].shift() ?? []) : [],
       }),
     }));
     smsModel.updateMany.mockImplementation(async (filter) => ({
@@ -219,7 +221,9 @@ describe('SmsStatusUpdateTask', () => {
         .filter((filter) => filter['metadata.handedTo']?.$exists === false);
 
     it('looks only for messages of devices without push when the switch is off', async () => {
+      const error = jest.spyOn((task as any).logger, 'error');
       await task.handlePendingSmsTimeout();
+      expect(error).not.toHaveBeenCalled();
       expect(heldFilters().map((filter) => filter['metadata.transport'])).toEqual(['pull']);
       expect(webhookService.deliverNotification).not.toHaveBeenCalled();
     });

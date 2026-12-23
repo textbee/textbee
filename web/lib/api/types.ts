@@ -94,6 +94,8 @@ export interface Device {
   latestAppVersionCode?: number
   // Seconds between two checks for messages, sent only with deliveryMode poll
   pollIntervalSeconds?: number
+  // Minutes between two checks without the always-on service, with it
+  periodicJobMinutes?: number
   // The phone's last SIM report, replaced whole on every heartbeat.
   simInfo?: {
     lastUpdated?: string

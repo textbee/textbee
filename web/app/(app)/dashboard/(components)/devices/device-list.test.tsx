@@ -203,6 +203,11 @@ describe('DeviceList push label', () => {
       'This device checks for messages about every 30 minutes. Sending can take longer.',
     ],
     [
+      'the server sets another interval',
+      { appVersionCode: 26, periodicJobMinutes: 60 },
+      'This device checks for messages about every 60 minutes. Sending can take longer.',
+    ],
+    [
       'the device is offline',
       { lastHeartbeat: ago(300) },
       'This device has no push. It gets waiting messages when it is online again.',

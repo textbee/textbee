@@ -1206,6 +1206,15 @@ export class DeviceDTO {
   pollIntervalSeconds?: number
 
   @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Minutes between two checks for messages of an app that does not run its always-on service. Returned by the device list only, for a device with deliveryMode poll.',
+    example: 30,
+  })
+  periodicJobMinutes?: number
+
+  @ApiProperty({
     type: Boolean,
     required: false,
     description:

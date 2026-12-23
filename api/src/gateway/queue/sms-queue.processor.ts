@@ -37,7 +37,6 @@ import {
   PULL_TRANSPORT,
   PUSH_LEASE_MS,
   deviceCanClaim,
-  deviceIsPullCapable,
   deviceIsUnreachable,
   deviceUsesPull,
   deviceVersionCode,
@@ -200,8 +199,9 @@ export class SmsQueueProcessor {
     let fcmMessages = withCurrentToken(job.data.fcmMessages, deviceId, device?.fcmToken)
     const ownership = pushOwnershipEnabled()
     // A row an earlier run left for a claim, while the device had no push, is
-    // never pushed. With push ownership, takeRows holds this rule.
-    if (!ownership && deviceIsPullCapable(device)) {
+    // never pushed, whatever the device can do now. With push ownership,
+    // takeRows holds this rule.
+    if (!ownership) {
       const left = await this.leftForClaimIds(fcmMessages)
       if (left.size > 0) {
         fcmMessages = fcmMessages.filter((message) => !left.has(smsIdOf(message) ?? ''))
@@ -632,18 +632,16 @@ export class SmsQueueProcessor {
   }
 
   private async leftForClaimIds(fcmMessages: any[]): Promise<Set<string>> {
-    const rows = await this.smsModel
-      .find({
-        _id: { $in: fcmMessages.map(smsIdOf).filter(Boolean) } as any,
-        'metadata.transport': PULL_TRANSPORT,
-      })
-      .select('_id')
-      .lean()
-    return new Set(rows.map((row) => String(row._id)))
+    const ids = await this.smsModel.distinct('_id', {
+      _id: { $in: fcmMessages.map(smsIdOf).filter(Boolean) } as any,
+      'metadata.transport': PULL_TRANSPORT,
+    })
+    return new Set(ids.map(String))
   }
 
   // Neither a push nor a claim can bring these messages to the device
-  private failUnreachable(job: Job<any>, device: any) {
+  private async failUnreachable(job: Job<any>, device: any) {
+    await this.releaseDeviceBacklog(job, device, job.data.fcmMessages.length)
     return this.failRows(job, device, PUSH_UNAVAILABLE_ERROR_CODE, PUSH_UNAVAILABLE_MESSAGE)
   }
 
@@ -668,7 +666,6 @@ export class SmsQueueProcessor {
       ].filter(Boolean),
       { updatePipeline: true },
     )
-    await this.releaseDeviceBacklog(job, device, fcmMessages.length)
     if (device?.user) {
       const failed = await this.smsModel.find({
         _id: { $in: ids } as any,

@@ -288,6 +288,15 @@ const PUSH_OWNER_FIELDS = [
   'pullInfo.lastUpdated',
 ]
 
+// The heartbeat fields that say which build the device runs
+const APP_VERSION_FIELDS = [
+  'appVersionCode',
+  'appVersionName',
+  'appVersionInfo.versionCode',
+  'appVersionInfo.versionName',
+  'appVersionInfo.lastUpdated',
+]
+
 // Clears a push token with everything stored about it
 const PUSH_TOKEN_UNSET = {
   fcmToken: 1,
@@ -295,6 +304,12 @@ const PUSH_TOKEN_UNSET = {
   fcmTokenInvalidatedAt: 1,
   fcmTokenInvalidReason: 1,
   pushInstallId: 1,
+} as const
+
+// Clears the proof that the app reported without a token
+const PUSH_REPORT_UNSET = {
+  'pushInfo.checkedAt': 1,
+  'pushInfo.unavailableSince': 1,
 } as const
 
 // { a: 1 } as { 'prefix.a': 1 }, so the other stored values stay
@@ -668,10 +683,13 @@ export class GatewayService {
   }
 
   private pollFacts(device: any) {
-    const { pollIntervalSeconds, latestVersionCode } = deviceConfigFor(device)
+    const { pollIntervalSeconds, periodicJobMinutes, latestVersionCode } =
+      deviceConfigFor(device)
     return {
       // The claim reply can ask every app to wait longer
       pollIntervalSeconds: Math.max(pollIntervalSeconds, claimRetryAfterSeconds()),
+      // How often the app asks without its always-on service
+      periodicJobMinutes,
       latestAppVersionCode: latestVersionCode,
     }
   }
@@ -949,6 +967,13 @@ export class GatewayService {
         updateData['pushInfo.unavailableSince'] = unavailableSince
       }
     }
+    // A call that empties the token says nothing about the phone, so reports from
+    // before it must not make the device poll
+    const emptiesToken =
+      !!device.fcmToken && input.fcmToken !== undefined && !input.fcmToken && !noPush
+    if (emptiesToken) {
+      for (const field of Object.keys(PUSH_REPORT_UNSET)) delete updateData[field]
+    }
     if (typeof input.pullCapable === 'boolean') {
       updateData['pullInfo.pullCapable'] = input.pullCapable
       updateData['pullInfo.lastUpdated'] = now
@@ -1053,6 +1078,9 @@ export class GatewayService {
       this.tokenUpdate(device, input.fcmToken, updateData, dropToken),
       versionChange,
     )
+    if (emptiesToken) {
+      update.$unset = { ...(update.$unset as object), ...PUSH_REPORT_UNSET }
+    }
     // The disconnect record ends when enabled is set any other way, and when
     // a phone connects by sign-in: the approval decided on or off
     // The app's switch still shows on after the link page turned the device
@@ -3544,15 +3572,17 @@ export class GatewayService {
     if (skipped || offByAccount(device)) {
       return { data: [], more: false, retryAfterSeconds, config }
     }
-    // Without push the messages go to whoever asks, so only the owner may ask
-    const polls = collecting || deliveryMode(device) === 'poll'
+    // Messages left for a claim go to whoever asks, so only the owner may ask,
+    // also after push is back while the mark says that some may still wait
+    const inPollMode = deliveryMode(device) === 'poll'
+    const polls = inPollMode || collecting || !!device.messagesLeftAt
     if (polls && !ownsClaims(device, installId)) {
       return {
         data: [],
         more: false,
         retryAfterSeconds,
-        // While waiting messages are collected the device has push, so no notice
-        config: collecting ? config : refusedConfig(config),
+        // With push the other install is no problem to tell about
+        config: inPollMode ? refusedConfig(config) : config,
       }
     }
     const takesOwnership = polls && !device.ownerInstallId && !device.pushInstallId
@@ -3864,18 +3894,20 @@ export class GatewayService {
       for (const field of Object.keys(parked.$set)) delete $unset[field]
       Object.assign($set, parked.$set)
     }
+    const markParked = () =>
+      this.bulkJobModel.updateOne(
+        { _id: sms.metadata.bulkJob },
+        { $set: { hasParked: true } },
+      )
     try {
       // The flag first, so a resume and the stall sweep look for the row
-      if (park) {
-        await this.bulkJobModel.updateOne(
-          { _id: sms.metadata.bulkJob },
-          { $set: { hasParked: true } },
-        )
-      }
+      if (park) await markParked()
       await this.smsModel.updateOne(
         { _id: sms._id, status: 'dispatched', 'metadata.recoveredAt': now },
         { $set, $unset },
       )
+      // Again: a resume may have cleared it before the row was parked
+      if (park) await markParked()
     } catch (error) {
       console.error('failed to give back a paused bulk job message', error)
     }
@@ -4233,18 +4265,24 @@ export class GatewayService {
       !!device.ownerInstallId &&
       device.ownerInstallId !== requestInstallId
     if (otherInstall || revokedKey || notOwner) dropPushOwner()
+    // Its build is not the owner's: an old one would stop the owner's claims
+    if (notOwner) {
+      for (const field of APP_VERSION_FIELDS) delete updateData[field]
+    }
 
-    const versionChange = appVersionHistoryChange(
-      device,
-      {
-        versionCode: input.appVersionCode,
-        versionName: input.appVersionName,
-        ...cleanAppInstallReport(input, now),
-        useStoredVersion: true,
-        appPackage: phone.appPackage ?? null,
-      },
-      now,
-    )
+    const versionChange: AppVersionHistoryChange = notOwner
+      ? { kind: 'none', seen: false }
+      : appVersionHistoryChange(
+          device,
+          {
+            versionCode: input.appVersionCode,
+            versionName: input.appVersionName,
+            ...cleanAppInstallReport(input, now),
+            useStoredVersion: true,
+            appPackage: phone.appPackage ?? null,
+          },
+          now,
+        )
     if (await this.recordAppVersionHistory(versionChange)) {
       updateData.appVersionLastSeenAt = now
     }
