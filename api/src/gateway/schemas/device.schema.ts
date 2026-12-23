@@ -563,6 +563,7 @@ export const DISCONNECT_RECORD_UNSET = {
 const DELIVERY_MODE_FIELDS = [
   'fcmToken',
   'fcmTokenInvalidatedAt',
+  'lastHeartbeat',
   'pullInfo',
   'pushInfo',
   'configOverrides',

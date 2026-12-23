@@ -109,6 +109,9 @@ describe('devices without push', () => {
       sentSMSCount: 0,
       appVersionCode: 27,
       pullInfo: { pullCapable: true },
+      ownerInstallId: INSTALL,
+      // A call without a token stored it
+      pushInfo: { checkedAt: new Date() },
     })
   })
 
@@ -300,6 +303,30 @@ describe('devices without push', () => {
       expect(device).not.toHaveProperty('fcmToken')
     })
 
+    it('removes a rejected token of its own, so the first message waits for a claim', async () => {
+      device.pushInstallId = INSTALL
+      await update(noPush)
+      expect(device).not.toHaveProperty('fcmToken')
+      const row = message()
+      await run([row])
+      expect(row.metadata.transport).toBe('pull')
+    })
+
+    it('keeps the token and the push facts for a call without an install id', async () => {
+      for (const pushInstallId of ['install-old', undefined]) {
+        device.pushInstallId = pushInstallId
+        delete device.pushInfo
+        await update({ ...noPush, playServicesStatus: 1, installId: undefined }, { phone: {} })
+        expect(device.fcmToken).toBe('old')
+        expect(device).not.toHaveProperty('pushInfo')
+      }
+    })
+
+    it('owns the device with the install id of the body when there is no header', async () => {
+      await update(noPush, { phone: {} })
+      expect(device.ownerInstallId).toBe(INSTALL)
+    })
+
     it('changes nothing about push when the fields are missing', async () => {
       await update({ name: 'Office' })
       expect(device).toMatchObject({
@@ -342,7 +369,7 @@ describe('devices without push', () => {
         fcmToken: 'old',
         ownerInstallId: 'install-old',
       })
-      expect(device).not.toHaveProperty('pushInfo')
+      expect(device.pushInfo).not.toHaveProperty('playServicesStatus')
     })
 
     it('changes nothing for a sign-in key replaced by a takeover', async () => {
@@ -390,7 +417,7 @@ describe('devices without push', () => {
           enabled: false,
           ownerInstallId: 'install-old',
         })
-        expect(device).not.toHaveProperty('pushInfo')
+        expect(device.pushInfo).not.toHaveProperty('playServicesStatus')
         expect(device.apiKey).toBeUndefined()
       })
 
@@ -544,14 +571,53 @@ describe('devices without push', () => {
       expect(device.fcmToken).toBe('newer')
     })
 
-    it('changes no push fact for another install after a dashboard disconnect', async () => {
+    it.each([
+      ['another install', 'install-b'],
+      ['a call without an install id', undefined],
+    ])('keeps the token of the install that holds it for %s', async (_name, installId) => {
+      delete device.pushInfo
+      await gateway.heartbeat(
+        String(device._id),
+        { installId, pullCapable: true, pushUnavailable: true, playServicesStatus: 1 } as any,
+        undefined,
+        {},
+      )
+      expect(device).toMatchObject({ fcmToken: 'token', pushInstallId: INSTALL })
+      expect(device).not.toHaveProperty('pushInfo')
+    })
+
+    it('polls on a rejected token once the app reported again', async () => {
+      Object.assign(device, {
+        fcmTokenInvalidatedAt: new Date(Date.now() - HOUR),
+        lastHeartbeat: new Date(Date.now() - 2 * HOUR),
+      })
+      const gone = message()
+      await run([gone])
+      expect(sendEach).toHaveBeenCalledTimes(1)
+      expect((await heartbeat({})).config.deliveryMode).toBe('poll')
+    })
+
+    it('needs a report after a disconnect before a device without a token polls', async () => {
+      delete device.fcmToken
+      delete device.pushInfo
+      const row = message()
+      await run([row])
+      expect(row.errorCode).toBe('PUSH_UNAVAILABLE')
+      // Also a build that has no push fields
+      expect((await heartbeat({})).config.deliveryMode).toBe('poll')
+    })
+
+    it('changes no push or claim fact for another install after a dashboard disconnect', async () => {
       Object.assign(device, {
         turnedOffBy: 'dashboard-disconnect',
         turnedOffInstallId: 'other',
+        pushInfo: undefined,
+        pullInfo: {},
       })
       await heartbeat({ pushUnavailable: true, playServicesStatus: 1 })
       expect(device.fcmToken).toBe('token')
-      expect(device).not.toHaveProperty('pushInfo')
+      expect(device.pushInfo).toBeUndefined()
+      expect(device.pullInfo).toEqual({})
       expect(device.lastHeartbeat).toBeInstanceOf(Date)
     })
   })
@@ -648,7 +714,8 @@ describe('devices without push', () => {
       it('asks for messages with a token the push service rejected', async () => {
         Object.assign(device, {
           fcmToken: 'dead',
-          fcmTokenInvalidatedAt: new Date(),
+          fcmTokenInvalidatedAt: new Date(Date.now() - HOUR),
+          lastHeartbeat: new Date(),
         })
         const row = message()
         await run([row])

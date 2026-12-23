@@ -14,7 +14,14 @@ import { movedConfig } from './replaced-install'
 import { DeviceSchema } from './schemas/device.schema'
 
 const now = new Date('2026-12-23T10:00:00Z')
-const capable = { appVersionCode: 27, pullInfo: { pullCapable: true } }
+const capable = {
+  appVersionCode: 27,
+  pullInfo: { pullCapable: true },
+  // Written by the call that said the phone has no token
+  pushInfo: { checkedAt: now },
+}
+const before = new Date(now.getTime() - 1000)
+const after = new Date(now.getTime() + 1000)
 
 describe('deliveryMode', () => {
   it.each([
@@ -22,13 +29,38 @@ describe('deliveryMode', () => {
     ['a token and claiming', { ...capable, fcmToken: 't' }, 'push'],
     [
       'a rejected token and an old build',
-      { fcmToken: 't', fcmTokenInvalidatedAt: now },
-      'none',
+      { fcmToken: 't', fcmTokenInvalidatedAt: now, lastHeartbeat: after },
+      'push',
     ],
     [
-      'a rejected token and claiming',
-      { ...capable, fcmToken: 't', fcmTokenInvalidatedAt: now },
+      'a rejected token and an app that reported after it',
+      {
+        ...capable,
+        fcmToken: 't',
+        fcmTokenInvalidatedAt: now,
+        lastHeartbeat: after,
+      },
       'poll',
+    ],
+    [
+      'a rejected token and an app silent since, as after an uninstall',
+      {
+        ...capable,
+        fcmToken: 't',
+        fcmTokenInvalidatedAt: now,
+        lastHeartbeat: before,
+      },
+      'push',
+    ],
+    [
+      'a rejected token and no heartbeat at all',
+      { ...capable, fcmToken: 't', fcmTokenInvalidatedAt: now },
+      'push',
+    ],
+    [
+      'no token and no report since it was lost',
+      { ...capable, pushInfo: undefined },
+      'none',
     ],
     ['no token and claiming', capable, 'poll'],
     ['an empty token and claiming', { ...capable, fcmToken: '' }, 'poll'],
@@ -55,6 +87,33 @@ describe('deliveryMode', () => {
     ['nothing known', {}, 'none'],
   ])('with %s is %s', (_name, device: any, mode) => {
     expect(deliveryMode(device)).toBe(mode)
+  })
+
+  describe('with poll mode switched off', () => {
+    const lost = {
+      ...capable,
+      fcmToken: 't',
+      fcmTokenInvalidatedAt: now,
+      lastHeartbeat: after,
+    }
+    afterEach(() => setPlatformValues({}))
+
+    it('is push for a rejected token and none without a token, for all devices', () => {
+      setPlatformValues({ pollModeEnabled: false })
+      expect(deliveryMode(lost)).toBe('push')
+      expect(deliveryMode(capable)).toBe('none')
+      expect(deviceConfigFor(capable)).toMatchObject({ pullEnabled: false })
+      // One device can still have it
+      expect(
+        deliveryMode({ ...capable, configOverrides: { pollModeEnabled: true } }),
+      ).toBe('poll')
+    })
+
+    it('can be off for one device', () => {
+      const configOverrides = { pollModeEnabled: false }
+      expect(deliveryMode({ ...lost, configOverrides })).toBe('push')
+      expect(deliveryMode({ ...capable, configOverrides })).toBe('none')
+    })
   })
 
   it('is none for no device', () => {
@@ -129,14 +188,18 @@ describe('push reports', () => {
     'a heartbeat with status %s drops the token: %s',
     (playServicesStatus, drops) => {
       expect(
-        heartbeatDropsToken({ pushUnavailable: true, playServicesStatus }),
+        heartbeatDropsToken(
+          { pushUnavailable: true, playServicesStatus },
+          { pushInstallId: 'a' },
+          'a',
+        ),
       ).toBe(drops)
       expect(
-        heartbeatDropsToken({
-          pushUnavailable: true,
-          playServicesStatus,
-          fcmToken: 't',
-        }),
+        heartbeatDropsToken(
+          { pushUnavailable: true, playServicesStatus, fcmToken: 't' },
+          { pushInstallId: 'a' },
+          'a',
+        ),
       ).toBe(false)
     },
   )
@@ -221,6 +284,14 @@ describe('a token whose phone reports no push for hours', () => {
   it('changes to poll after 6 hours of reports', () => {
     expect(reported(0, 5.9)).toBe('push')
     expect(reported(0, 6)).toBe('poll')
+  })
+
+  it('stays push when a push arrived after the first report', () => {
+    const pullInfo = (hours: number) => ({
+      pullInfo: { pullCapable: true, lastPushReceivedAt: at(hours) },
+    })
+    expect(reported(0, 9, pullInfo(4))).toBe('push')
+    expect(reported(0, 9, pullInfo(-1))).toBe('poll')
   })
 
   it('stays push when the app cannot ask, so nothing gets lost', () => {

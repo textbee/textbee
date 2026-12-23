@@ -117,8 +117,8 @@ export function leaveForClaim(
   }
 }
 
-// Nothing can bring a message to this device: it has no push token, not even
-// a rejected one to try, and its app cannot ask in any way
+// Nothing can bring a message to this device: it has no push token, and its app
+// does not ask in any way
 export function deviceIsUnreachable(
   device: OwnershipDevice | null | undefined,
   now: Date = new Date(),
@@ -126,7 +126,6 @@ export function deviceIsUnreachable(
   return (
     !!device &&
     deliveryMode(device) === 'none' &&
-    !device.fcmToken &&
     !deviceCanClaim(device, now)
   )
 }

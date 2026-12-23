@@ -55,6 +55,24 @@
         1
       ]
     },
+    "pollModeEnabled": {
+      "type": "boolean",
+      "env": "POLL_MODE_ENABLED",
+      "default": true,
+      "min": null,
+      "max": null,
+      "maxLength": null,
+      "target": "server",
+      "deviceOverride": true,
+      "accept": [
+        true,
+        false
+      ],
+      "reject": [
+        "true",
+        1
+      ]
+    },
     "pollIntervalSeconds": {
       "type": "integer",
       "env": "POLL_INTERVAL_SECONDS",

@@ -82,6 +82,7 @@ import {
   deliveryMode,
   deviceMayPoll,
   heartbeatDropsToken,
+  holdsToken,
   pushInfoReport,
   pushUnavailableSince,
   registrationDropsToken,
@@ -246,13 +247,16 @@ function sameId(a: unknown, b: unknown): boolean {
 }
 
 // The install that sends a push address, or says that its phone has none, with
-// its install id header owns the device
+// its install id owns the device. With a push address only the header counts;
+// pushInstallId holds the id of the body.
 function ownerUpdate(
-  input: { fcmToken?: string; pushUnavailable?: boolean },
+  input: { fcmToken?: string; pushUnavailable?: boolean; installId?: string },
   phone: LinkHeaders,
 ): { ownerInstallId?: string } {
-  return (input?.fcmToken || reportsNoPush(input)) && phone.installId
-    ? { ownerInstallId: phone.installId }
+  const installId =
+    phone.installId || (reportsNoPush(input) ? cleanInstallId(input.installId) : '')
+  return (input?.fcmToken || reportsNoPush(input)) && installId
+    ? { ownerInstallId: installId }
     : {}
 }
 
@@ -275,6 +279,8 @@ const PUSH_OWNER_FIELDS = [
   'pushInfo.tokenError',
   'pushInfo.checkedAt',
   'pushInfo.unavailableSince',
+  'pullInfo.pullCapable',
+  'pullInfo.lastUpdated',
 ]
 
 // Clears a push token with everything stored about it
@@ -917,13 +923,15 @@ export class GatewayService {
     // An empty token in the call never replaces a stored one
     if (noPush) delete updateData.fcmToken
     const dropToken = registrationDropsToken(input, device, requestInstallId)
-    Object.assign(
-      updateData,
-      underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
-    )
-    const unavailableSince = pushUnavailableSince(input, device, dropToken, now)
-    if (unavailableSince !== undefined) {
-      updateData['pushInfo.unavailableSince'] = unavailableSince
+    if (!noPush || requestInstallId) {
+      Object.assign(
+        updateData,
+        underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
+      )
+      const unavailableSince = pushUnavailableSince(input, device, dropToken, now)
+      if (unavailableSince !== undefined) {
+        updateData['pushInfo.unavailableSince'] = unavailableSince
+      }
     }
     if (typeof input.pullCapable === 'boolean') {
       updateData['pullInfo.pullCapable'] = input.pullCapable
@@ -4054,14 +4062,23 @@ export class GatewayService {
       updateData['pullInfo.lastUpdated'] = now
     }
 
-    Object.assign(
-      updateData,
-      underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
-    )
-    let dropToken = !!device.fcmToken && heartbeatDropsToken(input)
-    const unavailableSince = pushUnavailableSince(input, device, dropToken, now)
-    if (unavailableSince !== undefined) {
-      updateData['pushInfo.unavailableSince'] = unavailableSince
+    const requestInstallId = phone.installId || installId
+    let dropToken =
+      !!device.fcmToken && heartbeatDropsToken(input, device, requestInstallId)
+    // Another install knows nothing about the push of the one that holds the token
+    if (input.fcmToken || holdsToken(device, requestInstallId)) {
+      Object.assign(
+        updateData,
+        underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
+      )
+      const unavailableSince = pushUnavailableSince(input, device, dropToken, now)
+      if (unavailableSince !== undefined) {
+        updateData['pushInfo.unavailableSince'] = unavailableSince
+      }
+      // A build without the push fields that reports on a device without a token
+      if (!input.fcmToken && !device.fcmToken && input.pullCapable === true) {
+        updateData['pushInfo.checkedAt'] = now
+      }
     }
 
     // A list that is absent or not valid leaves the stored one alone
@@ -4080,7 +4097,6 @@ export class GatewayService {
       dropToken = false
       fcmTokenUpdated = false
     }
-    const requestInstallId = phone.installId || installId
     const otherInstall =
       !signIn &&
       turnedOffByAccount(device) &&
@@ -4131,7 +4147,12 @@ export class GatewayService {
         }
     const guarded =
       dropToken ||
-      (!!ownerGuard && PUSH_OWNER_FIELDS.some((field) => field in updateData))
+      (!!ownerGuard &&
+        // The pull fields come with every heartbeat of a claiming build. Alone
+        // they give a disconnected device nothing, so they need no guard.
+        PUSH_OWNER_FIELDS.some(
+          (field) => !field.startsWith('pullInfo.') && field in updateData,
+        ))
     let written = guarded
       ? await this.deviceModel.findOneAndUpdate(
           {
@@ -4552,8 +4573,9 @@ export class GatewayService {
           dispatchBusyUntil: 1,
           dispatchPriorityBusyUntil: 1,
           offlineAlert: 1,
-          // The app says it again when it connects; until then it cannot claim
+          // The app says both again when it connects; until then it cannot claim
           'pullInfo.pullCapable': 1,
+          pushInfo: 1,
           ...(!record && DISCONNECT_RECORD_UNSET),
         },
       },

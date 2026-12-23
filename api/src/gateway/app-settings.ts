@@ -41,6 +41,8 @@ export const APP_SETTINGS = {
   updateNotificationsEnabled: { type: 'boolean', env: 'UPDATE_NOTIFICATIONS_ENABLED', default: false, target: 'phone', deviceOverride: true },
   directUploadEnabled: { type: 'boolean', env: 'DIRECT_UPLOAD_ENABLED', default: false, target: 'phone', deviceOverride: true },
   pullEnabled: { type: 'boolean', env: 'PULL_ENABLED', default: false, target: 'phone', deviceOverride: true },
+  // Off: a device without a usable push token is never told to ask for its messages
+  pollModeEnabled: { type: 'boolean', env: 'POLL_MODE_ENABLED', default: true, target: 'server', deviceOverride: true },
   // Seconds between two claims of a device in poll mode; sent to no other device
   pollIntervalSeconds: { type: 'integer', env: 'POLL_INTERVAL_SECONDS', default: 60, min: 30, max: 900, target: 'phone', deviceOverride: true },
   partReportsEnabled: { type: 'boolean', env: 'PART_REPORTS_ENABLED', default: true, target: 'phone', deviceOverride: true },

@@ -1,11 +1,11 @@
-import { deviceOverride } from './app-settings'
+import { deviceOverride, resolveSetting } from './app-settings'
 
 // How messages reach a device. Always computed from what the device last
 // reported, never stored, so it cannot be out of date.
-//   push: the device has a push token the push service has not rejected
-//   poll: no usable token, or the app got none for hours, and the app asks
-//         the server for its messages
-//   none: no usable token, and the app cannot ask
+//   push: the device has a push token. Also a rejected one, unless poll holds
+//   poll: the app still reports, has no token that works, and asks the server
+//         for its messages
+//   none: no token, and the app cannot ask or has not reported since it had one
 export const DELIVERY_MODES = ['push', 'poll', 'none'] as const
 export type DeliveryMode = (typeof DELIVERY_MODES)[number]
 
@@ -21,7 +21,11 @@ type VersionedDevice = {
 export type DeliveryDevice = VersionedDevice & {
   fcmToken?: string | null
   fcmTokenInvalidatedAt?: Date | null
-  pullInfo?: { pullCapable?: boolean } | null
+  lastHeartbeat?: Date | null
+  pullInfo?: {
+    pullCapable?: boolean
+    lastPushReceivedAt?: Date | null
+  } | null
   configOverrides?: Record<string, unknown> | null
   pushInfo?: { unavailableSince?: Date | null; checkedAt?: Date | null } | null
 }
@@ -61,24 +65,39 @@ export const PUSH_OUTAGE_MS = 6 * 60 * 60 * 1000
 // interval, 4 hours, so a phone that was offline does not count as cut off.
 export const PUSH_OUTAGE_GAP_MS = 5 * 60 * 60 * 1000
 
-// Measured up to the last report, so silence alone never changes the mode
+// Time of a stored date, or 0 without one
+const timeOf = (value: Date | null | undefined) =>
+  value ? new Date(value).getTime() : 0
+
+// Measured up to the last report, so silence alone never changes the mode. A
+// push that arrived meanwhile proves that push works.
 function pushIsOut(device: DeliveryDevice): boolean {
-  const { unavailableSince, checkedAt } = device.pushInfo ?? {}
+  const since = timeOf(device.pushInfo?.unavailableSince)
   return (
-    !!unavailableSince &&
-    !!checkedAt &&
-    new Date(checkedAt).getTime() - new Date(unavailableSince).getTime() >=
-      PUSH_OUTAGE_MS
+    since > 0 &&
+    timeOf(device.pushInfo?.checkedAt) - since >= PUSH_OUTAGE_MS &&
+    timeOf(device.pullInfo?.lastPushReceivedAt) <= since
   )
 }
 
 export function deliveryMode(
   device: DeliveryDevice | null | undefined,
 ): DeliveryMode {
-  const usableToken = !!device?.fcmToken && !device.fcmTokenInvalidatedAt
-  if (usableToken && !pushIsOut(device)) return 'push'
-  if (deviceMayPoll(device)) return 'poll'
-  return usableToken ? 'push' : 'none'
+  if (!device) return 'none'
+  const canPoll =
+    deviceMayPoll(device) &&
+    resolveSetting('pollModeEnabled', device.configOverrides) === true
+  // checkedAt is written only by a call without a token, and a disconnect
+  // clears it: the app reported since the device lost its token
+  if (!device.fcmToken) {
+    return canPoll && device.pushInfo?.checkedAt ? 'poll' : 'none'
+  }
+  // A token is mostly rejected because the app was uninstalled. Only an app
+  // that reported after that is still there to ask.
+  const tokenLost = device.fcmTokenInvalidatedAt
+    ? timeOf(device.lastHeartbeat) > timeOf(device.fcmTokenInvalidatedAt)
+    : pushIsOut(device)
+  return canPoll && tokenLost ? 'poll' : 'push'
 }
 
 // Play services states in which a phone cannot get a push token: missing,
@@ -98,25 +117,43 @@ export function reportsNoPush(input: PushReport | null | undefined): boolean {
   return input?.pushUnavailable === true && !input.fcmToken
 }
 
-// A heartbeat takes the stored token away only when the phone cannot have one
-export function heartbeatDropsToken(
-  input: PushReport | null | undefined,
-): boolean {
-  return (
-    reportsNoPush(input) && NO_PUSH_STATUSES.includes(input.playServicesStatus)
-  )
+type TokenHolder = {
+  pushInstallId?: string | null
+  fcmTokenInvalidatedAt?: Date | null
 }
 
-// A registration also takes it away when another install, or an unknown one,
-// brought it: that token is not this phone's app
-export function registrationDropsToken(
+// The install that brought the stored token, or any while none is known
+export function holdsToken(device: TokenHolder, installId: string): boolean {
+  return !device.pushInstallId || device.pushInstallId === installId
+}
+
+// A heartbeat takes the stored token away only when the phone cannot have one,
+// and only for the install that holds it
+export function heartbeatDropsToken(
   input: PushReport | null | undefined,
-  device: { pushInstallId?: string | null },
+  device: TokenHolder,
   installId: string,
 ): boolean {
   return (
-    heartbeatDropsToken(input) ||
-    (reportsNoPush(input) && (!installId || device.pushInstallId !== installId))
+    reportsNoPush(input) &&
+    NO_PUSH_STATUSES.includes(input.playServicesStatus) &&
+    holdsToken(device, installId)
+  )
+}
+
+// A registration that names its install takes the device over, so it also takes
+// away a token that another install, or an unknown one, brought, and one the
+// push service rejected. A token of its own stays through a short problem.
+export function registrationDropsToken(
+  input: PushReport | null | undefined,
+  device: TokenHolder,
+  installId: string,
+): boolean {
+  if (!installId || !reportsNoPush(input)) return false
+  return (
+    device.pushInstallId !== installId ||
+    !!device.fcmTokenInvalidatedAt ||
+    NO_PUSH_STATUSES.includes(input.playServicesStatus)
   )
 }
 
