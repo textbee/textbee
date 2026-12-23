@@ -319,6 +319,7 @@ describe('devices without push', () => {
       'does not poll on old reports after a call emptied the token with %p',
       async (fcmToken) => {
         delete device.fcmTokenInvalidatedAt
+        device.ownerInstallId = INSTALL
         device.pushInstallId = INSTALL
         device.pushInfo = {
           checkedAt: new Date(),
