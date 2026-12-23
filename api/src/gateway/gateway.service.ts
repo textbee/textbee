@@ -93,6 +93,7 @@ import {
   leaveForClaim,
   claimLeaseMs,
   claimRetryAfterSeconds,
+  cleanClaimId,
   cleanInstallId,
   deviceVersionCode,
 } from './push-ownership'
@@ -103,6 +104,7 @@ import {
   POLL_COOLDOWN_MS,
   installClaimFilters,
   pendingRecoveryFilter,
+  repeatedClaimFilter,
   toRecoveryPayload,
 } from './pending-recovery'
 import {
@@ -3456,6 +3458,7 @@ export class GatewayService {
         HttpStatus.FORBIDDEN,
       )
     }
+    const claimId = cleanClaimId(input?.claimId)
     const config = deviceConfigFor(device)
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     // The device has push again, and messages left for a claim before that
@@ -3463,7 +3466,9 @@ export class GatewayService {
     const collecting =
       !config.pullEnabled &&
       !skipped &&
-      (await this.hasMessagesLeftForClaim(device, deviceId, new Date(), installId))
+      deviceMayPoll(device) &&
+      ((await this.hasMessagesLeftForClaim(device, deviceId, new Date(), installId)) ||
+        (await this.repeatedClaim(deviceId, new Date(), installId, claimId)).length > 0)
     if (!config.pullEnabled && !collecting) {
       throw new HttpException(
         { success: false, error: 'Message claiming is switched off' },
@@ -3506,8 +3511,17 @@ export class GatewayService {
       : CLAIM_LIMIT
     const source =
       typeof input?.source === 'string' ? input.source.trim().slice(0, 32) : undefined
+    // After the cooldown check, so an earlier call with this id that still
+    // runs is not answered with half of its messages
+    const repeated = await this.repeatedClaim(deviceId, now, installId, claimId)
+    if (repeated.length > 0) {
+      const more = await this.hasClaimable(deviceId, now, installId)
+      if (collecting) config.pullEnabled = more
+      return { data: repeated, more, retryAfterSeconds, config }
+    }
     const data = await this.takeClaimableMessages(deviceId, now, limit, {
       installId,
+      claimId,
       source,
       leaseMs: claimLeaseMs(
         limit,
@@ -3523,6 +3537,25 @@ export class GatewayService {
       )
     }
     return { data, more, retryAfterSeconds, config }
+  }
+
+  // The messages an earlier claim with this id gave to this install, for a
+  // reply that got lost. A message the phone reported on in any way is left
+  // out: the phone handled it, and could send it a second time.
+  private async repeatedClaim(
+    deviceId: string,
+    now: Date,
+    installId: string,
+    claimId: string | undefined,
+  ): Promise<any[]> {
+    if (!claimId) return []
+    const rows: any[] = await this.smsModel
+      .find(repeatedClaimFilter(deviceId, now, installId, claimId) as any, '+metadata')
+      .sort({ requestedAt: 1 })
+      .limit(CLAIM_LIMIT)
+    return rows
+      .filter((row) => !row.issueHistory?.some((entry: any) => entry.source === 'device'))
+      .map(toRecoveryPayload)
   }
 
   private async hasClaimable(
@@ -3559,7 +3592,7 @@ export class GatewayService {
     deviceId: string,
     now: Date,
     limit: number,
-    pull?: { installId: string; source?: string; leaseMs: number },
+    pull?: { installId: string; claimId?: string; source?: string; leaseMs: number },
   ): Promise<any[]> {
     const claimed: any[] = []
     const firstDispatches: any[] = []
@@ -3591,6 +3624,7 @@ export class GatewayService {
                   'metadata.claimableAt': new Date(now.getTime() + pull.leaseMs),
                   'metadata.transport': 'pull',
                   ...(pull.source && { 'metadata.claimSource': pull.source }),
+                  ...(pull.claimId && { 'metadata.claimId': pull.claimId }),
                 }
               : { 'metadata.handedTo': HANDED_BY_PUSH }),
           },
@@ -3700,6 +3734,7 @@ export class GatewayService {
       'metadata.claimableAt': sms.metadata?.claimableAt,
       'metadata.transport': sms.metadata?.transport,
       'metadata.claimSource': sms.metadata?.claimSource,
+      'metadata.claimId': sms.metadata?.claimId,
     }
     const $set: Record<string, unknown> = {}
     const $unset: Record<string, ''> = {}

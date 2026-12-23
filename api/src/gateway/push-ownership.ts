@@ -163,6 +163,12 @@ export function claimRetryAfterSeconds(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
 }
 
+// Not cut like an install id: two long ids must not become one
+export function cleanClaimId(value: unknown): string | undefined {
+  const id = typeof value === 'string' ? value.trim() : ''
+  return id && id.length <= 64 ? id : undefined
+}
+
 export function cleanInstallId(value: unknown): string {
   return typeof value === 'string' ? value.trim().slice(0, 64) : ''
 }

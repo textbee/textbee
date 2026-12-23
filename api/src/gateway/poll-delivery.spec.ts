@@ -135,10 +135,13 @@ describe('devices without push', () => {
         ...data,
       },
     } as any)
-  const claim = async (installId = INSTALL) => {
+  const claim = async (installId = INSTALL, claimId?: string) => {
     // Past the cooldown of the last claim
     delete device.lastClaimAt
-    const reply = await gateway.claimMessages(String(device._id), { installId } as any)
+    const reply = await gateway.claimMessages(String(device._id), {
+      installId,
+      claimId,
+    } as any)
     return { ...reply, ids: reply.data.map((entry) => entry.smsId) }
   }
   const heartbeat = (input: Row) =>
@@ -537,6 +540,98 @@ describe('devices without push', () => {
       device.configOverrides = { pullEnabled: false }
       expect((await heartbeat({ fcmToken: 'new' })).config.pullEnabled).toBe(false)
       await expect(claim()).rejects.toMatchObject({ status: 403 })
+    })
+  })
+
+  describe('a claim repeated after a lost reply', () => {
+    let row: Row
+    beforeEach(async () => {
+      row = message()
+      await run([row])
+      expect((await claim(INSTALL, 'c1')).ids).toEqual([String(row._id)])
+    })
+    const again = (installId = INSTALL, claimId = 'c1') =>
+      claim(installId, claimId)
+
+    it('gets the same messages, with no new attempt and no new count', async () => {
+      const reply = await again()
+      expect(reply.data).toEqual([
+        expect.objectContaining({ smsId: String(row._id), message: 'hi', recipients: ['+15555550123'] }),
+      ])
+      expect(row.dispatchAttempts).toBe(1)
+      expect(device.sentSMSCount).toBe(1)
+    })
+
+    it.each([
+      ['another id', INSTALL, 'c2'],
+      ['an id that is too long', INSTALL, 'c1'.padEnd(65, 'x')],
+      ['another install', 'install-b', 'c1'],
+    ])('gets nothing back for %s', async (_name, installId, claimId) => {
+      expect((await again(installId, claimId)).ids).toEqual([])
+    })
+
+    it('gets nothing back without an id', async () => {
+      expect((await claim()).ids).toEqual([])
+    })
+
+    it('finds nothing of another device', async () => {
+      const first = device
+      device = devices.seed({ ...first, _id: new Types.ObjectId() })
+      expect((await again()).ids).toEqual([])
+    })
+
+    it.each([
+      ['failed', { status: 'failed', errorCode: 'SIM_SLOT_EMPTY' }],
+      ['sent', { status: 'sent' }],
+      ['delivered', { status: 'delivered' }],
+      [
+        'an earlier problem',
+        { status: 'unknown', issueHistory: [{ code: '1', source: 'device', at: new Date() }] },
+      ],
+    ])('leaves out a message the phone reported: %s', async (_name, report) => {
+      Object.assign(row, report)
+      const waiting = message()
+      await run([waiting])
+      // The id has no open message any more, so the call is a normal claim
+      expect((await again()).ids).toEqual([String(waiting._id)])
+    })
+
+    it('leaves out a message the app reported as interrupted', async () => {
+      row.status = 'unknown'
+      delete row.metadata.claimableAt
+      expect((await again()).ids).toEqual([])
+    })
+
+    it('keeps the claim window', async () => {
+      const old = new Date(Date.now() - 73 * HOUR)
+      Object.assign(row, { requestedAt: old, dispatchDueAt: old })
+      expect((await again()).ids).toEqual([])
+    })
+
+    it('says that more is waiting', async () => {
+      await run([message()])
+      expect(await again()).toMatchObject({ more: true, ids: [String(row._id)] })
+      expect((await claim(INSTALL, 'c2')).ids).toHaveLength(1)
+    })
+
+    it('works after push came back', async () => {
+      device.fcmToken = 'new'
+      expect((await again()).ids).toEqual([String(row._id)])
+      row.status = 'sent'
+      await expect(again()).rejects.toMatchObject({ status: 403 })
+    })
+
+    it('waits for the cooldown, so an earlier call that still runs can end first', async () => {
+      device.lastClaimAt = new Date()
+      await expect(
+        gateway.claimMessages(String(device._id), { installId: INSTALL, claimId: 'c1' } as any),
+      ).rejects.toMatchObject({ status: 429 })
+    })
+
+    it('offers the message again with a new attempt when the lease ended', async () => {
+      row.metadata.claimableAt = new Date(Date.now() - 1000)
+      expect((await again()).ids).toEqual([String(row._id)])
+      expect(row.dispatchAttempts).toBe(2)
     })
   })
 

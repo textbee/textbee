@@ -2190,6 +2190,15 @@ export class ClaimMessagesInputDTO {
 
   @ApiProperty({ type: String, required: true, description: 'Random id of this app install' })
   installId: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    maxLength: 64,
+    description:
+      'Random id of this claim. After a claim with no reply, send the same id again: the messages this install already got under the id, and has not reported on, come back and no attempt is counted. When there are none, the call is a normal claim. Use a new id once a reply is handled. An id that is not a text of 1 to 64 characters is ignored.',
+  })
+  claimId?: string
 }
 
 export class DeviceConfigTuningDTO {

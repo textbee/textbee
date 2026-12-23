@@ -100,6 +100,29 @@ export function installClaimFilters(deviceId: string, now: Date, installId: stri
   ]
 }
 
+// What an earlier claim with this id gave to this install and still leases to
+// it. The claim window stays: an id kept on a phone can be days old.
+export function repeatedClaimFilter(
+  deviceId: string,
+  now: Date,
+  installId: string,
+  claimId: string,
+) {
+  const windowStart = new Date(now.getTime() - RECOVERY_WINDOW_MS)
+  return {
+    device: Types.ObjectId.isValid(deviceId) ? new Types.ObjectId(deviceId) : deviceId,
+    type: SMSType.SENT,
+    status: { $in: ['dispatched', 'unknown'] as const },
+    'metadata.handedTo': installId,
+    'metadata.claimId': claimId,
+    'metadata.claimableAt': { $gt: now },
+    $or: [
+      { requestedAt: { $gte: windowStart } },
+      { 'metadata.transport': PULL_TRANSPORT, dispatchDueAt: { $gte: windowStart } },
+    ],
+  }
+}
+
 // The same shape the push carries, so the app treats both alike
 export function toRecoveryPayload(sms: {
   _id: Types.ObjectId
