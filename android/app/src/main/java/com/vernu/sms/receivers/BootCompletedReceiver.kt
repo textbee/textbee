@@ -12,6 +12,7 @@ import com.vernu.sms.dtos.RegisterDeviceResponseDTO
 import com.vernu.sms.helpers.InstallSource
 import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.Diagnostics
+import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PullClient
 import com.vernu.sms.helpers.PushToken
@@ -27,6 +28,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            afterAppUpdate(context)
+            return
+        }
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         Diagnostics.identify(context)
 
@@ -52,6 +57,14 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 PullClient.claimNow(context, "boot")
             }
         }
+    }
+
+    // An update stops the sticky service and the poll alarm
+    private fun afterAppUpdate(context: Context) {
+        if (!HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) return
+        KeepAlive.start(context)
+        HeartbeatManager.scheduleHeartbeat(context)
+        PullClient.claimNow(context, "app_update")
     }
 
     private fun updateDeviceInfo(context: Context, deviceId: String, apiKey: String) {

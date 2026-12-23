@@ -44,7 +44,7 @@ object KeepAlive {
         Log.i(TAG, "Starting sticky notification service")
     }
 
-    // Fast claims stop with the service when Android ends it. Android 12 and newer refuse this start
+    // Android can end the service while the poll alarm goes on. Android 12 and newer refuse this start
     // unless battery usage is unrestricted.
     fun restartForPolling(context: Context) {
         if (StickyNotificationService.running || DeviceConfig.pollIntervalSeconds(context) == 0) return
@@ -52,6 +52,7 @@ object KeepAlive {
     }
 
     fun stop(context: Context) {
+        PollAlarm.cancel(context)
         context.stopService(Intent(context, StickyNotificationService::class.java))
         Log.i(TAG, "Stopping sticky notification service")
     }
