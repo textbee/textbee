@@ -176,7 +176,7 @@ object HeartbeatHelper {
                     context, AppConstants.SHARED_PREFS_LAST_REPORTED_SETTINGS_KEY, settingsKey
                 )
                 DeviceConfig.read(context, body.config)
-                PushState.heartbeatAnswered(context, push, body.config)
+                PushState.heartbeatAnswered(context, push)
                 Log.d(TAG, "Heartbeat sent successfully")
                 DeviceLog.log(context, "heartbeat_ok", "pending ${body.pendingCount}")
                 UpdateNotifier.maybeNotify(context)

@@ -63,26 +63,4 @@ class PushFactsTest {
         assertTrue(PushFacts.blocksPush(3))
         for (status in listOf(null, 0, 2, 9, 18)) assertFalse("status $status", PushFacts.blocksPush(status))
     }
-
-    @Test
-    fun aSlowHeartbeatDoesNotMeanNoPush() {
-        for (status in listOf(null, 0, 2, 18)) for (stored in listOf(true, false)) {
-            assertEquals("status $status", stored,
-                PushFacts.noPushAfterHeartbeat(stored, PushFacts(null, PushFacts.NO_ANSWER, status)))
-        }
-        for (status in listOf(1, 3, 9)) {
-            assertTrue("status $status", PushFacts.noPushAfterHeartbeat(false, PushFacts(null, "X", status)))
-        }
-        assertFalse(PushFacts.noPushAfterHeartbeat(true, PushFacts("t", null, 0)))
-    }
-
-    @Test
-    fun theServerAnswerTellsAMissingKeyFromOff() {
-        fun answer(json: String) = PushState.answerOf(JsonParser.parseString(json))
-        assertEquals(PullAnswer.ON, answer("""{"pullEnabled":true}"""))
-        assertEquals(PullAnswer.OFF, answer("""{"pullEnabled":false}"""))
-        assertEquals(PullAnswer.MISSING, answer("""{"recoveryPollEnabled":true}"""))
-        assertEquals(PullAnswer.MISSING, answer("[]"))
-        assertEquals(PullAnswer.MISSING, PushState.answerOf(null))
-    }
 }

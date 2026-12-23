@@ -13,6 +13,7 @@ import com.vernu.sms.dtos.RegisterDeviceInputDTO
 import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PreferredSim
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.SimReport
 import com.vernu.sms.services.KeepAlive
@@ -160,6 +161,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setStickyNotification(enabled: Boolean) {
+        PushState.stickyTouched(context)
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, enabled
         )

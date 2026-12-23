@@ -54,6 +54,7 @@ class DeviceConfigReadTest {
           "analyticsEnabled": false,
           "refuseSendWithRejectedKey": false,
           "pollIntervalSeconds": 120,
+          "deliveryMode": "poll",
           "tuning": {
             "claimMinGapSeconds": 120,
             "directUploadRetryDelaySeconds": 60,
@@ -78,6 +79,7 @@ class DeviceConfigReadTest {
         sendingMarkerYoungMinutes = 10,
         refuseSendWithRejectedKey = false,
         pollIntervalSeconds = 120,
+        deliveryMode = "poll",
     )
 
     private enum class Kind { BOOLEAN, INTEGER, STRING }
@@ -94,6 +96,8 @@ class DeviceConfigReadTest {
         // Missing means off
         Key("pullEnabled", Kind.BOOLEAN) { it.copy(pullEnabled = false) },
         Key("partReportsEnabled", Kind.BOOLEAN) { it.copy(partReportsEnabled = false) },
+        // Missing means an older server
+        Key("deliveryMode", Kind.STRING) { it.copy(deliveryMode = null) },
         // Missing means no fast claims
         Key("pollIntervalSeconds", Kind.INTEGER) { it.copy(pollIntervalSeconds = null) },
         // New keys go back to the built-in default

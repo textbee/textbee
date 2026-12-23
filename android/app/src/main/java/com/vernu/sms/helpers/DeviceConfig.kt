@@ -22,6 +22,8 @@ data class ParsedConfig(
     // Missing means off
     val pullEnabled: Boolean = false,
     val partReportsEnabled: Boolean = false,
+    // push, poll or none. Null when the server does not send it.
+    val deliveryMode: String? = null,
     // Null means no fast claims
     val pollIntervalSeconds: Int? = null,
     // Missing means the built-in default
@@ -60,6 +62,7 @@ object DeviceConfig {
     fun read(context: Context, config: JsonElement?) {
         val parsed = parse(config)
         save(context, parsed)
+        PushState.configRead(context, parsed)
         DeviceLog.useMaxEntries(parsed.deviceLogMaxEntries)
         synchronized(analyticsLock) {
             if (parsed.analyticsEnabled != appliedAnalytics) {
@@ -81,6 +84,7 @@ object DeviceConfig {
             latestVersionName = stringOf(obj, "latestVersionName"),
             pullEnabled = boolOf(obj, "pullEnabled") ?: false,
             partReportsEnabled = boolOf(obj, "partReportsEnabled") ?: PART_REPORTS_DEFAULT,
+            deliveryMode = stringOf(obj, "deliveryMode"),
             pollIntervalSeconds = intOf(obj, "pollIntervalSeconds")?.takeIf { it > 0 }?.let { POLL_INTERVAL_SECONDS.clamp(it) },
             periodicJobMinutes = clampedIntOf(obj, "periodicJobMinutes", PERIODIC_JOB_MINUTES),
             deviceLogMaxEntries = clampedIntOf(obj, "deviceLogMaxEntries", DEVICE_LOG_MAX_ENTRIES),
@@ -142,6 +146,9 @@ object DeviceConfig {
             )
         }
         setPullEnabled(context, config.pullEnabled)
+        SharedPreferenceHelper.setSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY, config.deliveryMode.orEmpty()
+        )
         if (config.pollIntervalSeconds == null) {
             SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY)
         } else {
@@ -207,6 +214,12 @@ object DeviceConfig {
     fun setPullEnabled(context: Context, enabled: Boolean) =
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_PULL_KEY, enabled
+        )
+
+    // Null before the first config of this connection, empty when that config had no mode
+    fun deliveryMode(context: Context): String? =
+        SharedPreferenceHelper.getSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY, null
         )
 
     // 0 means no fast claims

@@ -5,6 +5,7 @@ import android.content.Context
 // This build has no sticky notification service
 object KeepAlive {
     const val AVAILABLE = false
+    const val isRunning = false
 
     fun start(context: Context) {}
 

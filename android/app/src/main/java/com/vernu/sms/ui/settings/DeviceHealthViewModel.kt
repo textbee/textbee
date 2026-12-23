@@ -20,6 +20,7 @@ import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +72,7 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setStickyNotification(enabled: Boolean) {
+        PushState.stickyTouched(context)
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, enabled
         )
@@ -82,6 +84,11 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
         }
         HeartbeatManager.triggerHeartbeat(context)
         refresh()
+        // The service needs a moment to start
+        if (enabled) viewModelScope.launch {
+            delay(1_000)
+            refresh()
+        }
     }
 
     companion object {
@@ -119,9 +126,9 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 ),
                 apiKeyRejectedAtMs = ApiKeyStatus.rejectedAt(context),
                 stickyAvailable = KeepAlive.AVAILABLE,
-                noPush = PushState.noPush(context),
+                stickyRunning = KeepAlive.isRunning,
+                delivery = PushState.delivery(context),
                 playServicesStatus = PushState.playServicesStatus(context),
-                pullAnswer = PushState.pullAnswer(context),
                 pullEnabled = DeviceConfig.pullEnabled(context),
                 pollIntervalSeconds = DeviceConfig.pollIntervalSeconds(context),
             )

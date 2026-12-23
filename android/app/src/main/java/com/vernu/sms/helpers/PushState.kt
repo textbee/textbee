@@ -1,79 +1,112 @@
 package com.vernu.sms.helpers
 
 import android.content.Context
-import com.google.gson.JsonElement
 import com.vernu.sms.AppConstants
 import com.vernu.sms.services.KeepAlive
 
-// The server's pullEnabled in the reply to a heartbeat of a phone without push
-enum class PullAnswer { ON, OFF, MISSING }
+// How messages to send reach this phone, as the server decided
+enum class Delivery {
+    PUSH, POLL,
+    // The server does not send to this phone
+    NONE,
+    // No push token, and the server does not know the delivery mode
+    OLD_SERVER,
+    // No push token, and no answer from the server yet
+    UNKNOWN;
 
-// What the app knows about its own push delivery, for its texts. The server decides the delivery itself.
+    companion object {
+        // mode is null before the first reply on this connection and empty when the server sent none
+        fun of(mode: String?, noPush: Boolean): Delivery = when {
+            mode == "push" -> PUSH
+            mode == "poll" -> POLL
+            mode == "none" -> NONE
+            !noPush -> PUSH
+            mode == "" -> OLD_SERVER
+            else -> UNKNOWN
+        }
+    }
+}
+
+// What the app does with its sticky notification when the server decides on fast checks or on push
+enum class StickyChange { NONE, TURN_ON, TURN_OFF }
+
 object PushState {
-    fun noPush(context: Context): Boolean =
-        SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_NO_PUSH_KEY, false)
+    fun delivery(context: Context): Delivery = Delivery.of(DeviceConfig.deliveryMode(context), noPush(context))
 
     fun playServicesStatus(context: Context): Int? =
         SharedPreferenceHelper.getSharedPreferenceInt(context, AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY, -1)
             .takeIf { it >= 0 }
 
-    // Null until a heartbeat without a token was answered on this connection
-    fun pullAnswer(context: Context): PullAnswer? {
-        val stored = SharedPreferenceHelper.getSharedPreferenceString(context, AppConstants.SHARED_PREFS_PULL_ANSWER_KEY, null)
-        return PullAnswer.values().find { it.name == stored }
-    }
+    /** The last setup had no push token, and none was reported since. */
+    fun noPush(context: Context): Boolean =
+        SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_NO_PUSH_KEY, false)
 
-    fun answerOf(config: JsonElement?): PullAnswer {
-        val obj = config?.takeIf { it.isJsonObject }?.asJsonObject ?: return PullAnswer.MISSING
-        return when (DeviceConfig.boolOf(obj, "pullEnabled")) {
-            true -> PullAnswer.ON
-            false -> PullAnswer.OFF
-            null -> PullAnswer.MISSING
-        }
-    }
-
-    /** After a setup screen stored the connection and the gateway switch, and before its first heartbeat. */
+    /** After a setup screen stored the connection, and before its first heartbeat. */
     fun connected(context: Context, facts: PushFacts) {
-        clear(context)
-        if (facts.token != null) return
-        save(context, facts, null)
-        if (KeepAlive.AVAILABLE) turnOnSticky(context)
+        // The mode of an earlier connection says nothing about this one
+        SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY)
+        if (facts.token != null) clear(context) else save(context, facts)
     }
 
-    fun heartbeatAnswered(context: Context, facts: PushFacts, config: JsonElement?) {
-        when {
-            facts.token != null -> clear(context)
-            PushFacts.noPushAfterHeartbeat(noPush(context), facts) -> save(context, facts, answerOf(config))
-        }
+    // A heartbeat waits only a few seconds, so a slow answer changes nothing here
+    fun heartbeatAnswered(context: Context, facts: PushFacts) {
+        if (facts.token != null) clear(context)
+        else if (noPush(context) || PushFacts.blocksPush(facts.playServicesStatus)) save(context, facts)
     }
 
-    /** The server has a working token again. */
+    /** The server has a push token of this phone. */
     fun clear(context: Context) {
         SharedPreferenceHelper.preferences(context).edit()
             .remove(AppConstants.SHARED_PREFS_NO_PUSH_KEY)
             .remove(AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY)
-            .remove(AppConstants.SHARED_PREFS_PULL_ANSWER_KEY)
             .apply()
     }
 
-    private fun save(context: Context, facts: PushFacts, answer: PullAnswer?) {
+    private fun save(context: Context, facts: PushFacts) {
         SharedPreferenceHelper.preferences(context).edit()
             .putBoolean(AppConstants.SHARED_PREFS_NO_PUSH_KEY, true)
             .putInt(AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY, facts.playServicesStatus ?: -1)
-            .putString(AppConstants.SHARED_PREFS_PULL_ANSWER_KEY, answer?.name)
             .apply()
     }
 
-    // Fast claims run in the sticky service. Turned on once only, so a user who turns it off keeps it off.
-    private fun turnOnSticky(context: Context) {
-        if (!SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_STICKY_TURNED_ON_KEY, false)) {
-            SharedPreferenceHelper.preferences(context).edit()
-                .putBoolean(AppConstants.SHARED_PREFS_STICKY_TURNED_ON_KEY, true)
-                .putBoolean(AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, true)
-                .apply()
-        }
-        if (SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, false)) {
-            KeepAlive.start(context)
+    // The user's own choice always stays: the switch is only turned on while it was never touched,
+    // and only turned off again when the app turned it on
+    fun stickyChange(mode: String?, fastChecks: Boolean, switchTouched: Boolean, turnedOnByApp: Boolean): StickyChange = when {
+        mode == "poll" && fastChecks && !switchTouched -> StickyChange.TURN_ON
+        mode == "push" && turnedOnByApp -> StickyChange.TURN_OFF
+        else -> StickyChange.NONE
+    }
+
+    /** Called with each stored server config. Fast checks run in the sticky service. */
+    fun configRead(context: Context, config: ParsedConfig) {
+        if (!KeepAlive.AVAILABLE) return
+        val prefs = SharedPreferenceHelper.preferences(context)
+        val change = stickyChange(
+            config.deliveryMode, config.pollIntervalSeconds != null,
+            switchTouched = prefs.contains(AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY),
+            turnedOnByApp = prefs.getBoolean(AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY, false),
+        )
+        when (change) {
+            StickyChange.NONE -> Unit
+            StickyChange.TURN_ON -> {
+                prefs.edit()
+                    .putBoolean(AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, true)
+                    .putBoolean(AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY, true)
+                    .apply()
+                if (HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) KeepAlive.start(context)
+            }
+            StickyChange.TURN_OFF -> {
+                // Removed, not false: the user still has not touched the switch
+                prefs.edit()
+                    .remove(AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY)
+                    .remove(AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY)
+                    .apply()
+                KeepAlive.stop(context)
+            }
         }
     }
+
+    /** The user moved the sticky notification switch, so the app never moves it again. */
+    fun stickyTouched(context: Context) =
+        SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY)
 }

@@ -3,6 +3,7 @@ package com.vernu.sms.ui.onboarding
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -20,11 +21,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.vernu.sms.AppConstants
+import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.DeviceLink
 import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.ui.main.NewMainActivity
 import com.vernu.sms.ui.onboarding.screens.*
+import com.vernu.sms.ui.settings.DeviceHealthViewModel
 import com.vernu.sms.ui.theme.TextbeeTheme
 
 class OnboardingActivity : ComponentActivity() {
@@ -157,7 +160,13 @@ private fun OnboardingNavGraph(
                 // Adding a key saves from this step, with the stored device ID
                 onNext = { if (addApiKey) viewModel.registerOrUpdateDevice(context) else navController.navigate("device_setup") },
                 onBack = { if (!navController.popBackStack()) onExit() },
-                onSaved = onExit,
+                onSaved = {
+                    Toast.makeText(
+                        context.applicationContext,
+                        DeviceHealthRows.keySavedText(DeviceHealthViewModel.collect(context)), Toast.LENGTH_LONG
+                    ).show()
+                    onExit()
+                },
                 onSignIn = {
                     signInViewModel.start()
                     navController.navigate("sign_in") { launchSingleTop = true }

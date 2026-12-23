@@ -55,13 +55,5 @@ data class PushFacts(
         // can arrive. Not for "not genuine": push can work with a replacement of Play services.
         fun blocksPush(playServicesStatus: Int?): Boolean =
             playServicesStatus == ConnectionResult.SERVICE_MISSING || playServicesStatus == ConnectionResult.SERVICE_DISABLED
-
-        // A heartbeat waits only a few seconds, so no token means no push only when Play services
-        // cannot work. The server clears its token by the same rule.
-        fun noPushAfterHeartbeat(stored: Boolean, facts: PushFacts): Boolean = when {
-            facts.token != null -> false
-            blocksPush(facts.playServicesStatus) || facts.playServicesStatus == ConnectionResult.SERVICE_INVALID -> true
-            else -> stored
-        }
     }
 }

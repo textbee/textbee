@@ -20,10 +20,13 @@ object PushToken {
     // Google Play services can hang; a setup screen must not wait for ever
     private const val REQUEST_LIMIT_MS = 30_000L
 
-    // The token for a registration; deletes the token of a disconnect first, so a dead token is never stored
+    // The token for a registration or a heartbeat; deletes the token of a disconnect first, so a dead token is never stored
     fun get(context: Context): Task<String> {
         val app = context.applicationContext
-        return ask(app) { messaging ->
+        val status = playServicesStatus(app)
+        if (PushFacts.blocksPush(status)) return Tasks.forException(IOException("PLAY_SERVICES_STATUS_$status"))
+        return try {
+            val messaging = FirebaseMessaging.getInstance()
             if (!SharedPreferenceHelper.getSharedPreferenceBoolean(app, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY, false)) {
                 messaging.token
             } else {
@@ -33,6 +36,8 @@ object PushToken {
                     messaging.token
                 }
             }
+        } catch (e: Exception) {
+            Tasks.forException(e)
         }
     }
 
@@ -59,7 +64,7 @@ object PushToken {
     fun readBlocking(context: Context, seconds: Long): PushFacts {
         val status = playServicesStatus(context)
         return try {
-            PushFacts(Tasks.await(ask(context) { it.token }, seconds, TimeUnit.SECONDS), null, status)
+            PushFacts(Tasks.await(get(context), seconds, TimeUnit.SECONDS), null, status)
         } catch (e: Exception) {
             PushFacts(null, PushFacts.errorName(e), status)
         }
@@ -74,14 +79,4 @@ object PushToken {
 
     fun resetDone(context: Context) =
         SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY)
-
-    private fun ask(context: Context, request: (FirebaseMessaging) -> Task<String>): Task<String> {
-        val status = playServicesStatus(context)
-        if (PushFacts.blocksPush(status)) return Tasks.forException(IOException("PLAY_SERVICES_STATUS_$status"))
-        return try {
-            request(FirebaseMessaging.getInstance())
-        } catch (e: Exception) {
-            Tasks.forException(e)
-        }
-    }
 }

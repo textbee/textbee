@@ -47,7 +47,9 @@ class DeviceDisconnectTest {
             AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY,
             AppConstants.SHARED_PREFS_NO_PUSH_KEY,
             AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY,
-            AppConstants.SHARED_PREFS_PULL_ANSWER_KEY,
+            AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY,
+            AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY,
+            AppConstants.SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY,
         ).forEach { assertTrue(it, it in cleared) }
     }
 
@@ -74,8 +76,8 @@ class DeviceDisconnectTest {
     fun userSettingsAndResendGuardsAreKept() {
         listOf(
             AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY,
-            // So the app never turns it on again after the user turned it off
-            AppConstants.SHARED_PREFS_STICKY_TURNED_ON_KEY,
+            // Who turned it on, so the app only takes back its own choice
+            AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY,
             AppConstants.SHARED_PREFS_SMS_SEND_DELAY_SECONDS_KEY,
             AppConstants.SHARED_PREFS_SMS_FILTER_CONFIG_KEY,
             AppConstants.SHARED_PREFS_OLD_DEDUPE_READ_SINCE_MS_KEY,

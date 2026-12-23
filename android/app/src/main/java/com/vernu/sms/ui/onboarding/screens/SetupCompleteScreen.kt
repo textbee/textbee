@@ -1,7 +1,6 @@
 package com.vernu.sms.ui.onboarding.screens
 
 import android.Manifest
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import androidx.compose.animation.core.*
 import com.vernu.sms.AppConstants
@@ -11,8 +10,10 @@ import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.SmsPermissionHelp
+import com.vernu.sms.ui.components.DeliveryNote
 import com.vernu.sms.ui.components.ReceiveSmsPermissionState
 import com.vernu.sms.ui.components.RestrictedSettingsCard
+import com.vernu.sms.ui.components.rememberDeliveryInputs
 import com.vernu.sms.ui.components.rememberReceiveSmsPermission
 import com.vernu.sms.ui.theme.StatusColors
 import androidx.compose.foundation.BorderStroke
@@ -47,7 +48,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vernu.sms.ui.onboarding.OnboardingViewModel
-import com.vernu.sms.ui.settings.DeviceHealthViewModel
 import com.vernu.sms.ui.components.AppOutlinedButton
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -79,17 +79,8 @@ fun SetupCompleteScreen(
         ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
     var canSendSms by remember { mutableStateOf(checkSendSms()) }
-    fun readDeliveryNote() = DeviceHealthRows.setupNote(DeviceHealthViewModel.collect(context))
-    var deliveryNote by remember { mutableStateOf(readDeliveryNote()) }
-    // The first heartbeat may be answered while this screen is open
-    DisposableEffect(context) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == AppConstants.SHARED_PREFS_PULL_ANSWER_KEY) deliveryNote = readDeliveryNote()
-        }
-        val prefs = SharedPreferenceHelper.preferences(context)
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
+    val delivery = rememberDeliveryInputs()
+    val ready = canSendSms && !DeviceHealthRows.cannotSend(delivery)
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -160,13 +151,13 @@ fun SetupCompleteScreen(
                 .size(96.dp)
                 .scale(scale.value)
                 .background(
-                    if (canSendSms) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     CircleShape
                 ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (canSendSms) Icons.Default.Check else Icons.Default.Warning,
+                imageVector = if (ready) Icons.Default.Check else Icons.Default.Warning,
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
                 tint = Color.White
@@ -176,7 +167,7 @@ fun SetupCompleteScreen(
         Spacer(modifier = Modifier.height(32.dp))
 
         Text(
-            text = if (canSendSms) "You're all set!" else "Your phone cannot send SMS yet",
+            text = DeviceHealthRows.setupHeadline(delivery, canSendSms),
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
@@ -298,15 +289,7 @@ fun SetupCompleteScreen(
             )
         }
 
-        deliveryNote?.let { note ->
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = note,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
+        DeliveryNote(delivery)
 
         Spacer(modifier = Modifier.height(32.dp))
 

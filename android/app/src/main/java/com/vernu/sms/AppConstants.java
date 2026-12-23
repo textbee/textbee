@@ -78,6 +78,13 @@ public class AppConstants {
     public static final String SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY = "CONFIG_REFUSE_SEND_WITH_REJECTED_KEY";
     // Seconds between the claims of the sticky service, missing when the server wants none
     public static final String SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY = "CONFIG_POLL_INTERVAL_SECONDS";
+    // push, poll or none. Empty when the server sent none, missing before the first reply.
+    public static final String SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY = "CONFIG_DELIVERY_MODE";
+    // The id of a claim until its reply is handled, so a lost reply can be asked for again
+    public static final String SHARED_PREFS_PULL_CLAIM_ID_KEY = "PULL_CLAIM_ID";
+    // When the two times below were written; they count only while the clock is not earlier
+    public static final String SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY = "PULL_NEXT_CLAIM_SET_AT_MS";
+    public static final String SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY = "PULL_BOOKED_SET_AT_MS";
     public static final String SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY = "PULL_LAST_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY = "PULL_NEXT_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_MORE_KEY = "PULL_MORE";
@@ -89,10 +96,8 @@ public class AppConstants {
     // True while this phone has no push token
     public static final String SHARED_PREFS_NO_PUSH_KEY = "NO_PUSH";
     public static final String SHARED_PREFS_PLAY_SERVICES_STATUS_KEY = "PLAY_SERVICES_STATUS";
-    // What the server said about claiming in its last reply to a phone without push
-    public static final String SHARED_PREFS_PULL_ANSWER_KEY = "PULL_ANSWER";
-    // Set when the app itself turned the sticky notification on, which it does only once
-    public static final String SHARED_PREFS_STICKY_TURNED_ON_KEY = "STICKY_TURNED_ON";
+    // Set while the sticky notification is on because the app turned it on, not the user
+    public static final String SHARED_PREFS_STICKY_BY_APP_KEY = "STICKY_BY_APP";
     // When this build first read the old dedupe store
     public static final String SHARED_PREFS_OLD_DEDUPE_READ_SINCE_MS_KEY = "OLD_DEDUPE_READ_SINCE_MS";
 }

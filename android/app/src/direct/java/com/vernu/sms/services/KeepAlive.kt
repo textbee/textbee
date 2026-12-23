@@ -17,6 +17,8 @@ object KeepAlive {
     // This build has the service and its switch
     const val AVAILABLE = true
 
+    val isRunning: Boolean get() = StickyNotificationService.running
+
     fun start(context: Context) {
         // Only on a connected phone whose user turned the sticky notification on
         val registered = RegistrationChecks.hasRegistration(
