@@ -29,6 +29,8 @@ object KeepAlive {
             Log.i(TAG, "Sticky notification off or phone not connected, not starting service")
             return
         }
+        // Before the service, so the claims go on when Android refuses its start
+        PollAlarm.ensure(context)
         val intent = Intent(context, StickyNotificationService::class.java)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -44,11 +46,11 @@ object KeepAlive {
         Log.i(TAG, "Starting sticky notification service")
     }
 
-    // Android can end the service while the poll alarm goes on. Android 12 and newer refuse this start
-    // unless battery usage is unrestricted.
+    // Brings back what Android ended. Android 12 and newer refuse the service in the background unless
+    // battery usage is unrestricted; the alarm then goes on alone.
     fun restartForPolling(context: Context) {
-        if (StickyNotificationService.running || DeviceConfig.pollIntervalSeconds(context) == 0) return
-        start(context)
+        if (DeviceConfig.pollIntervalSeconds(context) == 0) return
+        if (isRunning) PollAlarm.ensure(context) else start(context)
     }
 
     fun stop(context: Context) {

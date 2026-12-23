@@ -23,8 +23,6 @@ class StickyNotificationService : Service() {
             private set
     }
 
-    private val pollTimer by lazy { PollTimer(applicationContext) }
-
     override fun onBind(intent: Intent): IBinder? {
         Log.i(TAG, "Service onBind ${intent.action}")
         return null
@@ -37,7 +35,6 @@ class StickyNotificationService : Service() {
         )
         if (StickyStart.handle(wanted, ::enterForeground, ::leaveForeground)) {
             running = true
-            pollTimer.start()
             return START_STICKY
         }
         Log.i(TAG, "Sticky notification off or not allowed, stopping")
@@ -67,7 +64,6 @@ class StickyNotificationService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         running = false
-        pollTimer.stop()
         Log.i(TAG, "StickyNotificationService destroyed")
     }
 

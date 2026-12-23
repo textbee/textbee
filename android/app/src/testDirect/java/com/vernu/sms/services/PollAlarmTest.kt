@@ -3,7 +3,7 @@ package com.vernu.sms.services
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class PollTimerTest {
+class PollAlarmTest {
     private fun active(
         configured: Int = 60, pullEnabled: Boolean = true, gatewayEnabled: Boolean = true,
         registered: Boolean = true, keyRejected: Boolean = false, stickyOn: Boolean = true,
@@ -22,15 +22,21 @@ class PollTimerTest {
 
     @Test
     fun theNextClaimIsNeverEarlierThanTheMinimumGap() {
-        assertEquals(61_000L, PollAlarm.delayMs(60, 30, idle = false, batteryUnrestricted = false))
-        assertEquals(31_000L, PollAlarm.delayMs(30, 30, idle = false, batteryUnrestricted = false))
-        assertEquals(121_000L, PollAlarm.delayMs(60, 120, idle = false, batteryUnrestricted = false))
+        assertEquals(61_000L, PollAlarm.delayMs(60, 30, 0, idle = false, batteryUnrestricted = false))
+        assertEquals(31_000L, PollAlarm.delayMs(30, 30, 0, idle = false, batteryUnrestricted = false))
+        assertEquals(121_000L, PollAlarm.delayMs(60, 120, 0, idle = false, batteryUnrestricted = false))
     }
 
     @Test
     fun dozeSpreadsTheClaimsUnlessBatteryUsageIsUnrestricted() {
-        assertEquals(PollAlarm.IDLE_INTERVAL_MS, PollAlarm.delayMs(60, 30, idle = true, batteryUnrestricted = false))
-        assertEquals(61_000L, PollAlarm.delayMs(60, 30, idle = true, batteryUnrestricted = true))
-        assertEquals(901_000L, PollAlarm.delayMs(900, 30, idle = true, batteryUnrestricted = false))
+        assertEquals(PollAlarm.IDLE_INTERVAL_MS, PollAlarm.delayMs(60, 30, 0, idle = true, batteryUnrestricted = false))
+        assertEquals(61_000L, PollAlarm.delayMs(60, 30, 0, idle = true, batteryUnrestricted = true))
+        assertEquals(901_000L, PollAlarm.delayMs(900, 30, 0, idle = true, batteryUnrestricted = false))
+    }
+
+    @Test
+    fun theNextClaimWaitsAsLongAsTheServerAsked() {
+        assertEquals(301_000L, PollAlarm.delayMs(60, 30, 300_000L, idle = false, batteryUnrestricted = false))
+        assertEquals(61_000L, PollAlarm.delayMs(60, 30, 20_000L, idle = false, batteryUnrestricted = false))
     }
 }
