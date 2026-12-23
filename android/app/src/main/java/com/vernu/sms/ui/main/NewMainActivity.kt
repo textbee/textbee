@@ -30,7 +30,6 @@ import com.vernu.sms.helpers.PullClient
 import com.vernu.sms.helpers.RecoveryPoll
 import com.vernu.sms.helpers.VersionTracker
 import com.vernu.sms.ui.dashboard.DashboardScreen
-import com.vernu.sms.ui.messages.ComposeScreen
 import com.vernu.sms.ui.messages.MessagesScreen
 import com.vernu.sms.ui.onboarding.OnboardingActivity
 import com.vernu.sms.ui.settings.DeviceHealthScreen
@@ -85,7 +84,7 @@ private fun MainScaffold(
 ) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute != "compose" && currentRoute != "filters" && currentRoute != "health"
+    val showBottomBar = currentRoute != "filters" && currentRoute != "health"
     val context = LocalContext.current
     var lastScreen by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(currentRoute) {
@@ -155,20 +154,13 @@ private fun MainScaffold(
                 DashboardScreen(onNavigateToHealth = { navController.navigate("health") { launchSingleTop = true } })
             }
             composable(MainDestination.MESSAGES.name) {
-                MessagesScreen(
-                    onNavigateToCompose = { navController.navigate("compose") }
-                )
+                MessagesScreen()
             }
             composable(MainDestination.SETTINGS.name) {
                 SettingsScreen(
                     onNavigateToFilters = { navController.navigate("filters") },
                     onNavigateToHealth = { navController.navigate("health") },
                     onDisconnect = onDisconnect
-                )
-            }
-            composable("compose") {
-                ComposeScreen(
-                    onNavigateBack = { navController.popBackStack() }
                 )
             }
             composable("filters") {
