@@ -156,6 +156,53 @@ describe('DeviceList presence', () => {
   })
 })
 
+describe('DeviceList push label', () => {
+  const open = async (over: Partial<Device>) => {
+    devices = [device({ lastHeartbeat: ago(5), appVersionCode: 27, ...over })]
+    render(<DeviceList />)
+    fireEvent.click(within(row(/Pixel 8/)).getByRole('button', { name: 'No push' }))
+  }
+  const label = (over: Partial<Device>) => {
+    devices = [device({ lastHeartbeat: ago(5), appVersionCode: 27, ...over })]
+    render(<DeviceList />)
+    return within(row(/Pixel 8/)).queryByRole('button', { name: 'No push' })
+  }
+
+  it('says how a device without push gets its messages', async () => {
+    await open({ deliveryMode: 'poll', appStateInfo: { stickyNotificationEnabled: true } })
+    expect(
+      await screen.findByText(
+        'This device checks for messages about every minute. Sending can take a little longer.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    { appStateInfo: { stickyNotificationEnabled: false } },
+    { appVersionCode: 26 },
+  ])('says it is slower with the notification off or an older build', async (over) => {
+    await open({ deliveryMode: 'poll', ...over })
+    expect(await screen.findByText(/about every 30 minutes/)).toBeInTheDocument()
+  })
+
+  it('says what to do when no message can reach the device', async () => {
+    await open({ deliveryMode: 'none' })
+    expect(
+      await screen.findByText(/^This device cannot get messages to send\. Update/)
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['a push device', { deliveryMode: 'push' }],
+    ['an older API', {}],
+    ['a disabled device', { deliveryMode: 'poll', enabled: false }],
+    ['a revoked key', { deliveryMode: 'poll', apiKeyRevoked: true }],
+    ['a device that has not reported yet', { deliveryMode: 'none', lastHeartbeat: null }],
+  ] as [string, Partial<Device>][])('shows no label for %s', (_name, over) => {
+    expect(label(over)).not.toBeInTheDocument()
+  })
+})
+
 describe('DeviceList status explanation', () => {
   const hint = /^Not seen for 5 hours\./
   const status = () => {

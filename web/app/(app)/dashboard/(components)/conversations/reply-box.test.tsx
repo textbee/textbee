@@ -14,11 +14,11 @@ vi.mock('next/link', () => ({
   ),
 }))
 
-const renderBox = (ready: boolean) =>
+const renderBox = (ready: boolean, over: Partial<Device> = {}) =>
   render(
     <ReplyBox
       address='+15555550123'
-      devices={mockDevices as unknown as Device[]}
+      devices={mockDevices.map((d) => ({ ...d, ...over })) as unknown as Device[]}
       defaults={{ deviceId: 'device_1' }}
       ready={ready}
       onSent={() => {}}
@@ -39,5 +39,13 @@ describe('ReplyBox', () => {
     renderBox(true)
     await userEvent.type(screen.getByPlaceholderText('Type a reply'), 'Hi')
     expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
+  })
+
+  it('says that a device without push sends later, and nothing for a push device', () => {
+    const { unmount } = renderBox(true, { deliveryMode: 'poll', appVersionCode: 27 })
+    expect(screen.getByText(/checks for messages about every minute/)).toBeInTheDocument()
+    unmount()
+    renderBox(true, { deliveryMode: 'push' })
+    expect(screen.queryByText(/checks for messages/)).toBeNull()
   })
 })

@@ -20,6 +20,7 @@ import { useSendSms, type Device, type MessageTemplate } from '@/lib/api'
 import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import { formatDeviceName } from '@/lib/utils'
 import { formatError } from '@/lib/utils/errorHandler'
+import { PollSendHint } from '../devices/no-push'
 import { SimPicker } from '../sim-picker'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
@@ -246,6 +247,7 @@ export default function ReplyBox({
         </Button>
       </div>
 
+      <PollSendHint device={device} />
       {unfilled && <p className='text-xs text-destructive'>{unfilled}</p>}
       {segments.length >= MAX_REPLY_LENGTH && (
         <p className='text-xs text-warning'>Maximum {MAX_REPLY_LENGTH} characters.</p>

@@ -46,6 +46,7 @@ import {
 import { smsPermissionGuideUrl } from '@/config/external-links'
 import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
 import RecipientInput from './recipient-input'
+import { PollSendHint } from '../devices/no-push'
 import { SimPicker } from '../sim-picker'
 import {
   extractTemplateVariables,
@@ -235,6 +236,7 @@ export default function SendSms() {
                 {errors.deviceId.message}
               </p>
             )}
+            <PollSendHint device={selectedDevice} />
           </div>
 
           {/* On the device ID, not the device, so a set value never hides
