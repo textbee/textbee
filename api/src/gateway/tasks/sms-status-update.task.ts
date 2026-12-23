@@ -6,6 +6,8 @@ import { SMS } from '../schemas/sms.schema';
 import { SMSBatch } from '../schemas/sms-batch.schema';
 import { SmsBatchStatusService } from '../sms-batch-status.service';
 import {
+  NO_STATUS_REPORT_ERROR_CODE,
+  NO_STATUS_REPORT_MESSAGE,
   SEND_TIMEOUT_ERROR_CODE,
   SEND_TIMEOUT_MESSAGE,
   STATUS_TIMEOUT_DISPATCHED_MESSAGE,
@@ -13,6 +15,7 @@ import {
   errorHistoryAppend,
   literalSetStage,
 } from '../error-history';
+import { MAX_DISPATCH_ATTEMPTS } from '../pending-recovery';
 import { PULL_TRANSPORT, finalFailureEnabled } from '../push-ownership';
 import { WebhookService } from '../../webhook/webhook.service';
 import { WebhookEvent } from '../../webhook/webhook-event.enum';
@@ -108,7 +111,8 @@ export class SmsStatusUpdateTask {
 
       // Its own guard, so an error here does not stop the batch expiry below
       try {
-        const failedCount = await this.failUnclaimedMessages();
+        const failedCount =
+          (await this.failUnclaimedMessages()) + (await this.failUnreportedMessages());
         this.logger.log(
           `Updated ${failedCount} SMS messages that no phone collected to 'failed' status`,
         );
@@ -161,6 +165,38 @@ export class SmsStatusUpdateTask {
       ],
       ...(!finalFailureEnabled() && { 'metadata.transport': PULL_TRANSPORT }),
     };
+    return this.failMessages(filter, SEND_TIMEOUT_ERROR_CODE, SEND_TIMEOUT_MESSAGE);
+  }
+
+  // A device without push took a message as often as it may and never reported
+  // on it. No claim returns it again, so it would stay unknown for good. A
+  // message that was pushed keeps its status: pushJob or an fcmMessageId names it.
+  private async failUnreportedMessages(now: Date = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - FINAL_FAILURE_AFTER_MS);
+    return this.failMessages(
+      {
+        status: { $in: ['dispatched', 'unknown'] },
+        // The last lease ended. An interrupted send has no claim time: it may
+        // have gone out, and stays as the phone reported it.
+        'metadata.claimableAt': { $lt: now },
+        'metadata.handedTo': { $exists: true },
+        'metadata.transport': PULL_TRANSPORT,
+        'metadata.pushJob': { $exists: false },
+        'metadata.fcmMessageId': { $exists: false },
+        dispatchAttempts: { $gte: MAX_DISPATCH_ATTEMPTS },
+        requestedAt: { $lt: cutoff },
+        dispatchDueAt: { $lt: cutoff },
+      },
+      NO_STATUS_REPORT_ERROR_CODE,
+      NO_STATUS_REPORT_MESSAGE,
+    );
+  }
+
+  private async failMessages(
+    filter: Record<string, any>,
+    errorCode: string,
+    errorMessage: string,
+  ): Promise<number> {
     let modified = 0;
     for (let round = 0; round < EXPIRE_MAX_ROUNDS; round++) {
       const rows = await this.smsModel
@@ -176,11 +212,11 @@ export class SmsStatusUpdateTask {
           literalSetStage({
             status: 'failed',
             failedAt,
-            errorCode: SEND_TIMEOUT_ERROR_CODE,
-            errorMessage: SEND_TIMEOUT_MESSAGE,
+            errorCode,
+            errorMessage,
           }),
           errorHistoryAppend(
-            { code: SEND_TIMEOUT_ERROR_CODE, message: SEND_TIMEOUT_MESSAGE, source: 'server' },
+            { code: errorCode, message: errorMessage, source: 'server' },
             failedAt,
           ),
         ],

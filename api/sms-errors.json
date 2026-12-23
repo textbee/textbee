@@ -857,5 +857,13 @@
     "message": "This device cannot get messages: it has no push connection, and its app does not check for messages. Update the textbee app, open it, then send the message again.",
     "docsAnchor": null,
     "retryable": false
+  },
+  {
+    "source": "server",
+    "code": "NO_STATUS_REPORT",
+    "name": "NO_STATUS_REPORT",
+    "message": "The device took this message but did not report a result in time. It may have been sent, so check before you send it again.",
+    "docsAnchor": null,
+    "retryable": false
   }
 ]

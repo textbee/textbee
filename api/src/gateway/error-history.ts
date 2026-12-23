@@ -193,6 +193,10 @@ export const DISPATCH_FAILED_ERROR_CODE = 'DISPATCH_FAILED'
 export const SEND_TIMEOUT_ERROR_CODE = 'SEND_TIMEOUT'
 export const SEND_TIMEOUT_MESSAGE =
   'The message could not be handed to the phone in time, and it was not sent.'
+// Written when a device took a message and never reported a result
+export const NO_STATUS_REPORT_ERROR_CODE = 'NO_STATUS_REPORT'
+export const NO_STATUS_REPORT_MESSAGE =
+  'The device took this message but did not report a result in time. It may have been sent, so check before you send it again.'
 // Written when nothing can bring a message to the device
 export const PUSH_UNAVAILABLE_ERROR_CODE = 'PUSH_UNAVAILABLE'
 export const PUSH_UNAVAILABLE_MESSAGE =
@@ -206,6 +210,7 @@ const SERVER_FAILURE_CODES = [
   'QUEUE_ADD_FAILED',
   SEND_TIMEOUT_ERROR_CODE,
   PUSH_UNAVAILABLE_ERROR_CODE,
+  NO_STATUS_REPORT_ERROR_CODE,
 ]
 
 /** Where a failure stored only in the top-level fields came from. */

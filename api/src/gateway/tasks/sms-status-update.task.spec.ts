@@ -216,7 +216,7 @@ describe('SmsStatusUpdateTask', () => {
     const heldFilters = () =>
       smsModel.find.mock.calls
         .map(([filter]) => filter)
-        .filter((filter) => filter['metadata.handedTo']);
+        .filter((filter) => filter['metadata.handedTo']?.$exists === false);
 
     it('looks only for messages of devices without push when the switch is off', async () => {
       await task.handlePendingSmsTimeout();
@@ -232,7 +232,7 @@ describe('SmsStatusUpdateTask', () => {
         depopulate: jest.fn(),
       };
       smsModel.find.mockImplementation((filter) => {
-        if (filter['metadata.claimableAt']) {
+        if (filter['metadata.handedTo']?.$exists === false) {
           return {
             limit: () => ({ lean: async () => [{ _id: 'sms-9', smsBatch: 'batch-9' }] }),
           };
@@ -257,7 +257,7 @@ describe('SmsStatusUpdateTask', () => {
       expect(filter.$or[1].dispatchDueAt.$lt.getTime()).toBe(cutoff);
 
       const [, update] = smsModel.updateMany.mock.calls.find(
-        ([updateFilter]) => updateFilter['metadata.handedTo'],
+        ([updateFilter]) => updateFilter['metadata.handedTo']?.$exists === false,
       );
       expect(update[0].$set.status).toEqual({ $literal: 'failed' });
       expect(update[0].$set.errorCode).toEqual({ $literal: 'SEND_TIMEOUT' });

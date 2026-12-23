@@ -2,6 +2,8 @@ import {
   ErrorHistorySource,
   isStatusTimeoutNote,
   storedErrorHistory,
+  NO_STATUS_REPORT_ERROR_CODE,
+  NO_STATUS_REPORT_MESSAGE,
   PUSH_UNAVAILABLE_ERROR_CODE,
   PUSH_UNAVAILABLE_MESSAGE,
   SEND_INTERRUPTED_MESSAGE,
@@ -772,6 +774,13 @@ export const SMS_ERRORS: readonly SmsError[] = [
     code: PUSH_UNAVAILABLE_ERROR_CODE,
     name: PUSH_UNAVAILABLE_ERROR_CODE,
     message: PUSH_UNAVAILABLE_MESSAGE,
+    retryable: false,
+  },
+  {
+    source: 'server',
+    code: NO_STATUS_REPORT_ERROR_CODE,
+    name: NO_STATUS_REPORT_ERROR_CODE,
+    message: NO_STATUS_REPORT_MESSAGE,
     retryable: false,
   },
 ]

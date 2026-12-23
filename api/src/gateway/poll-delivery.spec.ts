@@ -4,6 +4,7 @@ import { NestedModel } from '../../test/nested-model'
 import { Row } from '../../test/in-memory-model'
 import { GatewayService } from './gateway.service'
 import { SmsQueueProcessor } from './queue/sms-queue.processor'
+import { decideStatusReport } from './status-report-decision'
 import { SmsStatusUpdateTask } from './tasks/sms-status-update.task'
 
 jest.mock('firebase-admin', () => ({
@@ -729,6 +730,44 @@ describe('devices without push', () => {
       expect(webhooks.deliverNotification).toHaveBeenCalledTimes(1)
       expect(rejected.status).toBe('unknown')
       expect((await claim()).ids).toEqual([])
+    })
+
+    describe('after it took a message on every attempt', () => {
+      let row: Row
+      beforeEach(async () => {
+        row = message()
+        await run([row])
+        for (let attempt = 0; attempt < 3; attempt++) {
+          row.metadata.claimableAt = new Date(Date.now() - 1000)
+          expect((await claim()).ids).toHaveLength(1)
+        }
+        age(row, 74)
+        row.status = 'unknown'
+      })
+
+      it('fails the message, reports it once and still accepts a late result', async () => {
+        await sweep.handlePendingSmsTimeout()
+        await sweep.handlePendingSmsTimeout()
+        expect(row).toMatchObject({ status: 'failed', errorCode: 'NO_STATUS_REPORT' })
+        expect(webhooks.deliverNotification).toHaveBeenCalledTimes(1)
+        expect(
+          decideStatusReport(row as any, { status: 'sent', at: new Date() } as any),
+        ).toMatchObject({ kind: 'apply', status: 'sent' })
+      })
+
+      it.each([
+        ['is still leased', () => (row.metadata.claimableAt = new Date(Date.now() + HOUR))],
+        ['is younger than 73 hours', () => (row.requestedAt = new Date(Date.now() - 72 * HOUR))],
+        ['has attempts left', () => (row.dispatchAttempts = 2)],
+        ['was pushed', () => (row.metadata.pushJob = 'run')],
+        ['was interrupted on the phone', () => delete row.metadata.claimableAt],
+        ['was sent', () => (row.status = 'sent')],
+      ])('leaves a message alone that %s', async (_name, change) => {
+        change()
+        const { status } = row
+        await sweep.handlePendingSmsTimeout()
+        expect(row.status).toBe(status)
+      })
     })
 
     it('loses its waiting messages when the device is disconnected', async () => {
