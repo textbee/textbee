@@ -13,7 +13,7 @@ import {
   errorHistoryAppend,
   literalSetStage,
 } from '../error-history';
-import { finalFailureEnabled } from '../push-ownership';
+import { PULL_TRANSPORT, finalFailureEnabled } from '../push-ownership';
 import { WebhookService } from '../../webhook/webhook.service';
 import { WebhookEvent } from '../../webhook/webhook-event.enum';
 import { MonitoredJob, pingJob } from '../../common/job-monitor';
@@ -76,6 +76,8 @@ export class SmsStatusUpdateTask {
             { dispatchDueAt: { $exists: false } },
             { dispatchDueAt: { $lt: pendingCutoff } },
           ],
+          // Left for the device's next claim: handled below
+          'metadata.transport': { $ne: PULL_TRANSPORT },
         },
         STATUS_TIMEOUT_PENDING_MESSAGE,
       );
@@ -90,20 +92,28 @@ export class SmsStatusUpdateTask {
         },
         STATUS_TIMEOUT_DISPATCHED_MESSAGE,
       );
+      // A device without push may ask only every 30 minutes, so a message that
+      // waits for it gets as long as a pushed one. It can still be claimed after.
+      await this.expireMessages(
+        {
+          status: 'pending',
+          'metadata.transport': PULL_TRANSPORT,
+          'metadata.claimableAt': { $lt: dispatchedCutoff },
+        },
+        STATUS_TIMEOUT_DISPATCHED_MESSAGE,
+      );
       this.logger.log(
         `Updated ${dispatchedCount} SMS messages from 'dispatched' to 'unknown' status`,
       );
 
-      if (finalFailureEnabled()) {
-        // Its own guard, so an error here does not stop the batch expiry below
-        try {
-          const failedCount = await this.failUnclaimedMessages();
-          this.logger.log(
-            `Updated ${failedCount} SMS messages that no phone collected to 'failed' status`,
-          );
-        } catch (error) {
-          this.logger.error('Error failing SMS messages no phone collected', error);
-        }
+      // Its own guard, so an error here does not stop the batch expiry below
+      try {
+        const failedCount = await this.failUnclaimedMessages();
+        this.logger.log(
+          `Updated ${failedCount} SMS messages that no phone collected to 'failed' status`,
+        );
+      } catch (error) {
+        this.logger.error('Error failing SMS messages no phone collected', error);
       }
 
       const batchResult = await this.smsBatchModel.updateMany(
@@ -135,6 +145,8 @@ export class SmsStatusUpdateTask {
 
   // A message whose push was rejected waits for the phone to claim it. When no
   // phone took it in time it fails, since it was never handed to any phone.
+  // The switch covers rejected pushes; a message for a device without push
+  // always ends this way.
   private async failUnclaimedMessages(now: Date = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - FINAL_FAILURE_AFTER_MS);
     const filter: Record<string, any> = {
@@ -147,6 +159,7 @@ export class SmsStatusUpdateTask {
         { dispatchDueAt: { $exists: false } },
         { dispatchDueAt: { $lt: cutoff } },
       ],
+      ...(!finalFailureEnabled() && { 'metadata.transport': PULL_TRANSPORT }),
     };
     let modified = 0;
     for (let round = 0; round < EXPIRE_MAX_ROUNDS; round++) {

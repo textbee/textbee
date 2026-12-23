@@ -79,8 +79,18 @@ import {
   deviceConfigFor,
 } from './device-config'
 import {
+  deliveryMode,
+  deviceMayPoll,
+  heartbeatDropsToken,
+  pushInfoReport,
+  reportsNoPush,
+} from './delivery-mode'
+import {
   HANDED_BY_PUSH,
+  PULL_TRANSPORT,
   deviceIsPullCapable,
+  deviceIsUnreachable,
+  leaveForClaim,
   claimLeaseMs,
   claimRetryAfterSeconds,
   cleanInstallId,
@@ -91,12 +101,15 @@ import {
   CLAIM_LIMIT,
   MAX_DISPATCH_ATTEMPTS,
   POLL_COOLDOWN_MS,
+  installClaimFilters,
   pendingRecoveryFilter,
   toRecoveryPayload,
 } from './pending-recovery'
 import {
   DISPATCH_FAILED_ERROR_CODE,
   ErrorHistoryEntry,
+  PUSH_UNAVAILABLE_ERROR_CODE,
+  PUSH_UNAVAILABLE_MESSAGE,
   SEND_INTERRUPTED_ERROR_CODE,
   SEND_INTERRUPTED_MESSAGE,
   errorHistoryAppend,
@@ -228,21 +241,58 @@ function sameId(a: unknown, b: unknown): boolean {
   )
 }
 
-// The install that sends a push address with its install id header owns the device
+// The install that sends a push address, or says that its phone has none, with
+// its install id header owns the device
 function ownerUpdate(
-  input: { fcmToken?: string },
+  input: { fcmToken?: string; pushUnavailable?: boolean },
   phone: LinkHeaders,
 ): { ownerInstallId?: string } {
-  return input?.fcmToken && phone.installId ? { ownerInstallId: phone.installId } : {}
+  return (input?.fcmToken || reportsNoPush(input)) && phone.installId
+    ? { ownerInstallId: phone.installId }
+    : {}
 }
 
+// What a call says about push on its phone, read by the service and never $set as is
+const PUSH_REPORT_FIELDS = [
+  'pushUnavailable',
+  'playServicesStatus',
+  'pushTokenError',
+  'pullCapable',
+] as const
+
 // The heartbeat fields that make a call the device's push address, install or key
-const PUSH_OWNER_FIELDS = ['fcmToken', 'fcmTokenUpdatedAt', 'pushInstallId', 'installId', 'apiKey']
+const PUSH_OWNER_FIELDS = [
+  'fcmToken',
+  'fcmTokenUpdatedAt',
+  'pushInstallId',
+  'installId',
+  'apiKey',
+  'pushInfo.playServicesStatus',
+  'pushInfo.tokenError',
+  'pushInfo.checkedAt',
+]
+
+// Clears a push token with everything stored about it
+const PUSH_TOKEN_UNSET = {
+  fcmToken: 1,
+  fcmTokenUpdatedAt: 1,
+  fcmTokenInvalidatedAt: 1,
+  fcmTokenInvalidReason: 1,
+  pushInstallId: 1,
+} as const
+
+// { a: 1 } as { 'prefix.a': 1 }, so the other stored values stay
+function underPrefix(prefix: string, values: object = {}): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [`${prefix}.${key}`, value]),
+  )
+}
 
 // What a replaced install's update may not change: the push address, the
 // install, and the app version, which are now the facts of the newer install
 const REPLACED_INSTALL_DROPPED_FIELDS = [
   'fcmToken',
+  ...PUSH_REPORT_FIELDS,
   'installId',
   'appVersionCode',
   'appVersionName',
@@ -504,6 +554,14 @@ export class GatewayService {
       )
     } else {
       Object.assign(deviceData, ownerUpdate(input, phone))
+      for (const field of PUSH_REPORT_FIELDS) delete deviceData[field]
+      if (reportsNoPush(input)) delete deviceData.fcmToken
+      const pushInfo = pushInfoReport(input, now)
+      if (pushInfo) deviceData.pushInfo = pushInfo
+      // The first message can come before the first heartbeat
+      if (typeof input.pullCapable === 'boolean') {
+        deviceData.pullInfo = { pullCapable: input.pullCapable, lastUpdated: now }
+      }
       await this.assertDeviceLimitNotReached(user._id, {
         installSource: installSourceFor(
           cleanAppInstallReport(input).installerPackage,
@@ -559,10 +617,11 @@ export class GatewayService {
   }
 
   async getDevicesForUser(user: User): Promise<any> {
-    // Exclude the push credential and hardware serial from the client response.
+    // toJSON keeps the push credential out of the client response; it is read
+    // to compute deliveryMode
     const devices = await this.deviceModel.find(
       { user: user._id },
-      '-fcmToken -serial +apiKey',
+      '-serial +apiKey',
     )
 
     const recordedKeyIds = devices
@@ -820,13 +879,17 @@ export class GatewayService {
       input = { ...input }
       delete input.fcmToken
       delete input.installId
+      for (const field of PUSH_REPORT_FIELDS) delete input[field]
     }
+    // Without a push token, only a call that names its install speaks for the device
+    const noPush = reportsNoPush(input)
+    const speaksForDevice = !!input.fcmToken || (noPush && !!requestInstallId)
     const reopen =
       !noReopen &&
       input.enabled === undefined &&
       !!requestKeyId &&
       !apiKeyId &&
-      !!input.fcmToken &&
+      speaksForDevice &&
       !device.enabled &&
       device.turnedOffBy === 'dashboard-disconnect' &&
       (!device.turnedOffInstallId || requestInstallId === device.turnedOffInstallId) &&
@@ -843,6 +906,24 @@ export class GatewayService {
       // no id brings a different token, so another install holds it now.
       if (pushInstallId || (device.pushInstallId && input.fcmToken !== device.fcmToken)) {
         updateData.pushInstallId = pushInstallId
+      }
+    }
+    for (const field of PUSH_REPORT_FIELDS) delete updateData[field]
+    Object.assign(
+      updateData,
+      underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
+    )
+    if (typeof input.pullCapable === 'boolean') {
+      updateData['pullInfo.pullCapable'] = input.pullCapable
+      updateData['pullInfo.lastUpdated'] = now
+      // The build the last heartbeat named may be older than the one that
+      // registers, and the first message can come before the next heartbeat
+      if (input.appVersionCode) {
+        updateData['appVersionInfo.versionCode'] = input.appVersionCode
+        if (input.appVersionName) {
+          updateData['appVersionInfo.versionName'] = input.appVersionName
+        }
+        updateData['appVersionInfo.lastUpdated'] = now
       }
     }
     // set-default is the only writer; there is no ValidationPipe to strip it
@@ -924,15 +1005,16 @@ export class GatewayService {
       updateData.appVersionLastSeenAt = now
     }
     // The device's key: a sign-in key always, any other key when the app
-    // reports its push address. A script that renames the device is not the app.
-    const usedKeyId = apiKeyId ?? (input.fcmToken ? requestKeyId : undefined)
+    // reports its push address or that it has none. A script that renames the
+    // device is not the app.
+    const usedKeyId = apiKeyId ?? (speaksForDevice ? requestKeyId : undefined)
     // An accepted reconnect owns the device with the install id it sent,
     // in a header or, on builds that send none, in the body
     const owner = reopen ? { ...phone, installId: requestInstallId } : phone
     Object.assign(updateData, apiKeyUsageUpdate(undefined, usedKeyId), ownerUpdate(input, owner))
 
     const update = this.withFlapCount(
-      this.tokenUpdate(device, input.fcmToken, updateData),
+      this.tokenUpdate(device, input.fcmToken, updateData, noPush),
       versionChange,
     )
     // The disconnect record ends when enabled is set any other way, and when
@@ -1007,12 +1089,19 @@ export class GatewayService {
   }
 
   // Mongoose drops undefined keys from $set, so clearing an invalidation
-  // needs $unset. Any reported token clears it, changed or not.
+  // needs $unset. Any reported token clears it, changed or not. dropToken is
+  // set when the phone has no token any more.
   private tokenUpdate(
     device: { fcmTokenInvalidatedAt?: Date },
     fcmToken: string | undefined,
     updateData: Record<string, unknown>,
+    dropToken = false,
   ) {
+    if (dropToken) {
+      // An empty token in the call must not be set and unset at once
+      const { fcmToken: _, ...rest } = updateData
+      return { $set: rest, $unset: { ...PUSH_TOKEN_UNSET } } as Record<string, unknown>
+    }
     const update: Record<string, unknown> = { $set: updateData }
     if (fcmToken && device.fcmTokenInvalidatedAt) {
       update.$unset = { fcmTokenInvalidatedAt: 1, fcmTokenInvalidReason: 1 }
@@ -1228,20 +1317,22 @@ export class GatewayService {
   private async failUnsentMessages(
     filter: Record<string, unknown>,
     errorMessage: string,
+    errorCode = DISPATCH_FAILED_ERROR_CODE,
+    status = 'pending',
   ): Promise<void> {
     try {
       const failedAt = new Date()
       await this.smsModel.updateMany(
-        { ...filter, status: 'pending' } as any,
+        { ...filter, status } as any,
         [
           literalSetStage({
             status: 'failed',
             failedAt,
-            errorCode: DISPATCH_FAILED_ERROR_CODE,
+            errorCode,
             errorMessage,
           }),
           errorHistoryAppend(
-            { code: DISPATCH_FAILED_ERROR_CODE, message: errorMessage, source: 'server' },
+            { code: errorCode, message: errorMessage, source: 'server' },
             failedAt,
           ),
         ],
@@ -1249,6 +1340,46 @@ export class GatewayService {
       )
     } catch (error) {
       console.error('failed to mark unsent messages as failed', error)
+    }
+  }
+
+  // A direct send to a device no push and no claim can reach fails at once
+  private async refuseUnreachable(smsBatchId: Types.ObjectId): Promise<never> {
+    await this.failUnsentMessages(
+      { smsBatch: smsBatchId },
+      PUSH_UNAVAILABLE_MESSAGE,
+      PUSH_UNAVAILABLE_ERROR_CODE,
+    )
+    await this.quietly('record the sms batch error', () =>
+      this.smsBatchModel.findByIdAndUpdate(smsBatchId, {
+        $set: { error: PUSH_UNAVAILABLE_MESSAGE },
+      }),
+    )
+    await this.batchStatus.refresh([smsBatchId])
+    throw new HttpException(
+      {
+        success: false,
+        error: PUSH_UNAVAILABLE_MESSAGE,
+        errorCode: PUSH_UNAVAILABLE_ERROR_CODE,
+      },
+      HttpStatus.BAD_REQUEST,
+    )
+  }
+
+  // A direct send to a device in poll mode: its next claim takes the messages
+  private async leaveMessagesForClaim(
+    device: any,
+    smsIds: Types.ObjectId[],
+    smsBatchId: Types.ObjectId,
+  ) {
+    const { filter, update } = leaveForClaim(smsIds, device, new Date())
+    await this.smsModel.updateMany(filter, update)
+    await this.batchStatus.refresh([smsBatchId])
+    return {
+      success: true,
+      message: 'SMS waits for the device to collect it',
+      smsBatchId,
+      recipientCount: smsIds.length,
     }
   }
 
@@ -1818,9 +1949,17 @@ export class GatewayService {
       }
     }
 
+    const skipped = shouldSkipFcmSend(device.user, deviceId)
+    if (!skipped && deviceIsUnreachable(device)) {
+      return this.refuseUnreachable(smsBatch._id)
+    }
+
     let pushed = false
     try {
-      const skipped = shouldSkipFcmSend(device.user, deviceId)
+      if (!skipped && deliveryMode(device) === 'poll') {
+        const left = await this.leaveMessagesForClaim(device, smsIds, smsBatch._id)
+        return { ...left, ...(warning && { warning }) }
+      }
       const response = skipped
         ? skippedBatchResponse(fcmMessages.length)
         : await firebaseAdmin.messaging().sendEach(fcmMessages)
@@ -2144,6 +2283,16 @@ export class GatewayService {
     const fcmMessagesBatches = fcmMessages.map((m) => [m])
     const fcmResponses: BatchResponse[] = []
     const skipped = shouldSkipFcmSend(device.user, deviceId)
+    if (!skipped && deviceIsUnreachable(device)) {
+      return this.refuseUnreachable(smsBatch._id)
+    }
+    if (!skipped && deliveryMode(device) === 'poll') {
+      return this.leaveMessagesForClaim(
+        device,
+        fcmMessagesWithDelays.map(({ smsId }) => smsId),
+        smsBatch._id,
+      )
+    }
 
     if (skipped) {
       await this.smsModel.updateMany(
@@ -3308,7 +3457,14 @@ export class GatewayService {
       )
     }
     const config = deviceConfigFor(device)
-    if (!config.pullEnabled) {
+    const skipped = shouldSkipFcmSend(device.user, deviceId)
+    // The device has push again, and messages left for a claim before that
+    // still wait. They are never pushed, so it may claim until it has them.
+    const collecting =
+      !config.pullEnabled &&
+      !skipped &&
+      (await this.hasMessagesLeftForClaim(device, deviceId, new Date(), installId))
+    if (!config.pullEnabled && !collecting) {
       throw new HttpException(
         { success: false, error: 'Message claiming is switched off' },
         HttpStatus.FORBIDDEN,
@@ -3317,7 +3473,7 @@ export class GatewayService {
 
     const retryAfterSeconds = claimRetryAfterSeconds()
     // A device the dashboard disconnected gets nothing; dispatched rows stay as they are
-    if (shouldSkipFcmSend(device.user, deviceId) || offByAccount(device)) {
+    if (skipped || offByAccount(device)) {
       return { data: [], more: false, retryAfterSeconds, config }
     }
 
@@ -3359,15 +3515,42 @@ export class GatewayService {
       ),
     })
     const more =
-      data.length === limit &&
-      (await this.smsModel.exists(pendingRecoveryFilter(deviceId, now, installId))) !==
-        null
+      data.length === limit && (await this.hasClaimable(deviceId, now, installId))
+    if (collecting) config.pullEnabled = more
     if (data.length > 0) {
       console.log(
         `claim: device ${deviceId}, source ${source ?? 'none'}, limit ${limit}, returned ${data.length}, more ${more}`,
       )
     }
     return { data, more, retryAfterSeconds, config }
+  }
+
+  private async hasClaimable(
+    deviceId: string,
+    now: Date,
+    installId: string,
+    only: Record<string, unknown> = {},
+  ): Promise<boolean> {
+    for (const filter of installClaimFilters(deviceId, now, installId)) {
+      if (await this.smsModel.exists({ ...filter, ...only })) return true
+    }
+    return false
+  }
+
+  // Messages left for a claim while the device had no push, which it may
+  // still take: no device override switched claiming off
+  private async hasMessagesLeftForClaim(
+    device: any,
+    deviceId: string,
+    now: Date,
+    installId: string,
+  ): Promise<boolean> {
+    return (
+      deviceMayPoll(device) &&
+      (await this.hasClaimable(deviceId, now, installId, {
+        'metadata.transport': PULL_TRANSPORT,
+      }))
+    )
   }
 
   // Each claim is one atomic update, so two calls at once never get the same
@@ -3380,11 +3563,19 @@ export class GatewayService {
   ): Promise<any[]> {
     const claimed: any[] = []
     const firstDispatches: any[] = []
-    const base = pendingRecoveryFilter(deviceId, now, pull?.installId)
-    let filter: Record<string, unknown> = base
+    const filters: Record<string, unknown>[] = pull
+      ? installClaimFilters(deviceId, now, pull.installId)
+      : [pendingRecoveryFilter(deviceId, now)]
+    let filter = filters[0]
+    // Messages left for a claim that no install had before
+    let firstHandOuts = 0
     // Bulk jobs met in this claim
     const statuses = new Map<string, Promise<string | null>>()
     const held: unknown[] = []
+    const withoutHeld = () =>
+      held.length === 0
+        ? filters[0]
+        : { ...filters[0], $nor: [{ smsBatch: { $in: held }, ...UNPUSHED }] }
     while (claimed.length < limit) {
       // The pre-claim row, so the push time this overwrites can be kept
       const sms = await this.smsModel.findOneAndUpdate(
@@ -3411,14 +3602,22 @@ export class GatewayService {
         // metadata is select: false and holds the mapped SIM for slot requests
         { returnDocument: 'before', sort: { requestedAt: 1 }, projection: '+metadata' },
       )
-      if (!sms) break
+      if (!sms) {
+        filters.shift()
+        if (filters.length === 0) break
+        filter = withoutHeld()
+        continue
+      }
       if (await this.heldByBulkJob(sms, statuses)) {
         await this.returnClaim(sms, now)
         held.push(sms.smsBatch)
-        filter = { ...base, $nor: [{ smsBatch: { $in: held }, ...UNPUSHED }] }
+        filter = withoutHeld()
         continue
       }
       claimed.push(toRecoveryPayload(sms))
+      if (sms.metadata?.transport === PULL_TRANSPORT && !sms.metadata.handedTo) {
+        firstHandOuts++
+      }
       // After a first recovery, dispatchedAt holds a poll time, not a push time
       if (sms.dispatchedAt && !sms.metadata?.recoveredAt) {
         firstDispatches.push({
@@ -3437,8 +3636,26 @@ export class GatewayService {
         console.error('failed to record the first dispatch time', error)
       }
     }
+    if (firstHandOuts > 0) {
+      await this.quietly('count the claimed messages', () =>
+        this.countHandedOut(deviceId, firstHandOuts),
+      )
+    }
     await this.batchStatus.refresh(claimed.map((sms) => sms.smsBatchId))
     return claimed
+  }
+
+  // A pushed message counts when the push service takes it; a message that
+  // was not pushed counts when the phone takes it
+  private async countHandedOut(deviceId: string, count: number): Promise<void> {
+    const before = await this.deviceModel.findByIdAndUpdate(
+      deviceId,
+      { $inc: { sentSMSCount: count } },
+      { returnDocument: 'before', projection: { sentSMSCount: 1, user: 1 } },
+    )
+    if (before?.sentSMSCount === 0) {
+      await this.usersService.markMilestone(userIdOf(before.user), 'firstSmsAt')
+    }
   }
 
   // A bulk job row no wave pushed waits while its job is paused or ended:
@@ -3506,9 +3723,13 @@ export class GatewayService {
     now = new Date(),
     installId?: string,
   ): Promise<number> {
-    return this.smsModel.countDocuments(
-      pendingRecoveryFilter(deviceId, now, installId),
+    const filters = installId
+      ? installClaimFilters(deviceId, now, installId)
+      : [pendingRecoveryFilter(deviceId, now)]
+    const counts = await Promise.all(
+      filters.map((filter) => this.smsModel.countDocuments(filter as any)),
     )
+    return counts.reduce((sum, count) => sum + count, 0)
   }
 
   async heartbeat(
@@ -3792,6 +4013,11 @@ export class GatewayService {
       updateData['pullInfo.lastUpdated'] = now
     }
 
+    Object.assign(
+      updateData,
+      underPrefix('pushInfo', pushInfoReport(input, now, device.pushInfo)),
+    )
+
     // A list that is absent or not valid leaves the stored one alone
     const closedNoticeIds = cleanClosedNoticeIds(input.closedNoticeIds)
     if (closedNoticeIds) updateData.closedNoticeIds = closedNoticeIds
@@ -3802,9 +4028,11 @@ export class GatewayService {
     // install, or the revoked sign-in key, cannot make itself the device's
     // push address, install or key. The other fields still update.
     let pushToken = input.fcmToken
+    let dropToken = !!device.fcmToken && heartbeatDropsToken(input)
     const dropPushOwner = () => {
       for (const field of PUSH_OWNER_FIELDS) delete updateData[field]
       pushToken = undefined
+      dropToken = false
       fcmTokenUpdated = false
     }
     const requestInstallId = phone.installId || installId
@@ -3836,7 +4064,7 @@ export class GatewayService {
     // offline check cannot open one in between
     const update = () => {
       const next = this.withFlapCount(
-        this.tokenUpdate(device, pushToken, updateData),
+        this.tokenUpdate(device, pushToken, updateData, dropToken),
         versionChange,
       )
       next.$unset = { ...(next.$unset as object), offlineAlert: 1 }
@@ -3856,10 +4084,17 @@ export class GatewayService {
             ...(requestInstallId ? [{ turnedOffInstallId: requestInstallId }] : []),
           ],
         }
-    const guarded = !!ownerGuard && PUSH_OWNER_FIELDS.some((field) => field in updateData)
+    const guarded =
+      dropToken ||
+      (!!ownerGuard && PUSH_OWNER_FIELDS.some((field) => field in updateData))
     let written = guarded
       ? await this.deviceModel.findOneAndUpdate(
-          { _id: deviceId, ...ownerGuard } as Record<string, unknown>,
+          {
+            _id: deviceId,
+            ...ownerGuard,
+            // Never a token that a registration stored meanwhile
+            ...(dropToken && { fcmToken: device.fcmToken }),
+          } as Record<string, unknown>,
           update(),
         )
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())
@@ -3891,13 +4126,24 @@ export class GatewayService {
     // Fetch updated device to get current name
     const updatedDevice = await this.deviceModel.findById(deviceId)
     const config = deviceConfigFor(updatedDevice, now)
+    const skipped = shouldSkipFcmSend(device.user, deviceId)
+    // Push is back, and messages left for a claim before that still wait: the
+    // app keeps asking until it has them
+    if (
+      installId &&
+      !config.pullEnabled &&
+      !skipped &&
+      (await this.hasMessagesLeftForClaim(updatedDevice, deviceId, now, installId))
+    ) {
+      config.pullEnabled = true
+    }
 
     return {
       success: true,
       fcmTokenUpdated,
       lastHeartbeat: now,
       name: updatedDevice?.name,
-      pendingCount: shouldSkipFcmSend(device.user, deviceId)
+      pendingCount: skipped
         ? 0
         : await this.countPendingMessages(
             deviceId,
@@ -4261,6 +4507,8 @@ export class GatewayService {
           dispatchBusyUntil: 1,
           dispatchPriorityBusyUntil: 1,
           offlineAlert: 1,
+          // The app says it again when it connects; until then it cannot claim
+          'pullInfo.pullCapable': 1,
           ...(!record && DISCONNECT_RECORD_UNSET),
         },
       },
@@ -4271,6 +4519,13 @@ export class GatewayService {
     const batchIds = await this.smsModel.distinct('smsBatch', { ...queued, status: 'pending' })
     // Without this they would wait for a device that no longer asks
     await this.failUnsentMessages(queued, 'Device disconnected')
+    // One left for a claim turns unknown while it waits, and could still be taken
+    await this.failUnsentMessages(
+      { ...queued, 'metadata.transport': PULL_TRANSPORT, 'metadata.handedTo': { $exists: false } },
+      'Device disconnected',
+      DISPATCH_FAILED_ERROR_CODE,
+      'unknown',
+    )
     if (batchIds.length > 0) await this.batchStatus.refresh(batchIds)
     this.userRollup.refreshQuietly(device.user as any)
     return true

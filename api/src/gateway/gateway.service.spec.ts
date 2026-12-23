@@ -713,7 +713,7 @@ describe('GatewayService', () => {
     const stored = (fields: Record<string, unknown>) =>
       DeviceModel.hydrate(fields)
     const mockDevices = [
-      stored({ _id: new Types.ObjectId(), model: 'Pixel 6' }),
+      stored({ _id: new Types.ObjectId(), model: 'Pixel 6', fcmToken: 'push-token' }),
       stored({ _id: new Types.ObjectId(), model: 'iPhone 13' }),
     ]
 
@@ -729,8 +729,9 @@ describe('GatewayService', () => {
       expect(filter).toEqual({ user: mockUser._id })
       // fcmToken is a push credential and serial is a hardware id; neither
       // should be shipped to the browser in the device list.
-      expect(projection).toContain('-fcmToken')
+      expect(JSON.stringify(result)).not.toContain('push-token')
       expect(projection).toContain('-serial')
+      expect(result.map((device) => device.deliveryMode)).toEqual(['push', 'none'])
       expect(result).toEqual(
         mockDevices.map((device) => ({
           ...device.toJSON(),
@@ -780,7 +781,7 @@ describe('GatewayService', () => {
       expect(JSON.stringify(result)).not.toContain(String(revokedKeyId))
     })
 
-    it('returns an older stored device with its schema defaults, the same as before plus apiKeyRevoked', async () => {
+    it('returns an older stored device with its schema defaults, the same as before plus apiKeyRevoked and deliveryMode', async () => {
       const _id = new Types.ObjectId()
       const user = new Types.ObjectId()
       const apiKeyId = new Types.ObjectId()
@@ -804,6 +805,7 @@ describe('GatewayService', () => {
         receiveSMSEnabled: false,
         smsSendDelaySeconds: 5,
         apiKeyRevoked: false,
+        deliveryMode: 'none',
       })
       expect(device).not.toHaveProperty('apiKey')
     })
@@ -6071,6 +6073,7 @@ describe('GatewayService', () => {
     const deviceId = new Types.ObjectId().toHexString()
     const pullDevice = {
       _id: deviceId,
+      fcmToken: 'push-token',
       user: 'user_1',
       appVersionInfo: { versionCode: 22 },
       pullInfo: { pullCapable: true },

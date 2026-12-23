@@ -1,7 +1,7 @@
 import { Types } from 'mongoose'
 import { RECOVERY_MIN_VERSION_CODE } from './device-config'
 import { FCM_SEND_SKIPPED_ERROR_CODE } from './fcm-send-skip'
-import { HANDED_BY_PUSH } from './push-ownership'
+import { HANDED_BY_PUSH, PULL_TRANSPORT } from './push-ownership'
 import { simPayloadFor, StoredSimRequest } from './sim-request'
 import { SMSType } from './sms-type.enum'
 
@@ -79,6 +79,25 @@ export function pendingRecoveryFilter(
       },
     ],
   }
+}
+
+// Every message an install may claim. The second filter holds the ones left for
+// a claim only after their request was older than the window, as a message
+// scheduled a week ahead is: their window starts when they were due. Apart
+// from the first, so each can use an index.
+export function installClaimFilters(deviceId: string, now: Date, installId: string) {
+  const recent = pendingRecoveryFilter(deviceId, now, installId)
+  const windowStart = recent.requestedAt.$gte
+  return [
+    recent,
+    {
+      ...recent,
+      requestedAt: { $lt: windowStart },
+      dispatchDueAt: { $gte: windowStart },
+      'metadata.transport': PULL_TRANSPORT,
+      'metadata.claimableAt': { $gte: windowStart },
+    },
+  ]
 }
 
 // The same shape the push carries, so the app treats both alike

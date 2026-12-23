@@ -16,6 +16,8 @@ import {
 } from '../fcm-send-skip'
 import {
   DISPATCH_FAILED_ERROR_CODE,
+  PUSH_UNAVAILABLE_ERROR_CODE,
+  PUSH_UNAVAILABLE_MESSAGE,
   errorHistoryAppend,
   literalSetStage,
 } from '../error-history'
@@ -26,14 +28,19 @@ import {
   withSendTimeout,
 } from './send-timeout'
 import { RECOVERY_MIN_VERSION_CODE } from '../device-config'
+import { deliveryMode } from '../delivery-mode'
 import { RECOVERY_WINDOW_MS } from '../pending-recovery'
 import {
   HANDED_BY_PUSH,
   PULL_PUSH_TTL_MS,
+  PULL_TRANSPORT,
   PUSH_LEASE_MS,
   deviceCanClaim,
+  deviceIsPullCapable,
+  deviceIsUnreachable,
   deviceUsesPull,
   deviceVersionCode,
+  leaveForClaim,
   newRunToken,
   pushOwnershipEnabled,
   pushWasRejected,
@@ -178,8 +185,25 @@ export class SmsQueueProcessor {
     if (device?.enabled === false && turnedOffByAccount(device)) {
       return this.failForOffDevice(job)
     }
+    const skipped = shouldSkipFcmSend(device?.user, deviceId)
+    if (!skipped && deliveryMode(device) === 'poll') {
+      return this.leaveForDevice(job, device)
+    }
+    if (!skipped && deviceIsUnreachable(device)) {
+      return this.failUnreachable(job, device)
+    }
     let fcmMessages = withCurrentToken(job.data.fcmMessages, deviceId, device?.fcmToken)
     const ownership = pushOwnershipEnabled()
+    // A row an earlier run left for a claim, while the device had no push, is
+    // never pushed. With push ownership, takeRows holds this rule.
+    if (!ownership && deviceIsPullCapable(device)) {
+      const left = await this.leftForClaimIds(fcmMessages)
+      if (left.size > 0) {
+        fcmMessages = fcmMessages.filter((message) => !left.has(smsIdOf(message) ?? ''))
+        await this.releaseDeviceBacklog(job, device, left.size)
+        if (fcmMessages.length === 0) return { successCount: 0, failureCount: 0, responses: [] }
+      }
+    }
     // Push ownership takes rows below. Without it, a bulk wave still takes
     // only rows that are pending and no other wave took, so a cancelled row
     // or one a repeated wave carries is never pushed.
@@ -225,7 +249,6 @@ export class SmsQueueProcessor {
         }
       }
 
-      const skipped = shouldSkipFcmSend(device?.user, deviceId)
       const response = skipped
         ? skippedBatchResponse(fcmMessages.length)
         : await withSendTimeout(firebaseAdmin.messaging().sendEach(fcmMessages))
@@ -548,6 +571,77 @@ export class SmsQueueProcessor {
     }
   }
 
+  // The device has no push token and asks for its messages, so its next claim
+  // takes these. A paused or ended bulk job still holds its rows back there.
+  private async leaveForDevice(job: Job<any>, device: any) {
+    const { fcmMessages, smsBatchId } = job.data
+    const ids = fcmMessages.map(smsIdOf).filter(Boolean)
+    const { filter, update } = leaveForClaim(ids, device, new Date())
+    try {
+      await this.smsModel.updateMany(filter, update)
+    } finally {
+      // The server plans no send time for them: the phone paces what it claims
+      await this.releaseDeviceBacklog(job, device, fcmMessages.length)
+      await this.batchStatus.refresh([smsBatchId])
+    }
+    return { successCount: 0, failureCount: 0, responses: [] }
+  }
+
+  private async leftForClaimIds(fcmMessages: any[]): Promise<Set<string>> {
+    const rows = await this.smsModel
+      .find({
+        _id: { $in: fcmMessages.map(smsIdOf).filter(Boolean) } as any,
+        'metadata.transport': PULL_TRANSPORT,
+      })
+      .select('_id')
+      .lean()
+    return new Set(rows.map((row) => String(row._id)))
+  }
+
+  // Neither a push nor a claim can bring these messages to the device
+  private async failUnreachable(job: Job<any>, device: any) {
+    const { fcmMessages, smsBatchId } = job.data
+    const ids = fcmMessages.map(smsIdOf).filter(Boolean)
+    const failedAt = new Date()
+    await this.smsModel.updateMany(
+      { _id: { $in: ids } as any, ...UNSENT, 'metadata.claimableAt': { $exists: false } } as any,
+      [
+        literalSetStage({
+          status: 'failed',
+          failedAt,
+          errorCode: PUSH_UNAVAILABLE_ERROR_CODE,
+          errorMessage: PUSH_UNAVAILABLE_MESSAGE,
+        }),
+        errorHistoryAppend(
+          { code: PUSH_UNAVAILABLE_ERROR_CODE, message: PUSH_UNAVAILABLE_MESSAGE, source: 'server' },
+          failedAt,
+        ),
+      ].filter(Boolean),
+      { updatePipeline: true },
+    )
+    await this.releaseDeviceBacklog(job, device, fcmMessages.length)
+    if (device?.user) {
+      const failed = await this.smsModel.find({
+        _id: { $in: ids } as any,
+        status: 'failed',
+        failedAt,
+      })
+      for (const sms of failed) {
+        await this.webhookService
+          .deliverNotification({
+            sms,
+            user: device.user as any,
+            event: WebhookEvent.MESSAGE_FAILED,
+          })
+          .catch((e) =>
+            this.logger.warn(`Webhook delivery failed for SMS ${sms._id}`, e?.message),
+          )
+      }
+    }
+    await this.batchStatus.refresh([smsBatchId])
+    return { successCount: 0, failureCount: 0, responses: [] }
+  }
+
   // The account turned the device off after this job was queued. Its messages
   // fail, as the turn-off says, and nothing goes to the phone's old token.
   private async failForOffDevice(job: Job<any>) {
@@ -627,6 +721,8 @@ export class SmsQueueProcessor {
       _id: { $in: ids } as any,
       status: { $in: ['pending', 'unknown'] },
       'metadata.pushJob': { $exists: false },
+      // Left for a claim while the device had no push
+      'metadata.transport': { $ne: PULL_TRANSPORT },
     }
     const usesPull = deviceUsesPull(device, now)
     // The install is named only when it is known to hold the push token

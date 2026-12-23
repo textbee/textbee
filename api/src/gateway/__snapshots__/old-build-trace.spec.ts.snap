@@ -1229,6 +1229,7 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
   "body": {
     "config": {
       "analyticsEnabled": true,
+      "deliveryMode": "push",
       "deviceLogMaxEntries": 10000,
       "directUploadEnabled": false,
       "latestVersionCode": 18,
@@ -3839,6 +3840,74 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+    ],
+    [
+      "sms",
+      "exists",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "install-1",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "dispatchDueAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.claimableAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "metadata.transport": "pull",
+        "requestedAt": {
+          "$lt": "2026-11-17T10:00:00.000Z",
         },
         "status": {
           "$in": [
