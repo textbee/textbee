@@ -16,17 +16,24 @@ vi.mock('next/link', () => ({
   ),
 }))
 
-const serve = (deliveryMode?: string) =>
+const serve = (deliveryMode?: string, over: object = {}) =>
   server.use(
     http.get(`${API_BASE_URL}${ApiEndpoints.gateway.listDevices()}`, () =>
       HttpResponse.json({
         data: [
-          { ...mockDevices[0], enabled: true, isDefault: true, appVersionCode: 27, deliveryMode },
+          {
+            ...mockDevices[0],
+            enabled: true,
+            isDefault: true,
+            appVersionCode: 27,
+            deliveryMode,
+            ...over,
+          },
         ],
       })
     )
   )
-const hint = /checks for messages about every minute/
+const hint = /checks for messages about every minute|cannot get messages to send/
 
 const composer = (
   <SmsComposerDialog
@@ -49,11 +56,24 @@ describe.each([
   it('shows for a chosen device without push', async () => {
     serve('poll')
     render(screenUnderTest, { wrapper: TestProviders })
-    expect(await screen.findByText(hint)).toBeInTheDocument()
+    expect(await screen.findByText(hint)).not.toHaveClass('text-warning')
+    // Read out with the field it is about
+    expect(screen.getByRole('combobox', { name: 'Send from' })).toHaveAccessibleDescription(hint)
   })
 
-  it.each(['push', 'none', undefined])('does not show for %s', async (mode) => {
-    serve(mode)
+  it('warns when no message can reach the device', async () => {
+    serve('none')
+    render(screenUnderTest, { wrapper: TestProviders })
+    expect(await screen.findByText(/cannot get messages to send/)).toHaveClass('text-warning')
+  })
+
+  it.each([
+    ['push', {}],
+    [undefined, {}],
+    ['poll', { apiKeyRevoked: true }],
+    ['poll', { lastHeartbeat: new Date(Date.now() - 5 * 3600 * 1000).toISOString() }],
+  ])('does not show for %s with %o', async (mode, over) => {
+    serve(mode, over)
     render(screenUnderTest, { wrapper: TestProviders })
     // The chosen device's name: the list has loaded
     await screen.findAllByText(new RegExp(String(mockDevices[0].model)))

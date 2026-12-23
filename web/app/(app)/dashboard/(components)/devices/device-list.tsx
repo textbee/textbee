@@ -177,9 +177,7 @@ const PRESENCE_DOT: Record<DevicePresence, string> = {
 function DeviceTags({ device }: { device: Device }) {
   const smsOff = reportsSmsPermissionOff(device)
   const outdated = isDeviceOutdated(device as DeviceVersionCandidate)
-  // A disconnected device or a revoked key has its own status and fix
-  const noPush =
-    showsNoPush(device) && !disconnectedInDashboard(device) && !device.apiKeyRevoked
+  const noPush = showsNoPush(device)
   if (!device.isDefault && !smsOff && !outdated && !noPush) return null
 
   return (
@@ -218,7 +216,7 @@ function DeviceTags({ device }: { device: Device }) {
           SMS permission off
         </Badge>
       )}
-      {noPush && <NoPushTag device={device} />}
+      <NoPushTag device={device} />
       {outdated && (
         <a
           href={Routes.downloadAndroidApp}

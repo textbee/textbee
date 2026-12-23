@@ -178,17 +178,35 @@ describe('DeviceList push label', () => {
   })
 
   it.each([
-    { appStateInfo: { stickyNotificationEnabled: false } },
-    { appVersionCode: 26 },
-  ])('says it is slower with the notification off or an older build', async (over) => {
+    [
+      'the notification is off',
+      { appStateInfo: { stickyNotificationEnabled: false } },
+      'This device checks for messages about every 30 minutes. To send faster, keep the textbee notification on.',
+    ],
+    [
+      'a faster build is published',
+      { appVersionCode: 26, latestAppVersionCode: 27 },
+      'This device checks for messages about every 30 minutes. To send faster, update the textbee app and keep its notification on.',
+    ],
+    [
+      'no faster build is published yet',
+      { appVersionCode: 26, latestAppVersionCode: 26 },
+      'This device checks for messages about every 30 minutes. Sending can take longer.',
+    ],
+    [
+      'the device is offline',
+      { lastHeartbeat: ago(300) },
+      'This device has no push. It gets waiting messages when it is online again.',
+    ],
+  ])('has its own text when %s', async (_name, over, text) => {
     await open({ deliveryMode: 'poll', ...over })
-    expect(await screen.findByText(/about every 30 minutes/)).toBeInTheDocument()
+    expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
   it('says what to do when no message can reach the device', async () => {
     await open({ deliveryMode: 'none' })
     expect(
-      await screen.findByText(/^This device cannot get messages to send\. Update/)
+      await screen.findByText(/^This device cannot get messages to send\. Open/)
     ).toBeInTheDocument()
   })
 
