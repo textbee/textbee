@@ -317,7 +317,10 @@ describe('devices without push', () => {
       for (const pushInstallId of ['install-old', undefined]) {
         device.pushInstallId = pushInstallId
         delete device.pushInfo
-        await update({ ...noPush, playServicesStatus: 1, installId: undefined }, { phone: {} })
+        await update(
+          { ...noPush, playServicesStatus: 1, installId: undefined },
+          { phone: {} },
+        )
         expect(device.fcmToken).toBe('old')
         expect(device).not.toHaveProperty('pushInfo')
       }
@@ -575,17 +578,28 @@ describe('devices without push', () => {
     it.each([
       ['another install', 'install-b'],
       ['a call without an install id', undefined],
-    ])('keeps the token of the install that holds it for %s', async (_name, installId) => {
-      delete device.pushInfo
-      await gateway.heartbeat(
-        String(device._id),
-        { installId, pullCapable: true, pushUnavailable: true, playServicesStatus: 1 } as any,
-        undefined,
-        {},
-      )
-      expect(device).toMatchObject({ fcmToken: 'token', pushInstallId: INSTALL })
-      expect(device).not.toHaveProperty('pushInfo')
-    })
+    ])(
+      'keeps the token of the install that holds it for %s',
+      async (_name, installId) => {
+        delete device.pushInfo
+        await gateway.heartbeat(
+          String(device._id),
+          {
+            installId,
+            pullCapable: true,
+            pushUnavailable: true,
+            playServicesStatus: 1,
+          } as any,
+          undefined,
+          {},
+        )
+        expect(device).toMatchObject({
+          fcmToken: 'token',
+          pushInstallId: INSTALL,
+        })
+        expect(device).not.toHaveProperty('pushInfo')
+      },
+    )
 
     it('polls on a rejected token once the app reported again', async () => {
       Object.assign(device, {
@@ -794,7 +808,10 @@ describe('devices without push', () => {
     })
 
     it('serves the install that brought the last push token', async () => {
-      Object.assign(device, { ownerInstallId: undefined, pushInstallId: INSTALL })
+      Object.assign(device, {
+        ownerInstallId: undefined,
+        pushInstallId: INSTALL,
+      })
       expect((await claim('install-b')).ids).toEqual([])
       expect((await claim()).ids).toEqual([String(row._id)])
     })
@@ -812,8 +829,16 @@ describe('devices without push', () => {
       Object.assign(device, { fcmToken: 'dead', pushInstallId: INSTALL })
       await gateway.updateDevice(
         String(device._id),
-        { pushUnavailable: true, playServicesStatus: 0, pullCapable: true, installId: 'install-new' } as any,
-        { phone: { installId: 'install-new' }, requestKeyId: new Types.ObjectId() },
+        {
+          pushUnavailable: true,
+          playServicesStatus: 0,
+          pullCapable: true,
+          installId: 'install-new',
+        } as any,
+        {
+          phone: { installId: 'install-new' },
+          requestKeyId: new Types.ObjectId(),
+        },
       )
       expect((await claim()).ids).toEqual([])
       expect((await claim('install-new')).ids).toEqual([String(row._id)])
@@ -822,16 +847,24 @@ describe('devices without push', () => {
     it('never gives a message left for a claim to the older endpoint', async () => {
       process.env.RECOVERY_POLL_ENABLED = 'true'
       row.requestedAt = new Date(Date.now() - HOUR)
-      expect(await gateway.claimPendingMessages(String(device._id), {})).toEqual([])
+      expect(
+        await gateway.claimPendingMessages(String(device._id), {}),
+      ).toEqual([])
       expect(row.status).toBe('pending')
     })
   })
 
   describe('the queries on messages', () => {
     const queries = () => {
-      const names = ['find', 'exists', 'countDocuments', 'findOneAndUpdate'] as const
+      const names = [
+        'find',
+        'exists',
+        'countDocuments',
+        'findOneAndUpdate',
+      ] as const
       const spies = names.map((name) => jest.spyOn(sms, name as any))
-      return () => names.flatMap((name, i) => spies[i].mock.calls.map(() => name))
+      return () =>
+        names.flatMap((name, i) => spies[i].mock.calls.map(() => name))
     }
 
     it('are one count for the heartbeat of a push device, and one read for its claim', async () => {
@@ -1046,11 +1079,15 @@ describe('devices without push', () => {
     let job: Row
     let waves: BulkWaveControl
     const wave = (row: Row) =>
-      run([row], { bulkJobId: String(job._id), smsBatchId: String(row.smsBatch) })
+      run([row], {
+        bulkJobId: String(job._id),
+        smsBatchId: String(row.smsBatch),
+      })
     const later = (row: Row, hours: number) => {
       const at = new Date(Date.now() - hours * HOUR)
       for (const field of ['requestedAt', 'dispatchDueAt']) {
-        if (row[field] && row[field] < new Date(Date.now() + HOUR)) row[field] = at
+        if (row[field] && row[field] < new Date(Date.now() + HOUR))
+          row[field] = at
       }
       if (row.metadata.claimableAt) row.metadata.claimableAt = at
     }
@@ -1079,7 +1116,10 @@ describe('devices without push', () => {
       await wave(row)
       job.status = 'paused'
       await waves.parkLeft(job._id, row.smsBatch)
-      expect(row).toMatchObject({ status: 'pending', metadata: { bulkParked: true } })
+      expect(row).toMatchObject({
+        status: 'pending',
+        metadata: { bulkParked: true },
+      })
       expect(job.hasParked).toBe(true)
       later(row, 168)
       await sweep.handlePendingSmsTimeout()
@@ -1111,7 +1151,10 @@ describe('devices without push', () => {
       await wave(row)
       job.status = 'paused'
       expect((await claim()).ids).toEqual([])
-      expect(row).toMatchObject({ status: 'pending', metadata: { bulkParked: true } })
+      expect(row).toMatchObject({
+        status: 'pending',
+        metadata: { bulkParked: true },
+      })
       expect(row.metadata).not.toHaveProperty('claimableAt')
       expect(row.metadata).not.toHaveProperty('handedTo')
       expect(job.hasParked).toBe(true)
@@ -1150,7 +1193,9 @@ describe('devices without push', () => {
         data: {
           deviceId: String(device._id),
           smsBatchId: String(row.smsBatch),
-          fcmMessages: [{ data: { smsData: JSON.stringify({ smsId: String(row._id) }) } }],
+          fcmMessages: [
+            { data: { smsData: JSON.stringify({ smsId: String(row._id) }) } },
+          ],
           inDeviceBacklog: true,
         },
       } as any)
@@ -1173,23 +1218,32 @@ describe('devices without push', () => {
       const row = message()
       failing()
       await runWith(row, jest.fn().mockRejectedValue(new Error('no queue')))
-      expect(row).toMatchObject({ status: 'failed', errorCode: 'DISPATCH_FAILED' })
+      expect(row).toMatchObject({
+        status: 'failed',
+        errorCode: 'DISPATCH_FAILED',
+      })
       expect(webhooks.deliverNotification).toHaveBeenCalledTimes(1)
     })
 
-    it.each(['sendSMS', 'sendBulkSMS'] as const)('fails a direct %s with a 400', async (send) => {
-      jest.spyOn(gateway as any, 'getRecipientsPreview').mockReturnValue('')
-      failing()
-      const recipients = ['+15555550123']
-      await expect(
-        gateway[send](String(device._id), {
-          message: 'a',
-          recipients,
-          messages: [{ message: 'b', recipients }],
-        } as any),
-      ).rejects.toMatchObject({ status: 400, response: { error: 'Failed to send SMS' } })
-      expect(sms.rows.map((row) => row.status)).toEqual(['failed'])
-    })
+    it.each(['sendSMS', 'sendBulkSMS'] as const)(
+      'fails a direct %s with a 400',
+      async (send) => {
+        jest.spyOn(gateway as any, 'getRecipientsPreview').mockReturnValue('')
+        failing()
+        const recipients = ['+15555550123']
+        await expect(
+          gateway[send](String(device._id), {
+            message: 'a',
+            recipients,
+            messages: [{ message: 'b', recipients }],
+          } as any),
+        ).rejects.toMatchObject({
+          status: 400,
+          response: { error: 'Failed to send SMS' },
+        })
+        expect(sms.rows.map((row) => row.status)).toEqual(['failed'])
+      },
+    )
   })
 
   describe('with the queue switched off', () => {
@@ -1217,7 +1271,10 @@ describe('devices without push', () => {
     it('fails at once with the reason when nothing can reach the device', async () => {
       device.pullInfo = undefined
       await expect(
-        gateway.sendSMS(String(device._id), { message: 'a', recipients } as any),
+        gateway.sendSMS(String(device._id), {
+          message: 'a',
+          recipients,
+        } as any),
       ).rejects.toMatchObject({
         status: 400,
         response: { errorCode: 'PUSH_UNAVAILABLE' },
@@ -1227,7 +1284,11 @@ describe('devices without push', () => {
         messageTemplate: 'b',
         messages: [{ message: 'b', recipients }],
       } as any)
-      expect(many).toMatchObject({ success: false, successCount: 0, failureCount: 2 })
+      expect(many).toMatchObject({
+        success: false,
+        successCount: 0,
+        failureCount: 2,
+      })
       expect(many.fcmResponses).toHaveLength(2)
       expect(sms.rows.map((row) => row.errorCode)).toEqual(
         Array(4).fill('PUSH_UNAVAILABLE'),

@@ -105,7 +105,10 @@ describe('deliveryMode', () => {
       expect(deviceConfigFor(capable)).toMatchObject({ pullEnabled: false })
       // One device can still have it
       expect(
-        deliveryMode({ ...capable, configOverrides: { pollModeEnabled: true } }),
+        deliveryMode({
+          ...capable,
+          configOverrides: { pollModeEnabled: true },
+        }),
       ).toBe('poll')
     })
 
