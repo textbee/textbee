@@ -763,10 +763,132 @@ describe('devices without push', () => {
         device.dispatchBusyUntil = new Date(Date.now() + HOUR)
         const released = jest.spyOn(devices, 'updateOne')
         await run([message()], { inDeviceBacklog: true, backlogDelayMs: 5000 })
-        expect(released).toHaveBeenCalledTimes(1)
+        // The device mark and the released time
+        expect(released).toHaveBeenCalledTimes(2)
       })
     },
   )
+
+  describe('who may claim', () => {
+    let row: Row
+    beforeEach(async () => {
+      row = message()
+      await run([row])
+    })
+
+    it('gives another install nothing, and does not tell it to ask often', async () => {
+      const reply = await claim('install-b')
+      expect(reply).toMatchObject({ data: [], more: false })
+      expect(reply.config).not.toHaveProperty('pollIntervalSeconds')
+      expect(reply.config.notices).toEqual([])
+      const beat = await gateway.heartbeat(
+        String(device._id),
+        { installId: 'install-b', pullCapable: true } as any,
+        undefined,
+        { installId: 'install-b' },
+      )
+      expect(beat.pendingCount).toBe(0)
+      expect(beat.config).not.toHaveProperty('pollIntervalSeconds')
+      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
+    it('serves the install that brought the last push token', async () => {
+      Object.assign(device, { ownerInstallId: undefined, pushInstallId: INSTALL })
+      expect((await claim('install-b')).ids).toEqual([])
+      expect((await claim()).ids).toEqual([String(row._id)])
+    })
+
+    it('makes the first install that asks the owner when none is known', async () => {
+      delete device.ownerInstallId
+      expect((await claim('install-b')).ids).toEqual([String(row._id)])
+      expect(device.ownerInstallId).toBe('install-b')
+      const next = message()
+      await run([next])
+      expect((await claim()).ids).toEqual([])
+    })
+
+    it('serves a reinstalled app after it reconnects, and no longer the old one', async () => {
+      Object.assign(device, { fcmToken: 'dead', pushInstallId: INSTALL })
+      await gateway.updateDevice(
+        String(device._id),
+        { pushUnavailable: true, playServicesStatus: 0, pullCapable: true, installId: 'install-new' } as any,
+        { phone: { installId: 'install-new' }, requestKeyId: new Types.ObjectId() },
+      )
+      expect((await claim()).ids).toEqual([])
+      expect((await claim('install-new')).ids).toEqual([String(row._id)])
+    })
+
+    it('never gives a message left for a claim to the older endpoint', async () => {
+      process.env.RECOVERY_POLL_ENABLED = 'true'
+      row.requestedAt = new Date(Date.now() - HOUR)
+      expect(await gateway.claimPendingMessages(String(device._id), {})).toEqual([])
+      expect(row.status).toBe('pending')
+    })
+  })
+
+  describe('the queries on messages', () => {
+    const queries = () => {
+      const names = ['find', 'exists', 'countDocuments', 'findOneAndUpdate'] as const
+      const spies = names.map((name) => jest.spyOn(sms, name as any))
+      return () => names.flatMap((name, i) => spies[i].mock.calls.map(() => name))
+    }
+
+    it('are one count for the heartbeat of a push device, and one read for its claim', async () => {
+      Object.assign(device, { fcmToken: 'token', pushInstallId: INSTALL })
+      const made = queries()
+      await heartbeat({ fcmToken: 'token' })
+      expect(made()).toEqual(['countDocuments'])
+      await expect(claim(INSTALL, 'c1')).rejects.toMatchObject({ status: 403 })
+      expect(made()).toEqual(['countDocuments'])
+      process.env.PULL_ENABLED = 'true'
+      await claim(INSTALL, 'c1')
+      expect(made()).toEqual(['countDocuments', 'findOneAndUpdate'])
+    })
+
+    it('look up a repeated claim only when it names the last id again', async () => {
+      await claim(INSTALL, 'c1')
+      const made = queries()
+      await claim(INSTALL, 'c2')
+      expect(made()).toEqual(['findOneAndUpdate'])
+      await claim(INSTALL, 'c2')
+      expect(made()).toContain('find')
+    })
+
+    it('stop looking for waiting messages once none waits', async () => {
+      await run([message()])
+      expect(device.messagesLeftAt).toBeInstanceOf(Date)
+      await claim()
+      // Kept for a while, as a run may still write its messages
+      expect(device.messagesLeftAt).toBeInstanceOf(Date)
+      device.messagesLeftAt = new Date(Date.now() - HOUR)
+      await claim()
+      expect(device).not.toHaveProperty('messagesLeftAt')
+    })
+
+    it('keep the mark when more messages are left during the check', async () => {
+      device.messagesLeftAt = new Date(Date.now() - HOUR)
+      const exists = sms.exists
+      jest.spyOn(sms, 'exists').mockImplementation(async (filter) => {
+        const found = await exists(filter)
+        device.messagesLeftAt = new Date()
+        return found
+      })
+      await claim()
+      expect(device.messagesLeftAt).toBeInstanceOf(Date)
+    })
+  })
+
+  it('counts the messages a claim took before it broke off', async () => {
+    await run([message(), message()])
+    const take = sms.findOneAndUpdate
+    let calls = 0
+    jest.spyOn(sms, 'findOneAndUpdate').mockImplementation((...args) => {
+      if (++calls === 2) throw new Error('down')
+      return take(...args)
+    })
+    await expect(claim(INSTALL, 'c1')).rejects.toThrow('down')
+    expect(device.sentSMSCount).toBe(1)
+  })
 
   describe('messages that still wait when push is back', () => {
     let row: Row

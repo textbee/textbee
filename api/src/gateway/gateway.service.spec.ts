@@ -6525,6 +6525,7 @@ describe('GatewayService', () => {
           {
             '+apiKey': 1,
             '+phoneId': 1,
+            '+ownerInstallId': 1,
             '+appPackage': 1,
             ...APP_VERSION_HISTORY_PROJECTION,
             ...REPLACED_INSTALL_PROJECTION,

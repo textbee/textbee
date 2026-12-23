@@ -89,6 +89,20 @@ export function deviceUsesPull(
 // metadata.transport of a message that waits for a claim, or that a claim took
 export const PULL_TRANSPORT = 'pull'
 
+// The device mark goes before the rows, and is kept this long after it, so a
+// check that finds no rows cannot clear it while a run still writes them
+export const LEFT_MARK_GRACE_MS = 10 * 60 * 1000
+
+// In poll mode only the install that connected the device gets its messages.
+// While none is known, the first one that asks does.
+export function ownsClaims(
+  device: { ownerInstallId?: string | null; pushInstallId?: string | null } | null | undefined,
+  installId: string,
+): boolean {
+  const owners = [device?.ownerInstallId, device?.pushInstallId].filter(Boolean)
+  return owners.length === 0 || owners.includes(installId)
+}
+
 // Leaves messages for a device in poll mode to its next claim, with no push.
 // Only rows no push and no claim has, and each row once, so a run that
 // repeats changes nothing. The build is written again: a row queued before an
@@ -98,8 +112,14 @@ export function leaveForClaim(
   smsIds: unknown[],
   device: OwnershipDevice,
   now: Date,
-): { filter: Record<string, any>; update: Record<string, any> } {
+): {
+  mark: Record<string, any>
+  filter: Record<string, any>
+  update: Record<string, any>
+} {
   return {
+    // For the device; written before the rows
+    mark: { $set: { messagesLeftAt: now } },
     filter: {
       _id: { $in: smsIds },
       ...UNSENT,
@@ -107,12 +127,14 @@ export function leaveForClaim(
     },
     update: {
       $set: {
+        // Also for a row the status sweep gave up on before its turn came
+        status: 'pending',
         'metadata.claimableAt': now,
         'metadata.transport': PULL_TRANSPORT,
         'metadata.appVersionCode': deviceVersionCode(device),
         dispatchDueAt: now,
       },
-      $unset: { [PARKED]: 1, [UNPARK_RUN]: 1 },
+      $unset: { [PARKED]: 1, [UNPARK_RUN]: 1, errorMessage: 1 },
     },
   }
 }

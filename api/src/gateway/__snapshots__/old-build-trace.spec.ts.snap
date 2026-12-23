@@ -459,6 +459,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
         "+apiKey": 1,
         "+appPackage": 1,
         "+appVersionKey": 1,
+        "+ownerInstallId": 1,
         "+phoneId": 1,
         "+replacedInstallAt": 1,
         "+replacingInstallId": 1,
@@ -725,6 +726,9 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
         "metadata.appVersionCode": {
           "$gte": 20,
         },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
         },
@@ -965,6 +969,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat of an old
         "+apiKey": 1,
         "+appPackage": 1,
         "+appVersionKey": 1,
+        "+ownerInstallId": 1,
         "+phoneId": 1,
         "+replacedInstallAt": 1,
         "+replacingInstallId": 1,
@@ -1206,6 +1211,9 @@ exports[`full trace of older app builds with a hand-made key heartbeat of an old
         },
         "metadata.appVersionCode": {
           "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -1626,6 +1634,8 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
       {
+        "+lastClaimId": 1,
+        "+ownerInstallId": 1,
         "+replacedInstallAt": 1,
         "+replacingInstallId": 1,
         "+replacingInstallReceivesAt": 1,
@@ -3851,74 +3861,6 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
         "type": "SENT",
       },
     ],
-    [
-      "sms",
-      "exists",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "install-1",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "dispatchDueAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
-        },
-        "metadata.claimableAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "metadata.transport": "pull",
-        "requestedAt": {
-          "$lt": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-    ],
   ],
 }
 `;
@@ -4417,126 +4359,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -4659,126 +4483,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -4901,126 +4607,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -5143,126 +4731,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -5385,126 +4855,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -5627,126 +4979,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -5869,126 +5103,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -6111,126 +5227,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -6353,126 +5351,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -6595,126 +5475,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -6837,126 +5599,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -7079,126 +5723,8 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         "metadata.appVersionCode": {
           "$gte": 20,
         },
-        "requestedAt": {
-          "$gte": "2026-11-17T10:00:00.000Z",
-        },
-        "status": {
-          "$in": [
-            "pending",
-            "dispatched",
-            "unknown",
-          ],
-        },
-        "type": "SENT",
-      },
-      {
-        "$inc": {
-          "dispatchAttempts": 1,
-        },
-        "$set": {
-          "dispatchedAt": "2026-11-20T10:00:00.000Z",
-          "metadata.handedTo": "fcm",
-          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
-          "status": "dispatched",
-        },
-        "$unset": {
-          "errorMessage": "",
-          "metadata.claimableAt": "",
-        },
-      },
-      {
-        "projection": "+metadata",
-        "returnDocument": "before",
-        "sort": {
-          "requestedAt": 1,
-        },
-      },
-    ],
-    [
-      "sms",
-      "findOneAndUpdate",
-      {
-        "$and": [
-          {
-            "$or": [
-              {
-                "metadata.claimableAt": {
-                  "$lte": "2026-11-20T10:00:00.000Z",
-                },
-              },
-              {
-                "$and": [
-                  {
-                    "$or": [
-                      {
-                        "dispatchedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                      {
-                        "dispatchedAt": {
-                          "$exists": false,
-                        },
-                        "requestedAt": {
-                          "$lt": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    "$or": [
-                      {
-                        "dispatchDueAt": {
-                          "$exists": false,
-                        },
-                      },
-                      {
-                        "dispatchDueAt": {
-                          "$lte": "2026-11-20T09:30:00.000Z",
-                        },
-                      },
-                    ],
-                  },
-                ],
-                "metadata.claimableAt": {
-                  "$exists": false,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "dispatchAttempts": {
-                  "$exists": false,
-                },
-              },
-              {
-                "dispatchAttempts": {
-                  "$lt": 3,
-                },
-              },
-            ],
-          },
-          {
-            "$or": [
-              {
-                "metadata.handedTo": {
-                  "$exists": false,
-                },
-              },
-              {
-                "metadata.handedTo": "fcm",
-              },
-            ],
-          },
-        ],
-        "device": "665f1c2ab3d4e5f6a7b8c9d0",
-        "errorCode": {
-          "$ne": "FCM_SEND_SKIPPED",
-        },
-        "metadata.appVersionCode": {
-          "$gte": 20,
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",
@@ -7320,6 +5846,1497 @@ exports[`full trace of older app builds with a hand-made key messages pending 1`
         },
         "metadata.appVersionCode": {
           "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
+        },
+        "requestedAt": {
+          "$gte": "2026-11-17T10:00:00.000Z",
+        },
+        "status": {
+          "$in": [
+            "pending",
+            "dispatched",
+            "unknown",
+          ],
+        },
+        "type": "SENT",
+      },
+      {
+        "$inc": {
+          "dispatchAttempts": 1,
+        },
+        "$set": {
+          "dispatchedAt": "2026-11-20T10:00:00.000Z",
+          "metadata.handedTo": "fcm",
+          "metadata.recoveredAt": "2026-11-20T10:00:00.000Z",
+          "status": "dispatched",
+        },
+        "$unset": {
+          "errorMessage": "",
+          "metadata.claimableAt": "",
+        },
+      },
+      {
+        "projection": "+metadata",
+        "returnDocument": "before",
+        "sort": {
+          "requestedAt": 1,
+        },
+      },
+    ],
+    [
+      "sms",
+      "findOneAndUpdate",
+      {
+        "$and": [
+          {
+            "$or": [
+              {
+                "metadata.claimableAt": {
+                  "$lte": "2026-11-20T10:00:00.000Z",
+                },
+              },
+              {
+                "$and": [
+                  {
+                    "$or": [
+                      {
+                        "dispatchedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                      {
+                        "dispatchedAt": {
+                          "$exists": false,
+                        },
+                        "requestedAt": {
+                          "$lt": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    "$or": [
+                      {
+                        "dispatchDueAt": {
+                          "$exists": false,
+                        },
+                      },
+                      {
+                        "dispatchDueAt": {
+                          "$lte": "2026-11-20T09:30:00.000Z",
+                        },
+                      },
+                    ],
+                  },
+                ],
+                "metadata.claimableAt": {
+                  "$exists": false,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "dispatchAttempts": {
+                  "$exists": false,
+                },
+              },
+              {
+                "dispatchAttempts": {
+                  "$lt": 3,
+                },
+              },
+            ],
+          },
+          {
+            "$or": [
+              {
+                "metadata.handedTo": {
+                  "$exists": false,
+                },
+              },
+              {
+                "metadata.handedTo": "fcm",
+              },
+            ],
+          },
+        ],
+        "device": "665f1c2ab3d4e5f6a7b8c9d0",
+        "errorCode": {
+          "$ne": "FCM_SEND_SKIPPED",
+        },
+        "metadata.appVersionCode": {
+          "$gte": 20,
+        },
+        "metadata.transport": {
+          "$ne": "pull",
         },
         "requestedAt": {
           "$gte": "2026-11-17T10:00:00.000Z",

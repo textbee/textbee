@@ -53,6 +53,9 @@ export function pendingRecoveryFilter(
     status: { $in: ['pending', 'dispatched', 'unknown'] as const },
     requestedAt: { $gte: windowStart },
     'metadata.appVersionCode': { $gte: RECOVERY_MIN_VERSION_CODE },
+    // The older endpoint names no install, so it never gets a message that was
+    // left for a claim
+    ...(!installId && { 'metadata.transport': { $ne: PULL_TRANSPORT } }),
     // A withheld push is never handed out another way
     errorCode: { $ne: FCM_SEND_SKIPPED_ERROR_CODE },
     $and: [
@@ -81,22 +84,35 @@ export function pendingRecoveryFilter(
   }
 }
 
-// Every message an install may claim. The second filter holds the ones left for
-// a claim only after their request was older than the window, as a message
-// scheduled a week ahead is: their window starts when they were due. Apart
-// from the first, so each can use an index.
-export function installClaimFilters(deviceId: string, now: Date, installId: string) {
+// Messages left for a claim that no install had yet
+export function leftForClaimFilter(deviceId: string, now: Date) {
+  return {
+    device: Types.ObjectId.isValid(deviceId) ? new Types.ObjectId(deviceId) : deviceId,
+    type: SMSType.SENT,
+    status: 'pending' as const,
+    'metadata.transport': PULL_TRANSPORT,
+    'metadata.handedTo': { $exists: false },
+    'metadata.claimableAt': {
+      $gte: new Date(now.getTime() - RECOVERY_WINDOW_MS),
+      $lte: now,
+    },
+  }
+}
+
+// Every message an install may claim. withLeft is set while messages may be
+// left for a claim. It adds the ones requested before the claim window, as a
+// message scheduled a week ahead is: their window starts when they were left.
+export function installClaimFilters(
+  deviceId: string,
+  now: Date,
+  installId: string,
+  withLeft: boolean,
+): Record<string, unknown>[] {
   const recent = pendingRecoveryFilter(deviceId, now, installId)
-  const windowStart = recent.requestedAt.$gte
+  if (!withLeft) return [recent]
   return [
     recent,
-    {
-      ...recent,
-      requestedAt: { $lt: windowStart },
-      dispatchDueAt: { $gte: windowStart },
-      'metadata.transport': PULL_TRANSPORT,
-      'metadata.claimableAt': { $gte: windowStart },
-    },
+    { ...leftForClaimFilter(deviceId, now), requestedAt: { $lt: recent.requestedAt.$gte } },
   ]
 }
 

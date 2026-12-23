@@ -396,6 +396,15 @@ export class Device {
   @Prop({ type: Date })
   lastClaimAt?: Date
 
+  // Id of the last claim that named one, so a repeat is recognised without
+  // looking at the messages
+  @Prop({ type: String, select: false })
+  lastClaimId?: string
+
+  // Last time messages were left for a claim. Without it, none waits.
+  @Prop({ type: Date })
+  messagesLeftAt?: Date
+
   // Projected time the device finishes every message already planned for it
   @Prop({ type: Date, select: false })
   dispatchBusyUntil?: Date
@@ -525,6 +534,8 @@ export const DEVICE_HIDDEN_FIELDS = [
   'pullInfo',
   'pushInfo',
   'lastClaimAt',
+  'lastClaimId',
+  'messagesLeftAt',
   'dispatchBusyUntil',
   'dispatchPriorityBusyUntil',
   'installSource',

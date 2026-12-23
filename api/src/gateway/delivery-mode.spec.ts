@@ -341,6 +341,7 @@ it('leaveForClaim takes only rows nothing has, and stamps the build that will cl
     'metadata.claimableAt': { $exists: false },
   })
   expect(update.$set).toEqual({
+    status: 'pending',
     'metadata.claimableAt': now,
     'metadata.transport': 'pull',
     'metadata.appVersionCode': 27,

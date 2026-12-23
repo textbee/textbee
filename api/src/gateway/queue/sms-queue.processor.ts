@@ -576,8 +576,9 @@ export class SmsQueueProcessor {
   private async leaveForDevice(job: Job<any>, device: any) {
     const { fcmMessages, smsBatchId } = job.data
     const ids = fcmMessages.map(smsIdOf).filter(Boolean)
-    const { filter, update } = leaveForClaim(ids, device, new Date())
+    const { mark, filter, update } = leaveForClaim(ids, device, new Date())
     try {
+      await this.deviceModel.updateOne({ _id: device._id }, mark, { timestamps: false })
       await this.smsModel.updateMany(filter, update)
     } finally {
       // The server plans no send time for them: the phone paces what it claims
