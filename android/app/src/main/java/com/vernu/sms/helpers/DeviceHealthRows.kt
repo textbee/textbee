@@ -158,6 +158,8 @@ object DeviceHealthRows {
     fun setupNote(i: HealthInputs): String? {
         if (i.delivery == Delivery.PUSH) return null
         if (i.delivery == Delivery.NONE) return cannotSendText(i.delivery)
+        // With the gateway off nothing is asked and nothing is sent
+        if (!i.gatewayEnabled && !cannotSend(i)) return NO_PUSH_TEXT
         val slow = "textbee checks for new messages about every ${everyText(i.periodMinutes)}."
         val fast = "about every ${intervalText(i.pollIntervalSeconds)}"
         val text = when {
@@ -184,13 +186,16 @@ object DeviceHealthRows {
 
     fun cannotSend(i: HealthInputs): Boolean = i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER
 
-    fun keySavedText(i: HealthInputs): String =
-        if (i.delivery == Delivery.PUSH) "API key saved." else "API key saved. $NO_PUSH_TEXT textbee checks for new messages."
+    fun keySavedText(i: HealthInputs): String? = when {
+        i.delivery == Delivery.PUSH -> null
+        !i.gatewayEnabled -> "API key saved. $NO_PUSH_TEXT"
+        else -> "API key saved. $NO_PUSH_TEXT textbee checks for new messages."
+    }
 
     private const val NO_PUSH_TEXT = "This phone does not get Google push messages."
 
     private fun cannotSendText(delivery: Delivery): String =
-        if (delivery == Delivery.OLD_SERVER) "Update your textbee server to send without Google Play services."
+        if (delivery == Delivery.OLD_SERVER) "This server does not support phones without Google push yet."
         else "This phone cannot get messages to send. Contact support."
 
     // "minute", "30 seconds", "5 minutes"

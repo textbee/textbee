@@ -161,10 +161,9 @@ private fun OnboardingNavGraph(
                 onNext = { if (addApiKey) viewModel.registerOrUpdateDevice(context) else navController.navigate("device_setup") },
                 onBack = { if (!navController.popBackStack()) onExit() },
                 onSaved = {
-                    Toast.makeText(
-                        context.applicationContext,
-                        DeviceHealthRows.keySavedText(DeviceHealthViewModel.collect(context)), Toast.LENGTH_LONG
-                    ).show()
+                    DeviceHealthRows.keySavedText(DeviceHealthViewModel.collect(context))?.let {
+                        Toast.makeText(context.applicationContext, it, Toast.LENGTH_LONG).show()
+                    }
                     onExit()
                 },
                 onSignIn = {

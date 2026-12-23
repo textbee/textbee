@@ -331,7 +331,7 @@ class DeviceHealthRowsTest {
         assertFalse(DeviceHealthRows.asksForBattery(inputs(battery = false)))
         assertEquals("You're all set!", DeviceHealthRows.setupHeadline(inputs(), true))
         assertEquals("Your phone cannot send SMS yet", DeviceHealthRows.setupHeadline(inputs(), false))
-        assertEquals("API key saved.", DeviceHealthRows.keySavedText(inputs()))
+        assertNull(DeviceHealthRows.keySavedText(inputs()))
     }
 
     @Test
@@ -380,7 +380,7 @@ class DeviceHealthRowsTest {
     @Test
     fun aServerThatDoesNotSendIsRedAndNeverAllSet() {
         val texts = mapOf(
-            Delivery.OLD_SERVER to "Update your textbee server to send without Google Play services.",
+            Delivery.OLD_SERVER to "This server does not support phones without Google push yet.",
             Delivery.NONE to "This phone cannot get messages to send. Contact support.",
         )
         for ((delivery, text) in texts) {
@@ -415,6 +415,17 @@ class DeviceHealthRowsTest {
             DeviceHealthRows.setupNote(polling(sticky = false)))
         assertEquals("This phone does not get Google push messages. textbee now asks the server how this phone can get messages to send.",
             DeviceHealthRows.setupNote(polling(Delivery.UNKNOWN)))
+    }
+
+    @Test
+    fun withTheGatewayOffNothingIsPromised() {
+        for (delivery in listOf(Delivery.POLL, Delivery.UNKNOWN)) {
+            val off = polling(delivery).copy(gatewayEnabled = false)
+            assertEquals("This phone does not get Google push messages.", DeviceHealthRows.setupNote(off))
+            assertEquals("API key saved. This phone does not get Google push messages.", DeviceHealthRows.keySavedText(off))
+        }
+        assertEquals("API key saved. This phone does not get Google push messages. textbee checks for new messages.",
+            DeviceHealthRows.keySavedText(polling()))
     }
 
     @Test
