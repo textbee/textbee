@@ -27,6 +27,8 @@ describe('SmsQueueProcessor.handleSendSms', () => {
     updateOne: jest.fn(),
   }
   const mockSmsModel = {
+    // No message was left for a claim before
+    distinct: jest.fn().mockResolvedValue([]),
     updateMany: jest.fn(),
     bulkWrite: jest.fn(),
     find: jest.fn(),
