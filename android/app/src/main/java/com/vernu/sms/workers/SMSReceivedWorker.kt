@@ -48,11 +48,12 @@ class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Work
                 .putString(KEY_API_KEY, apiKey)
                 .putString(KEY_SMS_DTO, JobJson.toJson(smsDTO))
             if (directTried) inputBuilder.putBoolean(DirectUploader.KEY_DIRECT_TRIED, true)
+            if (JobNetwork.runsWithoutNetwork(context)) inputBuilder.putBoolean(JobNetwork.KEY_NO_NETWORK_WAIT, true)
             val inputData = inputBuilder.build()
 
             val requestBuilder = OneTimeWorkRequest.Builder(SMSReceivedWorker::class.java)
                 .setConstraints(JobNetwork.constraints(context))
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+                .setBackoffCriteria(JobNetwork.uploadBackoff(context), 10, TimeUnit.SECONDS)
                 .setInputData(inputData)
                 .addTag("sms_received")
             if (startDelayMs > 0) requestBuilder.setInitialDelay(startDelayMs, TimeUnit.MILLISECONDS)
@@ -106,7 +107,12 @@ class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Work
     }
 
     private fun retryOrFail(responseCode: Int?): Result {
-        if (WorkerRetryPolicy.shouldRetry(responseCode, runAttemptCount, JobNetwork.ranOffline(applicationContext))) return Result.retry()
+        val retry = WorkerRetryPolicy.shouldRetry(
+            responseCode, runAttemptCount,
+            noNetworkWait = inputData.getBoolean(JobNetwork.KEY_NO_NETWORK_WAIT, false),
+            offline = JobNetwork.isOffline(applicationContext),
+        )
+        if (retry) return Result.retry()
         Log.e(TAG, "Giving up on received SMS after ${runAttemptCount + 1} attempts")
         return Result.failure()
     }

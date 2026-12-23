@@ -52,6 +52,7 @@ object HeartbeatManager {
             networkChanged(appContext)
         )
         val constraints = JobNetwork.constraints(appContext)
+        val anyNetwork = !JobNetwork.needsChecked(appContext)
 
         val periodicWork = PeriodicWorkRequest.Builder(
             HeartbeatWorker::class.java,
@@ -70,7 +71,7 @@ object HeartbeatManager {
                 appContext, AppConstants.SHARED_PREFS_APPLIED_PERIOD_MINUTES_KEY, decision.periodMinutes
             )
             SharedPreferenceHelper.setSharedPreferenceBoolean(
-                appContext, AppConstants.SHARED_PREFS_APPLIED_ANY_NETWORK_KEY, anyNetwork(constraints)
+                appContext, AppConstants.SHARED_PREFS_APPLIED_ANY_NETWORK_KEY, anyNetwork
             )
         }
         // The 2.9.0 job, cancelled last since its own run may be the caller
@@ -78,13 +79,11 @@ object HeartbeatManager {
         Log.d(TAG, "Periodic job ${decision.policy}, every ${decision.periodMinutes} minutes")
     }
 
-    // A changed delivery changes the network the periodic job waits for
+    // Losing or getting push changes the network the periodic job waits for
     private fun networkChanged(context: Context): Boolean =
-        anyNetwork(JobNetwork.constraints(context)) != SharedPreferenceHelper.getSharedPreferenceBoolean(
+        !JobNetwork.needsChecked(context) != SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_APPLIED_ANY_NETWORK_KEY, false
         )
-
-    private fun anyNetwork(constraints: Constraints) = constraints.requiredNetworkType == NetworkType.NOT_REQUIRED
 
     /** For a config that did not come through the heartbeat job, which does this itself after each run. */
     fun scheduleIfNetworkChanged(context: Context) {

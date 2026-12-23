@@ -1,7 +1,6 @@
 package com.vernu.sms.helpers
 
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
 import com.vernu.sms.workers.HeartbeatWorker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -100,11 +99,25 @@ class HeartbeatScheduleTest {
     }
 
     @Test
-    fun onlyPushPhonesWaitForACheckedNetwork() {
+    fun onlyPhonesWithPushWaitForACheckedNetwork() {
         for (delivery in Delivery.values()) {
-            val expected = if (delivery == Delivery.PUSH) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED
-            assertEquals("$delivery", expected, JobNetwork.typeFor(delivery))
+            assertEquals("$delivery", delivery == Delivery.PUSH, JobNetwork.needsChecked(delivery, noPush = false))
         }
+    }
+
+    // The server kept the old token of a phone that reconnected where Google is blocked
+    @Test
+    fun pushModeOnAPhoneWithoutATokenTakesAnyNetwork() {
+        val delivery = Delivery.of("push", noPush = true, fastClaims = false)
+        assertEquals(Delivery.PUSH, delivery)
+        assertFalse(JobNetwork.needsChecked(delivery, noPush = true))
+    }
+
+    @Test
+    fun onlyBelowAndroid9AJobRunsWithoutANetwork() {
+        assertTrue(JobNetwork.runsWithoutNetwork(needsChecked = false, sdkInt = 27))
+        assertFalse(JobNetwork.runsWithoutNetwork(needsChecked = false, sdkInt = 28))
+        assertFalse(JobNetwork.runsWithoutNetwork(needsChecked = true, sdkInt = 27))
     }
 
     @Test
