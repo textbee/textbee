@@ -1,9 +1,11 @@
 package com.vernu.sms.ui.onboarding.screens
 
 import android.Manifest
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import androidx.compose.animation.core.*
 import com.vernu.sms.AppConstants
+import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.SharedPreferenceHelper
@@ -45,6 +47,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vernu.sms.ui.onboarding.OnboardingViewModel
+import com.vernu.sms.ui.settings.DeviceHealthViewModel
 import com.vernu.sms.ui.components.AppOutlinedButton
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -76,6 +79,18 @@ fun SetupCompleteScreen(
         ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
     var canSendSms by remember { mutableStateOf(checkSendSms()) }
+    fun readDeliveryNote() = DeviceHealthRows.setupNote(DeviceHealthViewModel.collect(context))
+    var deliveryNote by remember { mutableStateOf(readDeliveryNote()) }
+    // The first heartbeat may be answered while this screen is open
+    DisposableEffect(context) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == AppConstants.SHARED_PREFS_PULL_ANSWER_KEY) deliveryNote = readDeliveryNote()
+        }
+        val prefs = SharedPreferenceHelper.preferences(context)
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -277,6 +292,16 @@ fun SetupCompleteScreen(
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "Your device is registered, but Android has not allowed the SMS permission. Messages fail until it is on.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        deliveryNote?.let { note ->
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = note,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

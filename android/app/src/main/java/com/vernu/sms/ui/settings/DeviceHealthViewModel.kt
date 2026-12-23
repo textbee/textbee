@@ -16,6 +16,7 @@ import com.vernu.sms.helpers.HealthInputs
 import com.vernu.sms.helpers.HealthRow
 import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.services.KeepAlive
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +119,11 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 ),
                 apiKeyRejectedAtMs = ApiKeyStatus.rejectedAt(context),
                 stickyAvailable = KeepAlive.AVAILABLE,
+                noPush = PushState.noPush(context),
+                playServicesStatus = PushState.playServicesStatus(context),
+                pullAnswer = PushState.pullAnswer(context),
+                pullEnabled = DeviceConfig.pullEnabled(context),
+                pollIntervalSeconds = DeviceConfig.pollIntervalSeconds(context),
             )
         }
 

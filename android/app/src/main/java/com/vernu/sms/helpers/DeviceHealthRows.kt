@@ -58,6 +58,12 @@ data class HealthInputs(
     val apiKeyRejectedAtMs: Long = 0L,
     // False in builds without the sticky notification service
     val stickyAvailable: Boolean = true,
+    val noPush: Boolean = false,
+    val playServicesStatus: Int? = null,
+    val pullAnswer: PullAnswer? = null,
+    val pullEnabled: Boolean = false,
+    // 0 when the server wants no fast claims
+    val pollIntervalSeconds: Int = 0,
     val timeText: (Long) -> String = DeviceHealthRows::timeText,
 )
 
@@ -71,6 +77,7 @@ object DeviceHealthRows {
         val s = i.snapshot
 
         rows += apiKeyRow(i.apiKeyRejectedAtMs, i.timeText)
+        rows += deliveryRow(i)
         rows += permissionItems(s, i.receiveSmsEnabled).map { permissionRow(it, i.sdkInt) }
 
         rows += when (i.ignoringBatteryOptimizations) {
@@ -111,6 +118,59 @@ object DeviceHealthRows {
                 HealthAction.OPEN_APP_SETTINGS, "Open app settings", countsAsIssue = false)
         }
         return rows
+    }
+
+    // How messages to send reach this phone
+    fun deliveryRow(i: HealthInputs): HealthRow {
+        val fast = i.pullEnabled && i.pollIntervalSeconds > 0
+        val timer = "Checks every ${everyText(i.periodMinutes)}"
+        val tip = RegistrationChecks.playServicesTip(i.playServicesStatus)
+        fun row(detail: String, status: HealthStatus, action: HealthAction = HealthAction.NONE, counts: Boolean = false) =
+            HealthRow("delivery", "Message delivery", if (tip == null) detail else "${detail.removeSuffix(".")}. $tip",
+                status, action, if (action == HealthAction.NONE) null else "Turn on", counts)
+        return when {
+            !i.noPush && !fast -> HealthRow("delivery", "Message delivery", "Push", HealthStatus.GREEN)
+            !i.gatewayEnabled -> row("Gateway is off", HealthStatus.AMBER)
+            fast && i.stickyAvailable && i.snapshot.stickyNotificationEnabled ->
+                row("Checks every ${intervalText(i.pollIntervalSeconds)}", HealthStatus.GREEN)
+            // The sticky notification row already counts as the issue
+            fast && i.stickyAvailable -> row("$timer. Turn on the sticky notification to check every ${intervalText(i.pollIntervalSeconds)}.",
+                HealthStatus.AMBER, HealthAction.TOGGLE_STICKY)
+            i.pullEnabled -> row(timer, HealthStatus.GREEN)
+            else -> notSendingText(i.pullAnswer)?.let { row(it, HealthStatus.RED, counts = true) }
+                ?: row("No Google push service. The next heartbeat asks the server how to get messages.", HealthStatus.AMBER)
+        }
+    }
+
+    // The note after setup on a phone without push, null on a phone with push
+    fun setupNote(i: HealthInputs): String? {
+        if (!i.noPush) return null
+        // Before the first reply the server's default is the best guess
+        val seconds = if (i.pullAnswer == null) DeviceConfig.POLL_INTERVAL_SECONDS.default else i.pollIntervalSeconds
+        val fast = i.stickyAvailable && seconds > 0
+        val slow = "textbee checks for new messages about every ${everyText(i.periodMinutes)}."
+        val text = notSendingText(i.pullAnswer) ?: when {
+            fast && i.snapshot.stickyNotificationEnabled ->
+                "textbee checks for new messages about every ${intervalText(seconds)}. Keep the textbee notification on."
+            fast -> "$slow Turn on Sticky Notification in Settings to check every ${intervalText(seconds)}."
+            else -> slow
+        }
+        return listOfNotNull("This phone has no Google push service.", text, RegistrationChecks.playServicesTip(i.playServicesStatus))
+            .joinToString(" ")
+    }
+
+    // Only a missing key proves an old server; false can also be a switch on a new one
+    private fun notSendingText(answer: PullAnswer?): String? = when (answer) {
+        PullAnswer.MISSING -> "Update your textbee server to send without Google Play services."
+        PullAnswer.OFF -> "The server does not send messages to this phone without Google push. If you run your own textbee server, update it."
+        PullAnswer.ON, null -> null
+    }
+
+    // "minute", "30 seconds", "5 minutes"
+    fun intervalText(seconds: Int): String = when {
+        seconds < 60 -> "$seconds seconds"
+        seconds < 90 -> "minute"
+        else -> everyText((seconds + 30) / 60)
     }
 
     // The one place that decides how each permission shows on the home screen, Device health and the Settings badge

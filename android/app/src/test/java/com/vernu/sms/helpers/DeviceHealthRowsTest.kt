@@ -314,4 +314,86 @@ class DeviceHealthRowsTest {
         assertEquals("1 hour 30 min", DeviceHealthRows.formatDuration(90 * 60_000))
         assertEquals("2 hours", DeviceHealthRows.formatDuration(120 * 60_000))
     }
+
+    private fun polling(sticky: Boolean = true, available: Boolean = true, seconds: Int = 60, status: Int? = 1) =
+        inputs(allGood.copy(stickyNotificationEnabled = sticky)).copy(noPush = true, playServicesStatus = status,
+            pullAnswer = PullAnswer.ON, pullEnabled = true, pollIntervalSeconds = seconds, stickyAvailable = available)
+
+    @Test
+    fun aPhoneWithPushShowsPush() {
+        val row = DeviceHealthRows.deliveryRow(inputs())
+        assertEquals("Message delivery", row.title)
+        assertEquals("Push", row.detail)
+        assertEquals(HealthStatus.GREEN, row.status)
+        // Claiming next to push does not change how messages arrive
+        assertEquals("Push", DeviceHealthRows.deliveryRow(inputs().copy(pullEnabled = true)).detail)
+        assertNull(DeviceHealthRows.setupNote(inputs()))
+    }
+
+    @Test
+    fun aPollingPhoneShowsItsInterval() {
+        val fast = DeviceHealthRows.deliveryRow(polling())
+        assertEquals("Checks every minute", fast.detail)
+        assertEquals(HealthStatus.GREEN, fast.status)
+        // The server can poll a phone whose token was refused
+        assertEquals("Checks every minute", DeviceHealthRows.deliveryRow(polling().copy(noPush = false)).detail)
+
+        val off = DeviceHealthRows.deliveryRow(polling(sticky = false))
+        assertTrue(off.detail.startsWith("Checks every 30 minutes."))
+        assertEquals(HealthAction.TOGGLE_STICKY, off.action)
+        assertEquals("Turn on", off.actionLabel)
+        assertFalse(off.countsAsIssue)
+
+        // A build without the service offers no switch
+        val store = DeviceHealthRows.deliveryRow(polling(sticky = false, available = false))
+        assertEquals("Checks every 30 minutes", store.detail)
+        assertEquals(HealthAction.NONE, store.action)
+        assertEquals("Checks every 30 minutes", DeviceHealthRows.deliveryRow(polling(seconds = 0)).detail)
+        assertEquals("Gateway is off", DeviceHealthRows.deliveryRow(polling().copy(gatewayEnabled = false)).detail)
+    }
+
+    @Test
+    fun aServerWithoutClaimingIsNamedOnlyWhenCertain() {
+        val none = polling(seconds = 0).copy(pullEnabled = false)
+        val unknown = DeviceHealthRows.deliveryRow(none.copy(pullAnswer = null))
+        assertEquals(HealthStatus.AMBER, unknown.status)
+        assertFalse(unknown.countsAsIssue)
+        val missing = DeviceHealthRows.deliveryRow(none.copy(pullAnswer = PullAnswer.MISSING))
+        assertEquals("Update your textbee server to send without Google Play services.", missing.detail)
+        assertEquals(HealthStatus.RED, missing.status)
+        assertTrue(missing.countsAsIssue)
+        val off = DeviceHealthRows.deliveryRow(none.copy(pullAnswer = PullAnswer.OFF))
+        assertTrue(off.detail.startsWith("The server does not send messages to this phone"))
+        assertEquals(HealthStatus.RED, off.status)
+    }
+
+    @Test
+    fun theFixForPlayServicesIsATip() {
+        assertEquals("Checks every minute. Google Play services is turned off on this phone. Turn it on in Settings > Apps to get messages at once.",
+            DeviceHealthRows.deliveryRow(polling(status = 3)).detail)
+        assertTrue(DeviceHealthRows.setupNote(polling(status = 2))!!.endsWith("Update it to get messages at once."))
+    }
+
+    @Test
+    fun theSetupNoteFitsTheBuildAndTheSwitch() {
+        val fast = "This phone has no Google push service. textbee checks for new messages about every minute. Keep the textbee notification on."
+        assertEquals(fast, DeviceHealthRows.setupNote(polling()))
+        // Before the first heartbeat is answered
+        assertEquals(fast, DeviceHealthRows.setupNote(polling(seconds = 0).copy(pullAnswer = null, pullEnabled = false)))
+        val slow = "This phone has no Google push service. textbee checks for new messages about every 30 minutes."
+        assertEquals(slow, DeviceHealthRows.setupNote(polling(sticky = false, available = false)))
+        assertEquals(slow, DeviceHealthRows.setupNote(polling(seconds = 0)))
+        assertEquals("$slow Turn on Sticky Notification in Settings to check every minute.",
+            DeviceHealthRows.setupNote(polling(sticky = false)))
+        assertEquals("This phone has no Google push service. Update your textbee server to send without Google Play services.",
+            DeviceHealthRows.setupNote(polling().copy(pullAnswer = PullAnswer.MISSING)))
+    }
+
+    @Test
+    fun intervalsReadNaturally() {
+        assertEquals("30 seconds", DeviceHealthRows.intervalText(30))
+        assertEquals("minute", DeviceHealthRows.intervalText(60))
+        assertEquals("2 minutes", DeviceHealthRows.intervalText(90))
+        assertEquals("15 minutes", DeviceHealthRows.intervalText(900))
+    }
 }
