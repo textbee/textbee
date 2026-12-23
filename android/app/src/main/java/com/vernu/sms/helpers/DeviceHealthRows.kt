@@ -144,7 +144,8 @@ object DeviceHealthRows {
             i.delivery == Delivery.PUSH -> row(PUSH_SILENT_TEXT)
             i.delivery == Delivery.UNKNOWN || !i.pullEnabled ->
                 row("textbee has not checked yet how this phone can get messages. This updates in a few minutes.")
-            !i.stickyAvailable -> row(timer, HealthStatus.GREEN)
+            // No interval is how the server slows phones down
+            !i.stickyAvailable || i.pollIntervalSeconds <= 0 -> row(timer, HealthStatus.GREEN)
             !i.snapshot.stickyNotificationEnabled ->
                 row("$timer. Turn on the sticky notification to check about every ${intervalText(i.pollIntervalSeconds)}.",
                     action = HealthAction.TOGGLE_STICKY, label = "Turn on")
@@ -170,7 +171,7 @@ object DeviceHealthRows {
         val text = when {
             i.delivery == Delivery.OLD_SERVER -> cannotSendText(i)
             i.delivery == Delivery.UNKNOWN -> "textbee now asks the server how this phone can get messages to send."
-            !i.stickyAvailable -> slow
+            !i.stickyAvailable || i.pollIntervalSeconds <= 0 -> slow
             !i.snapshot.stickyNotificationEnabled -> "$slow Turn on Sticky Notification in Settings to check $fast."
             i.snapshot.hasPostNotificationsPermission ->
                 "textbee checks for new messages $fast. Keep the textbee notification on."
@@ -190,11 +191,7 @@ object DeviceHealthRows {
     }
 
     fun cannotSend(i: HealthInputs): Boolean =
-        i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER || refusesThisInstall(i)
-
-    // The server sends an interval with every poll, except to an install that does not own the device
-    private fun refusesThisInstall(i: HealthInputs): Boolean =
-        i.otherInstall || (i.delivery == Delivery.POLL && i.pollIntervalSeconds <= 0)
+        i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER || i.otherInstall
 
     private fun hasPush(i: HealthInputs): Boolean = i.delivery == Delivery.PUSH && !i.noPush && !i.otherInstall
 
@@ -209,7 +206,7 @@ object DeviceHealthRows {
     private const val PUSH_SILENT_TEXT = "Google push did not answer. textbee tries again."
 
     private fun cannotSendText(i: HealthInputs): String = when {
-        refusesThisInstall(i) -> "This device is connected in another textbee install. To send from here, connect again."
+        i.otherInstall -> "This device is connected in another textbee install. To send from here, connect again."
         i.delivery == Delivery.OLD_SERVER -> "This server does not support phones without Google push yet."
         else -> "This phone cannot get messages to send. Contact support."
     }

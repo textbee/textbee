@@ -429,7 +429,7 @@ class DeviceHealthRowsTest {
     fun anInstallThatDoesNotOwnTheDeviceIsNeverGreen() {
         val text = "This device is connected in another textbee install. To send from here, connect again."
         for (i in listOf(
-            polling(seconds = 0), polling(seconds = 0, available = false), polling().copy(otherInstall = true),
+            polling(Delivery.NONE).copy(otherInstall = true), polling(seconds = 0).copy(otherInstall = true),
             inputs().copy(otherInstall = true),
         )) {
             val row = DeviceHealthRows.deliveryRow(i)
@@ -437,6 +437,20 @@ class DeviceHealthRowsTest {
             assertEquals(HealthStatus.RED, row.status)
             assertEquals(text, DeviceHealthRows.setupNote(i))
             assertEquals("This phone cannot get messages to send yet", DeviceHealthRows.setupHeadline(i, true))
+        }
+    }
+
+    // The server leaves the interval out to slow phones down
+    @Test
+    fun pollWithoutAnIntervalIsANormalState() {
+        for (available in listOf(true, false)) {
+            val slow = polling(seconds = 0, available = available)
+            val row = DeviceHealthRows.deliveryRow(slow)
+            assertEquals("Checks about every 30 minutes", row.detail)
+            assertEquals(HealthStatus.GREEN, row.status)
+            assertEquals("This phone does not get Google push messages. textbee checks for new messages about every 30 minutes.",
+                DeviceHealthRows.setupNote(slow))
+            assertEquals("You're all set!", DeviceHealthRows.setupHeadline(slow, true))
         }
     }
 
