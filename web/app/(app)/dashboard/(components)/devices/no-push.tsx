@@ -8,12 +8,11 @@ import { getDeviceVersionCode } from './update-app-helpers'
 // First build whose always-on service checks for messages about every minute
 export const FAST_POLL_MIN_VERSION_CODE = 27
 
-const SLOW = 'This device checks for messages about every 30 minutes.'
 export const NO_PUSH_TEXT = {
-  notificationOff: `${SLOW} To send faster, keep the textbee notification on.`,
-  updateApp: `${SLOW} To send faster, update the textbee app and keep its notification on.`,
+  notificationOff: 'To send faster, keep the textbee notification on.',
+  updateApp: 'To send faster, update the textbee app and keep its notification on.',
   // No published build checks faster yet
-  slow: `${SLOW} Sending can take longer.`,
+  slow: 'Sending can take longer.',
   offline: 'This device has no push. It gets waiting messages when it is online again.',
   unreachable:
     'This device cannot get messages to send. Open the textbee app on it. If that does not help, contact support.',
@@ -33,14 +32,18 @@ export function fastText(seconds?: number): string {
 }
 
 export function pollText(device: Device): string {
+  const slow = (help: string) =>
+    `This device checks for messages about every ${device.periodicJobMinutes ?? 30} minutes. ${help}`
   const code = getDeviceVersionCode(device)
   if (code !== null && code < FAST_POLL_MIN_VERSION_CODE) {
-    return (device.latestAppVersionCode ?? 0) >= FAST_POLL_MIN_VERSION_CODE
-      ? NO_PUSH_TEXT.updateApp
-      : NO_PUSH_TEXT.slow
+    return slow(
+      (device.latestAppVersionCode ?? 0) >= FAST_POLL_MIN_VERSION_CODE
+        ? NO_PUSH_TEXT.updateApp
+        : NO_PUSH_TEXT.slow
+    )
   }
   return device.appStateInfo?.stickyNotificationEnabled === false
-    ? NO_PUSH_TEXT.notificationOff
+    ? slow(NO_PUSH_TEXT.notificationOff)
     : fastText(device.pollIntervalSeconds)
 }
 
