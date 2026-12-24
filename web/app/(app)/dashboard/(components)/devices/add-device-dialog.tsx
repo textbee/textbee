@@ -8,8 +8,9 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, ShieldAlert } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -303,31 +304,6 @@ function CodeTab({
 
   return (
     <div className='space-y-4'>
-      {target ? (
-        <ol className='list-decimal space-y-3 pl-5 text-left text-sm text-muted-foreground'>
-          <li className='break-words [overflow-wrap:anywhere]'>
-            Open the textbee app on {target.name}. Tap Reconnect, or Sign in with textbee if the app shows that.
-          </li>
-          <li>Enter the code that the app shows.</li>
-        </ol>
-      ) : (
-        <ol className='list-decimal space-y-3 pl-5 text-left text-sm text-muted-foreground'>
-          <li>
-            Install the textbee app on your phone:{' '}
-            <a
-              href={Routes.downloadAndroidApp}
-              target='_blank'
-              rel='noreferrer'
-              className={linkClass}
-            >
-              textbee.dev/download
-            </a>
-            .
-          </li>
-          <li>Open the app and tap Sign in with textbee.</li>
-          <li>Enter the code that the app shows.</li>
-        </ol>
-      )}
       <form
         onSubmit={submit}
         // Continue is off until the code is complete, so Enter would do
@@ -335,55 +311,124 @@ function CodeTab({
         onKeyDown={(event) => {
           // An Enter that picks a keyboard suggestion is not a submit
           if (event.nativeEvent.isComposing) return
+          // Enter on the download link still opens it
+          if (!(event.target instanceof HTMLInputElement)) return
           if (event.key === 'Enter' && !complete && !leaving) {
             event.preventDefault()
             setBad(true)
           }
         }}
         noValidate
-        className='space-y-2'
+        className='space-y-3'
       >
-        <p id={safetyId} className='text-sm'>
-          Use only a code from the textbee app on a phone you have with you. If
-          someone sent you a code, do not enter it.
+        {/* The field is the third step, so the steps lead into it */}
+        <ol role='list' className='space-y-3 text-left text-sm'>
+          {target ? (
+            <>
+              <Step number={1}>Open the textbee app on {target.name}</Step>
+              <Step number={2}>
+                Tap <strong className='font-semibold'>Reconnect</strong>, or{' '}
+                <strong className='font-semibold'>Sign in with textbee</strong>
+              </Step>
+            </>
+          ) : (
+            <>
+              <Step number={1}>
+                Install the app:{' '}
+                <a
+                  href={Routes.downloadAndroidApp}
+                  target='_blank'
+                  rel='noreferrer'
+                  className={linkClass}
+                >
+                  textbee.dev/download
+                </a>
+              </Step>
+              <Step number={2}>
+                Open it and tap{' '}
+                <strong className='font-semibold'>Sign in with textbee</strong>
+              </Step>
+            </>
+          )}
+          <li className='space-y-3 pt-1'>
+            <div className='flex items-center gap-3'>
+              <StepNumber current>3</StepNumber>
+              <Label htmlFor={inputId} className='text-[15px] font-semibold leading-5'>
+                Enter the code the app shows
+              </Label>
+            </div>
+            <CodeInput
+              id={inputId}
+              chars={chars}
+              // The code is stored as typed, so only a typed or pasted code counts
+              acceptLinks={false}
+              onChars={(next) => {
+                setChars(next)
+                setBad(false)
+              }}
+              invalid={bad}
+              describedBy={bad ? `${safetyId} ${errorId}` : safetyId}
+              readOnly={leaving}
+              className='sm:h-14 sm:text-xl'
+            />
+            {bad && (
+              <p id={errorId} role='alert' className='text-sm text-destructive'>
+                {BAD_CODE_TEXT}
+              </p>
+            )}
+          </li>
+        </ol>
+        <p
+          id={safetyId}
+          className='flex items-start gap-2 text-[13px] leading-[18px] text-muted-foreground'
+        >
+          <ShieldAlert aria-hidden className='mt-px h-4 w-4 shrink-0' />
+          Only use a code from a phone you have with you. Never enter a code that
+          someone sent you.
         </p>
-        <Label htmlFor={inputId}>Code from the app</Label>
-        <CodeInput
-          id={inputId}
-          chars={chars}
-          // The code is stored as typed, so only a typed or pasted code counts
-          acceptLinks={false}
-          onChars={(next) => {
-            setChars(next)
-            setBad(false)
-          }}
-          invalid={bad}
-          describedBy={bad ? `${safetyId} ${errorId}` : safetyId}
-          readOnly={leaving}
-        />
-        {bad && (
-          <p id={errorId} role='alert' className='text-sm text-destructive'>
-            {BAD_CODE_TEXT}
-          </p>
-        )}
         <Button
           type='submit'
-          className={cn('mt-2 w-full', !complete && waitingButtonClass)}
+          size='lg'
+          className={cn('w-full', !complete && waitingButtonClass)}
           disabled={!complete || leaving}
           aria-busy={leaving}
         >
           Continue
         </Button>
       </form>
-      <p className='text-xs text-muted-foreground'>
-        Needs app version 2.11.0 or newer. No Sign in with textbee button in
-        your app? Use{' '}
+      <p className='border-t pt-3.5 text-center text-[13px] leading-[18px] text-muted-foreground'>
+        No sign-in button in your app?{' '}
         <button type='button' onClick={onShowKeyTab} className={linkClass}>
-          QR code or API key
+          Use QR code or API key
         </button>
-        .
       </p>
     </div>
+  )
+}
+
+function Step({ number, children }: { number: number; children: ReactNode }) {
+  return (
+    <li className='flex items-start gap-3'>
+      <StepNumber>{number}</StepNumber>
+      <span className='min-w-0 break-words pt-0.5 leading-5 [overflow-wrap:anywhere]'>{children}</span>
+    </li>
+  )
+}
+
+// Hidden from screen readers, which read the place in the list
+function StepNumber({ current = false, children }: { current?: boolean; children: ReactNode }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'grid h-6 w-6 shrink-0 place-items-center rounded-full border text-xs font-semibold',
+        current
+          ? 'border-foreground bg-foreground text-background'
+          : 'border-foreground/20 text-muted-foreground'
+      )}
+    >
+      {children}
+    </span>
   )
 }
 
