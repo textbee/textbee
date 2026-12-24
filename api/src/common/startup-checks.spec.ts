@@ -6,9 +6,13 @@ import { runStartupChecks, trustProxyHops } from './startup-checks'
 
 const STRONG = 'f'.repeat(64)
 
+// With the address that a normal install has
+const check = (env: Record<string, string | undefined>) =>
+  runStartupChecks({ FRONTEND_URL: 'https://sms.example.com', ...env })
+
 describe('runStartupChecks', () => {
   it('passes a long secret with nothing to say', () => {
-    expect(runStartupChecks({ JWT_SECRET: STRONG })).toEqual({
+    expect(check({ JWT_SECRET: STRONG })).toEqual({
       errors: [],
       warnings: [],
     })
@@ -28,7 +32,7 @@ describe('runStartupChecks', () => {
     "'changeme' # note",
     '""',
   ])('stops on JWT_SECRET %p', (JWT_SECRET) => {
-    const { errors } = runStartupChecks({ JWT_SECRET })
+    const { errors } = check({ JWT_SECRET })
     expect(errors).toHaveLength(1)
     expect(errors[0]).toContain('openssl rand -hex 32')
   })
@@ -36,7 +40,7 @@ describe('runStartupChecks', () => {
   it.each(['#' + STRONG, `${STRONG} # note`, `"${STRONG}"`])(
     'accepts the long secret %p',
     (JWT_SECRET) => {
-      expect(runStartupChecks({ JWT_SECRET })).toEqual({
+      expect(check({ JWT_SECRET })).toEqual({
         errors: [],
         warnings: [],
       })
@@ -44,14 +48,34 @@ describe('runStartupChecks', () => {
   )
 
   it('only warns about a short secret, and does not print it', () => {
-    const { errors, warnings } = runStartupChecks({ JWT_SECRET: 'my-own-one' })
+    const { errors, warnings } = check({ JWT_SECRET: 'my-own-one' })
     expect(errors).toEqual([])
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).not.toContain('my-own-one')
   })
 
+  it('warns when phone sign-in has no address for its link', () => {
+    for (const DEVICE_LINKS_ENABLED of [undefined, '', 'true', '1']) {
+      const env = { JWT_SECRET: STRONG, DEVICE_LINKS_ENABLED }
+      expect(runStartupChecks(env).warnings).toEqual([
+        expect.stringContaining('APP_PUBLIC_URL'),
+      ])
+      for (const name of ['APP_PUBLIC_URL', 'FRONTEND_URL']) {
+        expect(
+          runStartupChecks({ ...env, [name]: 'https://sms.example.com' })
+            .warnings,
+        ).toEqual([])
+      }
+    }
+    for (const DEVICE_LINKS_ENABLED of ['false', '0', 'off']) {
+      expect(
+        runStartupChecks({ JWT_SECRET: STRONG, DEVICE_LINKS_ENABLED }).warnings,
+      ).toEqual([])
+    }
+  })
+
   it.each(['1', '2', '3'])('warns about the %sx Turnstile test key', (n) => {
-    const { errors, warnings } = runStartupChecks({
+    const { errors, warnings } = check({
       JWT_SECRET: STRONG,
       CLOUDFLARE_TURNSTILE_SECRET_KEY: `${n}x0000000000000000000000000000000AA`,
     })
@@ -60,7 +84,7 @@ describe('runStartupChecks', () => {
   })
 
   it('accepts a real Turnstile key', () => {
-    const { warnings } = runStartupChecks({
+    const { warnings } = check({
       JWT_SECRET: STRONG,
       CLOUDFLARE_TURNSTILE_SECRET_KEY: '0x4AAAAAAAexample',
     })
@@ -72,7 +96,7 @@ describe('runStartupChecks', () => {
       readFileSync(join(__dirname, '../../.env.example'), 'utf8'),
     )
     expect(runStartupChecks(example).errors).toHaveLength(1)
-    expect(runStartupChecks({ ...example, JWT_SECRET: STRONG }).errors).toEqual(
+    expect(check({ ...example, JWT_SECRET: STRONG }).errors).toEqual(
       [],
     )
   })
@@ -89,7 +113,7 @@ describe('trustProxyHops', () => {
   ])('reads %p as %p without a warning', (TRUST_PROXY_HOPS, hops) => {
     expect(trustProxyHops({ TRUST_PROXY_HOPS })).toBe(hops)
     expect(
-      runStartupChecks({ JWT_SECRET: STRONG, TRUST_PROXY_HOPS }).warnings,
+      check({ JWT_SECRET: STRONG, TRUST_PROXY_HOPS }).warnings,
     ).toEqual([])
   })
 
@@ -98,7 +122,7 @@ describe('trustProxyHops', () => {
     (TRUST_PROXY_HOPS) => {
       expect(trustProxyHops({ TRUST_PROXY_HOPS })).toBe(1)
       expect(
-        runStartupChecks({ JWT_SECRET: STRONG, TRUST_PROXY_HOPS }).warnings,
+        check({ JWT_SECRET: STRONG, TRUST_PROXY_HOPS }).warnings,
       ).toEqual([expect.stringContaining('TRUST_PROXY_HOPS')])
     },
   )

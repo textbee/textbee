@@ -599,7 +599,7 @@ MongoDB 可以运行在同一台服务器上，也可以使用 [MongoDB Atlas](h
    (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
-在手机上安装 APK，然后在你的仪表盘中注册它。在自托管服务器上，Sign in with textbee 默认关闭，直到你在 `api/.env` 中设置 `DEVICE_LINKS_ENABLED=true`；要在仪表盘中显示 **Enter code** 标签页，还需设置 `DEVICE_LINKS_IN_DASHBOARD=true`。然后重启 API，让它读取新值（使用 Docker Compose 时：`docker compose up -d --force-recreate textbee-api`）。请先更新 API 和仪表盘，或与应用同时更新。登录功能关闭时，应用会打开 API 密钥相关页面：在仪表盘中点击 **Add device** 并扫描二维码，或在应用中粘贴 API 密钥。
+在手机上安装 APK，然后在你的仪表盘中添加它：点击 **Add device**，输入应用显示的代码。此登录方式默认开启。`api/.env` 中的 `APP_PUBLIC_URL` 必须是你的仪表盘地址，并且手机能够打开该地址（`localhost` 在手机上无法使用）。如果没有反向代理，或有多个反向代理，请将 `TRUST_PROXY_HOPS` 设为代理的数量（没有代理时为 `0`）。要关闭此登录方式，请设置 `DEVICE_LINKS_ENABLED=false`。如果你的 `api/.env` 来自旧版本，其中的 `DEVICE_LINKS_ENABLED` 和 `DEVICE_LINKS_IN_DASHBOARD` 可能仍为 `false`：请将两者都改为 `true`。修改后请重启 API（使用 Docker Compose 时：`docker compose up -d --force-recreate textbee-api`）。请先更新 API 和仪表盘，或与应用同时更新。你也可以在应用中扫描二维码或粘贴 API 密钥。
 
 ## 架构
 

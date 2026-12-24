@@ -183,15 +183,15 @@ describe('GetStartedCard states', () => {
     expect(screen.queryByText('Generate an API key')).not.toBeInTheDocument()
   })
 
-  it('uses the old mode when the settings query fails', async () => {
+  it('uses the sign-in mode when the settings query fails', async () => {
     server.use(
       http.get(`${API_BASE_URL}/auth/device-link-settings`, () =>
         HttpResponse.json({ message: 'down' }, { status: 500 })
       )
     )
     renderWithProviders(<GetStartedCard />)
-    await waitFor(() => expect(screen.getByText('6 of 6')).toBeInTheDocument())
-    expect(screen.getByText('Generate an API key')).toBeInTheDocument()
+    expect(await screen.findByText('Connect your phone')).toBeInTheDocument()
+    expect(screen.queryByText('Generate an API key')).not.toBeInTheDocument()
   })
 
   // No phone yet, so the download step is still open

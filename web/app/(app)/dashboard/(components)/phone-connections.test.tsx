@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/msw/server'
-import { API_BASE_URL } from '@/test/fixtures'
+import { API_BASE_URL, mockUser } from '@/test/fixtures'
+import { queryKeys } from '@/lib/api/query-keys'
 import {
+  makeTestQueryClient,
   renderWithProviders,
   screen,
   userEvent,
@@ -374,12 +376,32 @@ describe('devices list for a phone connected by sign-in', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('Reconnect Pixel 8')
   })
 
+  it('offers Reconnect when the settings request fails', async () => {
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-link-settings`, () =>
+        HttpResponse.json({ error: 'down' }, { status: 500 })
+      )
+    )
+    const queryClient = makeTestQueryClient()
+    mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
+    renderWithProviders(<DeviceList />, { queryClient })
+    await screen.findByRole('button', { name: 'Disconnected' })
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(queryKeys.deviceLinkSettings(mockUser.id))?.status
+      ).toBe('error')
+    )
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument()
+  })
+
   it('offers no Reconnect while sign-in is off', async () => {
     signInSettings(false)
     mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
     renderWithProviders(<DeviceList />)
     const status = await screen.findByRole('button', { name: 'Disconnected' })
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+    )
     await userEvent.click(status)
     expect(
       await screen.findByText(
