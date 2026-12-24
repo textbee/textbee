@@ -59,6 +59,8 @@ data class HealthInputs(
     // False in builds without the sticky notification service
     val stickyAvailable: Boolean = true,
     val stickyRunning: Boolean = true,
+    // False in builds without push
+    val pushInBuild: Boolean = true,
     val delivery: Delivery = Delivery.PUSH,
     // The last token request gave none
     val noPush: Boolean = false,
@@ -148,9 +150,9 @@ object DeviceHealthRows {
             hasPush(i) -> HealthRow("delivery", "Message delivery", "Push", HealthStatus.GREEN)
             // The connection row already counts as the issue, and below the switch and battery rows do
             i.apiKeyRejectedAtMs > 0L -> row("Paused until you reconnect this device.")
-            i.delivery == Delivery.PUSH -> row(PUSH_SILENT_TEXT)
+            i.delivery == Delivery.PUSH -> row(pushSilentText(i))
             i.delivery == Delivery.UNKNOWN || !i.pullEnabled ->
-                row("textbee has not checked yet how this phone can get messages. This updates in a few minutes.")
+                row(NOT_CHECKED_TEXT)
             // Green once nothing is left to set up
             else -> late(i).let { row(it, if (it.action == HealthAction.NONE) HealthStatus.GREEN else HealthStatus.AMBER, serviceStopped(i)) }
         }
@@ -240,9 +242,9 @@ object DeviceHealthRows {
     fun setupNote(i: HealthInputs): String? {
         if (hasPush(i)) return null
         if (cannotSend(i) && i.delivery != Delivery.OLD_SERVER) return cannotSendText(i)
-        if (i.delivery == Delivery.PUSH) return PUSH_SILENT_TEXT
+        if (i.delivery == Delivery.PUSH) return pushSilentText(i)
         // With the gateway off nothing is asked and nothing is sent
-        if (!i.gatewayEnabled && !cannotSend(i)) return NO_PUSH_TEXT
+        if (!i.gatewayEnabled && !cannotSend(i)) return noPushText(i)
         val slow = "textbee checks for new messages about every ${everyText(i.periodMinutes)}."
         val fast = "about every ${intervalText(i.pollIntervalSeconds)}"
         val text = when {
@@ -254,7 +256,8 @@ object DeviceHealthRows {
                 "textbee checks for new messages $fast. Keep the textbee notification on."
             else -> "textbee checks for new messages $fast."
         }
-        return "$NO_PUSH_TEXT $text"
+        // Without push in the build, the text already says all
+        return if (i.pushInBuild) "$NO_PUSH_TEXT $text" else text
     }
 
     fun asksForBattery(i: HealthInputs): Boolean =
@@ -270,20 +273,31 @@ object DeviceHealthRows {
     fun cannotSend(i: HealthInputs): Boolean =
         i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER || i.otherInstall
 
-    private fun hasPush(i: HealthInputs): Boolean = i.delivery == Delivery.PUSH && !i.noPush && !i.otherInstall
+    private fun hasPush(i: HealthInputs): Boolean = i.pushInBuild && i.delivery == Delivery.PUSH && !i.noPush && !i.otherInstall
 
     fun keySavedText(i: HealthInputs): String? = when {
         i.delivery == Delivery.PUSH -> null
-        !i.gatewayEnabled -> "API key saved. $NO_PUSH_TEXT"
+        !i.gatewayEnabled || !i.pushInBuild -> "API key saved. ${noPushText(i)}"
         else -> "API key saved. $NO_PUSH_TEXT textbee checks for new messages."
     }
 
     private const val NO_PUSH_TEXT = "This phone does not get Google push messages."
 
+    private const val NOT_IN_BUILD_TEXT = "This version of textbee checks the server for new messages."
+
     private const val PUSH_SILENT_TEXT = "Google push did not answer. textbee tries again."
+
+    private const val NOT_CHECKED_TEXT = "textbee has not checked yet how this phone can get messages. This updates in a few minutes."
+
+    private fun noPushText(i: HealthInputs): String = if (i.pushInBuild) NO_PUSH_TEXT else NOT_IN_BUILD_TEXT
+
+    // The server can still have an old mode for a build without push. The next heartbeat corrects it.
+    private fun pushSilentText(i: HealthInputs): String = if (i.pushInBuild) PUSH_SILENT_TEXT else NOT_CHECKED_TEXT
 
     private fun cannotSendText(i: HealthInputs): String = when {
         i.otherInstall -> "This device is connected in another textbee install. To send from here, connect again."
+        i.delivery == Delivery.OLD_SERVER && !i.pushInBuild ->
+            "This server is too old for this version of textbee. Update the server."
         i.delivery == Delivery.OLD_SERVER -> "This server does not support phones without Google push yet."
         else -> "This phone cannot get messages to send. Contact support."
     }

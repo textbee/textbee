@@ -19,6 +19,7 @@ import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.Notices
 import com.vernu.sms.helpers.PushState
+import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.services.KeepAlive
 import com.vernu.sms.ui.components.DELIVERY_KEYS
@@ -150,6 +151,7 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 apiKeyRejectedAtMs = ApiKeyStatus.rejectedAt(context),
                 stickyAvailable = KeepAlive.AVAILABLE,
                 stickyRunning = KeepAlive.isRunning,
+                pushInBuild = PushToken.AVAILABLE,
                 delivery = PushState.delivery(context),
                 noPush = PushState.noPush(context),
                 // A notice from before the last connect says nothing about this connection
