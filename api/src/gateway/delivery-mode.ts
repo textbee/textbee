@@ -1,3 +1,4 @@
+import { pushIsOff } from '../common/push-switch'
 import { deviceOverride, resolveSetting } from './app-settings'
 
 // How messages reach a device. Always computed from what the device last
@@ -6,6 +7,7 @@ import { deviceOverride, resolveSetting } from './app-settings'
 //   poll: the app still reports, has no token that works, and asks the server
 //         for its messages
 //   none: no token, and the app cannot ask or has not reported since it had one
+// On a server without push a token is worth nothing: the app asks, or nothing works.
 export const DELIVERY_MODES = ['push', 'poll', 'none'] as const
 export type DeliveryMode = (typeof DELIVERY_MODES)[number]
 
@@ -92,6 +94,7 @@ export function deliveryMode(
   if (!device.fcmToken) {
     return canPoll && device.pushInfo?.checkedAt ? 'poll' : 'none'
   }
+  if (pushIsOff()) return canPoll ? 'poll' : 'none'
   // A token is mostly rejected because the app was uninstalled. Only an app
   // that reported after that is still there to ask.
   const tokenLost = device.fcmTokenInvalidatedAt

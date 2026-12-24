@@ -25,6 +25,14 @@ const plainValue = (raw: string | undefined): string => {
     .trim()
 }
 
+/** True only when all are blank, so a half-filled setup still fails at start. */
+export const firebaseIsBlank = (env: Env): boolean =>
+  [
+    env.FIREBASE_PROJECT_ID,
+    env.FIREBASE_PRIVATE_KEY,
+    env.FIREBASE_CLIENT_EMAIL,
+  ].every((value) => !plainValue(value))
+
 /** Errors stop the API at boot. Warnings are only logged. */
 export function runStartupChecks(env: Env): StartupChecks {
   const errors: string[] = []
@@ -61,6 +69,15 @@ export function runStartupChecks(env: Env): StartupChecks {
   ) {
     warnings.push(
       'Phone sign-in stays off because APP_PUBLIC_URL is not set. Set it to the address of your dashboard.',
+    )
+  }
+
+  if (
+    firebaseIsBlank(env) &&
+    !['', 'true', '1'].includes(plainValue(env.POLL_MODE_ENABLED).toLowerCase())
+  ) {
+    warnings.push(
+      'No device can get messages: the FIREBASE_* values are empty and POLL_MODE_ENABLED is off. Set POLL_MODE_ENABLED to true, or set the FIREBASE_* values.',
     )
   }
 

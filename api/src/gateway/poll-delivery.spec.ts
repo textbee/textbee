@@ -1,5 +1,6 @@
 import { Types } from 'mongoose'
 import * as firebaseAdmin from 'firebase-admin'
+import * as pushSwitch from '../common/push-switch'
 import { NestedModel } from '../../test/nested-model'
 import { Row } from '../../test/in-memory-model'
 import { GatewayService } from './gateway.service'
@@ -1536,6 +1537,79 @@ describe('devices without push', () => {
       expect(sms.rows.map((row) => row.errorCode)).toEqual(
         Array(4).fill('PUSH_UNAVAILABLE'),
       )
+    })
+  })
+
+  // The mode of a device that has a push token, on a server without Firebase
+  describe('on a server without push', () => {
+    const recipients = ['+15555550123']
+    const send = () =>
+      gateway.sendSMS(String(device._id), { message: 'a', recipients } as any)
+    const sendBulk = () =>
+      gateway.sendBulkSMS(String(device._id), {
+        messageTemplate: 'b',
+        messages: [{ message: 'b', recipients }],
+      } as any)
+
+    beforeEach(() => {
+      jest.spyOn(gateway as any, 'getRecipientsPreview').mockReturnValue('')
+      jest.spyOn(pushSwitch, 'pushIsOff').mockReturnValue(true)
+      // As the library does without its setup
+      ;(firebaseAdmin.messaging as unknown as jest.Mock).mockImplementation(() => {
+        throw new Error('The default Firebase app does not exist.')
+      })
+      device.fcmToken = 'token'
+      device.pushInstallId = INSTALL
+      delete device.pushInfo
+    })
+    afterEach(() => {
+      expect(firebaseAdmin.messaging).not.toHaveBeenCalled()
+      ;(firebaseAdmin.messaging as unknown as jest.Mock).mockImplementation(
+        () => ({ sendEach }),
+      )
+    })
+
+    it('tells the device to ask, also in the reply that brings a token', async () => {
+      const reply = await heartbeat({ fcmToken: 'token-2' })
+      expect(device.fcmToken).toBe('token-2')
+      expect(reply.config).toMatchObject({
+        deliveryMode: 'poll',
+        pullEnabled: true,
+        pollIntervalSeconds: 60,
+      })
+    })
+
+    it('leaves direct, bulk and queued messages for the claim', async () => {
+      await send()
+      await sendBulk()
+      const queued = message()
+      await run([queued])
+      expect((await claim()).ids).toHaveLength(3)
+      expect(queued.status).toBe('dispatched')
+    })
+
+    it('fails the messages of a build that cannot ask, with the reason', async () => {
+      device.pullInfo = undefined
+      device.appVersionCode = 18
+      await expect(send()).rejects.toMatchObject({
+        status: 400,
+        response: { errorCode: 'PUSH_UNAVAILABLE' },
+      })
+      expect(await sendBulk()).toMatchObject({ success: false, failureCount: 1 })
+      await run([message()])
+      expect(sms.rows.map((row) => row.errorCode)).toEqual(
+        Array(3).fill('PUSH_UNAVAILABLE'),
+      )
+    })
+
+    it('fails a queued message of a deleted device', async () => {
+      const row = message()
+      devices.rows = []
+      await run([row])
+      expect(row).toMatchObject({
+        status: 'failed',
+        errorCode: 'DISPATCH_FAILED',
+      })
     })
   })
 

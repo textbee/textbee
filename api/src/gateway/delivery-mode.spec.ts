@@ -1,4 +1,5 @@
 import { model } from 'mongoose'
+import * as pushSwitch from '../common/push-switch'
 import { setPlatformValues } from './app-settings'
 import {
   PUSH_TOKEN_ERROR_MAX,
@@ -116,6 +117,54 @@ describe('deliveryMode', () => {
       const configOverrides = { pollModeEnabled: false }
       expect(deliveryMode({ ...lost, configOverrides })).toBe('push')
       expect(deliveryMode({ ...capable, configOverrides })).toBe('none')
+    })
+  })
+
+  describe('on a server without push', () => {
+    beforeEach(() => {
+      jest.spyOn(pushSwitch, 'pushIsOff').mockReturnValue(true)
+    })
+    afterEach(() => {
+      jest.restoreAllMocks()
+      setPlatformValues({})
+    })
+
+    it.each([
+      ['a token and claiming', { ...capable, fcmToken: 't' }, 'poll'],
+      [
+        'a token and an app that never reported a push problem',
+        { ...capable, fcmToken: 't', pushInfo: undefined },
+        'poll',
+      ],
+      ['no token and claiming', capable, 'poll'],
+      ['a token and an app that cannot ask', { fcmToken: 't' }, 'none'],
+      [
+        'a token and a build without send memory',
+        { ...capable, fcmToken: 't', appVersionCode: 18 },
+        'none',
+      ],
+      ['nothing known', {}, 'none'],
+      ['no device', null, 'none'],
+    ])('with %s is %s', (_name, device: any, mode) => {
+      expect(deliveryMode(device)).toBe(mode)
+    })
+
+    it('tells a device with a token to ask', () => {
+      expect(deviceConfigFor({ ...capable, fcmToken: 't' })).toMatchObject({
+        deliveryMode: 'poll',
+        pullEnabled: true,
+        pollIntervalSeconds: 60,
+      })
+    })
+
+    it('cannot reach a device that does not ask, with any switch', () => {
+      const old = { appVersionCode: 20, fcmToken: 't', lastHeartbeat: new Date() }
+      setPlatformValues({ recoveryPollEnabled: true })
+      process.env.RECOVERABLE_PUSH_FAILURES_ENABLED = 'true'
+      expect(deviceIsUnreachable(old)).toBe(true)
+      delete process.env.RECOVERABLE_PUSH_FAILURES_ENABLED
+      expect(deviceIsUnreachable(old)).toBe(true)
+      expect(deviceIsUnreachable({ ...capable, fcmToken: 't' })).toBe(false)
     })
   })
 

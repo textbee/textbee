@@ -30,6 +30,7 @@ import {
 } from './send-timeout'
 import { RECOVERY_MIN_VERSION_CODE } from '../device-config'
 import { deliveryMode } from '../delivery-mode'
+import { pushIsOff } from '../../common/push-switch'
 import { RECOVERY_WINDOW_MS } from '../pending-recovery'
 import {
   HANDED_BY_PUSH,
@@ -195,6 +196,12 @@ export class SmsQueueProcessor {
     }
     if (!skipped && deviceIsUnreachable(device)) {
       return this.failUnreachable(job, device)
+    }
+    // The device was deleted. With push its queued message still goes to the
+    // token in the job; without push nothing can take it.
+    if (!skipped && !device && pushIsOff()) {
+      await this.releaseDeviceBacklog(job, null, job.data.fcmMessages.length)
+      return this.failRows(job, null, DISPATCH_FAILED_ERROR_CODE, 'Device not found')
     }
     let fcmMessages = withCurrentToken(job.data.fcmMessages, deviceId, device?.fcmToken)
     const ownership = pushOwnershipEnabled()
