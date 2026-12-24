@@ -54,7 +54,8 @@ export function runStartupChecks(env: Env): StartupChecks {
   }
 
   if (
-    plainValue(env.DEVICE_LINKS_ENABLED) === 'true' &&
+    // On when unset
+    !['false', '0'].includes(plainValue(env.DEVICE_LINKS_ENABLED).toLowerCase()) &&
     !plainValue(env.APP_PUBLIC_URL) &&
     !plainValue(env.FRONTEND_URL)
   ) {

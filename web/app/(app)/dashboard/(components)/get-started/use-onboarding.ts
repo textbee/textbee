@@ -76,7 +76,10 @@ export function useOnboarding() {
     userData !== undefined && stats !== undefined && currentSubscription !== undefined
   // A query that cannot run (no session yet) does not hold the card back
   const settingsSettled =
-    !settingsQuery.isPending || settingsQuery.fetchStatus === 'idle'
+    !settingsQuery.isPending ||
+    settingsQuery.fetchStatus === 'idle' ||
+    // Asked again after a failure: the card waits for the first try only
+    settingsQuery.errorUpdateCount > 0
   if (signInWording === null && dataReady && settingsSettled) {
     setSignInWording(signInOffered(settingsQuery.data))
   }
