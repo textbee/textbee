@@ -22,3 +22,17 @@ export const UNSENT = {
 
 // A row waiting for its wave again is pending, without the timeout note
 export const WAITING = { status: 'pending' } as const
+
+// Parks a message that was left for a claim: as before its wave, so a resume
+// can push it or leave it again
+export function parkLeftUpdate(now: number) {
+  return {
+    $set: { ...WAITING, [PARKED]: true, dispatchDueAt: new Date(now + PARKED_DUE_MS) },
+    $unset: {
+      'metadata.claimableAt': 1,
+      'metadata.transport': 1,
+      [UNPARK_RUN]: 1,
+      errorMessage: 1,
+    },
+  }
+}

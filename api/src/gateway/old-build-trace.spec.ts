@@ -327,6 +327,33 @@ describe('full trace of older app builds with a hand-made key', () => {
     )
   })
 
+  // A phone with push whose build can claim: nothing extra may be read for it
+  it('heartbeat of a build that can claim', async () => {
+    await start({
+      pullInfo: { pullCapable: true, lastUpdated: NOW },
+      pushInstallId: 'install-1',
+      ownerInstallId: 'install-1',
+    })
+    snapshot(
+      await send('post', `/gateway/devices/${DEVICE_ID}/heartbeat`, {
+        fcmToken: 'push-token-old',
+        batteryPercentage: 80,
+        appVersionCode: 22,
+        installId: 'install-1',
+        pullCapable: true,
+        lastPushReceivedAt: NOW.getTime() - 60_000,
+        dedupeSkipCount: 0,
+      }),
+    )
+  })
+
+  it('messages claim of a build that can claim, with claiming off', async () => {
+    await start({ pullInfo: { pullCapable: true, lastUpdated: NOW }, pushInstallId: 'install-1' })
+    snapshot(
+      await send('post', `/gateway/devices/${DEVICE_ID}/messages/claim`, { installId: 'install-1' }),
+    )
+  })
+
   it('register', async () => {
     await start()
     snapshot(await send('post', '/gateway/devices', { ...appBody, model: 'Pixel 8' }))

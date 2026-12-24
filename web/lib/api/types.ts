@@ -84,8 +84,18 @@ export interface Device {
   appStateInfo?: {
     hasSendSmsPermission?: boolean
     hasReadPhoneStatePermission?: boolean
+    stickyNotificationEnabled?: boolean
     lastUpdated?: string
   }
+  // push: textbee pushes messages to it. poll: no push, it asks for them.
+  // none: neither, so sends to it fail. Absent from an older API.
+  deliveryMode?: 'push' | 'poll' | 'none'
+  // Latest app build for this device, sent only with deliveryMode poll
+  latestAppVersionCode?: number
+  // Seconds between two checks for messages, sent only with deliveryMode poll
+  pollIntervalSeconds?: number
+  // Minutes between two checks without the always-on service, with it
+  periodicJobMinutes?: number
   // The phone's last SIM report, replaced whole on every heartbeat.
   simInfo?: {
     lastUpdated?: string

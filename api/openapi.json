@@ -2270,6 +2270,31 @@
             "type": "string",
             "description": "Last heartbeat. A device silent for long is likely offline and sends will queue."
           },
+          "deliveryMode": {
+            "type": "string",
+            "enum": [
+              "push",
+              "poll",
+              "none"
+            ],
+            "description": "How messages reach this device. push: textbee pushes each message to the device. poll: the device has no push connection, so it asks textbee for its messages, and sending can take longer. none: the device has no push connection and cannot ask, so sends to it fail. Update the textbee app on the device and open it to fix that.",
+            "example": "push"
+          },
+          "latestAppVersionCode": {
+            "type": "number",
+            "description": "Version code of the latest textbee app for this device. Returned by the device list only, for a device with deliveryMode poll.",
+            "example": 27
+          },
+          "pollIntervalSeconds": {
+            "type": "integer",
+            "description": "Seconds between two checks for messages of an app that runs its always-on service. Returned by the device list only, for a device with deliveryMode poll.",
+            "example": 60
+          },
+          "periodicJobMinutes": {
+            "type": "integer",
+            "description": "Minutes between two checks for messages of an app that does not run its always-on service. Returned by the device list only, for a device with deliveryMode poll.",
+            "example": 30
+          },
           "offlineAlertsEnabled": {
             "type": "boolean",
             "description": "Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts."
@@ -2836,7 +2861,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "Failure code. UNKNOWN when none was reported. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED, or CARRIER_ and the carrier status in hex (for example CARRIER_0x41) when the carrier reported that it could not deliver the SMS. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED or SEND_TIMEOUT.",
+            "description": "Failure code. UNKNOWN when none was reported. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED, or CARRIER_ and the carrier status in hex (for example CARRIER_0x41) when the carrier reported that it could not deliver the SMS. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED, SEND_TIMEOUT, PUSH_UNAVAILABLE or NO_STATUS_REPORT.",
             "example": "PERMISSION_DENIED"
           },
           "name": {
@@ -3018,7 +3043,7 @@
           },
           "errorCode": {
             "type": "string",
-            "description": "Code of the current failure, from the phone, the push service or the server. Present only while status is failed. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED or SEND_TIMEOUT.",
+            "description": "Code of the current failure, from the phone, the push service or the server. Present only while status is failed. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED, SEND_TIMEOUT, PUSH_UNAVAILABLE or NO_STATUS_REPORT.",
             "example": "PERMISSION_DENIED"
           },
           "errorName": {
@@ -3249,7 +3274,7 @@
           },
           "errorCode": {
             "type": "string",
-            "description": "Code of the current failure, from the phone, the push service or the server. Present only while status is failed. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED or SEND_TIMEOUT.",
+            "description": "Code of the current failure, from the phone, the push service or the server. Present only while status is failed. From the phone: an Android SmsManager result code as a string, PERMISSION_DENIED, SIM_SLOT_EMPTY, SENDING_EXCEPTION, MESSAGE_TOO_LARGE or SEND_INTERRUPTED. From the push service: a code that starts with FCM_. From the server: DISPATCH_FAILED, SEND_TIMEOUT, PUSH_UNAVAILABLE or NO_STATUS_REPORT.",
             "example": "PERMISSION_DENIED"
           },
           "errorName": {

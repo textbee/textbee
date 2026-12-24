@@ -1,5 +1,15 @@
 import { randomUUID } from 'crypto'
-import { RECOVERY_MIN_VERSION_CODE, deviceConfigFor } from './device-config'
+import {
+  DeliveryDevice,
+  RECOVERY_MIN_VERSION_CODE,
+  deliveryMode,
+  deviceIsPullCapable,
+  deviceVersionCode,
+} from './delivery-mode'
+import { deviceConfigFor } from './device-config'
+import { PARKED, UNPARK_RUN, UNSENT } from './bulk-jobs/bulk-sms-state'
+
+export { deviceIsPullCapable, deviceVersionCode }
 
 // Who may hand a message to the phone, and when. A queue run takes its rows
 // before it pushes, so a run that repeats pushes nothing. A row whose push was
@@ -36,31 +46,14 @@ export function newRunToken(): string {
   return randomUUID()
 }
 
-type OwnershipDevice = {
-  appVersionCode?: number
-  appVersionInfo?: { versionCode?: number }
+type OwnershipDevice = DeliveryDevice & {
   lastHeartbeat?: Date
   pushInstallId?: string
-  pullInfo?: { pullCapable?: boolean } | null
-  configOverrides?: Record<string, unknown> | null
-}
-
-export function deviceVersionCode(device: OwnershipDevice | null | undefined): number {
-  return device?.appVersionInfo?.versionCode ?? device?.appVersionCode ?? 0
 }
 
 function heartbeatIsFresh(device: OwnershipDevice | null | undefined, now: Date): boolean {
   const last = device?.lastHeartbeat ? new Date(device.lastHeartbeat).getTime() : NaN
   return Number.isFinite(last) && now.getTime() - last < FRESH_HEARTBEAT_MS
-}
-
-// The app says in its heartbeat that it can use the claim endpoint. The
-// build check keeps out a phone that went back to a build without send memory.
-export function deviceIsPullCapable(device: OwnershipDevice | null | undefined): boolean {
-  return (
-    device?.pullInfo?.pullCapable === true &&
-    deviceVersionCode(device) >= RECOVERY_MIN_VERSION_CODE
-  )
 }
 
 // The device can come and get a message whose push did not arrive
@@ -90,6 +83,73 @@ export function deviceUsesPull(
     deviceIsPullCapable(device) &&
     heartbeatIsFresh(device, now) &&
     deviceConfigFor(device as any).pullEnabled
+  )
+}
+
+// metadata.transport of a message that waits for a claim, or that a claim took
+export const PULL_TRANSPORT = 'pull'
+
+// The device mark goes before the rows, and is kept this long after it, so a
+// check that finds no rows cannot clear it while a run still writes them
+export const LEFT_MARK_GRACE_MS = 10 * 60 * 1000
+
+// In poll mode only the install that connected the device gets its messages.
+// While none is known, the first one that asks does.
+export function ownsClaims(
+  device: { ownerInstallId?: string | null; pushInstallId?: string | null } | null | undefined,
+  installId: string,
+): boolean {
+  const owners = [device?.ownerInstallId, device?.pushInstallId].filter(Boolean)
+  return owners.length === 0 || owners.includes(installId)
+}
+
+// Leaves messages for a device in poll mode to its next claim, with no push.
+// Only rows no push and no claim has, and each row once, so a run that
+// repeats changes nothing. The build is written again: a row queued before an
+// app update was never handed out, so the new build can take it. The due time
+// starts the claim window of a message scheduled long ago.
+export function leaveForClaim(
+  smsIds: unknown[],
+  device: OwnershipDevice,
+  now: Date,
+): {
+  mark: Record<string, any>
+  filter: Record<string, any>
+  update: Record<string, any>
+} {
+  return {
+    // For the device; written before the rows
+    mark: { $set: { messagesLeftAt: now } },
+    filter: {
+      _id: { $in: smsIds },
+      ...UNSENT,
+      'metadata.claimableAt': { $exists: false },
+    },
+    update: {
+      $set: {
+        // Also for a row the status sweep gave up on before its turn came
+        status: 'pending',
+        'metadata.claimableAt': now,
+        'metadata.transport': PULL_TRANSPORT,
+        'metadata.appVersionCode': deviceVersionCode(device),
+        dispatchDueAt: now,
+      },
+      $unset: { [PARKED]: 1, [UNPARK_RUN]: 1, errorMessage: 1 },
+    },
+  }
+}
+
+// Nothing can bring a message to this device: it has no push token, and its app
+// does not ask in any way
+export function deviceIsUnreachable(
+  device: OwnershipDevice | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  return (
+    !!device &&
+    deliveryMode(device) === 'none' &&
+    // Without push ownership a rejected push is not kept for the app to ask for
+    !(pushOwnershipEnabled() && deviceCanClaim(device, now))
   )
 }
 
@@ -123,6 +183,12 @@ export function claimLeaseMs(limit: number, sendDelaySeconds: number): number {
 export function claimRetryAfterSeconds(): number {
   const parsed = Number.parseInt(process.env.CLAIM_RETRY_AFTER_SECONDS ?? '', 10)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
+// Not cut like an install id: two long ids must not become one
+export function cleanClaimId(value: unknown): string | undefined {
+  const id = typeof value === 'string' ? value.trim() : ''
+  return id && id.length <= 64 ? id : undefined
 }
 
 export function cleanInstallId(value: unknown): string {
