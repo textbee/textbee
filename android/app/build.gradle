@@ -98,6 +98,16 @@ android {
         }
     }
 
+    // The push and crash report code of both channels. AGP compiles Kotlin only from the kotlin set.
+    sourceSets {
+        direct {
+            kotlin.directories.add('src/google/java')
+        }
+        store {
+            kotlin.directories.add('src/google/java')
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
