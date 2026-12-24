@@ -68,6 +68,7 @@ import {
   APP_VERSION_HISTORY_PROJECTION,
   AppVersionHistoryChange,
   appVersionHistoryChange,
+  callerUpdatedByStore,
   cleanAppInstallReport,
 } from './app-version-history'
 import { SimPayload, resolveSimRequest } from './sim-request'
@@ -290,6 +291,7 @@ const PUSH_OWNER_FIELDS = [
 
 // The heartbeat fields that say which build the device runs
 const APP_VERSION_FIELDS = [
+  'appPackage',
   'appVersionCode',
   'appVersionName',
   'appVersionInfo.versionCode',
@@ -3515,6 +3517,7 @@ export class GatewayService {
   ) {
     const device = await this.deviceModel.findById(deviceId, {
       ...REPLACED_INSTALL_PROJECTION,
+      ...APP_VERSION_HISTORY_PROJECTION,
       '+ownerInstallId': 1,
       '+lastClaimId': 1,
     })
@@ -3547,7 +3550,15 @@ export class GatewayService {
       )
     }
     const claimId = cleanClaimId(input?.claimId)
-    const config = deviceConfigFor(device)
+    const config = deviceConfigFor(
+      device,
+      new Date(),
+      callerUpdatedByStore(
+        phone.appPackage,
+        undefined,
+        ownsClaims(device, installId) ? device.appVersionHistory : undefined,
+      ),
+    )
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     // The last claim got no reply, so the app asks for the same messages again
     const repeats = !!claimId && claimId === device.lastClaimId
@@ -4357,9 +4368,17 @@ export class GatewayService {
 
     // Fetch updated device to get current name
     const updatedDevice = await this.deviceModel.findById(deviceId)
-    const ownConfig = deviceConfigFor(updatedDevice, now)
     // Without push only the owner is told to ask often, and what waits for it
     const owns = ownsClaims(device, installId)
+    const ownConfig = deviceConfigFor(
+      updatedDevice,
+      now,
+      callerUpdatedByStore(
+        phone.appPackage,
+        cleanAppInstallReport(input, now).installerPackage,
+        owns ? device.appVersionHistory : undefined,
+      ),
+    )
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'
     const config = notServed ? refusedConfig(ownConfig) : ownConfig
     const skipped = shouldSkipFcmSend(device.user, deviceId)

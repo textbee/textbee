@@ -2127,11 +2127,15 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
       {
+        "+appVersionKey": 1,
         "+lastClaimId": 1,
         "+ownerInstallId": 1,
         "+replacedInstallAt": 1,
         "+replacingInstallId": 1,
         "+replacingInstallReceivesAt": 1,
+        "appVersionHistory": {
+          "$slice": -2,
+        },
       },
     ],
     [
@@ -4537,11 +4541,15 @@ exports[`full trace of older app builds with a hand-made key messages claim of a
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
       {
+        "+appVersionKey": 1,
         "+lastClaimId": 1,
         "+ownerInstallId": 1,
         "+replacedInstallAt": 1,
         "+replacingInstallId": 1,
         "+replacingInstallReceivesAt": 1,
+        "appVersionHistory": {
+          "$slice": -2,
+        },
       },
     ],
   ],

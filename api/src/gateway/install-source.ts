@@ -17,6 +17,32 @@ const OTHER_STORES = new Set([
   'com.aurora.store',
 ])
 
+// Android's own installer, which opens a downloaded file. Phone makers ship it
+// under their own prefix. An empty or unknown name proves nothing.
+const FILE_INSTALLER = /(^|\.)packageinstaller$/
+
+function envPackages(key: string): string[] {
+  return (process.env[key] ?? '')
+    .replace(/["']/g, '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
+}
+
+// Whether a store updates this app package. Such an app never gets a link to
+// the website download, see STORE_ONLY_PACKAGES in .env.example.
+export function updatedByStore(
+  appPackage: string | null | undefined,
+  installerPackage: string | null | undefined,
+): boolean {
+  if (!appPackage) return false
+  if (envPackages('STORE_ONLY_PACKAGES').includes(appPackage)) return true
+  return (
+    envPackages('STORE_AND_WEBSITE_PACKAGES').includes(appPackage) &&
+    !FILE_INSTALLER.test(installerPackage ?? '')
+  )
+}
+
 // undefined means the build does not report an installer; any other unlisted name is an APK install
 export function installSourceFor(installerPackage: string | undefined): InstallSource {
   if (installerPackage === undefined) return 'unknown'

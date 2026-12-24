@@ -1,7 +1,7 @@
 // App version history of a device: each app version it ran and how that version was installed.
 
 import { deviceFacts } from './device-config'
-import { InstallSource, installSourceFor } from './install-source'
+import { InstallSource, installSourceFor, updatedByStore } from './install-source'
 
 export const MAX_APP_VERSION_HISTORY = 100
 export const APP_VERSION_FLAP_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -145,6 +145,23 @@ function entryKey(entry: Partial<AppVersionHistoryEntry>): string {
 
 function packageOf(entry: { appPackage?: string | null } | undefined): string {
   return entry?.appPackage || ORIGINAL_APP_PACKAGE
+}
+
+/**
+ * Whether a store updates the app that makes a call. Without a reported
+ * installer the newest entry of the same package answers: the newest entry of
+ * all can be another app's. Pass no history for an install that does not own
+ * the device, because the entries are not about it.
+ * Accepted gap: a store copy that is back within a day of a file install of the
+ * same version adds no entry, so the file installer answers until that day ends.
+ */
+export function callerUpdatedByStore(
+  appPackage: string | undefined,
+  reportedInstaller: string | undefined,
+  history: AppVersionHistoryDevice['appVersionHistory'],
+): boolean {
+  const stored = history?.findLast((entry) => packageOf(entry) === packageOf({ appPackage }))
+  return updatedByStore(appPackage, reportedInstaller ?? stored?.installerPackage)
 }
 
 // The key holds no package, so an entry of another app can leave it the same.
