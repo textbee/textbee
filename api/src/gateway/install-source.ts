@@ -17,6 +17,9 @@ const OTHER_STORES = new Set([
   'com.aurora.store',
 ])
 
+// The package of entries and app builds that name none
+export const ORIGINAL_APP_PACKAGE = 'com.vernu.sms'
+
 // Android's own installer, which opens a downloaded file. Phone makers ship it
 // under their own prefix. An empty or unknown name proves nothing.
 const FILE_INSTALLER = /(^|\.)packageinstaller$/
@@ -29,16 +32,18 @@ function envPackages(key: string): string[] {
     .filter(Boolean)
 }
 
-// Whether a store updates this app package. Such an app never gets a link to
-// the website download, see STORE_ONLY_PACKAGES in .env.example.
+// Whether a store updates the app that makes a call. Such an app never gets a
+// link to the website download, see STORE_ONLY_PACKAGES in .env.example. For a
+// package that the website offers too, only a call that reports an install from
+// a file gets the link, so a claim, which reports no installer, never does.
 export function updatedByStore(
   appPackage: string | null | undefined,
   installerPackage: string | null | undefined,
 ): boolean {
-  if (!appPackage) return false
-  if (envPackages('STORE_ONLY_PACKAGES').includes(appPackage)) return true
+  const name = appPackage || ORIGINAL_APP_PACKAGE
+  if (envPackages('STORE_ONLY_PACKAGES').includes(name)) return true
   return (
-    envPackages('STORE_AND_WEBSITE_PACKAGES').includes(appPackage) &&
+    envPackages('STORE_AND_WEBSITE_PACKAGES').includes(name) &&
     !FILE_INSTALLER.test(installerPackage ?? '')
   )
 }

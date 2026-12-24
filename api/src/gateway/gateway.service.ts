@@ -53,7 +53,7 @@ import { SmsQueueService, jobsKeptAfter } from './queue/sms-queue.service'
 import { PartiallySentError } from './partially-sent.error'
 import { escapeRegExp } from '../common/escape-regexp'
 import { normalizeOsFields } from './os-version'
-import { InstallSource, installSourceFor } from './install-source'
+import { InstallSource, installSourceFor, updatedByStore } from './install-source'
 import { assertValidRecipients } from './recipients'
 import { encodeCursor } from './cursor'
 import {
@@ -68,7 +68,6 @@ import {
   APP_VERSION_HISTORY_PROJECTION,
   AppVersionHistoryChange,
   appVersionHistoryChange,
-  callerUpdatedByStore,
   cleanAppInstallReport,
 } from './app-version-history'
 import { SimPayload, resolveSimRequest } from './sim-request'
@@ -3517,7 +3516,6 @@ export class GatewayService {
   ) {
     const device = await this.deviceModel.findById(deviceId, {
       ...REPLACED_INSTALL_PROJECTION,
-      ...APP_VERSION_HISTORY_PROJECTION,
       '+ownerInstallId': 1,
       '+lastClaimId': 1,
     })
@@ -3553,11 +3551,7 @@ export class GatewayService {
     const config = deviceConfigFor(
       device,
       new Date(),
-      callerUpdatedByStore(
-        phone.appPackage,
-        undefined,
-        ownsClaims(device, installId) ? device.appVersionHistory : undefined,
-      ),
+      updatedByStore(phone.appPackage, undefined),
     )
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     // The last claim got no reply, so the app asks for the same messages again
@@ -4368,17 +4362,16 @@ export class GatewayService {
 
     // Fetch updated device to get current name
     const updatedDevice = await this.deviceModel.findById(deviceId)
-    // Without push only the owner is told to ask often, and what waits for it
-    const owns = ownsClaims(device, installId)
     const ownConfig = deviceConfigFor(
       updatedDevice,
       now,
-      callerUpdatedByStore(
+      updatedByStore(
         phone.appPackage,
         cleanAppInstallReport(input, now).installerPackage,
-        owns ? device.appVersionHistory : undefined,
       ),
     )
+    // Without push only the owner is told to ask often, and what waits for it
+    const owns = ownsClaims(device, installId)
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'
     const config = notServed ? refusedConfig(ownConfig) : ownConfig
     const skipped = shouldSkipFcmSend(device.user, deviceId)

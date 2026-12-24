@@ -2,7 +2,6 @@ import {
   APP_VERSION_FLAP_WINDOW_MS,
   MAX_APP_VERSION_HISTORY,
   appVersionHistoryChange,
-  callerUpdatedByStore,
   cleanAppInstallReport,
 } from './app-version-history'
 
@@ -816,70 +815,5 @@ describe('appVersionHistoryChange', () => {
       )
       expect(change.kind).toBe('append')
     })
-  })
-})
-
-describe('callerUpdatedByStore', () => {
-  const FILE = 'com.google.android.packageinstaller'
-  const from = (appPackage: string | undefined, installerPackage: string) => ({
-    ...entry(27, '2.12.0', createdLongAgo),
-    appPackage,
-    installerPackage,
-  })
-
-  const originalEnv = { ...process.env }
-
-  beforeEach(() => {
-    process.env.STORE_AND_WEBSITE_PACKAGES = 'com.example.both'
-  })
-
-  afterEach(() => {
-    process.env = { ...originalEnv }
-  })
-
-  it('uses the reported installer before a stored one', () => {
-    const history = [from('com.example.both', PLAY)]
-    expect(callerUpdatedByStore('com.example.both', FILE, history)).toBe(false)
-    expect(callerUpdatedByStore('com.example.both', PLAY, [from('com.example.both', FILE)])).toBe(true)
-  })
-
-  it('uses the newest stored installer of the same package', () => {
-    const history = [from('com.example.both', PLAY), from('com.example.both', FILE), from(undefined, PLAY)]
-    expect(callerUpdatedByStore('com.example.both', undefined, history)).toBe(false)
-    expect(callerUpdatedByStore('com.example.both', undefined, [from(undefined, FILE)])).toBe(true)
-    expect(callerUpdatedByStore('com.example.both', undefined, undefined)).toBe(true)
-  })
-
-  it.each(['STORE_ONLY_PACKAGES', 'STORE_AND_WEBSITE_PACKAGES'])(
-    'counts an app without a package name as the original one in %s',
-    (list) => {
-      process.env[list] = 'com.vernu.sms'
-      for (const appPackage of [undefined, '', 'com.vernu.sms']) {
-        expect(callerUpdatedByStore(appPackage, PLAY, undefined)).toBe(true)
-        expect(callerUpdatedByStore(appPackage, undefined, [from(undefined, PLAY)])).toBe(true)
-        expect(callerUpdatedByStore(appPackage, FILE, undefined)).toBe(list === 'STORE_ONLY_PACKAGES')
-      }
-    },
-  )
-
-  it('needs a day after a store install before a stored file install counts', () => {
-    const now = new Date()
-    const history = (hoursAgo: number, ...installers: string[]) =>
-      installers.map((installer) => ({
-        ...from('com.example.both', installer),
-        firstSeenAt: new Date(now.getTime() - hoursAgo * 60 * 60 * 1000),
-      }))
-    const answer = (entries: ReturnType<typeof history>, reported?: string) =>
-      callerUpdatedByStore('com.example.both', reported, entries, now)
-    expect(answer(history(23, PLAY, FILE))).toBe(true)
-    expect(answer(history(23, PLAY, FILE), FILE)).toBe(false)
-    expect(answer(history(25, PLAY, FILE))).toBe(false)
-    expect(answer(history(23, FILE, FILE))).toBe(false)
-    expect(answer(history(25, FILE, PLAY))).toBe(true)
-  })
-
-  it('is false for the original package, named or not', () => {
-    for (const appPackage of [undefined, 'com.vernu.sms'])
-      expect(callerUpdatedByStore(appPackage, PLAY, [from('com.example.both', PLAY)])).toBe(false)
   })
 })

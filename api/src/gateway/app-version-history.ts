@@ -1,7 +1,7 @@
 // App version history of a device: each app version it ran and how that version was installed.
 
 import { deviceFacts } from './device-config'
-import { InstallSource, installSourceFor, updatedByStore } from './install-source'
+import { InstallSource, ORIGINAL_APP_PACKAGE, installSourceFor } from './install-source'
 
 export const MAX_APP_VERSION_HISTORY = 100
 export const APP_VERSION_FLAP_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -16,9 +16,6 @@ const PACKAGE_NAME_PATTERN = /^(?:[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)?$/
 const MAX_VERSION_NAME_LENGTH = 255
 const MIN_UPDATE_TIME_MS = Date.UTC(2008, 0, 1)
 const MAX_UPDATE_TIME_DRIFT_MS = 24 * 60 * 60 * 1000
-
-// The package of entries and app builds that name none
-const ORIGINAL_APP_PACKAGE = 'com.vernu.sms'
 
 // The newest entries a device load needs for the rules below
 export const APP_VERSION_HISTORY_PROJECTION = {
@@ -145,29 +142,6 @@ function entryKey(entry: Partial<AppVersionHistoryEntry>): string {
 
 function packageOf(entry: { appPackage?: string | null } | undefined): string {
   return entry?.appPackage || ORIGINAL_APP_PACKAGE
-}
-
-/**
- * Whether a store updates the app that makes a call. Without a reported
- * installer, as in a claim, the entries of the same package answer: the newest
- * entry of all can be another app's. Pass no history for an install that does
- * not own the device, because the entries are not about it.
- * A copy that is back within a day of another install adds no entry, so for that
- * day one store entry is enough for no link. After it the next heartbeat adds the
- * entry. A heartbeat reports the installer, so it always gives the right answer.
- */
-export function callerUpdatedByStore(
-  appPackage: string | undefined,
-  reportedInstaller: string | undefined,
-  history: AppVersionHistoryDevice['appVersionHistory'],
-  now: Date = new Date(),
-): boolean {
-  const name = packageOf({ appPackage })
-  const own = (history ?? []).filter((entry) => packageOf(entry) === name)
-  const newest = own.at(-1)
-  if (reportedInstaller !== undefined || !newest) return updatedByStore(name, reportedInstaller)
-  const recent = isWithin(newest.firstSeenAt, now, APP_VERSION_FLAP_WINDOW_MS)
-  return (recent ? own : [newest]).some((entry) => updatedByStore(name, entry.installerPackage))
 }
 
 // The key holds no package, so an entry of another app can leave it the same.

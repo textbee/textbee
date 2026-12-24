@@ -76,6 +76,17 @@ describe('updatedByStore', () => {
     expect(updatedByStore('com.example.both', installer)).toBe(false)
   })
 
+  it.each(['STORE_ONLY_PACKAGES', 'STORE_AND_WEBSITE_PACKAGES'])(
+    'counts an app without a package name as the original one in %s',
+    (list) => {
+      process.env[list] = 'com.vernu.sms'
+      for (const appPackage of [undefined, '', 'com.vernu.sms']) {
+        expect(updatedByStore(appPackage, 'com.android.vending')).toBe(true)
+        expect(updatedByStore(appPackage, FILE)).toBe(list === 'STORE_ONLY_PACKAGES')
+      }
+    },
+  )
+
   // Only a file installer proves that no store updates the app
   it.each([undefined, null, '', 'com.android.vending', 'com.android.shell', 'com.example.store'])(
     'is true for that package with the installer %p',

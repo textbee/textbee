@@ -1713,45 +1713,20 @@ describe('devices without push', () => {
       },
     )
 
-    it('does not use the installer of the owner for another install of the same package', async () => {
-      const owner = { ...website, appPackage: 'com.example.both' }
-      device.appPackage = owner.appPackage
-      device.appVersionHistory = [entry(owner.appPackage, FILE, 48)]
-      expect(links(await claimAs(owner))).toBe(1)
-      expect(links(await claimAs(store))).toBe(0)
-      expect(links(await beat(store))).toBe(0)
-    })
-
-    it('does not go to a store app that is back within a day', async () => {
-      device.ownerInstallId = store.installId
-      device.appVersionHistory = [
-        entry(store.appPackage, PLAY, 48),
-        entry(website.appPackage, FILE, 1),
-      ]
-      expect(links(await beat(store, PLAY))).toBe(0)
-      // The short switch leaves the stored installer as it was
-      expect(device).toMatchObject({
-        appPackage: store.appPackage,
-        installerPackage: FILE,
-        appVersionFlapCount: 1,
-      })
-      expect(links(await claimAs(store))).toBe(0)
-      expect(links(await beat(store))).toBe(0)
-    })
-
-    it('does not come back with a claim after a short switch of the installer', async () => {
-      device.ownerInstallId = store.installId
+    // A claim reports no installer, and the stored one can be out of date
+    it('goes to a copy from a file with its heartbeat, and to no copy with a claim', async () => {
       Object.assign(device, {
+        ownerInstallId: store.installId,
         appPackage: store.appPackage,
         appVersionHistory: [
-          entry(store.appPackage, PLAY, 48),
+          entry(store.appPackage, FILE, 2),
           entry(store.appPackage, FILE, 1),
         ],
       })
-      expect(links(await beat(store, PLAY))).toBe(0)
-      // The stored entries stay as they were
-      expect(device.appVersionHistory).toHaveLength(2)
+      expect(links(await beat(store, FILE))).toBe(1)
       expect(links(await claimAs(store))).toBe(0)
+      expect(links(await beat(store, PLAY))).toBe(0)
+      expect(links(await beat(store))).toBe(0)
     })
 
     it.each([
@@ -1759,8 +1734,6 @@ describe('devices without push', () => {
       ['STORE_AND_WEBSITE_PACKAGES', PLAY],
     ])('does not go to a listed original app that names no package, %s', async (list, installer) => {
       process.env[list] = website.appPackage
-      device.appVersionHistory = [entry(website.appPackage, installer, 48)]
-      device.appVersionKey = `27|2.12.0|${installer}`
       const unnamed = { installId: INSTALL }
       expect(links(await beat(unnamed, installer))).toBe(0)
       expect(links(await claimAs(unnamed))).toBe(0)
