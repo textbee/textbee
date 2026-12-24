@@ -3,7 +3,7 @@
 let off = false
 
 export const PUSH_OFF_WARNING =
-  'Push is off because the FIREBASE_* values are empty. Devices ask the server for their messages, about every minute.'
+  'Push is off because the FIREBASE_* values are empty. Devices ask the server for their messages.'
 
 export function pushIsOff(): boolean {
   return off

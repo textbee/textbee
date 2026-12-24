@@ -491,7 +491,7 @@ La guía completa, con cada variable de entorno explicada, está en [textbee.dev
 
 - Un servidor con Docker, o con Node.js 24.15 o superior, `pnpm`, `pm2`, MongoDB y Redis
 - Un dominio con HTTPS. El teléfono y tu código acceden a la API por internet
-- Un proyecto de [Firebase](https://firebase.google.com) con Cloud Messaging habilitado: un `google-services.json` para compilar la app de Android y una clave de cuenta de servicio para la API. La clave es opcional. Sin ella, cada dispositivo pide sus mensajes a la API más o menos cada minuto y necesita la versión 2.12.0 o posterior de la app
+- Un proyecto de [Firebase](https://firebase.google.com) con Cloud Messaging habilitado: un `google-services.json` para compilar la app de Android y una clave de cuenta de servicio para la API. La clave es opcional. Sin ella, cada dispositivo pide sus mensajes a la API y necesita la versión 2.12.0 o posterior de la app. La versión `direct` de los pasos de abajo los pide más o menos cada minuto mientras su Sticky Notification esté activada. Sin Sticky Notification, un dispositivo los pide más o menos cada 30 minutos
 - Una cuenta SMTP para los correos de verificación y los avisos
 - Android Studio o el SDK de Android para compilar la app
 

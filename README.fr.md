@@ -492,7 +492,7 @@ Le guide complet, avec l’explication de chaque variable d’environnement, est
 
 - Un serveur avec Docker, ou avec Node.js 24.15 ou une version ultérieure, `pnpm`, `pm2`, MongoDB et Redis
 - Un domaine en HTTPS. Le téléphone et votre code joignent l’API par Internet
-- Un projet [Firebase](https://firebase.google.com) avec Cloud Messaging activé : un fichier `google-services.json` pour compiler l’app Android et une clé de compte de service pour l’API. La clé est facultative. Sans elle, chaque appareil demande ses messages à l’API environ toutes les minutes et a besoin de la version 2.12.0 de l’app ou d’une version plus récente
+- Un projet [Firebase](https://firebase.google.com) avec Cloud Messaging activé : un fichier `google-services.json` pour compiler l’app Android et une clé de compte de service pour l’API. La clé est facultative. Sans elle, chaque appareil demande ses messages à l’API et a besoin de la version 2.12.0 de l’app ou d’une version plus récente. La version `direct` des étapes ci-dessous les demande environ toutes les minutes tant que sa Sticky Notification est activée. Sans Sticky Notification, un appareil les demande environ toutes les 30 minutes
 - Un compte SMTP pour les e-mails de vérification et les avis
 - Android Studio ou le SDK Android pour compiler l’app
 

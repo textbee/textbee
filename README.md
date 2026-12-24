@@ -489,7 +489,7 @@ The complete guide, with every environment variable explained, is at [textbee.de
 
 - A server with Docker, or with Node.js 24.15 or newer, `pnpm`, `pm2`, MongoDB, and Redis
 - A domain with HTTPS. The phone and your code reach the API over the internet
-- A [Firebase](https://firebase.google.com) project with Cloud Messaging enabled: a `google-services.json` to build the Android app, and a service account key for the API. The key is optional. Without it, each device asks the API for its messages about every minute, and needs app version 2.12.0 or newer
+- A [Firebase](https://firebase.google.com) project with Cloud Messaging enabled: a `google-services.json` to build the Android app, and a service account key for the API. The key is optional. Without it, each device asks the API for its messages and needs app version 2.12.0 or newer. The `direct` build from the steps below asks about every minute while its Sticky Notification is on. Without Sticky Notification, a device asks about every 30 minutes
 - An SMTP account for verification emails and notices
 - Android Studio or the Android SDK to build the app
 

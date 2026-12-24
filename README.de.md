@@ -491,7 +491,7 @@ Die vollständige Anleitung, mit einer Erklärung jeder Umgebungsvariable, finde
 
 - Einen Server mit Docker oder mit Node.js 24.15 oder neuer, `pnpm`, `pm2`, MongoDB und Redis
 - Eine Domain mit HTTPS. Das Smartphone und Ihr Code erreichen die API über das Internet
-- Ein [Firebase](https://firebase.google.com)-Projekt mit aktiviertem Cloud Messaging: eine `google-services.json`, um die Android-App zu bauen, und einen Dienstkonto-Schlüssel für die API. Der Schlüssel ist optional. Ohne ihn fragt jedes Gerät die API etwa jede Minute nach seinen Nachrichten und braucht die App-Version 2.12.0 oder neuer
+- Ein [Firebase](https://firebase.google.com)-Projekt mit aktiviertem Cloud Messaging: eine `google-services.json`, um die Android-App zu bauen, und einen Dienstkonto-Schlüssel für die API. Der Schlüssel ist optional. Ohne ihn fragt jedes Gerät die API nach seinen Nachrichten und braucht die App-Version 2.12.0 oder neuer. Der `direct`-Build aus den Schritten unten fragt etwa jede Minute, solange seine Sticky Notification eingeschaltet ist. Ohne Sticky Notification fragt ein Gerät etwa alle 30 Minuten
 - Ein SMTP-Konto für Bestätigungs-E-Mails und Hinweise
 - Android Studio oder das Android SDK, um die App zu bauen
 

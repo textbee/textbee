@@ -492,7 +492,7 @@ Pełny przewodnik, z opisem każdej zmiennej środowiskowej, jest na stronie [te
 
 - Serwer z Dockerem albo z Node.js 24.15 lub nowszym, `pnpm`, `pm2`, MongoDB i Redis
 - Domena z HTTPS. Telefon i Twój kod łączą się z API przez internet
-- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: plik `google-services.json` do zbudowania aplikacji na Androida i klucz konta usługi dla API. Klucz jest opcjonalny. Bez niego każde urządzenie mniej więcej co minutę pyta API o swoje wiadomości i wymaga aplikacji w wersji 2.12.0 lub nowszej
+- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: plik `google-services.json` do zbudowania aplikacji na Androida i klucz konta usługi dla API. Klucz jest opcjonalny. Bez niego każde urządzenie pyta API o swoje wiadomości i wymaga aplikacji w wersji 2.12.0 lub nowszej. Wersja `direct` z kroków poniżej pyta mniej więcej co minutę, gdy jej Sticky Notification jest włączone. Bez Sticky Notification urządzenie pyta mniej więcej co 30 minut
 - Konto SMTP do e-maili weryfikacyjnych i powiadomień
 - Android Studio lub Android SDK do zbudowania aplikacji
 

@@ -491,7 +491,7 @@ textbee 可以完全自托管。你需要运行 API、Web 仪表盘、MongoDB �
 
 - 一台装有 Docker 的服务器，或者装有 Node.js 24.15 或更高版本、`pnpm`、`pm2`、MongoDB 和 Redis 的服务器
 - 一个启用 HTTPS 的域名。手机和你的代码通过互联网访问 API
-- 一个启用了 Cloud Messaging 的 [Firebase](https://firebase.google.com) 项目：构建 Android 应用需要 `google-services.json`，API 需要服务账号密钥。密钥是可选的。没有密钥时，每台设备大约每分钟向 API 查询一次自己的消息，并且需要 2.12.0 或更高版本的应用
+- 一个启用了 Cloud Messaging 的 [Firebase](https://firebase.google.com) 项目：构建 Android 应用需要 `google-services.json`，API 需要服务账号密钥。密钥是可选的。没有密钥时，每台设备向 API 查询自己的消息，并且需要 2.12.0 或更高版本的应用。按下面步骤构建的 `direct` 版本在 Sticky Notification 开启时大约每分钟查询一次。没有 Sticky Notification 时，设备大约每 30 分钟查询一次
 - 一个 SMTP 账号，用于验证邮件和通知
 - Android Studio 或 Android SDK，用于构建应用
 
