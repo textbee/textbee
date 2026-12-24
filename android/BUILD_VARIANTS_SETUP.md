@@ -53,17 +53,20 @@ A second flavor dimension, `channel`, sets what the build includes. Variant name
 |---------|------------------|
 | `direct` (default) | Update check, website links, sticky notification service, QR scanner |
 | `store` | None of these. Settings has an email support link. Limit errors show fixed texts. |
+| `foss` | Website links, sticky notification service, QR scanner. No Google or Firebase code, no crash reports, no update check. |
 
-Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. Each file has the same API in both channels, so `app/src/main/` compiles with either.
+The `foss` channel exists only when you pass `-PtextbeeFoss`. See [Build the foss channel](#build-the-foss-channel).
+
+Code that differs per channel lives in `app/src/direct/`, `app/src/store/` and `app/src/foss/`. Each file has the same API in every channel, so `app/src/main/` compiles with each of them.
 
 Some code is shared by channels. `app/build.gradle` adds these folders to the channels that need them:
 
 | Folder | What it holds | Channels |
 |--------|---------------|----------|
 | `app/src/google/` | Push messages, crash reports, screen views. The only code that uses Google libraries. | `direct`, `store` |
-| `app/src/alwaysOn/` | Sticky notification service, checks for new messages, QR scanner | `direct` |
+| `app/src/alwaysOn/` | Sticky notification service, checks for new messages, QR scanner | `direct`, `foss` |
 
-Tests for one channel live in `app/src/testDirect/` and `app/src/testStore/`. Tests for `alwaysOn` live in `app/src/testAlwaysOn/`.
+Tests for one channel live in `app/src/testDirect/`, `app/src/testStore/` and `app/src/testFoss/`. Tests for `alwaysOn` live in `app/src/testAlwaysOn/`.
 
 ## Building the App
 
@@ -90,6 +93,24 @@ Tests for one channel live in `app/src/testDirect/` and `app/src/testStore/`. Te
 ./gradlew assembleProdDirectRelease assembleProdStoreRelease bundleProdStoreRelease
 ```
 
+### Build the foss channel:
+
+This build needs no `google-services.json`. It does not download Firebase, Google Play services or their Gradle plugins. The server must support phones without push: the app asks it for new messages, about every minute.
+
+```bash
+# Unit tests
+./gradlew -PtextbeeFoss testDevFossDebugUnitTest
+
+# Prod release
+./gradlew -PtextbeeFoss assembleProdFossRelease
+```
+
+- With `-PtextbeeFoss`, `foss` is the only channel. Without it, only `direct` and `store` exist. One command cannot build all three.
+- For Android Studio, add `textbeeFoss=true` to `~/.gradle/gradle.properties` and sync. Remove it to get the other channels back.
+- The prod package name is `com.vernu.sms.foss` unless you set another one. To use your own, pass `-PtextbeeFossApplicationId=com.example.sms`.
+- You can install it over a `direct` or `store` build with the same package name and key. The connection stays. Update the server first: an older server can use push for up to 6 more hours.
+- Without the release signing values below, the release APK is unsigned. Sign it with your own key before you install it.
+
 ### Release signing:
 Release builds are signed with the key named by these values:
 
@@ -102,7 +123,7 @@ Release builds are signed with the key named by these values:
 
 Set them as environment variables, or put them in `android/keystore.properties` (same keys, one `KEY=value` per line). That file is gitignored. Environment variables win over the file.
 
-When a value is missing, release packaging stops with an error that names the missing values. Debug builds, unit tests and lint do not need them.
+When a value is missing, release packaging stops with an error that names the missing values. The `foss` channel builds an unsigned APK instead. Debug builds, unit tests and lint do not need them.
 
 #### If you self-host
 

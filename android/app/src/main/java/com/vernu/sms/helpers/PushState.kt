@@ -43,10 +43,14 @@ object PushState {
 
     /** The server still sends by push, which cannot arrive any more. */
     fun lostPush(context: Context): Boolean =
-        delivery(context) == Delivery.PUSH && PushFacts.blocksPush(PushToken.playServicesStatus(context))
+        delivery(context) == Delivery.PUSH && blocked(PushToken.playServicesStatus(context))
 
-    /** The last setup had no push token, and none was reported since. */
-    fun noPush(context: Context): Boolean =
+    /** No push can arrive: this build has none, or Play services is missing or turned off. */
+    fun blocked(playServicesStatus: Int?): Boolean = !PushToken.AVAILABLE || PushFacts.blocksPush(playServicesStatus)
+
+    // A build without push can replace one that had a token, so the stored flag is not enough
+    /** The last setup had no push token, and none was reported since. Always true in a build without push. */
+    fun noPush(context: Context): Boolean = !PushToken.AVAILABLE ||
         SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_NO_PUSH_KEY, false)
 
     /** After a setup screen stored the connection, and before its first heartbeat. */
@@ -60,7 +64,7 @@ object PushState {
     // A heartbeat waits only a few seconds, so a slow answer changes nothing here
     fun heartbeatAnswered(context: Context, facts: PushFacts) {
         if (facts.token != null) clear(context)
-        else if (noPush(context) || PushFacts.blocksPush(facts.playServicesStatus)) save(context)
+        else if (noPush(context) || blocked(facts.playServicesStatus)) save(context)
     }
 
     /** The server has a push token of this phone. */

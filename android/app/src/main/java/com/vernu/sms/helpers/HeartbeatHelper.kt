@@ -128,7 +128,7 @@ object HeartbeatHelper {
                 heartbeatInput.receiveSMSEnabled ?: false,
                 heartbeatInput.smsSendDelaySeconds ?: AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS,
                 heartbeatInput.isIgnoringBatteryOptimizations,
-                PushFacts.blocksPush(push.playServicesStatus)
+                PushState.blocked(push.playServicesStatus)
             )
 
             // Pull delivery
@@ -228,7 +228,7 @@ object HeartbeatHelper {
             ),
             ignoringBatteryOptimizations,
             // Push went away or came back, so the server learns it when the user opens the app
-            PushFacts.blocksPush(PushToken.playServicesStatus(context))
+            PushState.blocked(PushToken.playServicesStatus(context))
         )
     }
 

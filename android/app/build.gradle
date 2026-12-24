@@ -2,9 +2,14 @@ import com.android.build.api.variant.ResValue
 
 plugins {
     id 'com.android.application'
-    id 'com.google.gms.google-services'
-    id 'com.google.firebase.crashlytics'
     id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// Set in the root build.gradle
+def fossBuild = rootProject.ext.fossBuild
+if (!fossBuild) {
+    apply plugin: 'com.google.gms.google-services'
+    apply plugin: 'com.google.firebase.crashlytics'
 }
 
 // Release signing reads environment variables first, then android/keystore.properties.
@@ -96,6 +101,13 @@ android {
         store {
             dimension "channel"
         }
+
+        // foss: no Google code and no update check. Always asks the server for messages.
+        if (fossBuild) {
+            foss {
+                dimension "channel"
+            }
+        }
     }
 
     // Folders that channels share: google has push and crash reports, alwaysOn has the sticky
@@ -110,6 +122,23 @@ android {
         }
         testDirect {
             kotlin.directories.add('src/testAlwaysOn/java')
+        }
+        if (fossBuild) {
+            foss {
+                kotlin.directories.add('src/alwaysOn/java')
+                res.directories.add('src/store/res')
+            }
+            testFoss {
+                kotlin.directories.add('src/testAlwaysOn/java')
+            }
+        }
+    }
+
+    // Leaves out the dependency list that only Google can read
+    if (fossBuild) {
+        dependenciesInfo {
+            includeInApk = false
+            includeInBundle = false
         }
     }
 
@@ -126,12 +155,18 @@ android {
     namespace = 'com.vernu.sms'
 }
 
+// A foss release without signing values is an unsigned APK, so anyone can build it and sign it
+if (fossBuild && !missingReleaseSigningKeys.isEmpty()) {
+    android.buildTypes.release.signingConfig = null
+}
+
 // The prod package name per channel, from the Gradle properties
-// textbeeDirectApplicationId and textbeeStoreApplicationId. Unset means
-// com.vernu.sms, so a build without them is the same as before. A property
-// that is set but empty is an error.
-def releasePackage = { String property ->
-    if (!project.hasProperty(property)) return 'com.vernu.sms'
+// textbeeDirectApplicationId, textbeeStoreApplicationId and
+// textbeeFossApplicationId. Unset means com.vernu.sms, so a build without them
+// is the same as before. foss has its own default, since another key can sign
+// it. A property that is set but empty is an error.
+def releasePackage = { String property, String unset = 'com.vernu.sms' ->
+    if (!project.hasProperty(property)) return unset
     def value = project.property(property)?.toString()?.trim() ?: ''
     if (value.isEmpty()) {
         throw new GradleException("${property} is set but empty. Give a package name or leave it out.")
@@ -144,9 +179,16 @@ def releasePackage = { String property ->
 def releasePackages = [
     direct: releasePackage('textbeeDirectApplicationId'),
     store : releasePackage('textbeeStoreApplicationId'),
+    foss  : releasePackage('textbeeFossApplicationId', 'com.vernu.sms.foss'),
 ]
 
 androidComponents {
+    if (fossBuild) {
+        beforeVariants(selector().all()) { builder ->
+            def channel = builder.productFlavors.find { it.first == 'channel' }?.second
+            if (channel != 'foss') builder.enable = false
+        }
+    }
     onVariants(selector().all()) { variant ->
         def flavors = variant.productFlavors.collectEntries { [(it.first): it.second] }
         if (flavors.environment == 'prod') {
@@ -156,8 +198,8 @@ androidComponents {
             }
             variant.applicationId.set(releaseId)
         }
-        // The store build shows a plain launcher name
-        if (flavors.channel == 'store') {
+        // The store and foss builds show a plain launcher name
+        if (flavors.channel in ['store', 'foss']) {
             def name = flavors.environment == 'prod' ? 'textbee' : 'textbee (Dev)'
             variant.resValues.put(variant.makeResValueKey('string', 'app_name'), new ResValue(name, null))
         }
@@ -169,7 +211,7 @@ androidComponents {
 // Android Studio's signed build wizard passes its own values as android.injected.signing.*.
 def wizardSigning = project.hasProperty('android.injected.signing.store.file')
 tasks.configureEach { task ->
-    if (!wizardSigning && !missingReleaseSigningKeys.isEmpty() &&
+    if (!fossBuild && !wizardSigning && !missingReleaseSigningKeys.isEmpty() &&
             task.name ==~ /(validateSigning\w*Release|package\w*Release(Bundle)?|sign\w*ReleaseBundle)/) {
         task.doFirst {
             throw new GradleException(
@@ -206,6 +248,9 @@ dependencies {
     // own client to name itself in outgoing requests.
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     directImplementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    if (fossBuild) {
+        fossImplementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    }
     // Opens the sign-in page in a browser tab over the app
     implementation 'androidx.browser:browser:1.10.0'
 

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
+
+    <application>
+        <!-- Declared in src/main for the other channels -->
+        <meta-data
+            android:name="google_analytics_automatic_screen_reporting_enabled"
+            tools:node="remove" />
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            tools:node="remove" />
+        <meta-data
+            android:name="firebase_crashlytics_collection_enabled"
+            tools:node="remove" />
+        <service
+            android:name=".services.FCMService"
+            tools:node="remove" />
+
+        <service
+            android:name=".services.StickyNotificationService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging">
+        </service>
+        <!-- Reached only through this app's explicit PendingIntent -->
+        <receiver
+            android:name=".services.PollAlarmReceiver"
+            android:exported="false" />
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="portrait"
+            tools:replace="screenOrientation" />
+    </application>
+
+</manifest>
