@@ -44,8 +44,3 @@ data class PaginationMeta(
     @SerializedName("total") val total: Int? = null,
     @SerializedName("totalPages") val totalPages: Int? = null
 )
-
-data class SendSmsRequest(
-    @SerializedName("message") val message: String,
-    @SerializedName("recipients") val recipients: List<String>
-)
