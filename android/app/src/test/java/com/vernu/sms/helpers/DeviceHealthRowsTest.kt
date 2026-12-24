@@ -300,7 +300,7 @@ class DeviceHealthRowsTest {
 
     @Test
     fun knownPhoneMakersGetTips() {
-        val rows = DeviceHealthRows.build(inputs().copy(manufacturer = "samsung"))
+        val rows = DeviceHealthRows.build(inputs(battery = null).copy(manufacturer = "samsung"))
         val oem = rows.first { it.id == "oem" }
         assertEquals("Tips for Samsung phones", oem.title)
         assertEquals(HealthAction.OPEN_BRAND_BATTERY, oem.action)
@@ -310,7 +310,7 @@ class DeviceHealthRowsTest {
 
     @Test
     fun theTipsButtonOpensTheScreenWhereTheStepsStart() {
-        fun tips(maker: String) = DeviceHealthRows.build(inputs().copy(manufacturer = maker)).first { it.id == "oem" }
+        fun tips(maker: String) = DeviceHealthRows.build(inputs(battery = false).copy(manufacturer = maker)).first { it.id == "oem" }
         assertEquals(HealthAction.OPEN_APP_SETTINGS, tips("Xiaomi").action)
         for (maker in listOf("HUAWEI", "samsung", "OPPO", "vivo", "OnePlus", "TECNO")) {
             assertEquals(maker, HealthAction.OPEN_BRAND_BATTERY, tips(maker).action)
@@ -516,6 +516,15 @@ class DeviceHealthRowsTest {
         assertEquals(ids.indexOf("delivery") + 1, ids.indexOf("oem"))
         assertEquals("oem", DeviceHealthRows.build(inputs().copy(manufacturer = "HUAWEI")).last().id)
         assertNull(DeviceHealthRows.deliveryBanner(inputs().copy(manufacturer = "HUAWEI"), closed = false))
+    }
+
+    @Test
+    fun samsungNeedsNoSecondStep() {
+        val samsung = polling().copy(manufacturer = "samsung")
+        assertNull(DeviceHealthRows.deliveryBanner(samsung, closed = false))
+        assertNull(DeviceHealthRows.build(samsung).find { it.id == "oem" })
+        assertEquals(HealthAction.OPEN_BATTERY_SETTINGS,
+            DeviceHealthRows.deliveryBanner(samsung.copy(ignoringBatteryOptimizations = false), closed = false)!!.action)
     }
 
     @Test

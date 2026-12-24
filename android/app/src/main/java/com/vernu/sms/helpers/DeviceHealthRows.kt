@@ -128,7 +128,7 @@ object DeviceHealthRows {
         rows += sendDelayRow(i.sendDelaySeconds)
         rows += heartbeatRow(i.lastHeartbeatMs, i.nowMs, i.gatewayEnabled, i.periodMinutes)
 
-        oemTips(i.manufacturer)?.let { (brand, tips) ->
+        openTips(i)?.let { (brand, tips) ->
             // The Xiaomi steps start on the app info screen, all others on the battery screen
             val onAppInfo = brand == "Xiaomi"
             val row = HealthRow("oem", "Tips for $brand phones", tips, HealthStatus.GREEN,
@@ -212,7 +212,7 @@ object DeviceHealthRows {
             HealthAction.OPEN_BATTERY_SETTINGS -> DeliveryBanner(LATE_TITLE, listOf("Set battery usage to Unrestricted to avoid delays."),
                 HealthAction.OPEN_BATTERY_SETTINGS, "Open battery settings", closable = true)
             // The app cannot read the setting of the brand, so this shows until the user closes it
-            else -> oemTips(i.manufacturer)?.let {
+            else -> openTips(i)?.let {
                 DeliveryBanner("One more battery setting", listOf("This phone can still pause textbee."),
                     HealthAction.NONE, "See the steps", closable = true)
             }
@@ -436,6 +436,11 @@ object DeviceHealthRows {
             }
         }
     }
+
+    // Samsung leaves an app with unrestricted battery usage out of the list that its steps name,
+    // so there is nothing left to do
+    private fun openTips(i: HealthInputs): Pair<String, String>? =
+        oemTips(i.manufacturer)?.takeUnless { (brand, _) -> brand == "Samsung" && i.ignoringBatteryOptimizations == true }
 
     // Steps from the support playbook, one entry per app killer we get tickets about
     fun oemTips(manufacturer: String): Pair<String, String>? {
