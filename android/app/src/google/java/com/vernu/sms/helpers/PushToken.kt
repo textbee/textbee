@@ -20,6 +20,9 @@ import kotlin.coroutines.resumeWithException
 object PushToken {
     private const val TAG = "PushToken"
 
+    // This build can get push messages
+    const val AVAILABLE = true
+
     // Google Play services can hang; a setup screen must not wait for ever
     private const val REQUEST_LIMIT_MS = 30_000L
 

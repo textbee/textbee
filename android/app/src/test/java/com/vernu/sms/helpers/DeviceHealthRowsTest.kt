@@ -428,6 +428,35 @@ class DeviceHealthRowsTest {
     }
 
     @Test
+    fun aBuildWithoutPushSaysEachThingOnce() {
+        fun noPushBuild(i: HealthInputs) = i.copy(pushInBuild = false, noPush = true)
+        val checks = "textbee checks for new messages about every"
+        assertEquals("$checks minute. Keep the textbee notification on.", DeviceHealthRows.setupNote(noPushBuild(polling())))
+        assertEquals("$checks 30 minutes. Turn on Sticky Notification in Settings to check about every minute.",
+            DeviceHealthRows.setupNote(noPushBuild(polling(sticky = false))))
+        assertEquals("textbee now asks the server how this phone can get messages to send.",
+            DeviceHealthRows.setupNote(noPushBuild(polling(Delivery.UNKNOWN))))
+        assertEquals("This server is too old for this version of textbee. Update the server.",
+            DeviceHealthRows.setupNote(noPushBuild(polling(Delivery.OLD_SERVER))))
+
+        val saved = "This version of textbee checks the server for new messages."
+        val off = noPushBuild(polling()).copy(gatewayEnabled = false)
+        assertEquals(saved, DeviceHealthRows.setupNote(off))
+        assertEquals("API key saved. $saved", DeviceHealthRows.keySavedText(off))
+        assertEquals("API key saved. $saved", DeviceHealthRows.keySavedText(noPushBuild(polling())))
+    }
+
+    @Test
+    fun aBuildWithoutPushNeverMentionsPushOrGoogle() {
+        for (delivery in Delivery.values()) for (gateway in listOf(true, false)) for (noPush in listOf(true, false)) {
+            val i = polling(delivery).copy(pushInBuild = false, noPush = noPush, gatewayEnabled = gateway)
+            val texts = listOfNotNull(DeviceHealthRows.deliveryRow(i).detail, DeviceHealthRows.setupNote(i),
+                DeviceHealthRows.gatewayDetail(i), DeviceHealthRows.keySavedText(i))
+            texts.forEach { assertFalse(it, it.contains("push", ignoreCase = true) || it.contains("Google")) }
+        }
+    }
+
+    @Test
     fun pushThatDidNotAnswerIsAmber() {
         val silent = inputs().copy(delivery = Delivery.PUSH, noPush = true)
         val row = DeviceHealthRows.deliveryRow(silent)
