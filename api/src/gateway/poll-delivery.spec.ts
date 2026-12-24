@@ -301,49 +301,33 @@ describe('devices without push', () => {
       )
     })
 
-    describe('when another call stores a token after the read', () => {
-      const storedMeanwhile = (over: Row) => {
-        const read = devices.findById
-        jest.spyOn(devices, 'findById').mockImplementationOnce((id) =>
-          read(id).then((row: Row) => {
-            Object.assign(device, over)
-            return row
-          }),
-        )
-      }
-      const notInBuild = {
+    it('reconnects a device whose own install stores a token after the read', async () => {
+      Object.assign(device, {
+        enabled: false,
+        turnedOffBy: 'dashboard-disconnect',
+        turnedOffAt: new Date(),
+        turnedOffInstallId: INSTALL,
+        pushInstallId: INSTALL,
+        ownerInstallId: INSTALL,
+      })
+      delete device.fcmTokenInvalidatedAt
+      const read = devices.findById
+      jest.spyOn(devices, 'findById').mockImplementationOnce((id) =>
+        read(id).then((row: Row) => {
+          device.fcmToken = 'newer'
+          return row
+        }),
+      )
+      await update({
         ...noPush,
         playServicesStatus: undefined,
         pushTokenError: 'PUSH_NOT_IN_BUILD',
-      }
-      const own = { fcmToken: 'newer', pushInstallId: INSTALL }
-
-      it.each([
-        ['a build without push', notInBuild],
-        ['a phone that cannot have push', { ...noPush, playServicesStatus: 1 }],
-      ])('keeps a token of the same install, for %s', async (_name, input) => {
-        device.pushInstallId = INSTALL
-        delete device.fcmTokenInvalidatedAt
-        storedMeanwhile(own)
-        const updated = await update({ ...input, name: 'renamed' })
-        expect(device).toMatchObject({ ...own, name: 'renamed' })
-        expect(updated).toMatchObject(own)
       })
-
-      it('keeps it also when the device had none before', async () => {
-        delete device.fcmToken
-        delete device.pushInstallId
-        storedMeanwhile(own)
-        await update(notInBuild)
-        expect(device).toMatchObject(own)
-      })
-
-      it('removes one of another install, as it takes the device over', async () => {
-        storedMeanwhile({ fcmToken: 'newer' })
-        await update(notInBuild)
-        expect(device).not.toHaveProperty('fcmToken')
-        expect(device.ownerInstallId).toBe(INSTALL)
-      })
+      expect(device.enabled).toBe(true)
+      expect(device).not.toHaveProperty('turnedOffBy')
+      // As for any phone that cannot have push: its next heartbeat brings it again
+      await heartbeat({ fcmToken: 'newer' })
+      expect(device).toMatchObject({ fcmToken: 'newer', pushInstallId: INSTALL })
     })
 
     it('forgets no answer about claiming on a server with push', async () => {
@@ -1695,6 +1679,14 @@ describe('devices without push', () => {
       expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
     })
 
+    it('keeps serving the app after a call that names an old version and no token', async () => {
+      // As its heartbeat stored it
+      device.appVersionInfo = { versionCode: 27, versionName: '2.12.0' }
+      await gateway.updateDevice(String(device._id), { appVersionCode: 18 } as any, {})
+      await send()
+      expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+    })
+
     describe('when an older build said that it cannot claim', () => {
       const register = (input: Row) =>
         gateway.updateDevice(
@@ -1744,6 +1736,15 @@ describe('devices without push', () => {
           fcmTokenUpdated: false,
           config: { pullEnabled: false, notices: [REFUSED_NOTICE] },
         })
+        expect(device).toMatchObject({ fcmToken: 'token', pushInstallId: INSTALL })
+        await send()
+        expect((await claim(other)).ids).toEqual([])
+        expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      it('nor when only the token names the install that holds the device', async () => {
+        delete device.ownerInstallId
+        await otherBeat()
         expect(device).toMatchObject({ fcmToken: 'token', pushInstallId: INSTALL })
         await send()
         expect((await claim(other)).ids).toEqual([])

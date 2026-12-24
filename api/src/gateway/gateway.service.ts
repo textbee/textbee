@@ -844,14 +844,14 @@ export class GatewayService {
       apiKeyId,
       requestKeyId,
       phone = {},
-      afterRace = false,
+      noReopen = false,
       replacedKey = false,
     }: {
       apiKeyId?: Types.ObjectId | string
       requestKeyId?: Types.ObjectId | string
       phone?: LinkHeaders
-      // Set when the update runs again because the device changed after the read
-      afterRace?: boolean
+      // Set on the one repeat after a reconnect lost a race
+      noReopen?: boolean
       // A sign-in key revoked by a takeover: the device stays as it is
       replacedKey?: boolean
     } = {},
@@ -931,7 +931,7 @@ export class GatewayService {
     const noPush = reportsNoPush(input)
     const speaksForDevice = !!input.fcmToken || (noPush && !!requestInstallId)
     const reopen =
-      !afterRace &&
+      !noReopen &&
       input.enabled === undefined &&
       !!requestKeyId &&
       !apiKeyId &&
@@ -957,10 +957,7 @@ export class GatewayService {
     for (const field of PUSH_REPORT_FIELDS) delete updateData[field]
     // An empty token in the call never replaces a stored one
     if (noPush) delete updateData.fcmToken
-    // After a race, a token of its own is the one another call just stored
-    const dropToken =
-      registrationDropsToken(input, device, requestInstallId) &&
-      !(afterRace && device.pushInstallId === requestInstallId)
+    const dropToken = registrationDropsToken(input, device, requestInstallId)
     if (!noPush || requestInstallId) {
       Object.assign(
         updateData,
@@ -985,8 +982,10 @@ export class GatewayService {
     }
     // The build the last heartbeat named may be older than the one that
     // registers, and the first message can come before the next heartbeat.
-    // On a server without push the build decides for a device with a token too.
-    if (input.appVersionCode && (saysPullCapable || pushIsOff())) {
+    // On a server without push the build of a call with a token decides too. A
+    // call with a version alone may not come from the app that asks.
+    const buildDecides = pushIsOff() && !!input.fcmToken && !saysPullCapable
+    if (input.appVersionCode && (saysPullCapable || buildDecides)) {
       updateData['appVersionInfo.versionCode'] = input.appVersionCode
       if (input.appVersionName) {
         updateData['appVersionInfo.versionName'] = input.appVersionName
@@ -996,9 +995,8 @@ export class GatewayService {
     // The stored "cannot claim" is of the build before this one. Without push
     // it would fail every message until the first heartbeat of the new build.
     const forgetsPullCapable =
-      pushIsOff() &&
+      buildDecides &&
       !!input.appVersionCode &&
-      !saysPullCapable &&
       device.pullInfo?.pullCapable === false &&
       input.appVersionCode !== deviceVersionCode(device)
     // set-default is the only writer; there is no ValidationPipe to strip it
@@ -1121,29 +1119,18 @@ export class GatewayService {
     const readState: Record<string, unknown> = reopen
       ? { enabled: false, turnedOffBy: 'dashboard-disconnect', turnedOffAt: device.turnedOffAt }
       : {}
-    // Never a token this install stored after the read. One of another install
-    // goes in any case: this registration takes the device over.
-    const guardsToken = dropToken && !afterRace
-    const tokenGuard: Record<string, unknown> = guardsToken
-      ? {
-          $or: [
-            { fcmToken: device.fcmToken ?? null },
-            { pushInstallId: { $ne: requestInstallId } },
-          ],
-        }
-      : {}
-    const guarded = apiKeyId || reopen || guardsToken
+    const guarded = apiKeyId || reopen
     const updated = guarded
       ? await this.deviceModel.findOneAndUpdate(
-          { _id: deviceId, ...revokedKeyGuard, ...readState, ...tokenGuard } as Record<string, unknown>,
+          { _id: deviceId, ...revokedKeyGuard, ...readState } as Record<string, unknown>,
           update,
           { returnDocument: 'after' },
         )
       : await this.deviceModel.findByIdAndUpdate(deviceId, update, {
           returnDocument: 'after',
         })
-    if ((reopen || guardsToken) && !updated) {
-      return this.updateDevice(deviceId, original, { apiKeyId, requestKeyId, phone, afterRace: true })
+    if (reopen && !updated) {
+      return this.updateDevice(deviceId, original, { apiKeyId, requestKeyId, phone, noReopen: true })
     }
 
     if (appVersionChanged) {
@@ -4291,13 +4278,11 @@ export class GatewayService {
     // On a server without push that is every device, also one with a token. An
     // app that names the stored token holds it: older builds connect without an
     // install id, so only their next heartbeat tells which install it is.
-    const notOwner =
-      (!device.fcmToken ||
-        (pushIsOff() &&
-          input.fcmToken !== device.fcmToken &&
-          !ownsClaims(device, requestInstallId))) &&
-      !!device.ownerInstallId &&
-      device.ownerInstallId !== requestInstallId
+    const notOwner = device.fcmToken
+      ? pushIsOff() &&
+        input.fcmToken !== device.fcmToken &&
+        !ownsClaims(device, requestInstallId)
+      : !!device.ownerInstallId && device.ownerInstallId !== requestInstallId
     if (otherInstall || revokedKey || notOwner) dropPushOwner()
     // Its build is not the owner's: an old one would stop the owner's claims
     if (notOwner) {
