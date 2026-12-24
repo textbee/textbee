@@ -104,14 +104,16 @@ export function useWebhookHistoryFilters() {
 
   // Closing without Apply or Cancel drops the edited dates
   const handleOpenCalChange = (open: boolean) => {
-    if (openCal && !open) setDateQuery(appliedRange)
+    if (openCal && !open && dateQuery !== appliedRange) {
+      setDateQuery(appliedRange)
+      resetPage()
+    }
     setOpenCal(open)
   }
 
   const cancelCustomRange = () => {
     setOpenCal(false)
-    setDateRange('90')
-    setDateQuery(presetToRange('90'))
+    handleDateRangeChange('90')
   }
 
   const applyCustomRange = () => {

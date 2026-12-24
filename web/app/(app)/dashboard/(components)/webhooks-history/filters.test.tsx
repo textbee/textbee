@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { act, render, screen, userEvent, waitFor } from '@/test/render'
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  userEvent,
+  waitFor,
+} from '@/test/render'
 import Filters from './filters'
 import { useWebhookHistoryFilters } from './use-filters'
 
@@ -152,6 +159,26 @@ describe('webhook history date range', () => {
       expect(screen.getByRole('status')).toHaveTextContent(/^\.\.$/)
       await pick('Last 90 Days')
     }
+  })
+
+  it.each(['handleOpenCalChange', 'cancelCustomRange'] as const)(
+    'goes back to page 1 when %s drops the dates',
+    (close) => {
+      const { result } = renderHook(() => useWebhookHistoryFilters())
+      act(() => result.current.handleDateRangeChange('custom'))
+      act(() => result.current.setDateQuery({ start: '2026-11-10', end: '' }))
+      act(() => result.current.setPage(10))
+      act(() => result.current[close](false))
+      expect(result.current.page).toBe(1)
+    }
+  )
+
+  it('keeps the page when the popover closes without an edit', () => {
+    const { result } = renderHook(() => useWebhookHistoryFilters())
+    act(() => result.current.handleDateRangeChange('custom'))
+    act(() => result.current.setPage(2))
+    act(() => result.current.handleOpenCalChange(false))
+    expect(result.current.page).toBe(2)
   })
 
   it('stays closed when the list is dismissed on Custom', async () => {
