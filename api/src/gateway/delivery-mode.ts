@@ -15,6 +15,9 @@ export type DeliveryMode = (typeof DELIVERY_MODES)[number]
 // pending-message endpoint refuses older builds.
 export const RECOVERY_MIN_VERSION_CODE = 20
 
+// versionCode of the first release whose every heartbeat says that it can claim
+const ALWAYS_PULL_CAPABLE_VERSION_CODE = 22
+
 type VersionedDevice = {
   appVersionCode?: number
   appVersionInfo?: { versionCode?: number } | null
@@ -40,14 +43,18 @@ export function deviceVersionCode(
 
 // The app says in its heartbeat or registration that it can use the claim
 // endpoint. The build check keeps out a phone that went back to a build
-// without send memory.
+// without send memory. A registration with a token does not say it, so on a
+// server without push the build answers until the first heartbeat does.
 export function deviceIsPullCapable(
   device: DeliveryDevice | null | undefined,
 ): boolean {
-  return (
-    device?.pullInfo?.pullCapable === true &&
-    deviceVersionCode(device) >= RECOVERY_MIN_VERSION_CODE
-  )
+  const versionCode = deviceVersionCode(device)
+  const capable =
+    device?.pullInfo?.pullCapable ??
+    (pushIsOff() &&
+      !!device?.fcmToken &&
+      versionCode >= ALWAYS_PULL_CAPABLE_VERSION_CODE)
+  return capable === true && versionCode >= RECOVERY_MIN_VERSION_CODE
 }
 
 // The app can ask, and no device override switches asking off

@@ -1588,6 +1588,27 @@ describe('devices without push', () => {
       expect(queued.status).toBe('dispatched')
     })
 
+    it('keeps a message sent before the first heartbeat of a device with a token', async () => {
+      const created: any = await gateway.registerDevice(
+        {
+          brand: 'Google',
+          model: 'New',
+          buildId: 'b',
+          appVersionCode: 22,
+          fcmToken: 'token-new',
+          installId: INSTALL,
+        } as any,
+        user,
+        new Types.ObjectId(),
+        { installId: INSTALL },
+      )
+      expect(created).not.toHaveProperty('pullInfo')
+      device = devices.rows.find((row) => String(row._id) === String(created._id))
+      await send()
+      await heartbeat({ fcmToken: 'token-new', appVersionCode: 22 })
+      expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+    })
+
     it('fails the messages of a build that cannot ask, with the reason', async () => {
       device.pullInfo = undefined
       device.appVersionCode = 18

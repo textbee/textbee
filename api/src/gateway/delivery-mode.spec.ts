@@ -143,6 +143,22 @@ describe('deliveryMode', () => {
         { ...capable, fcmToken: 't', appVersionCode: 18 },
         'none',
       ],
+      [
+        'a token and a release that has not said yet that it can ask',
+        { fcmToken: 't', appVersionCode: 22 },
+        'poll',
+      ],
+      [
+        'a token and an older build that has not said it',
+        { fcmToken: 't', appVersionCode: 21 },
+        'none',
+      ],
+      [
+        'a token and a release that says it cannot ask',
+        { fcmToken: 't', appVersionCode: 22, pullInfo: { pullCapable: false } },
+        'none',
+      ],
+      ['no token and a release that has not said it', { appVersionCode: 22 }, 'none'],
       ['nothing known', {}, 'none'],
       ['no device', null, 'none'],
     ])('with %s is %s', (_name, device: any, mode) => {
