@@ -193,7 +193,8 @@ describe('add-device dialog while no answer is there', () => {
       expect(mounted.client.getQueryData(SETTINGS_KEY)).toMatchObject({ defaultTab: 'key' })
     )
     expect(codeTab()).toHaveAttribute('aria-selected', 'true')
-    expect(field).toHaveValue('K7QX-2')
+    // Found again, so a field that was replaced by an empty one fails the test
+    expect(screen.getByLabelText('Code from the app')).toHaveValue('K7QX-2')
 
     // The next opening uses the answer
     await closeDialog()

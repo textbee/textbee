@@ -54,8 +54,8 @@ export function runStartupChecks(env: Env): StartupChecks {
   }
 
   if (
-    // On when unset
-    !['false', '0'].includes(plainValue(env.DEVICE_LINKS_ENABLED).toLowerCase()) &&
+    // On when unset, else the values that count as on
+    ['', 'true', '1'].includes(plainValue(env.DEVICE_LINKS_ENABLED).toLowerCase()) &&
     !plainValue(env.APP_PUBLIC_URL) &&
     !plainValue(env.FRONTEND_URL)
   ) {

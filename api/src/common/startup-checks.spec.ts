@@ -67,10 +67,11 @@ describe('runStartupChecks', () => {
         ).toEqual([])
       }
     }
-    expect(
-      runStartupChecks({ JWT_SECRET: STRONG, DEVICE_LINKS_ENABLED: 'false' })
-        .warnings,
-    ).toEqual([])
+    for (const DEVICE_LINKS_ENABLED of ['false', '0', 'off']) {
+      expect(
+        runStartupChecks({ JWT_SECRET: STRONG, DEVICE_LINKS_ENABLED }).warnings,
+      ).toEqual([])
+    }
   })
 
   it.each(['1', '2', '3'])('warns about the %sx Turnstile test key', (n) => {
