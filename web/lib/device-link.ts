@@ -197,6 +197,14 @@ export function serverTab(value: unknown): AddDeviceTab {
   return value === 'key' ? 'key' : 'code'
 }
 
+/**
+ * Whether to offer phone sign-in. Only a clear "off" from the server hides it:
+ * a missing, slow or failed answer never brings back the API key only screens.
+ */
+export function signInOffered(settings: { enabled: boolean } | undefined): boolean {
+  return settings?.enabled !== false
+}
+
 function readTabMemory(): { tab: AddDeviceTab; defaultTab: AddDeviceTab } | null {
   try {
     const raw = window.localStorage.getItem(TAB_KEY)
@@ -213,9 +221,13 @@ function readTabMemory(): { tab: AddDeviceTab; defaultTab: AddDeviceTab } | null
   }
 }
 
-/** The tab the dialog opens on: the stored tab while the server's choice is unchanged. */
-export function firstTab(serverDefault: AddDeviceTab): AddDeviceTab {
+/**
+ * The tab the dialog opens on: the stored tab while the server's choice is
+ * unchanged. With no server choice yet, the stored tab, else the code tab.
+ */
+export function firstTab(serverDefault: AddDeviceTab | undefined): AddDeviceTab {
   const stored = readTabMemory()
+  if (!serverDefault) return stored?.tab ?? 'code'
   return stored && stored.defaultTab === serverDefault ? stored.tab : serverDefault
 }
 
@@ -230,8 +242,12 @@ export function forgetStaleTab(serverDefault: AddDeviceTab): void {
   }
 }
 
-/** Keeps a tab the user picked by hand, with the server's choice of that moment. */
-export function rememberTab(tab: AddDeviceTab, serverDefault: AddDeviceTab): void {
+/**
+ * Keeps a tab the user picked by hand, with the server's choice of that
+ * moment. Stores nothing while that choice is not known.
+ */
+export function rememberTab(tab: AddDeviceTab, serverDefault: AddDeviceTab | undefined): void {
+  if (!serverDefault) return
   try {
     window.localStorage.setItem(
       TAB_KEY,

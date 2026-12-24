@@ -53,6 +53,16 @@ export function runStartupChecks(env: Env): StartupChecks {
     )
   }
 
+  if (
+    plainValue(env.DEVICE_LINKS_ENABLED) === 'true' &&
+    !plainValue(env.APP_PUBLIC_URL) &&
+    !plainValue(env.FRONTEND_URL)
+  ) {
+    warnings.push(
+      'Phone sign-in stays off because APP_PUBLIC_URL is not set. Set it to the address of your dashboard.',
+    )
+  }
+
   if (parseProxyHops(env.TRUST_PROXY_HOPS) === undefined) {
     warnings.push(
       `TRUST_PROXY_HOPS must be a whole number, 0 or more. Using ${DEFAULT_PROXY_HOPS}.`,

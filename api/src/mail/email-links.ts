@@ -10,6 +10,10 @@ export const apiPublicUrl = () =>
 export const appPublicUrl = () =>
   base(process.env.APP_PUBLIC_URL || process.env.FRONTEND_URL, 'https://app.textbee.dev')
 
+/** False when neither value is set, so appPublicUrl is only the hosted app's address. */
+export const hasAppPublicUrl = () =>
+  !!(process.env.APP_PUBLIC_URL || process.env.FRONTEND_URL)
+
 /** Host part of the app address, for link text in emails. */
 export const appHost = () => {
   try {

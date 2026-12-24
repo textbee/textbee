@@ -50,6 +50,21 @@ describe('runStartupChecks', () => {
     expect(warnings[0]).not.toContain('my-own-one')
   })
 
+  it('warns when phone sign-in has no address for its link', () => {
+    const env = { JWT_SECRET: STRONG, DEVICE_LINKS_ENABLED: 'true' }
+    expect(runStartupChecks(env).warnings).toEqual([
+      expect.stringContaining('APP_PUBLIC_URL'),
+    ])
+    for (const name of ['APP_PUBLIC_URL', 'FRONTEND_URL']) {
+      expect(
+        runStartupChecks({ ...env, [name]: 'https://sms.example.com' }).warnings,
+      ).toEqual([])
+    }
+    expect(
+      runStartupChecks({ ...env, DEVICE_LINKS_ENABLED: 'false' }).warnings,
+    ).toEqual([])
+  })
+
   it.each(['1', '2', '3'])('warns about the %sx Turnstile test key', (n) => {
     const { errors, warnings } = runStartupChecks({
       JWT_SECRET: STRONG,

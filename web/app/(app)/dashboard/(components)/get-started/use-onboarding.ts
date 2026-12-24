@@ -8,6 +8,7 @@ import {
   useSubscription,
   useUpdateOnboarding,
 } from '@/lib/api'
+import { signInOffered } from '@/lib/device-link'
 import {
   computeStepStates,
   stepsFor,
@@ -68,7 +69,7 @@ export function useOnboarding() {
 
   // The mode is set once the settings query has answered or failed, then
   // never changes while the card is on screen. It decides whether a sign-in
-  // user can finish setup without a key. A failed query means sign-in is off.
+  // user can finish setup without a key. A failed query counts as on.
   const settingsQuery = useDeviceLinkSettings()
   const [signInWording, setSignInWording] = useState<boolean | null>(null)
   const dataReady =
@@ -77,7 +78,7 @@ export function useOnboarding() {
   const settingsSettled =
     !settingsQuery.isPending || settingsQuery.fetchStatus === 'idle'
   if (signInWording === null && dataReady && settingsSettled) {
-    setSignInWording(settingsQuery.data?.enabled === true)
+    setSignInWording(signInOffered(settingsQuery.data))
   }
   const signIn = signInWording === true
   const steps = stepsFor(signIn)

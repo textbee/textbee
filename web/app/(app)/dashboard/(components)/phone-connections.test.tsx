@@ -374,12 +374,29 @@ describe('devices list for a phone connected by sign-in', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('Reconnect Pixel 8')
   })
 
+  it('offers Reconnect when the settings request fails', async () => {
+    let failed = false
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-link-settings`, () => {
+        failed = true
+        return HttpResponse.json({ error: 'down' }, { status: 500 })
+      })
+    )
+    mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
+    renderWithProviders(<DeviceList />)
+    await screen.findByRole('button', { name: 'Disconnected' })
+    await waitFor(() => expect(failed).toBe(true))
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument()
+  })
+
   it('offers no Reconnect while sign-in is off', async () => {
     signInSettings(false)
     mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
     renderWithProviders(<DeviceList />)
     const status = await screen.findByRole('button', { name: 'Disconnected' })
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+    )
     await userEvent.click(status)
     expect(
       await screen.findByText(

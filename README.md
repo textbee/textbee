@@ -597,7 +597,7 @@ The app must point at your domain and your Firebase project.
    (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
-Install the APK on the phone, then register it from your dashboard. Sign in with textbee is off on a self-hosted server until you set `DEVICE_LINKS_ENABLED=true` in `api/.env`, and `DEVICE_LINKS_IN_DASHBOARD=true` for the **Enter code** tab in the dashboard. Then restart the API so it reads the new values (with Docker Compose: `docker compose up -d --force-recreate textbee-api`). Update the API and the dashboard before or together with the app. While sign-in is off, the app opens the API key screens: click **Add device** in the dashboard and scan the QR code, or paste an API key in the app.
+Install the APK on the phone, then add it from your dashboard: click **Add device** and enter the code that the app shows. This sign-in is on by default. It needs `APP_PUBLIC_URL` in `api/.env` to be the address of your dashboard, and the phone must be able to open that address (`localhost` does not work on a phone). If you have no reverse proxy, or more than one, set `TRUST_PROXY_HOPS` to the number of proxies (`0` for none). To turn sign-in off, set `DEVICE_LINKS_ENABLED=false`. If your `api/.env` comes from an older version, it can still say `false` for `DEVICE_LINKS_ENABLED` and `DEVICE_LINKS_IN_DASHBOARD`: set both to `true`. Restart the API after a change (with Docker Compose: `docker compose up -d --force-recreate textbee-api`). Update the API and the dashboard before or together with the app. You can also scan the QR code or paste an API key in the app.
 
 ## Architecture
 
