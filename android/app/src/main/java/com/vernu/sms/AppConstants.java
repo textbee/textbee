@@ -57,6 +57,8 @@ public class AppConstants {
     public static final String SHARED_PREFS_NOTICE_NOTIFIED_IDS_KEY = "NOTICE_NOTIFIED_IDS";
     // The period the periodic job was last enqueued with
     public static final String SHARED_PREFS_APPLIED_PERIOD_MINUTES_KEY = "APPLIED_PERIOD_MINUTES";
+    // True when it was enqueued to run on any network, also one Android did not check
+    public static final String SHARED_PREFS_APPLIED_ANY_NETWORK_KEY = "APPLIED_ANY_NETWORK";
 
     // Send pacing without sleeping inside a worker
     public static final String SHARED_PREFS_NEXT_SEND_SLOT_MS_KEY = "NEXT_SEND_SLOT_MS";
@@ -76,6 +78,17 @@ public class AppConstants {
     public static final String SHARED_PREFS_CONFIG_PULL_KEY = "CONFIG_PULL_ENABLED";
     public static final String SHARED_PREFS_CONFIG_PART_REPORTS_KEY = "CONFIG_PART_REPORTS_ENABLED";
     public static final String SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY = "CONFIG_REFUSE_SEND_WITH_REJECTED_KEY";
+    // Seconds between the claims of the sticky service, missing when the server wants none
+    public static final String SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY = "CONFIG_POLL_INTERVAL_SECONDS";
+    // push, poll or none. Empty when the server sent none, missing before the first reply.
+    public static final String SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY = "CONFIG_DELIVERY_MODE";
+    // The id of a claim until its reply is handled, so a lost reply can be asked for again
+    public static final String SHARED_PREFS_PULL_CLAIM_ID_KEY = "PULL_CLAIM_ID";
+    // True when the id was kept once for a message that could not be queued
+    public static final String SHARED_PREFS_PULL_CLAIM_ID_KEPT_KEY = "PULL_CLAIM_ID_KEPT";
+    // When the two times below were written; they count only while the clock is not earlier
+    public static final String SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY = "PULL_NEXT_CLAIM_SET_AT_MS";
+    public static final String SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY = "PULL_BOOKED_SET_AT_MS";
     public static final String SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY = "PULL_LAST_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY = "PULL_NEXT_CLAIM_MS";
     public static final String SHARED_PREFS_PULL_MORE_KEY = "PULL_MORE";
@@ -84,6 +97,12 @@ public class AppConstants {
     public static final String SHARED_PREFS_DEDUPE_SKIP_COUNT_KEY = "DEDUPE_SKIP_COUNT";
     // Set by a disconnect until its push token delete succeeds
     public static final String SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY = "FCM_TOKEN_RESET_PENDING";
+    // True while this phone has no push token
+    public static final String SHARED_PREFS_NO_PUSH_KEY = "NO_PUSH";
+    // The user closed the home screen banner about late messages; back to unset with push or a new connection
+    public static final String SHARED_PREFS_LATE_BANNER_CLOSED_KEY = "LATE_BANNER_CLOSED";
+    // Set while the sticky notification is on because the app turned it on, not the user
+    public static final String SHARED_PREFS_STICKY_BY_APP_KEY = "STICKY_BY_APP";
     // When this build first read the old dedupe store
     public static final String SHARED_PREFS_OLD_DEDUPE_READ_SINCE_MS_KEY = "OLD_DEDUPE_READ_SINCE_MS";
 }

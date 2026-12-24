@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.vernu.sms.helpers.DeviceConfig
 import com.vernu.sms.helpers.DeviceDisconnect
 import com.vernu.sms.helpers.Diagnostics
+import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PullClient
 import com.vernu.sms.helpers.RecoveryPoll
 import com.vernu.sms.helpers.VersionTracker
@@ -73,6 +74,8 @@ class NewMainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Diagnostics.onForeground(this)
+        // Also when an activity that is still open comes back
+        HeartbeatManager.triggerIfStale(this)
     }
 }
 

@@ -2,6 +2,10 @@ package com.vernu.sms.dtos
 
 class HeartbeatInputDTO {
     var fcmToken: String? = null
+    // Set only when the token request gave no token
+    var pushUnavailable: Boolean? = null
+    var playServicesStatus: Int? = null
+    var pushTokenError: String? = null
     var batteryPercentage: Int? = null
     var isCharging: Boolean? = null
     var networkType: String? = null

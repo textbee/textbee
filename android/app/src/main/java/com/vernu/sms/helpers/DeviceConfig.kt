@@ -22,6 +22,10 @@ data class ParsedConfig(
     // Missing means off
     val pullEnabled: Boolean = false,
     val partReportsEnabled: Boolean = false,
+    // push, poll or none. Null when the server does not send it.
+    val deliveryMode: String? = null,
+    // Null means no fast claims
+    val pollIntervalSeconds: Int? = null,
     // Missing means the built-in default
     val periodicJobMinutes: Int = DeviceConfig.PERIODIC_JOB_MINUTES.default,
     val deviceLogMaxEntries: Int = DeviceConfig.DEVICE_LOG_MAX_ENTRIES.default,
@@ -42,6 +46,7 @@ object DeviceConfig {
     val PERIODIC_JOB_MINUTES = IntSetting(30, 15, 240)
     val DEVICE_LOG_MAX_ENTRIES = IntSetting(10_000, 500, 20_000)
     val CLAIM_MIN_GAP_SECONDS = IntSetting(30, 10, 300)
+    val POLL_INTERVAL_SECONDS = IntSetting(60, 30, 900)
     val DIRECT_UPLOAD_RETRY_DELAY_SECONDS = IntSetting(30, 30, 3600)
     val SENDING_MARKER_YOUNG_MINUTES = IntSetting(5, 3, 60)
     const val ANALYTICS_DEFAULT = true
@@ -57,6 +62,7 @@ object DeviceConfig {
     fun read(context: Context, config: JsonElement?) {
         val parsed = parse(config)
         save(context, parsed)
+        PushState.configRead(context, parsed)
         DeviceLog.useMaxEntries(parsed.deviceLogMaxEntries)
         synchronized(analyticsLock) {
             if (parsed.analyticsEnabled != appliedAnalytics) {
@@ -78,6 +84,8 @@ object DeviceConfig {
             latestVersionName = stringOf(obj, "latestVersionName"),
             pullEnabled = boolOf(obj, "pullEnabled") ?: false,
             partReportsEnabled = boolOf(obj, "partReportsEnabled") ?: PART_REPORTS_DEFAULT,
+            deliveryMode = stringOf(obj, "deliveryMode"),
+            pollIntervalSeconds = intOf(obj, "pollIntervalSeconds")?.takeIf { it > 0 }?.let { POLL_INTERVAL_SECONDS.clamp(it) },
             periodicJobMinutes = clampedIntOf(obj, "periodicJobMinutes", PERIODIC_JOB_MINUTES),
             deviceLogMaxEntries = clampedIntOf(obj, "deviceLogMaxEntries", DEVICE_LOG_MAX_ENTRIES),
             analyticsEnabled = boolOf(obj, "analyticsEnabled") ?: ANALYTICS_DEFAULT,
@@ -138,6 +146,16 @@ object DeviceConfig {
             )
         }
         setPullEnabled(context, config.pullEnabled)
+        SharedPreferenceHelper.setSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY, config.deliveryMode.orEmpty()
+        )
+        if (config.pollIntervalSeconds == null) {
+            SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY)
+        } else {
+            SharedPreferenceHelper.setSharedPreferenceInt(
+                context, AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY, config.pollIntervalSeconds
+            )
+        }
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_PART_REPORTS_KEY, config.partReportsEnabled
         )
@@ -196,6 +214,18 @@ object DeviceConfig {
     fun setPullEnabled(context: Context, enabled: Boolean) =
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_PULL_KEY, enabled
+        )
+
+    // Null before the first config of this connection, empty when that config had no mode
+    fun deliveryMode(context: Context): String? =
+        SharedPreferenceHelper.getSharedPreferenceString(
+            context, AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY, null
+        )
+
+    // 0 means no fast claims
+    fun pollIntervalSeconds(context: Context): Int =
+        SharedPreferenceHelper.getSharedPreferenceInt(
+            context, AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY, 0
         )
 
     fun directUploadEnabled(context: Context): Boolean =

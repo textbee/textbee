@@ -9,6 +9,7 @@ import com.vernu.sms.dtos.SMSDTO
 import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.DeviceLog
 import com.vernu.sms.helpers.DirectUploader
+import com.vernu.sms.helpers.JobNetwork
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import java.io.IOException
@@ -47,15 +48,12 @@ class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Work
                 .putString(KEY_API_KEY, apiKey)
                 .putString(KEY_SMS_DTO, JobJson.toJson(smsDTO))
             if (directTried) inputBuilder.putBoolean(DirectUploader.KEY_DIRECT_TRIED, true)
+            if (JobNetwork.runsWithoutNetwork(context)) inputBuilder.putBoolean(JobNetwork.KEY_NO_NETWORK_WAIT, true)
             val inputData = inputBuilder.build()
 
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
             val requestBuilder = OneTimeWorkRequest.Builder(SMSReceivedWorker::class.java)
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+                .setConstraints(JobNetwork.constraints(context))
+                .setBackoffCriteria(JobNetwork.uploadBackoff(context), 10, TimeUnit.SECONDS)
                 .setInputData(inputData)
                 .addTag("sms_received")
             if (startDelayMs > 0) requestBuilder.setInitialDelay(startDelayMs, TimeUnit.MILLISECONDS)
@@ -109,7 +107,12 @@ class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Work
     }
 
     private fun retryOrFail(responseCode: Int?): Result {
-        if (WorkerRetryPolicy.shouldRetry(responseCode, runAttemptCount)) return Result.retry()
+        val retry = WorkerRetryPolicy.shouldRetry(
+            responseCode, runAttemptCount,
+            noNetworkWait = inputData.getBoolean(JobNetwork.KEY_NO_NETWORK_WAIT, false),
+            offline = JobNetwork.isOffline(applicationContext),
+        )
+        if (retry) return Result.retry()
         Log.e(TAG, "Giving up on received SMS after ${runAttemptCount + 1} attempts")
         return Result.failure()
     }

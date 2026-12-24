@@ -314,4 +314,289 @@ class DeviceHealthRowsTest {
         assertEquals("1 hour 30 min", DeviceHealthRows.formatDuration(90 * 60_000))
         assertEquals("2 hours", DeviceHealthRows.formatDuration(120 * 60_000))
     }
+
+    private fun polling(
+        delivery: Delivery = Delivery.POLL, sticky: Boolean = true, available: Boolean = true, seconds: Int = 60,
+        battery: Boolean? = true,
+    ) = inputs(allGood.copy(stickyNotificationEnabled = sticky), battery = battery).copy(delivery = delivery,
+        pollIntervalSeconds = seconds, stickyAvailable = available)
+
+    @Test
+    fun aPhoneWithPushShowsPushAndNoNote() {
+        val row = DeviceHealthRows.deliveryRow(inputs())
+        assertEquals("Message delivery", row.title)
+        assertEquals("Push", row.detail)
+        assertEquals(HealthStatus.GREEN, row.status)
+        assertNull(DeviceHealthRows.setupNote(inputs()))
+        assertFalse(DeviceHealthRows.asksForBattery(inputs(battery = false)))
+        assertEquals("You're all set!", DeviceHealthRows.setupHeadline(inputs(), true))
+        assertEquals("Your phone cannot send SMS yet", DeviceHealthRows.setupHeadline(inputs(), false))
+        assertNull(DeviceHealthRows.keySavedText(inputs()))
+    }
+
+    @Test
+    fun aPollingPhoneIsGreenOnlyWhenNothingIsLeftToSetUp() {
+        val fast = DeviceHealthRows.deliveryRow(polling())
+        assertEquals("$CHECKS minute.", fast.detail)
+        assertEquals(HealthStatus.GREEN, fast.status)
+        assertEquals(HealthAction.NONE, fast.action)
+        assertFalse(fast.countsAsIssue)
+
+        val off = DeviceHealthRows.deliveryRow(polling(sticky = false))
+        assertEquals("$CHECKS 30 minutes.\n\nTurn on the sticky notification to check about every minute.", off.detail)
+        assertEquals(HealthAction.TOGGLE_STICKY, off.action)
+
+        val stopped = DeviceHealthRows.deliveryRow(polling().copy(stickyRunning = false))
+        assertEquals(HealthStatus.AMBER, stopped.status)
+        assertTrue(stopped.detail.contains("not running"))
+        assertEquals(HealthAction.TOGGLE_STICKY, stopped.action)
+        assertTrue(stopped.countsAsIssue)
+
+        val refused = DeviceHealthRows.deliveryRow(polling().copy(apiKeyRejectedAtMs = now))
+        assertEquals("Paused until you reconnect this device.", refused.detail)
+        assertEquals(HealthStatus.AMBER, refused.status)
+
+        assertEquals("Gateway is off", DeviceHealthRows.deliveryRow(polling().copy(gatewayEnabled = false)).detail)
+        assertEquals(HealthStatus.AMBER, DeviceHealthRows.deliveryRow(polling().copy(pullEnabled = false)).status)
+    }
+
+    @Test
+    fun batteryLimitsAreNamedButCountOnce() {
+        val limited = polling(battery = false)
+        val row = DeviceHealthRows.deliveryRow(limited)
+        assertEquals("$CHECKS minute. Android can pause these checks while the phone sleeps.\n\nSet battery usage to Unrestricted, so messages go out on time.", row.detail)
+        assertEquals(HealthStatus.AMBER, row.status)
+        assertEquals(HealthAction.OPEN_BATTERY_SETTINGS, row.action)
+        assertEquals(1, DeviceHealthRows.issueCount(DeviceHealthRows.build(limited)))
+        assertTrue(DeviceHealthRows.asksForBattery(limited))
+        assertFalse(DeviceHealthRows.asksForBattery(polling()))
+    }
+
+    @Test
+    fun aBuildWithoutTheServiceShowsTheTimer() {
+        val store = DeviceHealthRows.deliveryRow(polling(sticky = false, available = false))
+        assertEquals("$CHECKS 30 minutes.", store.detail)
+        assertEquals(HealthStatus.GREEN, store.status)
+        assertFalse(store.countsAsIssue)
+        assertEquals(HealthAction.NONE, store.action)
+    }
+
+    @Test
+    fun aServerThatDoesNotSendIsRedAndNeverAllSet() {
+        val texts = mapOf(
+            Delivery.OLD_SERVER to "This server does not support phones without Google push yet.",
+            Delivery.NONE to "This phone cannot get messages to send. Contact support.",
+        )
+        for ((delivery, text) in texts) {
+            val i = polling(delivery)
+            val row = DeviceHealthRows.deliveryRow(i)
+            assertEquals(text, row.detail)
+            assertEquals(HealthStatus.RED, row.status)
+            assertTrue(row.countsAsIssue)
+            assertTrue(DeviceHealthRows.setupNote(i)!!.endsWith(text))
+            assertEquals("This phone cannot get messages to send yet", DeviceHealthRows.setupHeadline(i, true))
+        }
+        val unknown = DeviceHealthRows.deliveryRow(polling(Delivery.UNKNOWN))
+        assertEquals(HealthStatus.AMBER, unknown.status)
+        assertFalse(unknown.countsAsIssue)
+    }
+
+    // Most phones without push have no Google Play services at all, so no text asks for it
+    @Test
+    fun noTextAsksForPlayServices() {
+        for (delivery in Delivery.values()) for (battery in listOf(true, false)) for (sticky in listOf(true, false)) {
+            val i = polling(delivery, sticky = sticky, battery = battery).copy(noPush = true)
+            val texts = listOfNotNull(DeviceHealthRows.deliveryRow(i).detail, DeviceHealthRows.setupNote(i), DeviceHealthRows.gatewayDetail(i),
+                DeviceHealthRows.keySavedText(i)) + DeviceHealthRows.deliveryBanner(i, closed = false)?.lines.orEmpty()
+            texts.forEach { assertFalse(it, it.contains("Play services")) }
+        }
+    }
+
+    @Test
+    fun theSetupNoteFitsTheBuildAndTheSwitch() {
+        val start = "This phone does not get Google push messages. textbee checks for new messages about every"
+        assertEquals("$start minute. Keep the textbee notification on.", DeviceHealthRows.setupNote(polling()))
+        val noNotifications = polling().let { it.copy(snapshot = it.snapshot.copy(hasPostNotificationsPermission = false)) }
+        assertEquals("$start minute.", DeviceHealthRows.setupNote(noNotifications))
+        assertEquals("$start 30 minutes.", DeviceHealthRows.setupNote(polling(sticky = false, available = false)))
+        assertEquals("$start 30 minutes. Turn on Sticky Notification in Settings to check about every minute.",
+            DeviceHealthRows.setupNote(polling(sticky = false)))
+        assertEquals("This phone does not get Google push messages. textbee now asks the server how this phone can get messages to send.",
+            DeviceHealthRows.setupNote(polling(Delivery.UNKNOWN)))
+        // The server refused a check for now, so no interval is promised
+        assertFalse(DeviceHealthRows.setupNote(polling().copy(pullEnabled = false))!!.contains("every"))
+    }
+
+    @Test
+    fun pushThatDidNotAnswerIsAmber() {
+        val silent = inputs().copy(delivery = Delivery.PUSH, noPush = true)
+        val row = DeviceHealthRows.deliveryRow(silent)
+        assertEquals("Google push did not answer. textbee tries again.", row.detail)
+        assertEquals(HealthStatus.AMBER, row.status)
+        assertEquals(row.detail, DeviceHealthRows.setupNote(silent))
+    }
+
+    @Test
+    fun anInstallThatDoesNotOwnTheDeviceIsNeverGreen() {
+        val text = "This device is connected in another textbee install. To send from here, connect again."
+        for (i in listOf(
+            polling(Delivery.NONE).copy(otherInstall = true), polling(seconds = 0).copy(otherInstall = true),
+            inputs().copy(otherInstall = true),
+        )) {
+            val row = DeviceHealthRows.deliveryRow(i)
+            assertEquals(text, row.detail)
+            assertEquals(HealthStatus.RED, row.status)
+            assertEquals(text, DeviceHealthRows.setupNote(i))
+            assertEquals("This phone cannot get messages to send yet", DeviceHealthRows.setupHeadline(i, true))
+        }
+    }
+
+    // The server leaves the interval out to slow phones down
+    @Test
+    fun pollWithoutAnIntervalIsANormalState() {
+        for (available in listOf(true, false)) {
+            val slow = polling(seconds = 0, available = available)
+            val row = DeviceHealthRows.deliveryRow(slow)
+            assertEquals("$CHECKS 30 minutes.", row.detail)
+            assertEquals(HealthStatus.GREEN, row.status)
+            assertEquals(HealthAction.NONE, row.action)
+            assertFalse(row.countsAsIssue)
+            assertEquals("This phone does not get Google push messages. textbee checks for new messages about every 30 minutes.",
+                DeviceHealthRows.setupNote(slow))
+            assertEquals("You're all set!", DeviceHealthRows.setupHeadline(slow, true))
+        }
+    }
+
+    @Test
+    fun withTheGatewayOffNothingIsPromised() {
+        for (delivery in listOf(Delivery.POLL, Delivery.UNKNOWN)) {
+            val off = polling(delivery).copy(gatewayEnabled = false)
+            assertEquals("This phone does not get Google push messages.", DeviceHealthRows.setupNote(off))
+            assertEquals("API key saved. This phone does not get Google push messages.", DeviceHealthRows.keySavedText(off))
+        }
+        assertEquals("API key saved. This phone does not get Google push messages. textbee checks for new messages.",
+            DeviceHealthRows.keySavedText(polling()))
+    }
+
+    @Test
+    fun theHomeBannerAsksForTheBatterySetting() {
+        val limited = polling(battery = false)
+        val banner = DeviceHealthRows.deliveryBanner(limited, closed = false)!!
+        assertEquals("Messages can go out late", banner.title)
+        assertEquals(listOf("Set battery usage to Unrestricted to avoid delays."), banner.lines)
+        assertEquals(HealthAction.OPEN_BATTERY_SETTINGS, banner.action)
+        assertTrue(banner.closable)
+        assertEquals("Connected. Messages can go out late.", DeviceHealthRows.gatewayDetail(limited))
+        assertNull(DeviceHealthRows.deliveryBanner(limited, closed = true))
+    }
+
+    @Test
+    fun aBrandWithItsOwnBatterySettingGetsASecondStep() {
+        val huawei = polling().copy(manufacturer = "HUAWEI")
+        // The Android setting first
+        assertEquals(HealthAction.OPEN_BATTERY_SETTINGS,
+            DeviceHealthRows.deliveryBanner(huawei.copy(ignoringBatteryOptimizations = false), closed = false)!!.action)
+        val second = DeviceHealthRows.deliveryBanner(huawei, closed = false)!!
+        assertEquals("One more battery setting", second.title)
+        assertEquals("See the steps", second.actionLabel)
+        assertTrue(second.closable)
+        assertNull(DeviceHealthRows.deliveryBanner(huawei, closed = true))
+        // The tips are right there, and stay last on a phone with push
+        val ids = DeviceHealthRows.build(huawei).map { it.id }
+        assertEquals(ids.indexOf("delivery") + 1, ids.indexOf("oem"))
+        assertEquals("oem", DeviceHealthRows.build(inputs().copy(manufacturer = "HUAWEI")).last().id)
+        assertNull(DeviceHealthRows.deliveryBanner(inputs().copy(manufacturer = "HUAWEI"), closed = false))
+    }
+
+    @Test
+    fun theHomeBannerGoesOnceTheBatterySettingIsRight() {
+        assertNull(DeviceHealthRows.deliveryBanner(polling(), closed = false))
+        assertEquals("Connected. Checks about every minute.", DeviceHealthRows.gatewayDetail(polling()))
+        // The service starts with the app, so the home screen never says it is not running
+        assertNull(DeviceHealthRows.deliveryBanner(polling().copy(stickyRunning = false), closed = false))
+        assertEquals("Open Device health", DeviceHealthRows.deliveryBanner(polling(sticky = false), closed = false)!!.actionLabel)
+    }
+
+    @Test
+    fun aPhoneWithPushSeesNoneOfThis() {
+        for (battery in listOf(true, false, null)) for (sticky in listOf(true, false)) for (brand in listOf("Google", "HUAWEI", "samsung")) {
+            val push = inputs(allGood.copy(stickyNotificationEnabled = sticky), battery = battery)
+                .copy(manufacturer = brand, stickyRunning = false, pollIntervalSeconds = 60)
+            assertNull(DeviceHealthRows.deliveryBanner(push, closed = false))
+            assertEquals("This phone is connected and ready.", DeviceHealthRows.gatewayDetail(push))
+            assertEquals("Push", DeviceHealthRows.deliveryRow(push).detail)
+            assertEquals(HealthStatus.GREEN, DeviceHealthRows.deliveryRow(push).status)
+            assertNull(DeviceHealthRows.setupNote(push))
+            assertFalse(DeviceHealthRows.asksForBattery(push))
+        }
+    }
+
+    @Test
+    fun withTheGatewayOffTheDeliveryRowSaysSo() {
+        assertEquals("Gateway is off", DeviceHealthRows.deliveryRow(inputs().copy(gatewayEnabled = false)).detail)
+    }
+
+    // It sits above everything else on the home screen
+    @Test
+    fun theHomeBannerIsOneShortLine() {
+        for (sticky in listOf(true, false)) for (battery in listOf(true, false)) {
+            val i = polling(sticky = sticky, battery = battery).copy(manufacturer = "HUAWEI")
+            val banner = DeviceHealthRows.deliveryBanner(i, closed = false)!!
+            assertEquals(1, banner.lines.size)
+            assertTrue(banner.lines.first(), banner.lines.first().length <= 52)
+        }
+    }
+
+    @Test
+    fun theHomeBannerStaysAwayWhenItIsNotTheReason() {
+        for (i in listOf(
+            inputs(), inputs().copy(noPush = true), polling(battery = false).copy(gatewayEnabled = false), polling(battery = false).copy(apiKeyRejectedAtMs = now),
+            polling(battery = false).copy(otherInstall = true), polling(Delivery.UNKNOWN, battery = false),
+            polling(battery = false).copy(pullEnabled = false),
+        )) assertNull(DeviceHealthRows.deliveryBanner(i, closed = false))
+        assertEquals("This phone is connected and ready.", DeviceHealthRows.gatewayDetail(inputs()))
+        assertEquals("This phone is not handling messages.", DeviceHealthRows.gatewayDetail(polling().copy(gatewayEnabled = false)))
+    }
+
+    @Test
+    fun anotherInstallShowsReconnectOnceItsNoticeIsClosed() {
+        val refused = polling(Delivery.NONE).copy(otherInstall = true, pullEnabled = false)
+        assertNull(DeviceHealthRows.deliveryBanner(refused, closed = false, noticeShown = true))
+        val banner = DeviceHealthRows.deliveryBanner(refused, closed = false, noticeShown = false)!!
+        assertEquals("Reconnect", banner.actionLabel)
+        assertEquals(HealthAction.ADD_API_KEY, banner.action)
+        assertFalse(banner.closable)
+    }
+
+    @Test
+    fun theGatewayLineNeverSaysReadyWithoutPush() {
+        for (i in listOf(polling(Delivery.UNKNOWN), polling().copy(pullEnabled = false), inputs().copy(noPush = true)))
+            assertEquals("This phone is connected.", DeviceHealthRows.gatewayDetail(i))
+        assertEquals("This phone is disconnected.", DeviceHealthRows.gatewayDetail(polling().copy(apiKeyRejectedAtMs = now)))
+    }
+
+    @Test
+    fun aPhoneThatGetsNoMessagesKeepsItsBanner() {
+        for (delivery in listOf(Delivery.NONE, Delivery.OLD_SERVER)) {
+            val banner = DeviceHealthRows.deliveryBanner(polling(delivery), closed = true)!!
+            assertEquals("This phone cannot get messages to send", banner.title)
+            assertFalse(banner.closable)
+            // The title is not said twice
+            banner.lines.forEach { assertFalse(it, it.contains(banner.title)) }
+            assertNull(banner.actionLabel)
+            assertEquals("This phone cannot get messages to send.", DeviceHealthRows.gatewayDetail(polling(delivery)))
+        }
+    }
+
+    @Test
+    fun intervalsReadNaturally() {
+        assertEquals("30 seconds", DeviceHealthRows.intervalText(30))
+        assertEquals("minute", DeviceHealthRows.intervalText(60))
+        assertEquals("2 minutes", DeviceHealthRows.intervalText(90))
+        assertEquals("15 minutes", DeviceHealthRows.intervalText(900))
+    }
+
+    private companion object {
+        const val CHECKS = "textbee checks for new messages about every"
+    }
 }

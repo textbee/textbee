@@ -17,6 +17,10 @@ class StickyNotificationService : Service() {
         private const val TAG = "StickyNotificationService"
         private const val NOTIFICATION_CHANNEL_ID = "stickyNotificationChannel"
         private const val NOTIFICATION_ID = 1
+
+        @Volatile
+        var running = false
+            private set
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -29,7 +33,10 @@ class StickyNotificationService : Service() {
         val wanted = SharedPreferenceHelper.getSharedPreferenceBoolean(
             applicationContext, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, false
         )
-        if (StickyStart.handle(wanted, ::enterForeground, ::leaveForeground)) return START_STICKY
+        if (StickyStart.handle(wanted, ::enterForeground, ::leaveForeground)) {
+            running = true
+            return START_STICKY
+        }
         Log.i(TAG, "Sticky notification off or not allowed, stopping")
         // Does nothing when a newer start request waits, which then decides
         stopSelf(startId)
@@ -56,6 +63,7 @@ class StickyNotificationService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        running = false
         Log.i(TAG, "StickyNotificationService destroyed")
     }
 

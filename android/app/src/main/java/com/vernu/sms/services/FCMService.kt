@@ -15,6 +15,7 @@ import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.PullClient
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.models.SMSPayload
@@ -170,8 +171,17 @@ class FCMService : FirebaseMessagingService() {
                     call: Call<RegisterDeviceResponseDTO>,
                     response: Response<RegisterDeviceResponseDTO>
                 ) {
+                    // An answer for a connection that ended says nothing about this one
+                    val storedId = SharedPreferenceHelper.getSharedPreferenceString(
+                        this@FCMService, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
+                    )
+                    if (!RegistrationChecks.isCurrentDevice(deviceId, storedId)) return
                     ApiKeyStatus.record(this@FCMService, response.code(), apiKey)
                     if (response.isSuccessful) {
+                        val hadNoPush = PushState.noPush(this@FCMService)
+                        PushState.clear(this@FCMService)
+                        // The reply brings the new delivery mode, so the screens stop saying that messages are late
+                        if (hadNoPush) HeartbeatManager.triggerHeartbeat(this@FCMService)
                         Log.d(TAG, "FCM token updated successfully")
                     } else {
                         Log.e(TAG, "Failed to update FCM token. Response code: ${response.code()}")
