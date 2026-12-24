@@ -8,7 +8,7 @@ enum class HealthStatus { GREEN, AMBER, RED }
 
 enum class HealthAction {
     NONE, GRANT_SMS, GRANT_PHONE_STATE, GRANT_NOTIFICATIONS, OPEN_BATTERY_SETTINGS, TOGGLE_STICKY,
-    OPEN_APP_SETTINGS, SEND_HEARTBEAT, ADD_API_KEY
+    OPEN_APP_SETTINGS, OPEN_BRAND_BATTERY, SEND_HEARTBEAT, ADD_API_KEY
 }
 
 enum class AppPermission { SEND_SMS, RECEIVE_SMS, PHONE_STATE, NOTIFICATIONS }
@@ -129,8 +129,11 @@ object DeviceHealthRows {
         rows += heartbeatRow(i.lastHeartbeatMs, i.nowMs, i.gatewayEnabled, i.periodMinutes)
 
         oemTips(i.manufacturer)?.let { (brand, tips) ->
+            // The Xiaomi steps start on the app info screen, all others on the battery screen
+            val onAppInfo = brand == "Xiaomi"
             val row = HealthRow("oem", "Tips for $brand phones", tips, HealthStatus.GREEN,
-                HealthAction.OPEN_APP_SETTINGS, "Open app settings", countsAsIssue = false)
+                if (onAppInfo) HealthAction.OPEN_APP_SETTINGS else HealthAction.OPEN_BRAND_BATTERY,
+                if (onAppInfo) "Open app settings" else "Open battery settings", countsAsIssue = false)
             // The home screen sends the user here, so without push the tips come right after the delivery row
             rows.add(if (polls(i)) rows.indexOfFirst { it.id == "delivery" } + 1 else rows.size, row)
         }
@@ -443,7 +446,7 @@ object DeviceHealthRows {
             "huawei" in m || "honor" in m -> "Huawei" to
                 "Settings > Battery > App launch > textbee: turn off automatic management and allow Auto-launch, Secondary launch and Run in background."
             "samsung" in m -> "Samsung" to
-                "Settings > Battery and device care > Battery > Background usage limits: add textbee to Never sleeping apps, and make sure Put unused apps to sleep does not include it."
+                "Tap Background usage limits, then Never sleeping apps, and add textbee."
             "oppo" in m || "realme" in m -> "OPPO" to
                 "Settings > Battery > App battery management > textbee: allow background activity. Also enable Auto-launch under App management."
             "vivo" in m || "iqoo" in m -> "vivo" to

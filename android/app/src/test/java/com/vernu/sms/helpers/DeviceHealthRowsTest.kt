@@ -303,8 +303,18 @@ class DeviceHealthRowsTest {
         val rows = DeviceHealthRows.build(inputs().copy(manufacturer = "samsung"))
         val oem = rows.first { it.id == "oem" }
         assertEquals("Tips for Samsung phones", oem.title)
-        assertEquals(HealthAction.OPEN_APP_SETTINGS, oem.action)
+        assertEquals(HealthAction.OPEN_BRAND_BATTERY, oem.action)
+        assertEquals("Open battery settings", oem.actionLabel)
         assertEquals(0, DeviceHealthRows.issueCount(rows))
+    }
+
+    @Test
+    fun theTipsButtonOpensTheScreenWhereTheStepsStart() {
+        fun tips(maker: String) = DeviceHealthRows.build(inputs().copy(manufacturer = maker)).first { it.id == "oem" }
+        assertEquals(HealthAction.OPEN_APP_SETTINGS, tips("Xiaomi").action)
+        for (maker in listOf("HUAWEI", "samsung", "OPPO", "vivo", "OnePlus", "TECNO")) {
+            assertEquals(maker, HealthAction.OPEN_BRAND_BATTERY, tips(maker).action)
+        }
     }
 
     @Test

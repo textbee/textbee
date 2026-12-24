@@ -28,6 +28,7 @@ import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.HealthAction
 import com.vernu.sms.helpers.HealthRow
 import com.vernu.sms.helpers.HealthStatus
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SmsDisclosure
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.SmsDisclosureDialog
@@ -79,7 +80,10 @@ fun DeviceHealthScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                PushState.appResumed(context)
+                viewModel.refresh()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -156,6 +160,7 @@ fun DeviceHealthScreen(
                             HealthAction.OPEN_BATTERY_SETTINGS -> SmsPermissionHelp.openBatterySettings(context)
                             HealthAction.TOGGLE_STICKY -> viewModel.setStickyNotification(true)
                             HealthAction.OPEN_APP_SETTINGS -> openAppSettings()
+                            HealthAction.OPEN_BRAND_BATTERY -> SmsPermissionHelp.openBrandBattery(context)
                             HealthAction.SEND_HEARTBEAT -> viewModel.sendHeartbeatNow()
                             HealthAction.ADD_API_KEY -> context.startActivity(OnboardingActivity.addApiKeyIntent(context))
                             HealthAction.NONE -> Unit
