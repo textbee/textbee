@@ -1738,5 +1738,32 @@ describe('devices without push', () => {
       expect(links(await claimAs(store))).toBe(0)
       expect(links(await beat(store))).toBe(0)
     })
+
+    it('does not come back with a claim after a short switch of the installer', async () => {
+      device.ownerInstallId = store.installId
+      Object.assign(device, {
+        appPackage: store.appPackage,
+        appVersionHistory: [
+          entry(store.appPackage, PLAY, 48),
+          entry(store.appPackage, FILE, 1),
+        ],
+      })
+      expect(links(await beat(store, PLAY))).toBe(0)
+      // The stored entries stay as they were
+      expect(device.appVersionHistory).toHaveLength(2)
+      expect(links(await claimAs(store))).toBe(0)
+    })
+
+    it.each([
+      ['STORE_ONLY_PACKAGES', FILE],
+      ['STORE_AND_WEBSITE_PACKAGES', PLAY],
+    ])('does not go to a listed original app that names no package, %s', async (list, installer) => {
+      process.env[list] = website.appPackage
+      device.appVersionHistory = [entry(website.appPackage, installer, 48)]
+      device.appVersionKey = `27|2.12.0|${installer}`
+      const unnamed = { installId: INSTALL }
+      expect(links(await beat(unnamed, installer))).toBe(0)
+      expect(links(await claimAs(unnamed))).toBe(0)
+    })
   })
 })

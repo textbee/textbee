@@ -149,19 +149,25 @@ function packageOf(entry: { appPackage?: string | null } | undefined): string {
 
 /**
  * Whether a store updates the app that makes a call. Without a reported
- * installer the newest entry of the same package answers: the newest entry of
- * all can be another app's. Pass no history for an install that does not own
- * the device, because the entries are not about it.
- * Accepted gap: a store copy that is back within a day of a file install of the
- * same version adds no entry, so the file installer answers until that day ends.
+ * installer, as in a claim, the entries of the same package answer: the newest
+ * entry of all can be another app's. Pass no history for an install that does
+ * not own the device, because the entries are not about it.
+ * A copy that is back within a day of another install adds no entry, so for that
+ * day one store entry is enough for no link. After it the next heartbeat adds the
+ * entry. A heartbeat reports the installer, so it always gives the right answer.
  */
 export function callerUpdatedByStore(
   appPackage: string | undefined,
   reportedInstaller: string | undefined,
   history: AppVersionHistoryDevice['appVersionHistory'],
+  now: Date = new Date(),
 ): boolean {
-  const stored = history?.findLast((entry) => packageOf(entry) === packageOf({ appPackage }))
-  return updatedByStore(appPackage, reportedInstaller ?? stored?.installerPackage)
+  const name = packageOf({ appPackage })
+  const own = (history ?? []).filter((entry) => packageOf(entry) === name)
+  const newest = own.at(-1)
+  if (reportedInstaller !== undefined || !newest) return updatedByStore(name, reportedInstaller)
+  const recent = isWithin(newest.firstSeenAt, now, APP_VERSION_FLAP_WINDOW_MS)
+  return (recent ? own : [newest]).some((entry) => updatedByStore(name, entry.installerPackage))
 }
 
 // The key holds no package, so an entry of another app can leave it the same.
