@@ -111,7 +111,7 @@ textbee 是一个免费、开源的**短信网关**，它使用 Android 手机�
 
 ## 快速开始
 
-你需要一台带有 Google Play 服务和 SIM 卡的 Android 手机（Android 7.0 或更高版本）。应用是 APK 安装包，从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 下载。
+你需要一台 Android 手机（Android 7.0 或更高版本）和一张 SIM 卡。从应用 2.12.0 版本起，没有 Google 服务的手机也可以使用。应用是 APK 安装包，从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 下载。
 
 1. 在 [textbee.dev](https://textbee.dev?ref=gh-readme) 注册账号。
 2. 从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 安装 Android 应用。
@@ -612,7 +612,7 @@ textbee 由三部分组成：API、Android 应用和 Web 仪表盘。你的代�
 一条消息的流转过程：
 
 1. **你的应用发送请求**：调用 REST API，或通过 JavaScript 或 Python SDK，或由 AI 智能体通过 MCP 发起。API 检查 API 密钥和套餐限制，把消息存为 `pending`，并选择设备。
-2. **API 把发送任务放入队列，并推送到手机**：使用 Firebase Cloud Messaging。队列运行在 Redis 和 Bull 上。批量发送和定时发送在队列中等待，按节奏分批放出。
+2. **API 把发送任务放入队列，并推送到手机**：使用 Firebase Cloud Messaging。队列运行在 Redis 和 Bull 上。批量发送和定时发送在队列中等待，按节奏分批放出。无法使用 Google 推送的手机会主动向 API 获取待发送的消息，大约每分钟一次。
 3. **Android 应用发送短信**：从你选择的 SIM 卡通过运营商网络发出，并回报每次状态变化：`dispatched`、`sent`、`delivered` 或 `failed`。
 4. **收到的短信走相反的方向。** 手机收到消息，应用把它上传到 API，然后它出现在你的消息历史中。
 5. **Webhook 通知你的服务器。** API 把收到的短信和短信状态更新转发到你的 Webhook 端点。每次推送都使用 HMAC-SHA256 签名，你可以验证它确实来自 textbee。
