@@ -50,7 +50,6 @@ class NewMainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (DeviceConfig.pullEnabled(this)) PullClient.claimNow(this, "app_open")
         else RecoveryPoll.runAsync(this, "app_open")
-        HeartbeatManager.triggerIfStale(this)
         if (VersionTracker.hasVersionChanged(this)) VersionTracker.reportVersionToServer(applicationContext)
         setContent {
             TextbeeTheme {
@@ -75,6 +74,8 @@ class NewMainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Diagnostics.onForeground(this)
+        // Also when an activity that is still open comes back
+        HeartbeatManager.triggerIfStale(this)
     }
 }
 

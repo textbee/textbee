@@ -171,6 +171,11 @@ class FCMService : FirebaseMessagingService() {
                     call: Call<RegisterDeviceResponseDTO>,
                     response: Response<RegisterDeviceResponseDTO>
                 ) {
+                    // An answer for a connection that ended says nothing about this one
+                    val storedId = SharedPreferenceHelper.getSharedPreferenceString(
+                        this@FCMService, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
+                    )
+                    if (!RegistrationChecks.isCurrentDevice(deviceId, storedId)) return
                     ApiKeyStatus.record(this@FCMService, response.code(), apiKey)
                     if (response.isSuccessful) {
                         val hadNoPush = PushState.noPush(this@FCMService)

@@ -61,8 +61,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
     // An update stops the sticky service and the poll alarm
     private fun afterAppUpdate(context: Context) {
-        if (!HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) return
+        // Checks the switch and the registration, also with the gateway off, as after a restart
         KeepAlive.start(context)
+        if (!HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) return
         HeartbeatManager.scheduleHeartbeat(context)
         PullClient.claimNow(context, "app_update")
     }

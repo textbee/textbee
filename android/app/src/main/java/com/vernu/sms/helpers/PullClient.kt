@@ -222,6 +222,8 @@ object PullClient {
             call.timeout().timeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             call.execute()
         } catch (e: Exception) {
+            // The connection ended while the claim waited: its id and timers must not come back
+            if (!RegistrationChecks.isCurrentDevice(usedDeviceId, deviceId(context))) return
             // After a network error the next doorbell, for example network regained, may try at once
             if (e is IOException) setLong(context, AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY, 0L)
             setMore(context, false)
