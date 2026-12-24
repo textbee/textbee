@@ -127,7 +127,8 @@ object HeartbeatHelper {
                 health,
                 heartbeatInput.receiveSMSEnabled ?: false,
                 heartbeatInput.smsSendDelaySeconds ?: AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS,
-                heartbeatInput.isIgnoringBatteryOptimizations
+                heartbeatInput.isIgnoringBatteryOptimizations,
+                PushFacts.blocksPush(push.playServicesStatus)
             )
 
             // Pull delivery
@@ -225,7 +226,9 @@ object HeartbeatHelper {
                 context, AppConstants.SHARED_PREFS_SMS_SEND_DELAY_SECONDS_KEY,
                 AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS
             ),
-            ignoringBatteryOptimizations
+            ignoringBatteryOptimizations,
+            // Push went away or came back, so the server learns it when the user opens the app
+            PushFacts.blocksPush(PushToken.playServicesStatus(context))
         )
     }
 
@@ -233,8 +236,9 @@ object HeartbeatHelper {
         health: DeviceHealthSnapshot,
         receiveSmsEnabled: Boolean,
         smsSendDelaySeconds: Int,
-        ignoringBatteryOptimizations: Boolean?
-    ): String = "$health|$receiveSmsEnabled|$smsSendDelaySeconds|$ignoringBatteryOptimizations"
+        ignoringBatteryOptimizations: Boolean?,
+        pushBlocked: Boolean
+    ): String = "$health|$receiveSmsEnabled|$smsSendDelaySeconds|$ignoringBatteryOptimizations|$pushBlocked"
 
     @JvmStatic
     fun isDeviceEligibleForHeartbeat(context: Context): Boolean {
