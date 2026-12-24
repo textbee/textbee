@@ -301,6 +301,58 @@ describe('devices without push', () => {
       )
     })
 
+    describe('when another call stores a token after the read', () => {
+      const storedMeanwhile = (over: Row) => {
+        const read = devices.findById
+        jest.spyOn(devices, 'findById').mockImplementationOnce((id) =>
+          read(id).then((row: Row) => {
+            Object.assign(device, over)
+            return row
+          }),
+        )
+      }
+      const notInBuild = {
+        ...noPush,
+        playServicesStatus: undefined,
+        pushTokenError: 'PUSH_NOT_IN_BUILD',
+      }
+      const own = { fcmToken: 'newer', pushInstallId: INSTALL }
+
+      it.each([
+        ['a build without push', notInBuild],
+        ['a phone that cannot have push', { ...noPush, playServicesStatus: 1 }],
+      ])('keeps a token of the same install, for %s', async (_name, input) => {
+        device.pushInstallId = INSTALL
+        delete device.fcmTokenInvalidatedAt
+        storedMeanwhile(own)
+        const updated = await update({ ...input, name: 'renamed' })
+        expect(device).toMatchObject({ ...own, name: 'renamed' })
+        expect(updated).toMatchObject(own)
+      })
+
+      it('keeps it also when the device had none before', async () => {
+        delete device.fcmToken
+        delete device.pushInstallId
+        storedMeanwhile(own)
+        await update(notInBuild)
+        expect(device).toMatchObject(own)
+      })
+
+      it('removes one of another install, as it takes the device over', async () => {
+        storedMeanwhile({ fcmToken: 'newer' })
+        await update(notInBuild)
+        expect(device).not.toHaveProperty('fcmToken')
+        expect(device.ownerInstallId).toBe(INSTALL)
+      })
+    })
+
+    it('forgets no answer about claiming on a server with push', async () => {
+      device.pullInfo = { pullCapable: false }
+      device.appVersionCode = 18
+      await update({ appVersionCode: 27, fcmToken: 'new', installId: INSTALL })
+      expect(device.pullInfo.pullCapable).toBe(false)
+    })
+
     it('removes a token no install is known for', async () => {
       delete device.pushInstallId
       await update(noPush)
@@ -1641,6 +1693,156 @@ describe('devices without push', () => {
       expect(sms.rows[0].status).toBe('pending')
       await heartbeat({ fcmToken: 'token-new', appVersionCode: 27 })
       expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+    })
+
+    describe('when an older build said that it cannot claim', () => {
+      const register = (input: Row) =>
+        gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-new', installId: INSTALL, ...input } as any,
+          { phone: { installId: INSTALL } },
+        )
+      beforeEach(() => {
+        device.pullInfo = { pullCapable: false }
+        device.appVersionInfo = { versionCode: 18, versionName: '2.8.0' }
+      })
+
+      it('keeps a message sent before the first heartbeat of a newer build', async () => {
+        await register({ appVersionCode: 27 })
+        await send()
+        expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      it.each([
+        ['the same build', { appVersionCode: 18 }],
+        ['a call without a build', {}],
+        ['a build that says it cannot', { appVersionCode: 27, pullCapable: false }],
+      ])('still counts for %s', async (_name, input) => {
+        await register(input)
+        expect(device.pullInfo.pullCapable).toBe(false)
+      })
+    })
+
+    describe('with two installs of the device', () => {
+      const other = 'install-b'
+      const otherBeat = () =>
+        gateway.heartbeat(
+          String(device._id),
+          {
+            installId: other,
+            fcmToken: 'token-b',
+            appVersionCode: 27,
+            pullCapable: true,
+          } as any,
+          undefined,
+          { installId: other },
+        )
+
+      it('a heartbeat with a token does not take the messages over', async () => {
+        const reply = await otherBeat()
+        expect(reply).toMatchObject({
+          fcmTokenUpdated: false,
+          config: { pullEnabled: false, notices: [REFUSED_NOTICE] },
+        })
+        expect(device).toMatchObject({ fcmToken: 'token', pushInstallId: INSTALL })
+        await send()
+        expect((await claim(other)).ids).toEqual([])
+        expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      it('a reconnect takes them over', async () => {
+        await gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-b', installId: other, appVersionCode: 27 } as any,
+          { phone: { installId: other } },
+        )
+        await send()
+        expect((await claim()).ids).toEqual([])
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      // Such a build names its install in the body only, so the owner stays old
+      it('serves a reinstalled app that sends no install header', async () => {
+        await gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-b', installId: other, appVersionCode: 22 } as any,
+          {},
+        )
+        const reply = await gateway.heartbeat(
+          String(device._id),
+          {
+            installId: other,
+            fcmToken: 'token-b',
+            appVersionCode: 22,
+            pullCapable: true,
+          } as any,
+          undefined,
+          {},
+        )
+        expect(reply.config).toMatchObject({ deliveryMode: 'poll', notices: [] })
+        await send()
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      it('hands a message to one of them only, when both count from the time with push', async () => {
+        device.pushInstallId = other
+        await send()
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+        // Not to the other one, also after the lease
+        sms.rows[0].metadata.claimableAt = new Date(Date.now() - 1000)
+        expect((await claim()).ids).toEqual([])
+        // The next heartbeat of the owner ends it
+        await heartbeat({ fcmToken: 'token' })
+        await otherBeat()
+        await send()
+        expect((await claim(other)).data.map((row) => row.smsId)).not.toContain(
+          String(sms.rows[1]._id),
+        )
+        expect((await claim()).ids).toEqual([String(sms.rows[1]._id)])
+      })
+    })
+
+    describe('after push comes back', () => {
+      const pushIsBack = () => {
+        jest.spyOn(pushSwitch, 'pushIsOff').mockReturnValue(false)
+      }
+
+      it('collects a waiting message by a claim, and never pushes it', async () => {
+        const row = message()
+        await run([row])
+        pushIsBack()
+        await run([row])
+        expect((await heartbeat({ fcmToken: 'token' })).config).toMatchObject({
+          deliveryMode: 'push',
+          pullEnabled: true,
+        })
+        expect((await claim()).ids).toEqual([String(row._id)])
+        await expect(claim()).rejects.toMatchObject({ status: 403 })
+      })
+
+      it('gives a claimed message again after a lost reply, while its lease runs', async () => {
+        const row = message()
+        await run([row])
+        await claim(INSTALL, 'c1')
+        pushIsBack()
+        expect((await claim(INSTALL, 'c1')).ids).toEqual([String(row._id)])
+        expect(row.dispatchAttempts).toBe(1)
+      })
+
+      it('ends one that was not taken again in its lease as failed after 73 hours', async () => {
+        const row = message()
+        await run([row])
+        await claim(INSTALL, 'c1')
+        pushIsBack()
+        const old = new Date(Date.now() - 74 * HOUR)
+        Object.assign(row, { requestedAt: old, dispatchedAt: old, dispatchDueAt: old })
+        row.metadata.claimableAt = new Date(old.getTime() + HOUR)
+        await expect(claim(INSTALL, 'c1')).rejects.toMatchObject({ status: 403 })
+        await run([row])
+        expect(row.status).toBe('dispatched')
+        await sweep.handlePendingSmsTimeout()
+        expect(row).toMatchObject({ status: 'failed', errorCode: 'NO_STATUS_REPORT' })
+      })
     })
 
     it('fails the messages of a build that cannot ask, with the reason', async () => {
