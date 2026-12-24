@@ -492,7 +492,7 @@ Pełny przewodnik, z opisem każdej zmiennej środowiskowej, jest na stronie [te
 
 - Serwer z Dockerem albo z Node.js 24.15 lub nowszym, `pnpm`, `pm2`, MongoDB i Redis
 - Domena z HTTPS. Telefon i Twój kod łączą się z API przez internet
-- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: klucz konta usługi dla API i plik `google-services.json` dla aplikacji na Androida
+- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: plik `google-services.json` do zbudowania aplikacji na Androida i klucz konta usługi dla API. Klucz jest opcjonalny. Bez niego każde urządzenie mniej więcej co minutę pyta API o swoje wiadomości i wymaga aplikacji w wersji 2.12.0 lub nowszej
 - Konto SMTP do e-maili weryfikacyjnych i powiadomień
 - Android Studio lub Android SDK do zbudowania aplikacji
 
@@ -517,7 +517,7 @@ Uzupełnij trzy pliki `.env`. Najważniejsze zmienne na początek:
 | `api/.env` | `APP_PUBLIC_URL` | Publiczny adres URL Twojego panelu. Używany w e-mailach i przekierowaniach. `FRONTEND_URL` to starsza nazwa i nadal działa, gdy `APP_PUBLIC_URL` nie jest ustawiony |
 | `api/.env` | `API_PUBLIC_URL` | Publiczny adres URL Twojego API. Używany w linkach w e-mailach i do wykrywania webhooków, które wskazują z powrotem na Twoje API. Ustaw go zawsze, gdy ustawiony jest `EMAIL_LINK_SECRET`, inaczej linki do wypisania się prowadzą do hostowanego API |
 | `api/.env` | `EMAIL_LINK_SECRET` | Długi losowy ciąg znaków, który podpisuje linki do wypisania się i linki do płatności w e-mailach |
-| `api/.env` | `FIREBASE_*` | Pola z pliku JSON konta usługi Firebase |
+| `api/.env` | `FIREBASE_*` | Pola z pliku JSON konta usługi Firebase. Zostaw wszystkie puste, aby działać bez push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Twój serwer SMTP |
 | `api/.env` | `USE_SMS_QUEUE` | `true`, aby wysyłki szły przez kolejkę Redis. Wymagają tego zaplanowane wiadomości |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | Adres URL Twojego API z `/api/v1` |

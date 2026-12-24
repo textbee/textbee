@@ -1623,6 +1623,26 @@ describe('devices without push', () => {
       expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
     })
 
+    it('keeps a message sent before the first heartbeat of a device that is back with a newer build', async () => {
+      device.pullInfo = undefined
+      device.appVersionCode = 18
+      device.appVersionInfo = { versionCode: 18, versionName: '2.8.0' }
+      await gateway.updateDevice(
+        String(device._id),
+        {
+          appVersionCode: 27,
+          appVersionName: '2.12.0',
+          fcmToken: 'token-new',
+          installId: INSTALL,
+        } as any,
+        { phone: { installId: INSTALL } },
+      )
+      await send()
+      expect(sms.rows[0].status).toBe('pending')
+      await heartbeat({ fcmToken: 'token-new', appVersionCode: 27 })
+      expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+    })
+
     it('fails the messages of a build that cannot ask, with the reason', async () => {
       device.pullInfo = undefined
       device.appVersionCode = 18

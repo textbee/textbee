@@ -88,6 +88,7 @@ import {
   registrationDropsToken,
   reportsNoPush,
 } from './delivery-mode'
+import { pushIsOff } from '../common/push-switch'
 import {
   HANDED_BY_PUSH,
   PULL_TRANSPORT,
@@ -974,18 +975,20 @@ export class GatewayService {
     if (emptiesToken) {
       for (const field of Object.keys(PUSH_REPORT_UNSET)) delete updateData[field]
     }
-    if (typeof input.pullCapable === 'boolean') {
+    const saysPullCapable = typeof input.pullCapable === 'boolean'
+    if (saysPullCapable) {
       updateData['pullInfo.pullCapable'] = input.pullCapable
       updateData['pullInfo.lastUpdated'] = now
-      // The build the last heartbeat named may be older than the one that
-      // registers, and the first message can come before the next heartbeat
-      if (input.appVersionCode) {
-        updateData['appVersionInfo.versionCode'] = input.appVersionCode
-        if (input.appVersionName) {
-          updateData['appVersionInfo.versionName'] = input.appVersionName
-        }
-        updateData['appVersionInfo.lastUpdated'] = now
+    }
+    // The build the last heartbeat named may be older than the one that
+    // registers, and the first message can come before the next heartbeat.
+    // On a server without push the build decides for a device with a token too.
+    if (input.appVersionCode && (saysPullCapable || pushIsOff())) {
+      updateData['appVersionInfo.versionCode'] = input.appVersionCode
+      if (input.appVersionName) {
+        updateData['appVersionInfo.versionName'] = input.appVersionName
       }
+      updateData['appVersionInfo.lastUpdated'] = now
     }
     // set-default is the only writer; there is no ValidationPipe to strip it
     delete updateData.isDefault

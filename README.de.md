@@ -491,7 +491,7 @@ Die vollständige Anleitung, mit einer Erklärung jeder Umgebungsvariable, finde
 
 - Einen Server mit Docker oder mit Node.js 24.15 oder neuer, `pnpm`, `pm2`, MongoDB und Redis
 - Eine Domain mit HTTPS. Das Smartphone und Ihr Code erreichen die API über das Internet
-- Ein [Firebase](https://firebase.google.com)-Projekt mit aktiviertem Cloud Messaging: einen Dienstkonto-Schlüssel für die API und eine `google-services.json` für die Android-App
+- Ein [Firebase](https://firebase.google.com)-Projekt mit aktiviertem Cloud Messaging: eine `google-services.json`, um die Android-App zu bauen, und einen Dienstkonto-Schlüssel für die API. Der Schlüssel ist optional. Ohne ihn fragt jedes Gerät die API etwa jede Minute nach seinen Nachrichten und braucht die App-Version 2.12.0 oder neuer
 - Ein SMTP-Konto für Bestätigungs-E-Mails und Hinweise
 - Android Studio oder das Android SDK, um die App zu bauen
 
@@ -516,7 +516,7 @@ Füllen Sie die drei `.env`-Dateien aus. Auf diese Werte kommt es zuerst an:
 | `api/.env` | `APP_PUBLIC_URL` | Die öffentliche URL Ihres Dashboards. Wird in E-Mails und Weiterleitungen genutzt. `FRONTEND_URL` ist der ältere Name und funktioniert weiterhin, wenn `APP_PUBLIC_URL` nicht gesetzt ist |
 | `api/.env` | `API_PUBLIC_URL` | Die öffentliche URL Ihrer API. Wird in Links in E-Mails genutzt und um Webhooks zu erkennen, die zurück auf Ihre API zeigen. Setzen Sie sie immer, wenn `EMAIL_LINK_SECRET` gesetzt ist, sonst zeigen Abmeldelinks auf die gehostete API |
 | `api/.env` | `EMAIL_LINK_SECRET` | Eine lange Zufallszeichenfolge, die Abmelde- und Checkout-Links in E-Mails signiert |
-| `api/.env` | `FIREBASE_*` | Felder aus der JSON-Datei Ihres Firebase-Dienstkontos |
+| `api/.env` | `FIREBASE_*` | Felder aus der JSON-Datei Ihres Firebase-Dienstkontos. Lassen Sie alle leer, um ohne Push zu arbeiten |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Ihr SMTP-Server |
 | `api/.env` | `USE_SMS_QUEUE` | `true`, um den Versand über die Redis-Warteschlange laufen zu lassen. Geplante Nachrichten brauchen das |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | Ihre API-URL mit `/api/v1` |
