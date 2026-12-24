@@ -46,7 +46,6 @@ class DeviceDisconnectTest {
             AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY,
             AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY,
             AppConstants.SHARED_PREFS_NO_PUSH_KEY,
-            AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY,
             AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY,
             AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEPT_KEY,
             AppConstants.SHARED_PREFS_APPLIED_ANY_NETWORK_KEY,

@@ -99,7 +99,8 @@ public class AppConstants {
     public static final String SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY = "FCM_TOKEN_RESET_PENDING";
     // True while this phone has no push token
     public static final String SHARED_PREFS_NO_PUSH_KEY = "NO_PUSH";
-    public static final String SHARED_PREFS_PLAY_SERVICES_STATUS_KEY = "PLAY_SERVICES_STATUS";
+    // The user closed the home screen banner about late messages; back to unset with push or a new connection
+    public static final String SHARED_PREFS_LATE_BANNER_CLOSED_KEY = "LATE_BANNER_CLOSED";
     // Set while the sticky notification is on because the app turned it on, not the user
     public static final String SHARED_PREFS_STICKY_BY_APP_KEY = "STICKY_BY_APP";
     // When this build first read the old dedupe store

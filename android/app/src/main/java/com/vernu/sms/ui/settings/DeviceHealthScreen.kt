@@ -1,8 +1,6 @@
 package com.vernu.sms.ui.settings
 
 import android.Manifest
-import android.content.Intent
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -155,11 +153,7 @@ fun DeviceHealthScreen(
                                     else request(missing.toTypedArray())
                                 }
                             }
-                            HealthAction.OPEN_BATTERY_SETTINGS -> try {
-                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                            } catch (e: Exception) {
-                                openAppSettings()
-                            }
+                            HealthAction.OPEN_BATTERY_SETTINGS -> SmsPermissionHelp.openBatterySettings(context)
                             HealthAction.TOGGLE_STICKY -> viewModel.setStickyNotification(true)
                             HealthAction.OPEN_APP_SETTINGS -> openAppSettings()
                             HealthAction.SEND_HEARTBEAT -> viewModel.sendHeartbeatNow()

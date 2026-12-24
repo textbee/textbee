@@ -1,8 +1,6 @@
 package com.vernu.sms.ui.components
 
-import android.content.Intent
 import android.content.SharedPreferences
-import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +33,9 @@ private val WATCHED_KEYS = setOf(
     AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY,
     AppConstants.SHARED_PREFS_CONFIG_NOTICE_KEY,
     AppConstants.SHARED_PREFS_NO_PUSH_KEY,
+    AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY,
+    AppConstants.SHARED_PREFS_API_KEY_REJECTED_AT_KEY,
+    AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY,
     AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY,
 )
 
@@ -74,13 +75,7 @@ fun DeliveryNote(inputs: HealthInputs) {
             Spacer(modifier = Modifier.height(12.dp))
             NoteText("Android checks less often while the phone sleeps. Set battery usage to Unrestricted.")
             Spacer(modifier = Modifier.height(8.dp))
-            AppOutlinedButton(onClick = {
-                try {
-                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                } catch (e: Exception) {
-                    SmsPermissionHelp.openAppSettings(context)
-                }
-            }) { Text("Open battery settings") }
+            AppOutlinedButton(onClick = { SmsPermissionHelp.openBatterySettings(context) }) { Text("Open battery settings") }
         }
     }
 }

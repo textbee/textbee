@@ -132,7 +132,6 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 noPush = PushState.noPush(context),
                 // A notice from before the last connect says nothing about this connection
                 otherInstall = DeviceConfig.deliveryMode(context) != null && Notices.saysOtherInstall(context),
-                playServicesStatus = PushState.playServicesStatus(context),
                 pullEnabled = DeviceConfig.pullEnabled(context),
                 pollIntervalSeconds = DeviceConfig.pollIntervalSeconds(context),
             )

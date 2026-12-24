@@ -173,7 +173,10 @@ class FCMService : FirebaseMessagingService() {
                 ) {
                     ApiKeyStatus.record(this@FCMService, response.code(), apiKey)
                     if (response.isSuccessful) {
+                        val hadNoPush = PushState.noPush(this@FCMService)
                         PushState.clear(this@FCMService)
+                        // The reply brings the new delivery mode, so the screens stop saying that messages are late
+                        if (hadNoPush) HeartbeatManager.triggerHeartbeat(this@FCMService)
                         Log.d(TAG, "FCM token updated successfully")
                     } else {
                         Log.e(TAG, "Failed to update FCM token. Response code: ${response.code()}")

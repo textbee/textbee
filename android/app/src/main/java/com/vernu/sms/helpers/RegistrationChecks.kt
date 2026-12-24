@@ -1,7 +1,5 @@
 package com.vernu.sms.helpers
 
-import com.google.android.gms.common.ConnectionResult
-
 // The request a setup submit makes: update this device ID, or register a new device
 data class DeviceRequest(val update: Boolean, val deviceId: String = "")
 
@@ -37,14 +35,5 @@ object RegistrationChecks {
         addingApiKey -> storedDeviceId.takeIf { it.isNotEmpty() }?.let { DeviceRequest(true, it) }
         returningUser || (useExistingDeviceId && enteredDeviceId.isNotEmpty()) -> DeviceRequest(true, enteredDeviceId)
         else -> DeviceRequest(false)
-    }
-
-    /** How to get push back on this phone, or null when the user cannot change it. */
-    fun playServicesTip(status: Int?): String? = when (status) {
-        ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED ->
-            "Google Play services is out of date on this phone. Update it to get messages at once."
-        ConnectionResult.SERVICE_DISABLED ->
-            "Google Play services is turned off on this phone. Turn it on in Settings > Apps to get messages at once."
-        else -> null
     }
 }

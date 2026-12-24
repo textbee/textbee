@@ -41,10 +41,6 @@ object PushState {
     /** No push, and no reply yet that says how messages reach this phone. */
     fun waitsForFirstReply(context: Context): Boolean = noPush(context) && DeviceConfig.deliveryMode(context) == null
 
-    fun playServicesStatus(context: Context): Int? =
-        SharedPreferenceHelper.getSharedPreferenceInt(context, AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY, -1)
-            .takeIf { it >= 0 }
-
     /** The last setup had no push token, and none was reported since. */
     fun noPush(context: Context): Boolean =
         SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_NO_PUSH_KEY, false)
@@ -53,27 +49,33 @@ object PushState {
     fun connected(context: Context, facts: PushFacts) {
         // The mode of an earlier connection says nothing about this one
         SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY)
-        if (facts.token != null) clear(context) else save(context, facts)
+        SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY)
+        if (facts.token != null) clear(context) else save(context)
     }
 
     // A heartbeat waits only a few seconds, so a slow answer changes nothing here
     fun heartbeatAnswered(context: Context, facts: PushFacts) {
         if (facts.token != null) clear(context)
-        else if (noPush(context) || PushFacts.blocksPush(facts.playServicesStatus)) save(context, facts)
+        else if (noPush(context) || PushFacts.blocksPush(facts.playServicesStatus)) save(context)
     }
 
     /** The server has a push token of this phone. */
     fun clear(context: Context) {
         SharedPreferenceHelper.preferences(context).edit()
             .remove(AppConstants.SHARED_PREFS_NO_PUSH_KEY)
-            .remove(AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY)
+            .remove(AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY)
             .apply()
     }
 
-    private fun save(context: Context, facts: PushFacts) {
+    fun lateBannerClosed(context: Context): Boolean =
+        SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY, false)
+
+    fun closeLateBanner(context: Context) =
+        SharedPreferenceHelper.setSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY, true)
+
+    private fun save(context: Context) {
         SharedPreferenceHelper.preferences(context).edit()
             .putBoolean(AppConstants.SHARED_PREFS_NO_PUSH_KEY, true)
-            .putInt(AppConstants.SHARED_PREFS_PLAY_SERVICES_STATUS_KEY, facts.playServicesStatus ?: -1)
             .apply()
     }
 

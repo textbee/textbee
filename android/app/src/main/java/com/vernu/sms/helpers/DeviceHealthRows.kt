@@ -64,12 +64,21 @@ data class HealthInputs(
     val noPush: Boolean = false,
     // The server said that another install of the app owns this device
     val otherInstall: Boolean = false,
-    val playServicesStatus: Int? = null,
     // Off for a while when the server refused a claim
     val pullEnabled: Boolean = true,
     // 0 when the server wants no fast claims
     val pollIntervalSeconds: Int = 0,
     val timeText: (Long) -> String = DeviceHealthRows::timeText,
+)
+
+// The home screen banner of a phone that gets its messages late or not at all
+data class DeliveryBanner(
+    val title: String,
+    val lines: List<String>,
+    val action: HealthAction,
+    val actionLabel: String?,
+    // False: nothing goes out from this phone, so the banner stays
+    val closable: Boolean,
 )
 
 // The checks behind the Device health screen. Pure, so each row is testable.
@@ -128,36 +137,97 @@ object DeviceHealthRows {
     // How messages to send reach this phone
     fun deliveryRow(i: HealthInputs): HealthRow {
         if (hasPush(i)) return HealthRow("delivery", "Message delivery", "Push", HealthStatus.GREEN)
-        val fast = "Checks about every ${intervalText(i.pollIntervalSeconds)}"
-        val timer = "Checks about every ${everyText(i.periodMinutes)}"
-        val tip = RegistrationChecks.playServicesTip(i.playServicesStatus)
-        fun row(
-            detail: String, status: HealthStatus = HealthStatus.AMBER,
-            action: HealthAction = HealthAction.NONE, label: String? = null, counts: Boolean = false,
-        ) = HealthRow("delivery", "Message delivery", if (tip == null) detail else "${detail.removeSuffix(".")}. $tip",
-            status, action, label, counts)
+        fun row(detail: String) = HealthRow("delivery", "Message delivery", detail, HealthStatus.AMBER, countsAsIssue = false)
+        fun row(why: Why, status: HealthStatus, counts: Boolean = false) = HealthRow("delivery", "Message delivery",
+            why.lines.joinToString("\n\n"), status, why.action, why.label, counts)
         return when {
-            cannotSend(i) -> row(cannotSendText(i), HealthStatus.RED, counts = true)
+            cannotSend(i) -> row(stuck(i), HealthStatus.RED, counts = true)
             !i.gatewayEnabled -> row("Gateway is off")
             // The connection row already counts as the issue, and below the switch and battery rows do
             i.apiKeyRejectedAtMs > 0L -> row("Paused until you reconnect this device.")
             i.delivery == Delivery.PUSH -> row(PUSH_SILENT_TEXT)
             i.delivery == Delivery.UNKNOWN || !i.pullEnabled ->
                 row("textbee has not checked yet how this phone can get messages. This updates in a few minutes.")
-            // No interval is how the server slows phones down
-            !i.stickyAvailable || i.pollIntervalSeconds <= 0 -> row(timer, HealthStatus.GREEN)
-            !i.snapshot.stickyNotificationEnabled ->
-                row("$timer. Turn on the sticky notification to check about every ${intervalText(i.pollIntervalSeconds)}.",
-                    action = HealthAction.TOGGLE_STICKY, label = "Turn on")
-            !i.stickyRunning ->
-                row("The textbee notification is not running, so new messages can take longer.",
-                    action = HealthAction.TOGGLE_STICKY, label = "Turn on", counts = true)
-            i.ignoringBatteryOptimizations == false ->
-                row("$fast, but less often while the phone sleeps. Set battery usage to Unrestricted.",
-                    action = HealthAction.OPEN_BATTERY_SETTINGS, label = "Open settings")
-            else -> row(fast, HealthStatus.GREEN)
+            // Green once nothing is left to set up
+            else -> late(i).let { row(it, if (it.action == HealthAction.NONE) HealthStatus.GREEN else HealthStatus.AMBER, serviceStopped(i)) }
         }
     }
+
+    // Why messages are late or do not come, and the one step that helps most
+    private data class Why(val lines: List<String>, val action: HealthAction = HealthAction.NONE, val label: String? = null)
+
+    private fun late(i: HealthInputs): Why {
+        // No interval is how the server slows phones down
+        val canBeFast = i.stickyAvailable && i.pollIntervalSeconds > 0
+        val fast = "about every ${intervalText(i.pollIntervalSeconds)}"
+        val how = "textbee ${checksText(i)}."
+        return when {
+            serviceStopped(i) -> Why(listOf(how, "The textbee notification is not running, so checks can take longer. Turn it on again."),
+                HealthAction.TOGGLE_STICKY, "Turn on")
+            canBeFast && !i.snapshot.stickyNotificationEnabled ->
+                Why(listOf(how, "Turn on the sticky notification to check $fast."), HealthAction.TOGGLE_STICKY, "Turn on")
+            i.ignoringBatteryOptimizations == false ->
+                Why(listOf("$how Android can pause these checks while the phone sleeps.",
+                    "Set battery usage to Unrestricted, so messages go out on time."),
+                    HealthAction.OPEN_BATTERY_SETTINGS, "Open battery settings")
+            else -> Why(listOf(how))
+        }
+    }
+
+    private fun checksText(i: HealthInputs): String =
+        "checks for new messages about every " +
+            if (i.stickyAvailable && i.pollIntervalSeconds > 0 && i.snapshot.stickyNotificationEnabled) intervalText(i.pollIntervalSeconds)
+            else everyText(i.periodMinutes)
+
+    // The server sends nothing to this phone
+    private fun stuck(i: HealthInputs): Why =
+        if (i.otherInstall) Why(listOf(cannotSendText(i)), HealthAction.ADD_API_KEY, "Reconnect")
+        else Why(listOf(cannotSendText(i)))
+
+    private fun serviceStopped(i: HealthInputs): Boolean =
+        i.stickyAvailable && i.pollIntervalSeconds > 0 && i.snapshot.stickyNotificationEnabled && !i.stickyRunning
+
+    /**
+     * The home screen banner, or null when there is nothing the user can do or another banner says it.
+     * [noticeShown]: the server's notice about another install is on the screen.
+     */
+    fun deliveryBanner(i: HealthInputs, closed: Boolean, noticeShown: Boolean = false): DeliveryBanner? = when {
+        !i.gatewayEnabled || i.apiKeyRejectedAtMs > 0L || hasPush(i) -> null
+        // A moved install can still get its messages for a while, so only when the server sends none
+        i.otherInstall && (noticeShown || i.delivery != Delivery.NONE) -> null
+        cannotSend(i) -> stuck(i).let {
+            DeliveryBanner(STUCK_TITLE, it.lines.map { line -> line.removePrefix("$STUCK_TITLE. ") }, it.action, it.label, closable = false)
+        }
+        closed || !polls(i) -> null
+        // Opening the app starts the service, so it does not run yet when the home screen first shows
+        else -> late(i.copy(stickyRunning = true)).takeIf { it.action != HealthAction.NONE }?.let {
+            // The one battery screen Android offers is not enough on these phones
+            val brand = oemTips(i.manufacturer)?.first?.takeIf { _ -> it.action == HealthAction.OPEN_BATTERY_SETTINGS }
+            DeliveryBanner(LATE_TITLE,
+                it.lines + listOfNotNull(brand?.let { name -> "$name phones have one more battery setting. See the tips in Device health." }),
+                it.action, if (it.action == HealthAction.TOGGLE_STICKY) "Open Device health" else it.label, closable = true)
+        }
+    }
+
+    /** The line under "Gateway enabled". */
+    fun gatewayDetail(i: HealthInputs): String = when {
+        !i.gatewayEnabled -> "This phone is not handling messages."
+        i.apiKeyRejectedAtMs > 0L -> "This phone is disconnected."
+        cannotSend(i) -> "$STUCK_TITLE."
+        polls(i) -> late(i.copy(stickyRunning = true)).let {
+            if (it.action != HealthAction.NONE) "This phone is connected. $LATE_TITLE."
+            else "This phone is connected and ${checksText(i)}."
+        }
+        hasPush(i) -> "This phone is connected and ready."
+        // Not known yet, or push did not answer
+        else -> "This phone is connected."
+    }
+
+    private fun polls(i: HealthInputs): Boolean =
+        i.delivery == Delivery.POLL && i.pullEnabled && !cannotSend(i)
+
+    private const val LATE_TITLE = "Messages can go out late"
+    private const val STUCK_TITLE = "This phone cannot get messages to send"
 
     // The note after setup on a phone without push, null on a phone with push
     fun setupNote(i: HealthInputs): String? {
@@ -177,7 +247,7 @@ object DeviceHealthRows {
                 "textbee checks for new messages $fast. Keep the textbee notification on."
             else -> "textbee checks for new messages $fast."
         }
-        return listOfNotNull("$NO_PUSH_TEXT $text", RegistrationChecks.playServicesTip(i.playServicesStatus)).joinToString(" ")
+        return "$NO_PUSH_TEXT $text"
     }
 
     fun asksForBattery(i: HealthInputs): Boolean =

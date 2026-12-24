@@ -1,6 +1,5 @@
 package com.vernu.sms.helpers
 
-import com.google.android.gms.common.ConnectionResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -22,16 +21,6 @@ class RegistrationChecksTest {
         assertFalse(RegistrationChecks.isValidDeviceId("6a1b2c3d4e5f60718293a4bz"))
         // An API key pasted into the Device ID field
         assertFalse(RegistrationChecks.isValidDeviceId("a1b2c3d4-e5f6-7081-92a3-b4c5d6e7f809"))
-    }
-
-    @Test
-    fun aTipOnlyForWhatTheUserCanFix() {
-        assertTrue(RegistrationChecks.playServicesTip(ConnectionResult.SERVICE_DISABLED)!!.contains("turned off"))
-        assertTrue(RegistrationChecks.playServicesTip(ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED)!!.contains("out of date"))
-        for (status in listOf(null, ConnectionResult.SUCCESS, ConnectionResult.SERVICE_MISSING,
-            ConnectionResult.SERVICE_INVALID, ConnectionResult.SERVICE_UPDATING)) {
-            assertNull("status $status", RegistrationChecks.playServicesTip(status))
-        }
     }
 
     private val stored = "6a1b2c3d4e5f60718293a4b5"

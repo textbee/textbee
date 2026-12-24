@@ -52,6 +52,11 @@ object SmsPermissionHelp {
         if (!start(context, details)) start(context, Intent(Settings.ACTION_SETTINGS))
     }
 
+    fun openBatterySettings(context: Context) {
+        // Some phones have no such screen
+        if (!start(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) openAppSettings(context)
+    }
+
     fun openGuide(context: Context) {
         val url = ChannelLinks.smsPermissionGuide ?: return
         start(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
