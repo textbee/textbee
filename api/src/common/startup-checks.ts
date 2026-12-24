@@ -72,13 +72,23 @@ export function runStartupChecks(env: Env): StartupChecks {
     )
   }
 
-  if (
-    firebaseIsBlank(env) &&
-    !['', 'true', '1'].includes(plainValue(env.POLL_MODE_ENABLED).toLowerCase())
-  ) {
-    warnings.push(
-      'No device can get messages: the FIREBASE_* values are empty and POLL_MODE_ENABLED is off. Set POLL_MODE_ENABLED to true, or set the FIREBASE_* values.',
-    )
+  if (firebaseIsBlank(env)) {
+    if (['true', '1'].includes(plainValue(env.REQUIRE_FIREBASE).toLowerCase())) {
+      errors.push(
+        'REQUIRE_FIREBASE is on, but the FIREBASE_* values are empty. Set them, or set REQUIRE_FIREBASE to false to run without push.',
+      )
+    }
+    // Read as the setting itself is read: there a quoted value, or one with a
+    // comment, is not true
+    if (
+      !['', 'true', '1'].includes(
+        (env.POLL_MODE_ENABLED ?? '').trim().toLowerCase(),
+      )
+    ) {
+      warnings.push(
+        'No device can get messages: the FIREBASE_* values are empty and POLL_MODE_ENABLED is not true. Set it to true, without quotes or a comment, or set the FIREBASE_* values.',
+      )
+    }
   }
 
   if (parseProxyHops(env.TRUST_PROXY_HOPS) === undefined) {

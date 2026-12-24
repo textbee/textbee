@@ -2,6 +2,7 @@ import express from 'express'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parse } from 'dotenv'
+import { envBool } from '../gateway/app-settings'
 import {
   firebaseIsBlank,
   runStartupChecks,
@@ -142,8 +143,34 @@ describe('firebaseIsBlank', () => {
       expect.stringContaining('No device can get messages'),
     ])
     expect(warnings({ ...set, POLL_MODE_ENABLED: 'false' })).toEqual([])
-    for (const POLL_MODE_ENABLED of ['', 'true', '1'])
+    for (const POLL_MODE_ENABLED of ['', 'true', ' TRUE ', '1'])
       expect(warnings({ POLL_MODE_ENABLED })).toEqual([])
+  })
+
+  it.each(['"true"', "'true'", 'true # ask every minute', '""'])(
+    'warns about POLL_MODE_ENABLED=%s, which the setting does not read as true',
+    (POLL_MODE_ENABLED) => {
+      process.env.POLL_MODE_ENABLED = POLL_MODE_ENABLED
+      const on = envBool('POLL_MODE_ENABLED', true)
+      delete process.env.POLL_MODE_ENABLED
+      expect(on).toBe(false)
+      expect(check({ JWT_SECRET: STRONG, POLL_MODE_ENABLED }).warnings).toEqual([
+        expect.stringContaining('No device can get messages'),
+      ])
+    },
+  )
+
+  it('stops the start without the values only when they are required', () => {
+    const errors = (env: Record<string, string>) =>
+      check({ JWT_SECRET: STRONG, ...env }).errors
+    for (const REQUIRE_FIREBASE of ['true', '1', '"true"', 'true # hosted']) {
+      expect(errors({ REQUIRE_FIREBASE })).toEqual([
+        expect.stringContaining('REQUIRE_FIREBASE'),
+      ])
+      expect(errors({ ...set, REQUIRE_FIREBASE })).toEqual([])
+    }
+    for (const REQUIRE_FIREBASE of ['', 'false', '0'])
+      expect(errors({ REQUIRE_FIREBASE })).toEqual([])
   })
 })
 
