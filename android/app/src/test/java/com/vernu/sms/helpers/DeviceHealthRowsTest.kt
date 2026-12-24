@@ -489,9 +489,24 @@ class DeviceHealthRowsTest {
         assertTrue(banner.closable)
         assertEquals("This phone is connected. Messages can go out late.", DeviceHealthRows.gatewayDetail(limited))
         assertNull(DeviceHealthRows.deliveryBanner(limited, closed = true))
-        // Brands with a setting of their own
-        assertEquals("Huawei phones have one more battery setting. See the tips in Device health.",
-            DeviceHealthRows.deliveryBanner(limited.copy(manufacturer = "HUAWEI"), closed = false)!!.lines.last())
+    }
+
+    @Test
+    fun aBrandWithItsOwnBatterySettingGetsASecondStep() {
+        val huawei = polling().copy(manufacturer = "HUAWEI")
+        // The Android setting first
+        assertEquals(HealthAction.OPEN_BATTERY_SETTINGS,
+            DeviceHealthRows.deliveryBanner(huawei.copy(ignoringBatteryOptimizations = false), closed = false)!!.action)
+        val second = DeviceHealthRows.deliveryBanner(huawei, closed = false)!!
+        assertEquals("This phone has one more battery setting", second.title)
+        assertEquals("Open Device health", second.actionLabel)
+        assertTrue(second.closable)
+        assertNull(DeviceHealthRows.deliveryBanner(huawei, closed = true))
+        // The tips are right there, and stay last on a phone with push
+        val ids = DeviceHealthRows.build(huawei).map { it.id }
+        assertEquals(ids.indexOf("delivery") + 1, ids.indexOf("oem"))
+        assertEquals("oem", DeviceHealthRows.build(inputs().copy(manufacturer = "HUAWEI")).last().id)
+        assertNull(DeviceHealthRows.deliveryBanner(inputs().copy(manufacturer = "HUAWEI"), closed = false))
     }
 
     @Test

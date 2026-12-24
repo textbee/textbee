@@ -75,6 +75,7 @@ data class HealthInputs(
 data class DeliveryBanner(
     val title: String,
     val lines: List<String>,
+    // NONE with a label opens Device health
     val action: HealthAction,
     val actionLabel: String?,
     // False: nothing goes out from this phone, so the banner stays
@@ -128,8 +129,10 @@ object DeviceHealthRows {
         rows += heartbeatRow(i.lastHeartbeatMs, i.nowMs, i.gatewayEnabled, i.periodMinutes)
 
         oemTips(i.manufacturer)?.let { (brand, tips) ->
-            rows += HealthRow("oem", "Tips for $brand phones", tips, HealthStatus.GREEN,
+            val row = HealthRow("oem", "Tips for $brand phones", tips, HealthStatus.GREEN,
                 HealthAction.OPEN_APP_SETTINGS, "Open app settings", countsAsIssue = false)
+            // The home screen sends the user here, so without push the tips come right after the delivery row
+            rows.add(if (polls(i)) rows.indexOfFirst { it.id == "delivery" } + 1 else rows.size, row)
         }
         return rows
     }
@@ -200,12 +203,18 @@ object DeviceHealthRows {
         }
         closed || !polls(i) -> null
         // Opening the app starts the service, so it does not run yet when the home screen first shows
-        else -> late(i.copy(stickyRunning = true)).takeIf { it.action != HealthAction.NONE }?.let {
-            // The one battery screen Android offers is not enough on these phones
-            val brand = oemTips(i.manufacturer)?.first?.takeIf { _ -> it.action == HealthAction.OPEN_BATTERY_SETTINGS }
-            DeliveryBanner(LATE_TITLE,
-                it.lines + listOfNotNull(brand?.let { name -> "$name phones have one more battery setting. See the tips in Device health." }),
-                it.action, if (it.action == HealthAction.TOGGLE_STICKY) "Open Device health" else it.label, closable = true)
+        else -> late(i.copy(stickyRunning = true)).let {
+            when {
+                it.action == HealthAction.TOGGLE_STICKY ->
+                    DeliveryBanner(LATE_TITLE, it.lines, HealthAction.NONE, OPEN_HEALTH, closable = true)
+                it.action != HealthAction.NONE -> DeliveryBanner(LATE_TITLE, it.lines, it.action, it.label, closable = true)
+                // The app cannot read the setting of the brand, so this shows until the user closes it
+                oemTips(i.manufacturer) != null -> DeliveryBanner("This phone has one more battery setting",
+                    listOf("It can stop textbee in the background, also with battery usage on Unrestricted.",
+                        "Follow the steps in Device health, then close this message."),
+                    HealthAction.NONE, OPEN_HEALTH, closable = true)
+                else -> null
+            }
         }
     }
 
@@ -227,6 +236,7 @@ object DeviceHealthRows {
         i.delivery == Delivery.POLL && i.pullEnabled && !cannotSend(i)
 
     private const val LATE_TITLE = "Messages can go out late"
+    private const val OPEN_HEALTH = "Open Device health"
     private const val STUCK_TITLE = "This phone cannot get messages to send"
 
     // The note after setup on a phone without push, null on a phone with push

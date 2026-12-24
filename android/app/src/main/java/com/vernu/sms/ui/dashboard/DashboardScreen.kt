@@ -194,7 +194,7 @@ fun DashboardScreen(
                                 when (banner.action) {
                                     HealthAction.ADD_API_KEY -> openReconnect()
                                     HealthAction.OPEN_BATTERY_SETTINGS -> SmsPermissionHelp.openBatterySettings(context)
-                                    // Device health has the switch, and shows whether it worked
+                                    // Device health has the switch and the tips for this phone
                                     else -> onNavigateToHealth()
                                 }
                             },

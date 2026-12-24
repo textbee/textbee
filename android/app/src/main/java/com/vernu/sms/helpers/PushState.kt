@@ -63,7 +63,6 @@ object PushState {
     fun clear(context: Context) {
         SharedPreferenceHelper.preferences(context).edit()
             .remove(AppConstants.SHARED_PREFS_NO_PUSH_KEY)
-            .remove(AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY)
             .apply()
     }
 
@@ -92,6 +91,9 @@ object PushState {
 
     /** Called with each stored server config. Fast checks run in the sticky service. */
     fun configRead(context: Context, config: ParsedConfig) {
+        if (config.deliveryMode == "push") {
+            SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY)
+        }
         if (!KeepAlive.AVAILABLE) return
         val prefs = SharedPreferenceHelper.preferences(context)
         val change = stickyChange(
