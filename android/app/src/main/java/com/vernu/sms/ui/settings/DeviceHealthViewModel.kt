@@ -77,7 +77,9 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                     val apiKey = SharedPreferenceHelper.getSharedPreferenceString(
                         context, AppConstants.SHARED_PREFS_API_KEY_KEY, ""
                     ) ?: ""
+                    // The answer can change which networks the background jobs may use
                     HeartbeatHelper.sendHeartbeat(context, deviceId, apiKey)
+                        .also { sent -> if (sent) HeartbeatManager.scheduleIfNetworkChanged(context) }
                 } catch (e: Exception) {
                     TextbeeUtils.logException(e, "Manual heartbeat failed")
                     false

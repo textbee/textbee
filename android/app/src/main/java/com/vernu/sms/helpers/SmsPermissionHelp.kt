@@ -71,6 +71,7 @@ object SmsPermissionHelp {
                 val apiKey = SharedPreferenceHelper.getSharedPreferenceString(app, AppConstants.SHARED_PREFS_API_KEY_KEY, "") ?: ""
                 if (apiKey.isNotEmpty() && HeartbeatHelper.isDeviceEligibleForHeartbeat(app)) {
                     HeartbeatHelper.sendHeartbeat(app, deviceId, apiKey)
+                    HeartbeatManager.scheduleIfNetworkChanged(app)
                 }
             } catch (e: Throwable) {
                 Log.e("SmsPermissionHelp", "Heartbeat after permission grant failed", e)

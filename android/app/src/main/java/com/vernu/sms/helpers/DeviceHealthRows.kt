@@ -247,7 +247,7 @@ object DeviceHealthRows {
         val fast = "about every ${intervalText(i.pollIntervalSeconds)}"
         val text = when {
             i.delivery == Delivery.OLD_SERVER -> cannotSendText(i)
-            i.delivery == Delivery.UNKNOWN -> "textbee now asks the server how this phone can get messages to send."
+            i.delivery == Delivery.UNKNOWN || !i.pullEnabled -> "textbee now asks the server how this phone can get messages to send."
             !i.stickyAvailable || i.pollIntervalSeconds <= 0 -> slow
             !i.snapshot.stickyNotificationEnabled -> "$slow Turn on Sticky Notification in Settings to check $fast."
             i.snapshot.hasPostNotificationsPermission ->
