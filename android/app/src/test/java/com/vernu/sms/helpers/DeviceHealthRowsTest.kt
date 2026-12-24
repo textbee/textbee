@@ -515,6 +515,25 @@ class DeviceHealthRowsTest {
         assertEquals("Open Device health", DeviceHealthRows.deliveryBanner(polling(sticky = false), closed = false)!!.actionLabel)
     }
 
+    @Test
+    fun aPhoneWithPushSeesNoneOfThis() {
+        for (battery in listOf(true, false, null)) for (sticky in listOf(true, false)) for (brand in listOf("Google", "HUAWEI", "samsung")) {
+            val push = inputs(allGood.copy(stickyNotificationEnabled = sticky), battery = battery)
+                .copy(manufacturer = brand, stickyRunning = false, pollIntervalSeconds = 60)
+            assertNull(DeviceHealthRows.deliveryBanner(push, closed = false))
+            assertEquals("This phone is connected and ready.", DeviceHealthRows.gatewayDetail(push))
+            assertEquals("Push", DeviceHealthRows.deliveryRow(push).detail)
+            assertEquals(HealthStatus.GREEN, DeviceHealthRows.deliveryRow(push).status)
+            assertNull(DeviceHealthRows.setupNote(push))
+            assertFalse(DeviceHealthRows.asksForBattery(push))
+        }
+    }
+
+    @Test
+    fun withTheGatewayOffTheDeliveryRowSaysSo() {
+        assertEquals("Gateway is off", DeviceHealthRows.deliveryRow(inputs().copy(gatewayEnabled = false)).detail)
+    }
+
     // It sits above everything else on the home screen
     @Test
     fun theHomeBannerIsOneShortLine() {
