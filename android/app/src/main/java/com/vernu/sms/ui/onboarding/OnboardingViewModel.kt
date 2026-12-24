@@ -17,11 +17,13 @@ import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.serverErrorMessage
 import com.vernu.sms.helpers.ChannelLinks
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,9 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class OnboardingState(
     val apiKey: String = "",
@@ -52,6 +52,9 @@ data class OnboardingState(
 
 // A very long single line of text cannot be laid out, so the setup fields keep only this much
 private const val MAX_FIELD_LENGTH = 200
+
+// A push token that takes longer than this must not hold back the answer about a wrong key
+private const val KEY_CHECK_AFTER_MS = 3_000L
 
 class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
 
@@ -86,6 +89,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_ADDING_API_KEY = "adding_api_key"
         private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
     }
+
+    private val pushToken = SetupPushToken(viewModelScope)
 
     private val _registrationSuccess = Channel<Unit>(Channel.CONFLATED)
     val registrationSuccess = _registrationSuccess.receiveAsFlow()
@@ -171,24 +176,21 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val fcmToken = try {
-                    getFcmToken(context)
-                } catch (e: Exception) {
-                    _state.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = RegistrationChecks.pushTokenFailureMessage(context)
-                        )
+                val app = context.applicationContext
+                pushToken.start { PushToken.request(app) }
+                val push = withTimeoutOrNull(KEY_CHECK_AFTER_MS) { pushToken.take { PushToken.request(app) } } ?: run {
+                    if (isKeyRefused(apiKey)) {
+                        _state.update { it.copy(isLoading = false, errorMessage = refusedKeyText(current.isAddingApiKey)) }
+                        return@launch
                     }
-                    TextbeeUtils.logException(e, "Onboarding push token request failed")
-                    return@launch
+                    pushToken.take { PushToken.request(app) }
                 }
                 val collectedSimInfo = SimInfoCollectionDTO().apply {
                     lastUpdated = System.currentTimeMillis()
                     sims = TextbeeUtils.collectSimInfo(context)
                 }
                 val input = RegisterDeviceInputDTO().apply {
-                    this.fcmToken = fcmToken
+                    push.applyTo(this)
                     // Adding a key leaves the gateway switch and the name as they are
                     enabled = if (current.isAddingApiKey) null else true
                     brand = Build.BRAND
@@ -203,7 +205,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     appVersionName = BuildConfig.VERSION_NAME
                     name = if (current.isAddingApiKey) null else current.deviceName.ifEmpty { "${Build.BRAND} ${Build.MODEL}" }
                     simInfo = collectedSimInfo
-                    if (current.isAddingApiKey) installId = InstallId.get(context)
+                    if (current.isAddingApiKey || push.token == null) installId = InstallId.get(context)
                     InstallSource.applyTo(this, context)
                 }
 
@@ -235,14 +237,15 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                             context, AppConstants.SHARED_PREFS_DEVICE_NAME_KEY, resolvedName
                         )
                     }
-                    if (current.isAddingApiKey) {
-                        HeartbeatManager.triggerHeartbeat(context)
-                    } else {
+                    if (!current.isAddingApiKey) {
                         SharedPreferenceHelper.setSharedPreferenceBoolean(
                             context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, true
                         )
-                        HeartbeatManager.scheduleHeartbeat(context)
                     }
+                    PushState.connected(context, push)
+                    if (!current.isAddingApiKey) HeartbeatManager.scheduleHeartbeat(context)
+                    // Without a token this one also retries until the server said how messages arrive
+                    if (current.isAddingApiKey || push.token == null) HeartbeatManager.triggerHeartbeat(context)
                     Diagnostics.identify(context)
 
                     _state.update {
@@ -260,8 +263,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                             errorMessage = when (response.code()) {
                                 // The ID format is checked before the request, so a 400 is about another field.
                                 400 -> response.serverErrorMessage() ?: "Request failed (400). Please try again."
-                                401 -> if (current.isAddingApiKey) "This API key is not valid. Check that you copied the whole key and nothing more."
-                                       else "Invalid API key. Go back and check that you copied the whole key and nothing more."
+                                401 -> refusedKeyText(current.isAddingApiKey)
                                 404 -> if (current.isAddingApiKey) "This API key belongs to a different account than this device."
                                        else "Device ID not found. Verify it in your dashboard."
                                 429 -> ChannelLinks.deviceLimitText
@@ -274,6 +276,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     }
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 val message = when {
                     e.message == "missing_id" -> "Unexpected server response. Please try again."
                     e.message?.contains("Unable to resolve host") == true ||
@@ -288,9 +291,14 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         }
     }
 
-    private suspend fun getFcmToken(context: Context): String = suspendCoroutine { cont ->
-        PushToken.get(context)
-            .addOnSuccessListener { token -> cont.resume(token) }
-            .addOnFailureListener { e -> cont.resumeWithException(e) }
+    private suspend fun isKeyRefused(apiKey: String): Boolean = try {
+        ApiManagerKt.getApiService().whoAmI(apiKey).code() == 401
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        false
     }
+
+    private fun refusedKeyText(addingApiKey: Boolean) =
+        if (addingApiKey) "This API key is not valid. Check that you copied the whole key and nothing more."
+        else "Invalid API key. Go back and check that you copied the whole key and nothing more."
 }

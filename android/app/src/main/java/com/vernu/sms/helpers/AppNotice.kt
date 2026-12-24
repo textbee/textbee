@@ -58,6 +58,9 @@ object Notices {
     const val MAX_AGE_HOURS = 8760
     private const val HOUR_MS = 3_600_000L
 
+    // The server's notices for an install that does not own the device any more
+    val OTHER_INSTALL_IDS = setOf("device-moved", "device-other-install")
+
     // Not an array means no notices; invalid elements and repeated ids are dropped
     fun parseList(value: JsonElement?): List<AppNotice> {
         val array = value?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
@@ -181,6 +184,11 @@ object Notices {
         SharedPreferenceHelper.setSharedPreferenceString(
             context, AppConstants.SHARED_PREFS_NOTICE_CLOSED_IDS_KEY, idsToJson(closedAfter(closedIds(context), id))
         )
+
+    // Also when the user closed the notice
+    fun saysOtherInstall(context: Context): Boolean = fromJson(
+        SharedPreferenceHelper.getSharedPreferenceString(context, AppConstants.SHARED_PREFS_CONFIG_NOTICE_KEY, null)
+    ).any { it.id in OTHER_INSTALL_IDS }
 
     // The notices to show now, in the order received, read from one snapshot of the prefs
     fun visible(context: Context): List<AppNotice> {

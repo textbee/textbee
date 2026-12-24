@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.android.gms.common.GoogleApiAvailability
 import com.vernu.sms.ApiManagerKt
 import com.vernu.sms.AppConstants
 import com.vernu.sms.BuildConfig
@@ -22,6 +21,8 @@ import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
+import com.vernu.sms.helpers.PushFacts
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
@@ -40,19 +41,12 @@ import kotlinx.coroutines.withContext
 import retrofit2.Response
 import java.util.Locale
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 enum class SignInPhase { IDLE, CREATING, WAITING, FINISHING, DONE, FINISH_FAILED, ENDED }
 
 const val GET_NEW_CODE = "Get a new code"
 const val TRY_AGAIN = "Try again"
 const val SIGN_IN_AGAIN = "Sign in with textbee"
-
-// Google Play services can hang; the screen must not wait for ever
-private const val PUSH_TOKEN_LIMIT_MS = 30_000L
 
 data class SignInState(
     val phase: SignInPhase = SignInPhase.IDLE,
@@ -102,6 +96,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     private var finishJob: Job? = null
     private var codeEndsAtElapsedMs: Long? = null
     private var codeTotalMs = 0L
+    private val pushToken = SetupPushToken(viewModelScope)
 
     /** A sign-in that was in progress when the app was stopped. */
     val hasActiveSession: Boolean get() = session != null
@@ -128,15 +123,9 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.phase == SignInPhase.CREATING) return
         stopAll()
         _state.value = SignInState(phase = SignInPhase.CREATING)
+        // Asked early, so the last step is quick
+        pushToken.start { PushToken.request(context) }
         createJob = viewModelScope.launch {
-            if (pushTokenOrNull() == null) {
-                _state.value = SignInState(
-                    phase = SignInPhase.ENDED,
-                    message = RegistrationChecks.pushTokenFailureMessage(context),
-                    actionLabel = TRY_AGAIN
-                )
-                return@launch
-            }
             val (code, body) = call { ApiManagerKt.getApiService().createDeviceLink(createInput()) }
             ensureActive()
             when (val result = DeviceLink.createResult(code, body)) {
@@ -223,15 +212,9 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         val failureText = { message: String? -> DeviceLink.finishFailureText(!approvalUnsaved, message) }
         _state.update { it.copy(phase = SignInPhase.FINISHING, message = null) }
         finishJob = viewModelScope.launch {
-            val token = pushTokenOrNull()
-            if (token == null) {
-                _state.update {
-                    it.copy(phase = SignInPhase.FINISH_FAILED, message = failureText(RegistrationChecks.pushTokenFailureMessage(context)))
-                }
-                return@launch
-            }
+            val push = pushToken.take { PushToken.request(context) }
             val response = try {
-                ApiManagerKt.getApiService().updateDevice(approved.deviceId!!, approved.apiKey!!, finishInput(token, approved.enable))
+                ApiManagerKt.getApiService().updateDevice(approved.deviceId!!, approved.apiKey!!, finishInput(push, approved.enable))
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 null
@@ -241,7 +224,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
             val result = DeviceLink.finishResult(response?.code(), response?.takeIf { !it.isSuccessful }?.errorBody()?.string())
             when (result.step) {
                 DeviceLink.FinishStep.DONE -> {
-                    val name = saveConnection(approved, response?.body()?.data)
+                    val name = saveConnection(approved, response?.body()?.data, push)
                     if (name == null) {
                         // The approved sign-in stays, so "Try again" can save it
                         _state.update { it.copy(phase = SignInPhase.FINISH_FAILED, message = failureText(DeviceLink.CONNECTION_NOT_SAVED)) }
@@ -348,7 +331,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Stores the connection the way the API key path does. Returns the device name to show, or null when it was not saved.
-    private fun saveConnection(approved: DeviceLinkSession, device: Map<String, Any?>?): String? {
+    private fun saveConnection(approved: DeviceLinkSession, device: Map<String, Any?>?, push: PushFacts): String? {
         val name = approved.deviceName
             ?: (device?.get("name") as? String)?.takeIf { it.isNotBlank() }
             ?: "${Build.BRAND} ${Build.MODEL}"
@@ -368,6 +351,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
         else edit.remove(AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY)
         if (!edit.commit()) return null
         ApiKeyStatus.clear(context)
+        PushState.connected(context, push)
         if (gatewayOn) {
             HeartbeatManager.scheduleHeartbeat(context)
             HeartbeatManager.triggerHeartbeat(context)
@@ -416,20 +400,16 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
             locale = Locale.getDefault().toLanguageTag()
             deviceId = storedDeviceId.takeIf { RegistrationChecks.isValidDeviceId(it) }
             installerPackage = InstallSource.get(context)?.installerPackage
-            playServicesStatus = try {
-                GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
-            } catch (e: Exception) {
-                null
-            }
+            playServicesStatus = PushToken.playServicesStatus(context)
             hasStoredKey = storedKey.isNotEmpty()
             keyRejected = ApiKeyStatus.rejectedAt(context) > 0L
             clientProtocol = 1
         }
     }
 
-    // The push address and the phone's facts, without a name: the name was chosen on the web page
-    private fun finishInput(token: String, enable: Boolean) = RegisterDeviceInputDTO().apply {
-        fcmToken = token
+    // The push address, or why there is none, and the phone's facts, without a name: the name was chosen on the web page
+    private fun finishInput(push: PushFacts, enable: Boolean) = RegisterDeviceInputDTO().apply {
+        push.applyTo(this)
         if (enable) enabled = true
         brand = Build.BRAND
         manufacturer = Build.MANUFACTURER
@@ -457,20 +437,5 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     } catch (e: Exception) {
         if (e is CancellationException) throw e
         null to null
-    }
-
-    // Null when no token comes within the limit. A Cancel stops the wait at once.
-    private suspend fun pushTokenOrNull(): String? = try {
-        withTimeoutOrNull(PUSH_TOKEN_LIMIT_MS) {
-            suspendCancellableCoroutine<String> { cont ->
-                PushToken.get(context)
-                    .addOnSuccessListener { token -> if (cont.isActive) cont.resume(token) }
-                    .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
-            }
-        }
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        TextbeeUtils.logException(e, "Sign-in push token request failed")
-        null
     }
 }

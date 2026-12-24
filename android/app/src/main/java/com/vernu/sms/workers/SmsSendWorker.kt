@@ -91,7 +91,9 @@ class SmsSendWorker(context: Context, workerParams: WorkerParameters) : Worker(c
         fun enqueue(
             context: Context, phone: String, message: String,
             smsId: String?, smsBatchId: String?, simSubscriptionId: Int?,
-            simSlotIndex: Int?, pushReceivedAtMillis: Long, deviceId: String?
+            simSlotIndex: Int?, pushReceivedAtMillis: Long, deviceId: String?,
+            // Called when WorkManager did not confirm the job
+            onNotQueued: () -> Unit = {},
         ): Boolean {
             if (smsId != null && alreadyHandled(context, smsId, phone)) {
                 Log.d(TAG, "SMS already sent, skipping - ID: $smsId")
@@ -110,7 +112,7 @@ class SmsSendWorker(context: Context, workerParams: WorkerParameters) : Worker(c
                     DeviceLog.log(context, "send_failed", "to $phone, ${SMSHelper.ERROR_MESSAGE_TOO_LARGE}", smsId)
                     if (smsId != null) SMSHelper.reportMessageTooLarge(context, smsId, smsBatchId ?: "", pushReceivedAtMillis)
                 },
-                queue = { enqueuePaced(context, it, smsId, phone) },
+                queue = { enqueuePaced(context, it, smsId, phone, onNotQueued) },
             )
         }
 
@@ -160,7 +162,9 @@ class SmsSendWorker(context: Context, workerParams: WorkerParameters) : Worker(c
 
         // One job per message. The scheduler spaces them with initial delays,
         // and a job due now runs expedited so it is not held back by battery saving.
-        private fun enqueuePaced(context: Context, inputData: Data, smsId: String?, phone: String): Boolean = synchronized(enqueueLock) {
+        private fun enqueuePaced(
+            context: Context, inputData: Data, smsId: String?, phone: String, onNotQueued: () -> Unit,
+        ): Boolean = synchronized(enqueueLock) {
             val uniqueName = "sms_send_${smsId}_${phone.hashCode()}"
             // A duplicate push must not reserve a slot that KEEP will then discard
             if (isQueued(context, uniqueName)) {
@@ -189,6 +193,7 @@ class SmsSendWorker(context: Context, workerParams: WorkerParameters) : Worker(c
                 operation.result.get(ENQUEUE_CONFIRM_SECONDS, TimeUnit.SECONDS)
             } catch (e: Exception) {
                 DeviceLog.log(context, "send_not_queued", e.javaClass.simpleName, smsId)
+                onNotQueued()
                 return@synchronized false
             }
             DeviceLog.log(context, "send_queued", "to $phone, starts in ${initialDelayMs / 1000}s", smsId)

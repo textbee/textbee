@@ -12,22 +12,23 @@ class HeartbeatSettingsKeyTest {
         hasPostNotificationsPermission = true,
         stickyNotificationEnabled = false,
     )
-    private val base = HeartbeatHelper.settingsKey(health, false, 5, true)
+    private val base = HeartbeatHelper.settingsKey(health, false, 5, true, false)
 
     @Test
     fun sameValuesGiveSameKey() {
-        assertEquals(base, HeartbeatHelper.settingsKey(health.copy(), false, 5, true))
+        assertEquals(base, HeartbeatHelper.settingsKey(health.copy(), false, 5, true, false))
     }
 
     @Test
     fun eachUserChangeGivesNewKey() {
         listOf(
-            HeartbeatHelper.settingsKey(health, true, 5, true),
-            HeartbeatHelper.settingsKey(health, false, 10, true),
-            HeartbeatHelper.settingsKey(health, false, 5, false),
-            HeartbeatHelper.settingsKey(health.copy(hasReceiveSmsPermission = false), false, 5, true),
-            HeartbeatHelper.settingsKey(health.copy(hasPostNotificationsPermission = false), false, 5, true),
-            HeartbeatHelper.settingsKey(health.copy(stickyNotificationEnabled = true), false, 5, true),
+            HeartbeatHelper.settingsKey(health, true, 5, true, false),
+            HeartbeatHelper.settingsKey(health, false, 10, true, false),
+            HeartbeatHelper.settingsKey(health, false, 5, false, false),
+            HeartbeatHelper.settingsKey(health, false, 5, true, true),
+            HeartbeatHelper.settingsKey(health.copy(hasReceiveSmsPermission = false), false, 5, true, false),
+            HeartbeatHelper.settingsKey(health.copy(hasPostNotificationsPermission = false), false, 5, true, false),
+            HeartbeatHelper.settingsKey(health.copy(stickyNotificationEnabled = true), false, 5, true, false),
         ).forEach { assertNotEquals(base, it) }
     }
 }

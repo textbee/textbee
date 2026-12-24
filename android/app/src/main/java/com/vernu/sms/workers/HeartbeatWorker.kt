@@ -8,7 +8,9 @@ import com.vernu.sms.AppConstants
 import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PullClient
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.services.KeepAlive
 
 class HeartbeatWorker(context: Context, workerParams: WorkerParameters) : Worker(context, workerParams) {
     companion object {
@@ -17,6 +19,13 @@ class HeartbeatWorker(context: Context, workerParams: WorkerParameters) : Worker
 
         // For periodic and one-shot runs: a cancelled job or a device off the gateway queues nothing
         fun reschedulesAfterRun(stopped: Boolean, eligible: Boolean): Boolean = !stopped && eligible
+
+        // About 3 hours of growing pauses; the periodic job goes on after that
+        const val MAX_FIRST_TRIES = 11
+
+        // A phone without push gets no messages before a reply says how
+        fun retriesFirst(oneShot: Boolean, ok: Boolean, serverMustKnow: Boolean, runAttemptCount: Int): Boolean =
+            oneShot && !ok && serverMustKnow && runAttemptCount + 1 < MAX_FIRST_TRIES
     }
 
     override fun doWork(): Result {
@@ -31,10 +40,13 @@ class HeartbeatWorker(context: Context, workerParams: WorkerParameters) : Worker
         // The periodic run is also the claim timer; a one-shot never claims
         if (!oneShot) PullClient.claimBlocking(context, "timer")
 
-        // Last: a new period from the reply replaces the periodic job, which may stop this run
         val eligible = HeartbeatHelper.isDeviceEligibleForHeartbeat(context)
+        if (eligible) KeepAlive.restartForPolling(context)
+        // Last: a new period from the reply replaces the periodic job, which may stop this run
         if (reschedulesAfterRun(isStopped, eligible)) HeartbeatManager.scheduleHeartbeat(context, afterRun = true)
-        // Never retry: a backoff would also hold back the claim timer
+        val serverMustKnow = PushState.waitsForFirstReply(context) || PushState.lostPush(context)
+        if (retriesFirst(oneShot, heartbeatOk, serverMustKnow, runAttemptCount)) return Result.retry()
+        // The periodic job never retries: a backoff would also hold back the claim timer
         return Result.success()
     }
 

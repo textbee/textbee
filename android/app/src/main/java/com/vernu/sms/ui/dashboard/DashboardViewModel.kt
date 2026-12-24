@@ -17,6 +17,7 @@ import com.vernu.sms.helpers.AppNotice
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.NoticeNotifier
 import com.vernu.sms.helpers.Notices
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.serverErrorMessage
 import com.vernu.sms.helpers.ChannelLinks
@@ -93,6 +94,10 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     fun closeNotice(id: String) {
         Notices.close(context, id)
         loadBanners()
+    }
+
+    fun closeLateBanner() {
+        PushState.closeLateBanner(context)
     }
 
     fun refresh() {

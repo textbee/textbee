@@ -52,6 +52,11 @@ object SmsPermissionHelp {
         if (!start(context, details)) start(context, Intent(Settings.ACTION_SETTINGS))
     }
 
+    fun openBatterySettings(context: Context) {
+        // Some phones have no such screen
+        if (!start(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) openAppSettings(context)
+    }
+
     fun openGuide(context: Context) {
         val url = ChannelLinks.smsPermissionGuide ?: return
         start(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -66,6 +71,7 @@ object SmsPermissionHelp {
                 val apiKey = SharedPreferenceHelper.getSharedPreferenceString(app, AppConstants.SHARED_PREFS_API_KEY_KEY, "") ?: ""
                 if (apiKey.isNotEmpty() && HeartbeatHelper.isDeviceEligibleForHeartbeat(app)) {
                     HeartbeatHelper.sendHeartbeat(app, deviceId, apiKey)
+                    HeartbeatManager.scheduleIfNetworkChanged(app)
                 }
             } catch (e: Throwable) {
                 Log.e("SmsPermissionHelp", "Heartbeat after permission grant failed", e)

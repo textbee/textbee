@@ -2,6 +2,7 @@ package com.vernu.sms.ui.settings
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
@@ -16,9 +17,13 @@ import com.vernu.sms.helpers.HealthInputs
 import com.vernu.sms.helpers.HealthRow
 import com.vernu.sms.helpers.HeartbeatHelper
 import com.vernu.sms.helpers.HeartbeatManager
+import com.vernu.sms.helpers.Notices
+import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.services.KeepAlive
+import com.vernu.sms.ui.components.DELIVERY_KEYS
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,8 +42,22 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
     private val _heartbeatSend = MutableStateFlow(HeartbeatSend.IDLE)
     val heartbeatSend: StateFlow<HeartbeatSend> = _heartbeatSend.asStateFlow()
 
+    // A heartbeat can change the delivery while the screen is open.
+    // Held here because SharedPreferences keeps only a weak reference.
+    private val deliveryListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in DELIVERY_KEYS) {
+            refresh()
+            if (key == AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY) refreshOnceStarted()
+        }
+    }
+
     init {
         refresh()
+        SharedPreferenceHelper.preferences(context).registerOnSharedPreferenceChangeListener(deliveryListener)
+    }
+
+    override fun onCleared() {
+        SharedPreferenceHelper.preferences(context).unregisterOnSharedPreferenceChangeListener(deliveryListener)
     }
 
     fun refresh() {
@@ -58,7 +77,9 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                     val apiKey = SharedPreferenceHelper.getSharedPreferenceString(
                         context, AppConstants.SHARED_PREFS_API_KEY_KEY, ""
                     ) ?: ""
+                    // The answer can change which networks the background jobs may use
                     HeartbeatHelper.sendHeartbeat(context, deviceId, apiKey)
+                        .also { sent -> if (sent) HeartbeatManager.scheduleIfNetworkChanged(context) }
                 } catch (e: Exception) {
                     TextbeeUtils.logException(e, "Manual heartbeat failed")
                     false
@@ -70,6 +91,7 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setStickyNotification(enabled: Boolean) {
+        PushState.stickyTouched(context)
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, enabled
         )
@@ -81,6 +103,15 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
         }
         HeartbeatManager.triggerHeartbeat(context)
         refresh()
+        if (enabled) refreshOnceStarted()
+    }
+
+    // The service needs a moment to start
+    private fun refreshOnceStarted() {
+        viewModelScope.launch {
+            delay(1_000)
+            refresh()
+        }
     }
 
     companion object {
@@ -118,6 +149,13 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 ),
                 apiKeyRejectedAtMs = ApiKeyStatus.rejectedAt(context),
                 stickyAvailable = KeepAlive.AVAILABLE,
+                stickyRunning = KeepAlive.isRunning,
+                delivery = PushState.delivery(context),
+                noPush = PushState.noPush(context),
+                // A notice from before the last connect says nothing about this connection
+                otherInstall = DeviceConfig.deliveryMode(context) != null && Notices.saysOtherInstall(context),
+                pullEnabled = DeviceConfig.pullEnabled(context),
+                pollIntervalSeconds = DeviceConfig.pollIntervalSeconds(context),
             )
         }
 

@@ -10,6 +10,7 @@ class DeviceDisconnectTest {
     private val cleared = DeviceDisconnect.keysToClear(
         setOf(
             AppConstants.SHARED_PREFS_CONFIG_PULL_KEY,
+            AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY,
             AppConstants.SHARED_PREFS_CONFIG_NOTICE_KEY,
             AppConstants.SHARED_PREFS_CONFIG_NOTICES_SAVED_AT_KEY,
             AppConstants.SHARED_PREFS_CONFIG_NOTICES_SAVED_BUILD_KEY,
@@ -44,6 +45,12 @@ class DeviceDisconnectTest {
             AppConstants.SHARED_PREFS_LAST_API_KEY_NOTIFIED_AT_KEY,
             AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY,
             AppConstants.SHARED_PREFS_ACCOUNT_EMAIL_KEY,
+            AppConstants.SHARED_PREFS_NO_PUSH_KEY,
+            AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEY,
+            AppConstants.SHARED_PREFS_PULL_CLAIM_ID_KEPT_KEY,
+            AppConstants.SHARED_PREFS_APPLIED_ANY_NETWORK_KEY,
+            AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY,
+            AppConstants.SHARED_PREFS_PULL_BOOKED_SET_AT_MS_KEY,
         ).forEach { assertTrue(it, it in cleared) }
     }
 
@@ -59,6 +66,7 @@ class DeviceDisconnectTest {
     @Test
     fun everyStoredConfigValueIsCleared() {
         assertTrue(AppConstants.SHARED_PREFS_CONFIG_PULL_KEY in cleared)
+        assertTrue(AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY in cleared)
         assertTrue(AppConstants.SHARED_PREFS_CONFIG_NOTICE_KEY in cleared)
         assertTrue(AppConstants.SHARED_PREFS_CONFIG_NOTICES_SAVED_AT_KEY in cleared)
         assertTrue(AppConstants.SHARED_PREFS_CONFIG_NOTICES_SAVED_BUILD_KEY in cleared)
@@ -69,6 +77,8 @@ class DeviceDisconnectTest {
     fun userSettingsAndResendGuardsAreKept() {
         listOf(
             AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY,
+            // Who turned it on, so the app only takes back its own choice
+            AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY,
             AppConstants.SHARED_PREFS_SMS_SEND_DELAY_SECONDS_KEY,
             AppConstants.SHARED_PREFS_SMS_FILTER_CONFIG_KEY,
             AppConstants.SHARED_PREFS_OLD_DEDUPE_READ_SINCE_MS_KEY,

@@ -49,6 +49,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.vernu.sms.BuildConfig
 import com.vernu.sms.helpers.BrowserTab
 import com.vernu.sms.helpers.DeviceLink
+import com.vernu.sms.ui.components.DeliveryNote
+import com.vernu.sms.ui.components.rememberDeliveryInputs
 import com.vernu.sms.ui.onboarding.SignInPhase
 import com.vernu.sms.ui.onboarding.SignInState
 import com.vernu.sms.ui.onboarding.SignInViewModel
@@ -140,7 +142,12 @@ fun SignInScreen(
                     },
                     onCancel = onCancel
                 )
-                SignInPhase.DONE -> Done(state = state, onContinue = continueOn)
+                SignInPhase.DONE -> Done(
+                    state = state,
+                    // Without it the last setup screen shows the note
+                    showDelivery = viewModel.addingApiKey,
+                    onContinue = continueOn
+                )
                 SignInPhase.FINISH_FAILED -> Problem(
                     message = state.message,
                     actionLabel = TRY_AGAIN,
@@ -404,7 +411,7 @@ private fun ChoiceCard(heading: String, content: @Composable ColumnScope.() -> U
 }
 
 @Composable
-private fun Done(state: SignInState, onContinue: () -> Unit) {
+private fun Done(state: SignInState, showDelivery: Boolean, onContinue: () -> Unit) {
     val label = state.accountLabel ?: "your textbee account"
     val name = state.deviceName.orEmpty()
     Column(
@@ -433,6 +440,7 @@ private fun Done(state: SignInState, onContinue: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+        if (showDelivery) DeliveryNote(rememberDeliveryInputs())
         Spacer(modifier = Modifier.height(32.dp))
         Button(
             onClick = onContinue,

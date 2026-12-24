@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.vernu.sms.AppConstants
+import com.vernu.sms.helpers.DeviceConfig
 import com.vernu.sms.helpers.DeviceHealth
 import com.vernu.sms.helpers.RegistrationChecks
 import com.vernu.sms.helpers.SharedPreferenceHelper
@@ -16,6 +17,8 @@ object KeepAlive {
     // This build has the service and its switch
     const val AVAILABLE = true
 
+    val isRunning: Boolean get() = StickyNotificationService.running
+
     fun start(context: Context) {
         // Only on a connected phone whose user turned the sticky notification on
         val registered = RegistrationChecks.hasRegistration(
@@ -26,6 +29,8 @@ object KeepAlive {
             Log.i(TAG, "Sticky notification off or phone not connected, not starting service")
             return
         }
+        // Before the service, so the claims go on when Android refuses its start
+        PollAlarm.ensure(context)
         val intent = Intent(context, StickyNotificationService::class.java)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -41,7 +46,15 @@ object KeepAlive {
         Log.i(TAG, "Starting sticky notification service")
     }
 
+    // Brings back what Android ended. Android 12 and newer refuse the service in the background unless
+    // battery usage is unrestricted; the alarm then goes on alone.
+    fun restartForPolling(context: Context) {
+        if (DeviceConfig.pollIntervalSeconds(context) == 0) return
+        if (isRunning) PollAlarm.ensure(context) else start(context)
+    }
+
     fun stop(context: Context) {
+        PollAlarm.cancel(context)
         context.stopService(Intent(context, StickyNotificationService::class.java))
         Log.i(TAG, "Stopping sticky notification service")
     }

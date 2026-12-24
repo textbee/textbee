@@ -11,6 +11,10 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging">
         </service>
+        <!-- Reached only through this app's explicit PendingIntent -->
+        <receiver
+            android:name=".services.PollAlarmReceiver"
+            android:exported="false" />
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="portrait"
