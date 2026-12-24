@@ -126,7 +126,6 @@ android {
         if (fossBuild) {
             foss {
                 kotlin.directories.add('src/alwaysOn/java')
-                res.directories.add('src/store/res')
             }
             testFoss {
                 kotlin.directories.add('src/testAlwaysOn/java')
