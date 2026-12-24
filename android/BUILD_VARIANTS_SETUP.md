@@ -54,9 +54,16 @@ A second flavor dimension, `channel`, sets what the build includes. Variant name
 | `direct` (default) | Update check, website links, sticky notification service, QR scanner |
 | `store` | None of these. Settings has an email support link. Limit errors show fixed texts. |
 
-Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. Each file has the same API in both folders, so `app/src/main/` compiles with either. Tests for direct-only code live in `app/src/testDirect/`.
+Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. Each file has the same API in both channels, so `app/src/main/` compiles with either.
 
-The code that uses Google libraries (push messages, crash reports, screen views) lives in `app/src/google/`. Both channels compile it. `app/src/main/` does not use these libraries directly.
+Some code is shared by channels. `app/build.gradle` adds these folders to the channels that need them:
+
+| Folder | What it holds | Channels |
+|--------|---------------|----------|
+| `app/src/google/` | Push messages, crash reports, screen views. The only code that uses Google libraries. | `direct`, `store` |
+| `app/src/alwaysOn/` | Sticky notification service, checks for new messages, QR scanner | `direct` |
+
+Tests for one channel live in `app/src/testDirect/` and `app/src/testStore/`. Tests for `alwaysOn` live in `app/src/testAlwaysOn/`.
 
 ## Building the App
 

@@ -98,13 +98,18 @@ android {
         }
     }
 
-    // The push and crash report code of both channels. AGP compiles Kotlin only from the kotlin set.
+    // Folders that channels share: google has push and crash reports, alwaysOn has the sticky
+    // service and the QR scanner. AGP compiles Kotlin only from the kotlin set.
     sourceSets {
         direct {
             kotlin.directories.add('src/google/java')
+            kotlin.directories.add('src/alwaysOn/java')
         }
         store {
             kotlin.directories.add('src/google/java')
+        }
+        testDirect {
+            kotlin.directories.add('src/testAlwaysOn/java')
         }
     }
 
