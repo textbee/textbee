@@ -23,9 +23,9 @@ class HeartbeatWorker(context: Context, workerParams: WorkerParameters) : Worker
         // About 3 hours of growing pauses; the periodic job goes on after that
         const val MAX_FIRST_TRIES = 11
 
-        // A phone without push gets no messages before the first reply says how
-        fun retriesFirst(oneShot: Boolean, ok: Boolean, waitsForFirstReply: Boolean, runAttemptCount: Int): Boolean =
-            oneShot && !ok && waitsForFirstReply && runAttemptCount + 1 < MAX_FIRST_TRIES
+        // A phone without push gets no messages before a reply says how
+        fun retriesFirst(oneShot: Boolean, ok: Boolean, serverMustKnow: Boolean, runAttemptCount: Int): Boolean =
+            oneShot && !ok && serverMustKnow && runAttemptCount + 1 < MAX_FIRST_TRIES
     }
 
     override fun doWork(): Result {
@@ -44,7 +44,8 @@ class HeartbeatWorker(context: Context, workerParams: WorkerParameters) : Worker
         if (eligible) KeepAlive.restartForPolling(context)
         // Last: a new period from the reply replaces the periodic job, which may stop this run
         if (reschedulesAfterRun(isStopped, eligible)) HeartbeatManager.scheduleHeartbeat(context, afterRun = true)
-        if (retriesFirst(oneShot, heartbeatOk, PushState.waitsForFirstReply(context), runAttemptCount)) return Result.retry()
+        val serverMustKnow = PushState.waitsForFirstReply(context) || PushState.lostPush(context)
+        if (retriesFirst(oneShot, heartbeatOk, serverMustKnow, runAttemptCount)) return Result.retry()
         // The periodic job never retries: a backoff would also hold back the claim timer
         return Result.success()
     }

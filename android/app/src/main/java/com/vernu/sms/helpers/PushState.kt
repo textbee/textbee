@@ -41,6 +41,10 @@ object PushState {
     /** No push, and no reply yet that says how messages reach this phone. */
     fun waitsForFirstReply(context: Context): Boolean = noPush(context) && DeviceConfig.deliveryMode(context) == null
 
+    /** The server still sends by push, which cannot arrive any more. */
+    fun lostPush(context: Context): Boolean =
+        delivery(context) == Delivery.PUSH && PushFacts.blocksPush(PushToken.playServicesStatus(context))
+
     /** The last setup had no push token, and none was reported since. */
     fun noPush(context: Context): Boolean =
         SharedPreferenceHelper.getSharedPreferenceBoolean(context, AppConstants.SHARED_PREFS_NO_PUSH_KEY, false)

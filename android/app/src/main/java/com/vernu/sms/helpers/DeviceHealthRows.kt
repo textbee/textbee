@@ -139,13 +139,13 @@ object DeviceHealthRows {
 
     // How messages to send reach this phone
     fun deliveryRow(i: HealthInputs): HealthRow {
-        if (hasPush(i)) return HealthRow("delivery", "Message delivery", "Push", HealthStatus.GREEN)
         fun row(detail: String) = HealthRow("delivery", "Message delivery", detail, HealthStatus.AMBER, countsAsIssue = false)
         fun row(why: Why, status: HealthStatus, counts: Boolean = false) = HealthRow("delivery", "Message delivery",
             why.lines.joinToString("\n\n"), status, why.action, why.label, counts)
         return when {
             cannotSend(i) -> row(stuck(i), HealthStatus.RED, counts = true)
             !i.gatewayEnabled -> row("Gateway is off")
+            hasPush(i) -> HealthRow("delivery", "Message delivery", "Push", HealthStatus.GREEN)
             // The connection row already counts as the issue, and below the switch and battery rows do
             i.apiKeyRejectedAtMs > 0L -> row("Paused until you reconnect this device.")
             i.delivery == Delivery.PUSH -> row(PUSH_SILENT_TEXT)
@@ -163,7 +163,7 @@ object DeviceHealthRows {
         // No interval is how the server slows phones down
         val canBeFast = i.stickyAvailable && i.pollIntervalSeconds > 0
         val fast = "about every ${intervalText(i.pollIntervalSeconds)}"
-        val how = "textbee ${checksText(i)}."
+        val how = "textbee checks for new messages about every ${checkEvery(i)}."
         return when {
             serviceStopped(i) -> Why(listOf(how, "The textbee notification is not running, so checks can take longer. Turn it on again."),
                 HealthAction.TOGGLE_STICKY, "Turn on")
@@ -177,10 +177,9 @@ object DeviceHealthRows {
         }
     }
 
-    private fun checksText(i: HealthInputs): String =
-        "checks for new messages about every " +
-            if (i.stickyAvailable && i.pollIntervalSeconds > 0 && i.snapshot.stickyNotificationEnabled) intervalText(i.pollIntervalSeconds)
-            else everyText(i.periodMinutes)
+    private fun checkEvery(i: HealthInputs): String =
+        if (i.stickyAvailable && i.pollIntervalSeconds > 0 && i.snapshot.stickyNotificationEnabled) intervalText(i.pollIntervalSeconds)
+        else everyText(i.periodMinutes)
 
     // The server sends nothing to this phone
     private fun stuck(i: HealthInputs): Why =
@@ -203,17 +202,16 @@ object DeviceHealthRows {
         }
         closed || !polls(i) -> null
         // Opening the app starts the service, so it does not run yet when the home screen first shows
-        else -> late(i.copy(stickyRunning = true)).let {
-            when {
-                it.action == HealthAction.TOGGLE_STICKY ->
-                    DeliveryBanner(LATE_TITLE, it.lines, HealthAction.NONE, OPEN_HEALTH, closable = true)
-                it.action != HealthAction.NONE -> DeliveryBanner(LATE_TITLE, it.lines, it.action, it.label, closable = true)
-                // The app cannot read the setting of the brand, so this shows until the user closes it
-                oemTips(i.manufacturer) != null -> DeliveryBanner("This phone has one more battery setting",
-                    listOf("It can stop textbee in the background, also with battery usage on Unrestricted.",
-                        "Follow the steps in Device health, then close this message."),
-                    HealthAction.NONE, OPEN_HEALTH, closable = true)
-                else -> null
+        else -> when (late(i.copy(stickyRunning = true)).action) {
+            // One line each: Device health has the full text
+            HealthAction.TOGGLE_STICKY -> DeliveryBanner(LATE_TITLE, listOf("Turn on the sticky notification to avoid delays."),
+                HealthAction.NONE, "Open Device health", closable = true)
+            HealthAction.OPEN_BATTERY_SETTINGS -> DeliveryBanner(LATE_TITLE, listOf("Set battery usage to Unrestricted to avoid delays."),
+                HealthAction.OPEN_BATTERY_SETTINGS, "Open battery settings", closable = true)
+            // The app cannot read the setting of the brand, so this shows until the user closes it
+            else -> oemTips(i.manufacturer)?.let {
+                DeliveryBanner("One more battery setting", listOf("This phone can still pause textbee."),
+                    HealthAction.NONE, "See the steps", closable = true)
             }
         }
     }
@@ -224,8 +222,8 @@ object DeviceHealthRows {
         i.apiKeyRejectedAtMs > 0L -> "This phone is disconnected."
         cannotSend(i) -> "$STUCK_TITLE."
         polls(i) -> late(i.copy(stickyRunning = true)).let {
-            if (it.action != HealthAction.NONE) "This phone is connected. $LATE_TITLE."
-            else "This phone is connected and ${checksText(i)}."
+            if (it.action != HealthAction.NONE) "Connected. $LATE_TITLE."
+            else "Connected. Checks about every ${checkEvery(i)}."
         }
         hasPush(i) -> "This phone is connected and ready."
         // Not known yet, or push did not answer
@@ -236,7 +234,6 @@ object DeviceHealthRows {
         i.delivery == Delivery.POLL && i.pullEnabled && !cannotSend(i)
 
     private const val LATE_TITLE = "Messages can go out late"
-    private const val OPEN_HEALTH = "Open Device health"
     private const val STUCK_TITLE = "This phone cannot get messages to send"
 
     // The note after setup on a phone without push, null on a phone with push

@@ -28,7 +28,8 @@ import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.settings.DeviceHealthViewModel
 
-private val WATCHED_KEYS = setOf(
+// Every stored value behind the delivery texts
+internal val DELIVERY_KEYS = setOf(
     AppConstants.SHARED_PREFS_CONFIG_DELIVERY_MODE_KEY,
     AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY,
     AppConstants.SHARED_PREFS_CONFIG_NOTICE_KEY,
@@ -48,7 +49,7 @@ fun rememberDeliveryInputs(): HealthInputs {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key in WATCHED_KEYS) inputs = DeviceHealthViewModel.collect(context)
+            if (key in DELIVERY_KEYS) inputs = DeviceHealthViewModel.collect(context)
         }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) inputs = DeviceHealthViewModel.collect(context)

@@ -481,13 +481,10 @@ class DeviceHealthRowsTest {
         val limited = polling(battery = false)
         val banner = DeviceHealthRows.deliveryBanner(limited, closed = false)!!
         assertEquals("Messages can go out late", banner.title)
-        assertEquals(listOf(
-            "$CHECKS minute. Android can pause these checks while the phone sleeps.",
-            "Set battery usage to Unrestricted, so messages go out on time.",
-        ), banner.lines)
+        assertEquals(listOf("Set battery usage to Unrestricted to avoid delays."), banner.lines)
         assertEquals(HealthAction.OPEN_BATTERY_SETTINGS, banner.action)
         assertTrue(banner.closable)
-        assertEquals("This phone is connected. Messages can go out late.", DeviceHealthRows.gatewayDetail(limited))
+        assertEquals("Connected. Messages can go out late.", DeviceHealthRows.gatewayDetail(limited))
         assertNull(DeviceHealthRows.deliveryBanner(limited, closed = true))
     }
 
@@ -498,8 +495,8 @@ class DeviceHealthRowsTest {
         assertEquals(HealthAction.OPEN_BATTERY_SETTINGS,
             DeviceHealthRows.deliveryBanner(huawei.copy(ignoringBatteryOptimizations = false), closed = false)!!.action)
         val second = DeviceHealthRows.deliveryBanner(huawei, closed = false)!!
-        assertEquals("This phone has one more battery setting", second.title)
-        assertEquals("Open Device health", second.actionLabel)
+        assertEquals("One more battery setting", second.title)
+        assertEquals("See the steps", second.actionLabel)
         assertTrue(second.closable)
         assertNull(DeviceHealthRows.deliveryBanner(huawei, closed = true))
         // The tips are right there, and stay last on a phone with push
@@ -512,10 +509,21 @@ class DeviceHealthRowsTest {
     @Test
     fun theHomeBannerGoesOnceTheBatterySettingIsRight() {
         assertNull(DeviceHealthRows.deliveryBanner(polling(), closed = false))
-        assertEquals("This phone is connected and checks for new messages about every minute.", DeviceHealthRows.gatewayDetail(polling()))
+        assertEquals("Connected. Checks about every minute.", DeviceHealthRows.gatewayDetail(polling()))
         // The service starts with the app, so the home screen never says it is not running
         assertNull(DeviceHealthRows.deliveryBanner(polling().copy(stickyRunning = false), closed = false))
         assertEquals("Open Device health", DeviceHealthRows.deliveryBanner(polling(sticky = false), closed = false)!!.actionLabel)
+    }
+
+    // It sits above everything else on the home screen
+    @Test
+    fun theHomeBannerIsOneShortLine() {
+        for (sticky in listOf(true, false)) for (battery in listOf(true, false)) {
+            val i = polling(sticky = sticky, battery = battery).copy(manufacturer = "HUAWEI")
+            val banner = DeviceHealthRows.deliveryBanner(i, closed = false)!!
+            assertEquals(1, banner.lines.size)
+            assertTrue(banner.lines.first(), banner.lines.first().length <= 52)
+        }
     }
 
     @Test

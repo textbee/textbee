@@ -198,7 +198,8 @@ fun DashboardScreen(
                                     else -> onNavigateToHealth()
                                 }
                             },
-                            onClose = if (banner.closable) { { viewModel.closeLateBanner() } } else null
+                            onClose = if (banner.closable) { { viewModel.closeLateBanner() } } else null,
+                            filledAction = !banner.closable
                         )
                     }
                     AmberPermissionCard(permissions)

@@ -2,6 +2,7 @@ package com.vernu.sms.ui.settings
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
@@ -20,6 +21,7 @@ import com.vernu.sms.helpers.Notices
 import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.services.KeepAlive
+import com.vernu.sms.ui.components.DELIVERY_KEYS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,8 +42,22 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
     private val _heartbeatSend = MutableStateFlow(HeartbeatSend.IDLE)
     val heartbeatSend: StateFlow<HeartbeatSend> = _heartbeatSend.asStateFlow()
 
+    // A heartbeat can change the delivery while the screen is open.
+    // Held here because SharedPreferences keeps only a weak reference.
+    private val deliveryListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in DELIVERY_KEYS) {
+            refresh()
+            if (key == AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY) refreshOnceStarted()
+        }
+    }
+
     init {
         refresh()
+        SharedPreferenceHelper.preferences(context).registerOnSharedPreferenceChangeListener(deliveryListener)
+    }
+
+    override fun onCleared() {
+        SharedPreferenceHelper.preferences(context).unregisterOnSharedPreferenceChangeListener(deliveryListener)
     }
 
     fun refresh() {
@@ -85,8 +101,12 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
         }
         HeartbeatManager.triggerHeartbeat(context)
         refresh()
-        // The service needs a moment to start
-        if (enabled) viewModelScope.launch {
+        if (enabled) refreshOnceStarted()
+    }
+
+    // The service needs a moment to start
+    private fun refreshOnceStarted() {
+        viewModelScope.launch {
             delay(1_000)
             refresh()
         }

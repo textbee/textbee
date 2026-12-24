@@ -133,7 +133,7 @@ class HeartbeatScheduleTest {
 
     @Test
     fun onlyTheFirstHeartbeatWithoutPushIsRetried() {
-        assertTrue(HeartbeatWorker.retriesFirst(oneShot = true, ok = false, waitsForFirstReply = true, runAttemptCount = 0))
+        assertTrue(HeartbeatWorker.retriesFirst(oneShot = true, ok = false, serverMustKnow = true, runAttemptCount = 0))
         assertFalse("sent", HeartbeatWorker.retriesFirst(true, true, true, 0))
         assertFalse("periodic", HeartbeatWorker.retriesFirst(false, false, true, 0))
         assertFalse("push, or already answered", HeartbeatWorker.retriesFirst(true, false, false, 0))
