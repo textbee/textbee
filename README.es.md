@@ -599,7 +599,7 @@ La app debe apuntar a tu dominio y a tu proyecto de Firebase.
    (cd android && ./gradlew assembleProdDirectRelease)
    ```
 
-Instala el APK en el teléfono y luego registra el teléfono desde tu panel. Sign in with textbee está desactivado en un servidor autoalojado hasta que definas `DEVICE_LINKS_ENABLED=true` en `api/.env`, y `DEVICE_LINKS_IN_DASHBOARD=true` para la pestaña **Enter code** del panel. Luego reinicia la API para que lea los nuevos valores (con Docker Compose: `docker compose up -d --force-recreate textbee-api`). Actualiza la API y el panel antes que la app o al mismo tiempo. Mientras el inicio de sesión esté desactivado, la app abre las pantallas de clave de API: haz clic en **Add device** en el panel y escanea el código QR, o pega una clave de API en la app.
+Instala el APK en el teléfono y luego añádelo desde tu panel: haz clic en **Add device** e introduce el código que muestra la app. Este inicio de sesión está activado de forma predeterminada. Necesita que `APP_PUBLIC_URL` en `api/.env` sea la dirección de tu panel, y el teléfono debe poder abrirla (`localhost` no funciona en un teléfono). Si no tienes proxy inverso, o tienes más de uno, define `TRUST_PROXY_HOPS` con el número de proxies (`0` si no hay ninguno). Para desactivar el inicio de sesión, define `DEVICE_LINKS_ENABLED=false`. Si tu `api/.env` viene de una versión anterior, puede que todavía tenga `false` en `DEVICE_LINKS_ENABLED` y `DEVICE_LINKS_IN_DASHBOARD`: pon ambos en `true`. Reinicia la API después de un cambio (con Docker Compose: `docker compose up -d --force-recreate textbee-api`). Actualiza la API y el panel antes que la app o al mismo tiempo. También puedes escanear el código QR o pegar una clave de API en la app.
 
 ## Arquitectura
 

@@ -93,6 +93,13 @@ function openNow({ ref }: Mounted) {
   return screen.getByRole('dialog')
 }
 
+async function closeDialog() {
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+}
+
 async function openDialog() {
   return openNow(await mount())
 }
@@ -111,15 +118,6 @@ describe('add-device dialog while phone sign-in is off', () => {
   const offCases: Array<[string, () => void]> = [
     ['the settings route does not exist', () => undefined],
     ['the settings route says enabled: false', () => settings({ enabled: false, defaultTab: 'code' })],
-    [
-      'the settings route fails',
-      () =>
-        server.use(
-          http.get(SETTINGS_URL, () =>
-            HttpResponse.json({ error: 'down' }, { status: 500 })
-          )
-        ),
-    ],
   ]
 
   it.each(offCases)('is the dialog of today when %s', async (_name, setup) => {
@@ -140,63 +138,20 @@ describe('add-device dialog while phone sign-in is off', () => {
     expect(removeItem).not.toHaveBeenCalledWith(TAB_KEY)
   })
 
-  it('is the dialog of today from the first render while no answer is there, and stays so', async () => {
-    server.use(
-      http.get(SETTINGS_URL, async () => {
-        await delay(300)
-        return HttpResponse.json({ data: { enabled: true, defaultTab: 'code' } })
-      })
-    )
-    const made = watchKeyCreation()
-    const mounted = await mount({ settle: false })
-
-    const dialog = openNow(mounted)
-    await expect(normalize(dialog)).toMatchFileSnapshot(TODAY)
-
-    // The answer arrives while the dialog is open: nothing changes
+  it('asks again when it opens, so sign-in turned on later shows without a refresh', async () => {
+    settings({ enabled: false, defaultTab: 'code' })
+    const mounted = await mount()
+    settings({ enabled: true, defaultTab: 'code' })
+    openNow(mounted)
     await waitFor(() =>
-      expect(mounted.client.getQueryData(SETTINGS_KEY)).toEqual({
-        enabled: true,
-        defaultTab: 'code',
-      })
+      expect(mounted.client.getQueryData(SETTINGS_KEY)).toMatchObject({ enabled: true })
     )
-    await expect(normalize(screen.getByRole('dialog'))).toMatchFileSnapshot(TODAY)
+    // The open dialog does not change
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
-
-    // The next opening uses the answer that is there by then
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    )
+    await closeDialog()
     openNow(mounted)
     expect(screen.getByRole('tab', { name: 'Enter code' })).toBeInTheDocument()
-    expect(made).toEqual([])
   })
-
-  it('is the dialog of today after no answer within 3 seconds, and does not ask again', async () => {
-    let asked = 0
-    server.use(
-      http.get(SETTINGS_URL, async () => {
-        asked++
-        await delay(10_000)
-        return HttpResponse.json({ data: { enabled: true, defaultTab: 'code' } })
-      })
-    )
-    const made = watchKeyCreation()
-    const mounted = await mount()
-    expect(mounted.client.getQueryState(SETTINGS_KEY)?.status).toBe(
-      'error'
-    )
-
-    await expect(normalize(openNow(mounted))).toMatchFileSnapshot(TODAY)
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    )
-    await expect(normalize(openNow(mounted))).toMatchFileSnapshot(TODAY)
-    expect(asked).toBe(1)
-    expect(made).toEqual([])
-  }, 10_000)
 
   it('still leads to key generation with Continue', async () => {
     await openDialog()
@@ -204,6 +159,117 @@ describe('add-device dialog while phone sign-in is off', () => {
     expect(
       await screen.findByRole('heading', { name: 'Create new API Key' })
     ).toBeInTheDocument()
+  })
+})
+
+describe('add-device dialog while no answer is there', () => {
+  const codeTab = () => screen.getByRole('tab', { name: 'Enter code' })
+  const keyTab = () => screen.getByRole('tab', { name: 'QR code or API key' })
+  const target = { id: '665f1c2ab3d4e5f6a7b8c9d0', name: 'Shop phone' }
+
+  // Answers only when the test says so
+  function heldAnswer(body: Record<string, unknown>) {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.get(SETTINGS_URL, async () => {
+        await held
+        return HttpResponse.json({ data: body })
+      })
+    )
+    return () => release()
+  }
+
+  it('opens with both tabs at once, and a late answer keeps the tab and the typed code', async () => {
+    const release = heldAnswer({ enabled: true, defaultTab: 'key' })
+    const mounted = await mount({ settle: false })
+    openNow(mounted)
+    expect(codeTab()).toHaveAttribute('aria-selected', 'true')
+    const field = screen.getByLabelText('Enter the code the app shows')
+    await userEvent.type(field, 'k7qx2')
+
+    release()
+    await waitFor(() =>
+      expect(mounted.client.getQueryData(SETTINGS_KEY)).toMatchObject({ defaultTab: 'key' })
+    )
+    expect(codeTab()).toHaveAttribute('aria-selected', 'true')
+    // Found again, so a field that was replaced by an empty one fails the test
+    expect(screen.getByLabelText('Enter the code the app shows')).toHaveValue('K7QX-2')
+
+    // The next opening uses the answer
+    await closeDialog()
+    openNow(mounted)
+    expect(keyTab()).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps an open dialog when the late answer says off', async () => {
+    const release = heldAnswer({ enabled: false })
+    const mounted = await mount({ settle: false })
+    openNow(mounted)
+    release()
+    await waitFor(() =>
+      expect(mounted.client.getQueryData(SETTINGS_KEY)).toEqual({ enabled: false })
+    )
+    expect(codeTab()).toBeInTheDocument()
+  })
+
+  it('opens with both tabs after a failed request and asks once more for the next opening', async () => {
+    let asked = 0
+    server.use(
+      http.get(SETTINGS_URL, () => {
+        asked++
+        return asked === 1
+          ? HttpResponse.json({ error: 'down' }, { status: 500 })
+          : HttpResponse.json({ data: { enabled: true, defaultTab: 'key' } })
+      })
+    )
+    const mounted = await mount()
+    openNow(mounted)
+    expect(codeTab()).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(asked).toBe(2))
+    await waitFor(() =>
+      expect(mounted.client.getQueryData(SETTINGS_KEY)).toMatchObject({ enabled: true })
+    )
+    await closeDialog()
+    openNow(mounted)
+    expect(keyTab()).toHaveAttribute('aria-selected', 'true')
+    // An answer that says on is not asked for again
+    expect(mounted.client.getQueryState(SETTINGS_KEY)?.fetchStatus).toBe('idle')
+    expect(asked).toBe(2)
+  })
+
+  it('opens with both tabs after no answer within 3 seconds', async () => {
+    server.use(
+      http.get(SETTINGS_URL, async () => {
+        await delay(10_000)
+        return HttpResponse.json({ data: { enabled: false } })
+      })
+    )
+    const mounted = await mount()
+    expect(mounted.client.getQueryState(SETTINGS_KEY)?.status).toBe('error')
+    openNow(mounted)
+    expect(codeTab()).toBeInTheDocument()
+  }, 10_000)
+
+  it('opens on the stored tab and neither changes nor deletes it', async () => {
+    const stored = JSON.stringify({ tab: 'key', defaultTab: 'key' })
+    window.localStorage.setItem(TAB_KEY, stored)
+    heldAnswer({ enabled: true, defaultTab: 'code' })
+    openNow(await mount({ settle: false }))
+    expect(keyTab()).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(codeTab())
+    expect(codeTab()).toHaveAttribute('aria-selected', 'true')
+    expect(window.localStorage.getItem(TAB_KEY)).toBe(stored)
+  })
+
+  it('reconnects the named device on the code tab', async () => {
+    window.localStorage.setItem(TAB_KEY, JSON.stringify({ tab: 'key', defaultTab: 'key' }))
+    heldAnswer({ enabled: true, defaultTab: 'key' })
+    const mounted = await mount({ settle: false })
+    act(() => mounted.ref.current?.open(target))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Reconnect Shop phone')
+    await userEvent.type(screen.getByLabelText('Enter the code the app shows'), 'k7qx2m9p{Enter}')
+    expect(openLinkPage).toHaveBeenCalledWith(target.id)
   })
 })
 
@@ -217,20 +283,27 @@ describe('add-device dialog while phone sign-in is on', () => {
     expect(codeTab).toHaveAttribute('aria-selected', 'true')
     expect(
       screen.getByText(
-        'Use only a code from the textbee app on a phone you have with you. If someone sent you a code, do not enter it.'
+        'Only use a code from a phone you have with you. Never enter a code that someone sent you.'
       )
     ).toBeInTheDocument()
 
     expect(
       screen.getByRole('link', { name: 'textbee.dev/download' })
     ).toHaveAttribute('href', 'https://textbee.dev/download')
-    const field = screen.getByLabelText('Code from the app')
+    const field = screen.getByLabelText('Enter the code the app shows')
+    // The shape of a code, never one that reads as filled in
+    expect(field).toHaveAttribute('placeholder', 'XXXX-XXXX')
     // The same field as on the link page
     expect(field).toHaveClass('font-mono', 'text-center', 'tracking-[0.2em]')
     const continueButton = screen.getByRole('button', { name: 'Continue' })
     await userEvent.type(field, 'abc')
     expect(field).toHaveValue('ABC')
     expect(continueButton).toBeDisabled()
+    // Enter on the download link is not a submit of the code
+    fireEvent.keyDown(screen.getByRole('link', { name: 'textbee.dev/download' }), { key: 'Enter' })
+    expect(
+      screen.queryByText('Check the code. It has 8 letters and numbers.')
+    ).not.toBeInTheDocument()
     // An Enter that picks a keyboard suggestion shows no error
     fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
     expect(
@@ -269,7 +342,7 @@ describe('add-device dialog while phone sign-in is on', () => {
   it('works again when the browser brings the page back from its cache', async () => {
     settings({ enabled: true, defaultTab: 'code' })
     await openDialog()
-    const field = await screen.findByLabelText('Code from the app')
+    const field = await screen.findByLabelText('Enter the code the app shows')
     await userEvent.type(field, 'k7qx2m9p{Enter}')
     expect(openLinkPage).toHaveBeenCalledTimes(1)
     expect(field).toHaveAttribute('readonly')
@@ -314,7 +387,7 @@ describe('add-device dialog while phone sign-in is on', () => {
     const mounted = await mount()
     openNow(mounted)
     await userEvent.click(
-      screen.getByRole('button', { name: 'QR code or API key' })
+      screen.getByRole('button', { name: 'Use QR code or API key' })
     )
     expect(
       screen.getByRole('tab', { name: 'QR code or API key' })
@@ -386,11 +459,12 @@ describe('add-device dialog as a reconnect', () => {
     expect(dialog).toHaveTextContent('Reconnect Shop phone')
     expect(screen.getByRole('tab', { name: 'Enter code' })).toHaveAttribute('aria-selected', 'true')
     expect(
-      screen.getByText('Open the textbee app on Shop phone. Tap Reconnect, or Sign in with textbee if the app shows that.')
+      screen.getByText('Open the textbee app on Shop phone')
     ).toBeInTheDocument()
-    expect(screen.queryByText(/Install the textbee app on your phone/)).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Tap Reconnect, or Sign in with textbee')
+    expect(screen.queryByText(/Install the app/)).not.toBeInTheDocument()
 
-    const field = screen.getByLabelText('Code from the app')
+    const field = screen.getByLabelText('Enter the code the app shows')
     await userEvent.type(field, 'k7qx2m9p{Enter}')
     expect(window.sessionStorage.getItem(CODE_KEY)).toBe('K7QX2M9P')
     expect(openLinkPage).toHaveBeenCalledWith(target.id)
@@ -405,8 +479,8 @@ describe('add-device dialog as a reconnect', () => {
     await userEvent.keyboard('{Escape}')
     act(() => mounted.ref.current?.open())
     expect(screen.getByRole('dialog')).toHaveTextContent('Add a device')
-    expect(screen.getByText(/Install the textbee app on your phone/)).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText('Code from the app'), 'k7qx2m9p{Enter}')
+    expect(screen.getByText(/Install the app/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Enter the code the app shows'), 'k7qx2m9p{Enter}')
     expect(openLinkPage).toHaveBeenCalledWith(undefined)
   })
 })
