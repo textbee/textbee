@@ -184,10 +184,15 @@ dependencies {
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
 
-    implementation platform('com.google.firebase:firebase-bom:35.2.0')
-    implementation 'com.google.firebase:firebase-analytics'
-    implementation 'com.google.firebase:firebase-messaging'
-    implementation 'com.google.firebase:firebase-crashlytics'
+    // Used only by src/google. Change the version for both channels.
+    directImplementation platform('com.google.firebase:firebase-bom:35.2.0')
+    directImplementation 'com.google.firebase:firebase-analytics'
+    directImplementation 'com.google.firebase:firebase-messaging'
+    directImplementation 'com.google.firebase:firebase-crashlytics'
+    storeImplementation platform('com.google.firebase:firebase-bom:35.2.0')
+    storeImplementation 'com.google.firebase:firebase-analytics'
+    storeImplementation 'com.google.firebase:firebase-messaging'
+    storeImplementation 'com.google.firebase:firebase-crashlytics'
 
     implementation 'com.google.code.gson:gson:2.13.2'
     implementation 'com.squareup.retrofit2:retrofit:2.12.0'
