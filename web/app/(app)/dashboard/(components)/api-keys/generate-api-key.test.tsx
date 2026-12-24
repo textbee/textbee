@@ -120,6 +120,17 @@ describe('API key dialog for a device', () => {
     expect(within(dialog).queryByText('Send your first SMS')).not.toBeInTheDocument()
   })
 
+  it('leads with Sign in with textbee when the settings request fails', async () => {
+    signIn(true)
+    server.use(
+      http.get(`${API_BASE_URL}/auth/device-link-settings`, () =>
+        HttpResponse.json({ error: 'down' }, { status: 500 })
+      )
+    )
+    const dialog = await generate('device')
+    expect(within(dialog).getByText(SIGN_IN_TEXT)).toBeInTheDocument()
+  })
+
   it('keeps the QR code steps while phone sign-in is off', async () => {
     signIn(false)
     const dialog = await generate('device')

@@ -34,6 +34,7 @@ import {
   type MessageTemplate,
 } from '@/lib/api'
 import { encodingLabel, getSegmentInfo, partsLabel } from '@/lib/sms'
+import { DeviceSendHint, sendHintId } from '../devices/no-push'
 import TemplatePicker from '../templates/template-picker'
 import SaveAsTemplateButton from '../templates/save-as-template-button'
 import {
@@ -100,6 +101,8 @@ export default function SmsComposerDialog({
     }
   }, [open, deviceId, recipient, reset])
 
+  const selectedDeviceId = useWatch({ control, name: 'deviceId' })
+  const selectedDevice = devices?.find((d) => d._id === selectedDeviceId)
   const messageValue = useWatch({ control, name: 'message' }) ?? ''
   const sentText = templateSentText(picked, messageValue)
   const segments = getSegmentInfo(sentText)
@@ -154,7 +157,10 @@ export default function SmsComposerDialog({
                     value={field.value}
                     defaultValue={deviceId}
                   >
-                    <SelectTrigger id='composer-device'>
+                    <SelectTrigger
+                      id='composer-device'
+                      aria-describedby={sendHintId('composer-device-hint', selectedDevice)}
+                    >
                       <SelectValue placeholder='Select a device' />
                     </SelectTrigger>
                     <SelectContent>
@@ -173,6 +179,7 @@ export default function SmsComposerDialog({
                   {errors.deviceId.message}
                 </p>
               )}
+              <DeviceSendHint id='composer-device-hint' device={selectedDevice} />
             </div>
             <div className='space-y-1.5'>
               {/* Real labels, not placeholder-as-label: a placeholder

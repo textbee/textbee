@@ -55,6 +55,43 @@
         1
       ]
     },
+    "pollModeEnabled": {
+      "type": "boolean",
+      "env": "POLL_MODE_ENABLED",
+      "default": true,
+      "min": null,
+      "max": null,
+      "maxLength": null,
+      "target": "server",
+      "deviceOverride": true,
+      "accept": [
+        true,
+        false
+      ],
+      "reject": [
+        "true",
+        1
+      ]
+    },
+    "pollIntervalSeconds": {
+      "type": "integer",
+      "env": "POLL_INTERVAL_SECONDS",
+      "default": 60,
+      "min": 30,
+      "max": 900,
+      "maxLength": null,
+      "target": "phone",
+      "deviceOverride": true,
+      "accept": [
+        30,
+        900
+      ],
+      "reject": [
+        29,
+        901,
+        "60"
+      ]
+    },
     "recoveryPollEnabled": {
       "type": "boolean",
       "env": "RECOVERY_POLL_ENABLED",
@@ -954,7 +991,7 @@
     "deviceLinksEnabled": {
       "type": "boolean",
       "env": "DEVICE_LINKS_ENABLED",
-      "default": false,
+      "default": true,
       "min": null,
       "max": null,
       "maxLength": null,
@@ -993,7 +1030,7 @@
     "deviceLinksInDashboard": {
       "type": "boolean",
       "env": "DEVICE_LINKS_IN_DASHBOARD",
-      "default": false,
+      "default": true,
       "min": null,
       "max": null,
       "maxLength": null,

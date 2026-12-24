@@ -1,4 +1,4 @@
-import { appHost, appPublicUrl, billingEmailUrl, billingUrl, scaleUpgradeUrl, upgradeUrl } from './email-links'
+import { appHost, appPublicUrl, billingEmailUrl, billingUrl, hasAppPublicUrl, scaleUpgradeUrl, upgradeUrl } from './email-links'
 
 describe('upgrade links', () => {
   const env = { ...process.env }
@@ -83,6 +83,15 @@ describe('app address', () => {
   })
   afterAll(() => {
     process.env = env
+  })
+
+  it('counts a blank address as not set', () => {
+    process.env.APP_PUBLIC_URL = '  '
+    process.env.FRONTEND_URL = ' '
+    expect(hasAppPublicUrl()).toBe(false)
+    process.env.FRONTEND_URL = 'https://sms.example.com/'
+    expect(hasAppPublicUrl()).toBe(true)
+    expect(appPublicUrl()).toBe('https://sms.example.com')
   })
 
   it('prefers APP_PUBLIC_URL, then FRONTEND_URL, then the hosted app', () => {

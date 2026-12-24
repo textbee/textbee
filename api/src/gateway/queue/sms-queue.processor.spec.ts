@@ -27,6 +27,8 @@ describe('SmsQueueProcessor.handleSendSms', () => {
     updateOne: jest.fn(),
   }
   const mockSmsModel = {
+    // No message was left for a claim before
+    distinct: jest.fn().mockResolvedValue([]),
     updateMany: jest.fn(),
     bulkWrite: jest.fn(),
     find: jest.fn(),
@@ -43,7 +45,7 @@ describe('SmsQueueProcessor.handleSendSms', () => {
 
     mockDeviceModel.findById.mockReturnValue({
       populate: () => ({
-        exec: jest.fn().mockResolvedValue({ _id: deviceId, user: { _id: userId } }),
+        exec: jest.fn().mockResolvedValue({ _id: deviceId, fcmToken: 'fcm-token', user: { _id: userId } }),
       }),
     })
     mockDeviceModel.findByIdAndUpdate.mockReturnValue({
@@ -235,7 +237,7 @@ describe('SmsQueueProcessor.handleSendSms', () => {
     const turnedOff = (device: Record<string, unknown>) =>
       mockDeviceModel.findById.mockReturnValue({
         populate: () => ({
-          exec: jest.fn().mockResolvedValue({ _id: deviceId, user: { _id: userId }, ...device }),
+          exec: jest.fn().mockResolvedValue({ _id: deviceId, fcmToken: 'fcm-token', user: { _id: userId }, ...device }),
         }),
       })
 
@@ -435,6 +437,7 @@ describe('SmsQueueProcessor.handleSendSms', () => {
         populate: () => ({
           exec: jest.fn().mockResolvedValue({
             _id: deviceId,
+            fcmToken: 'fcm-token',
             user: { _id: userId },
             ...fields,
           }),

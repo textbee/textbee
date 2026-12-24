@@ -659,6 +659,14 @@ export class BulkJobsService {
             },
           },
     )
+    if (job.smsBatch) {
+      // A claim that meets one of them parks it too, so the pause holds anyway
+      await this.bulkWaves
+        .parkLeft(job._id, job.smsBatch)
+        .catch((error) =>
+          this.logger.warn(`Bulk job ${job._id} messages not parked: ${error?.message}`),
+        )
+    }
     return { data: await this.present(job) }
   }
 

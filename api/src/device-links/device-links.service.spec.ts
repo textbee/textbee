@@ -284,7 +284,7 @@ describe('DeviceLinksService', () => {
     process.env = { ...env }
     delete process.env.TRUSTED_PROXY
     delete process.env.APP_PUBLIC_URL
-    delete process.env.FRONTEND_URL
+    process.env.FRONTEND_URL = 'https://app.textbee.dev'
     process.env.DEVICE_LINK_SECRET = 'test-secret'
     setPlatformValues({ deviceLinksEnabled: true })
     links = new FakeModel(['code', 'pollTokenHash'])
@@ -402,7 +402,7 @@ describe('DeviceLinksService', () => {
 
   describe('switches', () => {
     it('refuses create while sign-in is off and the tester list is empty', async () => {
-      setPlatformValues({})
+      setPlatformValues({ deviceLinksEnabled: false })
       expect(await failure(start())).toEqual({
         status: 503,
         body: { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' },
@@ -411,7 +411,7 @@ describe('DeviceLinksService', () => {
     })
 
     it('lets testers use every route while sign-in is off', async () => {
-      setPlatformValues({ deviceLinksTesters: `${alice._id},not-an-id` })
+      setPlatformValues({ deviceLinksEnabled: false, deviceLinksTesters: `${alice._id},not-an-id` })
       const created = await start()
       expect((await service.lookup(alice as any, created.displayCode, browser())).status).toBe(
         'pending',
@@ -433,12 +433,31 @@ describe('DeviceLinksService', () => {
         const off = { status: 503, body: { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' } }
         expect(await failure(start())).toEqual(off)
         expect(await failure(service.lookup(alice as any, created.displayCode, browser()))).toEqual(off)
-        setPlatformValues({ deviceLinksTesters: String(alice._id) })
+        setPlatformValues({ deviceLinksEnabled: false, deviceLinksTesters: String(alice._id) })
         expect(await failure(start())).toEqual(off)
         process.env.JWT_SECRET = 'jwt-secret'
         await expect(start()).resolves.toBeDefined()
       })
       expect(process.env.DEVICE_LINK_SECRET).toBe('test-secret')
+    })
+
+    it('is on when nothing is set', async () => {
+      setPlatformValues({})
+      await expect(start()).resolves.toBeDefined()
+      expect((await service.settings(alice as any)).enabled).toBe(true)
+    })
+
+    it.each(['APP_PUBLIC_URL', 'FRONTEND_URL'])('stays off without a public address, and works with %s', async (name) => {
+      setPlatformValues({ deviceLinksTesters: String(alice._id) })
+      const created = await start()
+      delete process.env.FRONTEND_URL
+      const off = { status: 503, body: { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' } }
+      expect(await failure(start())).toEqual(off)
+      expect(await failure(service.lookup(alice as any, created.displayCode, browser()))).toEqual(off)
+      expect((await service.settings(alice as any)).enabled).toBe(false)
+      process.env[name] = 'https://sms.example.com/'
+      expect((await start()).linkUrl).toMatch(/^https:\/\/sms\.example\.com\/link-device\?code=/)
+      expect((await service.settings(alice as any)).enabled).toBe(true)
     })
 
     it('tells the dashboard that sign-in is off without a secret', async () => {
@@ -456,19 +475,19 @@ describe('DeviceLinksService', () => {
 
     it('lets poll finish a sign-in after the switch goes off', async () => {
       const first = await start()
-      setPlatformValues({})
+      setPlatformValues({ deviceLinksEnabled: false })
       expect((await poll(first.pollToken)).status).toBe('pending')
     })
 
     it('refuses a cancel while sign-in is off for the account, as lookup and approve do', async () => {
       const created = await start()
-      setPlatformValues({})
+      setPlatformValues({ deviceLinksEnabled: false })
       expect(await failure(service.deny(alice as any, created.displayCode))).toEqual({
         status: 503,
         body: { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' },
       })
       expect(linkOf(created.displayCode).status).toBe('pending')
-      setPlatformValues({ deviceLinksTesters: String(alice._id) })
+      setPlatformValues({ deviceLinksEnabled: false, deviceLinksTesters: String(alice._id) })
       expect(await service.deny(alice as any, created.displayCode)).toEqual({ status: 'denied' })
     })
 
@@ -2571,7 +2590,7 @@ describe('DeviceLinksService', () => {
     })
 
     it('is part of the settings answer', async () => {
-      expect(await service.settings(alice as any)).toEqual({ enabled: false, defaultTab: 'code' })
+      expect(await service.settings(alice as any)).toEqual({ enabled: true, defaultTab: 'code' })
     })
   })
 

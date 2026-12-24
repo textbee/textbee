@@ -679,7 +679,7 @@ function EnterCode({
         invalid={!!error}
         describedBy={error ? errorId : note ? noteId : undefined}
         readOnly={busy}
-        // No example code beside the note, where it would read as the
+        // No placeholder beside the note, where it could read as the
         // code from the link
         placeholder={note ? '' : undefined}
       />

@@ -280,10 +280,11 @@ export class GatewayController {
   @UseGuards(AuthGuard, CanModifyDevice)
   @Get('/devices/:id')
   async getDevice(@Param('id') deviceId: string) {
+    // The reply never holds the push token; deliveryMode is computed from it
     const data = await this.gatewayService.getDeviceById(
       deviceId,
       undefined,
-      '-fcmToken -serial',
+      '-serial',
     )
     return { data }
   }

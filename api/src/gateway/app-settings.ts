@@ -41,6 +41,10 @@ export const APP_SETTINGS = {
   updateNotificationsEnabled: { type: 'boolean', env: 'UPDATE_NOTIFICATIONS_ENABLED', default: false, target: 'phone', deviceOverride: true },
   directUploadEnabled: { type: 'boolean', env: 'DIRECT_UPLOAD_ENABLED', default: false, target: 'phone', deviceOverride: true },
   pullEnabled: { type: 'boolean', env: 'PULL_ENABLED', default: false, target: 'phone', deviceOverride: true },
+  // Off: a device without a usable push token is never told to ask for its messages
+  pollModeEnabled: { type: 'boolean', env: 'POLL_MODE_ENABLED', default: true, target: 'server', deviceOverride: true },
+  // Seconds between two claims of a device in poll mode; sent to no other device
+  pollIntervalSeconds: { type: 'integer', env: 'POLL_INTERVAL_SECONDS', default: 60, min: 30, max: 900, target: 'phone', deviceOverride: true },
   partReportsEnabled: { type: 'boolean', env: 'PART_REPORTS_ENABLED', default: true, target: 'phone', deviceOverride: true },
   latestVersionCode: { type: 'integer', env: 'LATEST_APP_VERSION_CODE', default: 18, min: 1, max: INT32_MAX, target: 'phone', deviceOverride: true },
   latestVersionName: { type: 'string', env: 'LATEST_APP_VERSION_NAME', default: '2.8.0', maxLength: 32, target: 'phone', deviceOverride: true },
@@ -57,10 +61,10 @@ export const APP_SETTINGS = {
   minSupportedVersionCode: { type: 'integer', env: 'MIN_SUPPORTED_APP_VERSION_CODE', default: 0, min: 0, max: INT32_MAX, target: 'server', deviceOverride: true },
   notice: { type: 'notice', env: 'APP_NOTICE_JSON', default: null, target: 'notice', deviceOverride: true },
   deviceRouteThrottleEnabled: { type: 'boolean', env: 'DEVICE_ROUTE_THROTTLE_ENABLED', default: true, target: 'server', deviceOverride: false },
-  deviceLinksEnabled: { type: 'boolean', env: 'DEVICE_LINKS_ENABLED', default: false, target: 'server', deviceOverride: false },
+  deviceLinksEnabled: { type: 'boolean', env: 'DEVICE_LINKS_ENABLED', default: true, target: 'server', deviceOverride: false },
   // User ids with commas between them; a value that is not an id is ignored
   deviceLinksTesters: { type: 'string', env: 'DEVICE_LINKS_TESTERS', default: '', maxLength: 500, allowEmpty: true, target: 'server', deviceOverride: false },
-  deviceLinksInDashboard: { type: 'boolean', env: 'DEVICE_LINKS_IN_DASHBOARD', default: false, target: 'server', deviceOverride: false },
+  deviceLinksInDashboard: { type: 'boolean', env: 'DEVICE_LINKS_IN_DASHBOARD', default: true, target: 'server', deviceOverride: false },
   deviceLinksMinVersionCode: { type: 'integer', env: 'DEVICE_LINKS_MIN_VERSION_CODE', default: 0, min: 0, max: INT32_MAX, target: 'server', deviceOverride: false },
   deviceLinksAutoOpenBrowser: { type: 'boolean', env: 'DEVICE_LINKS_AUTO_OPEN_BROWSER', default: false, target: 'server', deviceOverride: false },
   // Days a sign-in key revoked by a takeover still serves its device as a replaced install; 0 turns it off

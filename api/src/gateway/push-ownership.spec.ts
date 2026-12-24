@@ -90,6 +90,7 @@ describe('push ownership', () => {
 
   describe('devices that pull', () => {
     const device = {
+      fcmToken: 'push-token',
       appVersionInfo: { versionCode: 22 },
       pullInfo: { pullCapable: true },
       lastHeartbeat: minutesAgo(10),
