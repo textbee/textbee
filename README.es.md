@@ -111,7 +111,7 @@ Es una **alternativa a Twilio** lista para usar en códigos OTP, alertas, record
 
 ## Inicio rápido
 
-Necesitas un teléfono Android (Android 7.0 o superior) con los servicios de Google Play y una tarjeta SIM. La app es un APK que se descarga desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme).
+Necesitas un teléfono Android (Android 7.0 o superior) y una tarjeta SIM. Desde la versión 2.12.0 de la app, también funcionan los teléfonos sin servicios de Google. La app es un APK que se descarga desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme).
 
 1. Crea una cuenta en [textbee.dev](https://textbee.dev/es?ref=gh-readme).
 2. Instala la app de Android desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme).
@@ -612,7 +612,7 @@ textbee tiene tres partes: la API, la app de Android y el panel web. Tu código 
 Cómo fluye un mensaje:
 
 1. **Tu app envía una solicitud** a la API REST, a través del SDK de JavaScript o de Python, o desde un agente de IA por MCP. La API comprueba la clave de API y los límites del plan, guarda el mensaje como `pending` y elige el dispositivo.
-2. **La API pone el envío en cola y lo manda al teléfono** con Firebase Cloud Messaging. La cola funciona con Redis y Bull. Los envíos masivos y programados esperan ahí y salen en tandas a un ritmo controlado.
+2. **La API pone el envío en cola y lo manda al teléfono** con Firebase Cloud Messaging. La cola funciona con Redis y Bull. Los envíos masivos y programados esperan ahí y salen en tandas a un ritmo controlado. Un teléfono sin notificaciones push de Google consulta la API aproximadamente cada minuto.
 3. **La app de Android envía el SMS** por la red del operador desde la SIM que elegiste y reporta cada cambio de estado: `dispatched`, `sent`, `delivered` o `failed`.
 4. **Los SMS entrantes van en sentido contrario.** El teléfono recibe un mensaje, la app lo sube a la API y aparece en tu historial de mensajes.
 5. **Los webhooks notifican a tu servidor.** La API reenvía los SMS recibidos y las actualizaciones de estado de los SMS a tu endpoint de webhook. Cada entrega está firmada con HMAC-SHA256 para que puedas verificar que viene de textbee.

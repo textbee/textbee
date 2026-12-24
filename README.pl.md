@@ -112,7 +112,7 @@ To gotowa **alternatywa dla Twilio** do kodów OTP, alertów, przypomnień i dwu
 
 ## Szybki start
 
-Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy), na którym działają usługi Google Play, i karty SIM. Aplikacja to plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
+Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy) i karty SIM. Od wersji aplikacji 2.12.0 działają też telefony bez usług Google. Aplikacja to plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
 
 1. Załóż konto na [textbee.dev](https://textbee.dev/pl?ref=gh-readme).
 2. Zainstaluj aplikację na Androida ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
@@ -613,7 +613,7 @@ textbee ma trzy części: API, aplikację na Androida i panel webowy. Twój kod 
 Droga wiadomości:
 
 1. **Twoja aplikacja wysyła żądanie** do REST API, przez SDK dla JavaScriptu lub Pythona albo od agenta AI przez MCP. API sprawdza klucz API i limity planu, zapisuje wiadomość jako `pending` i wybiera urządzenie.
-2. **API dodaje wysyłkę do kolejki i przekazuje ją do telefonu** przez Firebase Cloud Messaging. Kolejka działa na Redis i Bull. Masowe i zaplanowane wysyłki czekają w niej i wychodzą falami w ustalonym tempie.
+2. **API dodaje wysyłkę do kolejki i przekazuje ją do telefonu** przez Firebase Cloud Messaging. Kolejka działa na Redis i Bull. Masowe i zaplanowane wysyłki czekają w niej i wychodzą falami w ustalonym tempie. Telefon bez powiadomień push Google sam pyta API o wiadomości, mniej więcej co minutę.
 3. **Aplikacja na Androida wysyła SMS** przez sieć operatora z wybranej karty SIM i zgłasza każdą zmianę stanu: `dispatched`, `sent`, `delivered` lub `failed`.
 4. **Przychodzące SMS-y idą w drugą stronę.** Telefon odbiera wiadomość, aplikacja przesyła ją do API, a wiadomość pojawia się w Twojej historii wiadomości.
 5. **Webhooki powiadamiają Twój serwer.** API przekazuje odebrane SMS-y i zmiany statusu SMS-ów do Twojego endpointu webhooka. Każde żądanie webhooka jest podpisane HMAC-SHA256, więc możesz sprawdzić, czy pochodzi od textbee.

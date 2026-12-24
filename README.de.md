@@ -111,7 +111,7 @@ Es ist eine direkt einsetzbare **Twilio-Alternative** für OTP-Codes, Warnmeldun
 
 ## Schnellstart
 
-Sie brauchen ein Android-Smartphone (Android 7.0 oder neuer) mit Google-Play-Diensten und einer SIM-Karte. Die App gibt es als APK unter [textbee.dev/download](https://textbee.dev/de/download?ref=gh-readme).
+Sie brauchen ein Android-Smartphone (Android 7.0 oder neuer) und eine SIM-Karte. Ab App-Version 2.12.0 funktionieren auch Smartphones ohne Google-Dienste. Die App gibt es als APK unter [textbee.dev/download](https://textbee.dev/de/download?ref=gh-readme).
 
 1. Erstellen Sie ein Konto auf [textbee.dev](https://textbee.dev/de?ref=gh-readme).
 2. Installieren Sie die Android-App von [textbee.dev/download](https://textbee.dev/de/download?ref=gh-readme).
@@ -612,7 +612,7 @@ textbee hat drei Teile: die API, die Android-App und das Web-Dashboard. Ihr Code
 So läuft eine Nachricht durch das System:
 
 1. **Ihre App sendet eine Anfrage** an die REST-API, über das JavaScript- oder Python-SDK oder von einem KI-Agenten über MCP. Die API prüft den API-Schlüssel und die Tariflimits, speichert die Nachricht als `pending` und wählt das Gerät.
-2. **Die API stellt den Versand in die Warteschlange und schickt ihn per Push an das Smartphone**, mit Firebase Cloud Messaging. Die Warteschlange läuft auf Redis und Bull. Massenversände und geplante Nachrichten warten dort und werden in getakteten Wellen freigegeben.
+2. **Die API stellt den Versand in die Warteschlange und schickt ihn per Push an das Smartphone**, mit Firebase Cloud Messaging. Die Warteschlange läuft auf Redis und Bull. Massenversände und geplante Nachrichten warten dort und werden in getakteten Wellen freigegeben. Ein Smartphone ohne Google-Push fragt selbst etwa jede Minute bei der API nach Nachrichten.
 3. **Die Android-App sendet die SMS** über das Mobilfunknetz von der gewählten SIM und meldet jede Statusänderung zurück: `dispatched`, `sent`, `delivered` oder `failed`.
 4. **Eingehende SMS nehmen den umgekehrten Weg.** Das Smartphone empfängt eine Nachricht, die App lädt sie zur API hoch, und sie erscheint in Ihrem Nachrichtenverlauf.
 5. **Webhooks benachrichtigen Ihren Server.** Die API leitet empfangene SMS und Statusänderungen von SMS an Ihren Webhook-Endpunkt weiter. Jede Zustellung ist mit HMAC-SHA256 signiert, damit Sie prüfen können, dass sie von textbee kommt.
