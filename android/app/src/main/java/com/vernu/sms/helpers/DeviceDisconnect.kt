@@ -3,7 +3,6 @@ package com.vernu.sms.helpers
 import android.content.Context
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
-import com.google.firebase.messaging.FirebaseMessaging
 import com.vernu.sms.ApiManagerKt
 import com.vernu.sms.AppConstants
 import com.vernu.sms.workers.SmsSendWorker
@@ -135,11 +134,7 @@ object DeviceDisconnect {
         rest.commit()
 
         // Best effort; until it succeeds PushToken deletes it again before the next registration
-        safely("push token") {
-            FirebaseMessaging.getInstance().deleteToken()
-                .addOnSuccessListener { PushToken.resetDone(app) }
-                .addOnFailureListener { Log.w(TAG, "Push token not deleted: ${it.message}") }
-        }
+        safely("push token") { PushToken.delete(app) }
     }
 
     private inline fun safely(what: String, block: () -> Unit) {
