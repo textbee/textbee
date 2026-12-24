@@ -612,7 +612,7 @@ textbee tiene tres partes: la API, la app de Android y el panel web. Tu código 
 Cómo fluye un mensaje:
 
 1. **Tu app envía una solicitud** a la API REST, a través del SDK de JavaScript o de Python, o desde un agente de IA por MCP. La API comprueba la clave de API y los límites del plan, guarda el mensaje como `pending` y elige el dispositivo.
-2. **La API pone el envío en cola y lo manda al teléfono** con Firebase Cloud Messaging. La cola funciona con Redis y Bull. Los envíos masivos y programados esperan ahí y salen en tandas a un ritmo controlado. Un teléfono sin notificaciones push de Google consulta la API aproximadamente cada minuto.
+2. **La API pone el envío en cola y lo manda al teléfono** con Firebase Cloud Messaging. La cola funciona con Redis y Bull. Los envíos masivos y programados esperan ahí y salen en tandas a un ritmo controlado. Un teléfono sin notificaciones push de Google pide sus mensajes a la API aproximadamente cada minuto.
 3. **La app de Android envía el SMS** por la red del operador desde la SIM que elegiste y reporta cada cambio de estado: `dispatched`, `sent`, `delivered` o `failed`.
 4. **Los SMS entrantes van en sentido contrario.** El teléfono recibe un mensaje, la app lo sube a la API y aparece en tu historial de mensajes.
 5. **Los webhooks notifican a tu servidor.** La API reenvía los SMS recibidos y las actualizaciones de estado de los SMS a tu endpoint de webhook. Cada entrega está firmada con HMAC-SHA256 para que puedas verificar que viene de textbee.

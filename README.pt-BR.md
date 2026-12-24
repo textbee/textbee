@@ -612,7 +612,7 @@ O textbee tem três partes: a API, o app Android e o painel web. Seu código nun
 O caminho de uma mensagem:
 
 1. **Seu app envia uma requisição** à API REST, pelo SDK de JavaScript ou de Python, ou a partir de um agente de IA via MCP. A API verifica a chave de API e os limites do plano, armazena a mensagem como `pending` e escolhe o dispositivo.
-2. **A API coloca o envio na fila e o envia ao celular** com o Firebase Cloud Messaging. A fila roda em Redis e Bull. Os envios em massa e os agendados esperam ali e são liberados em ondas, em ritmo controlado. Um celular sem push do Google consulta a API aproximadamente a cada minuto.
+2. **A API coloca o envio na fila e o envia ao celular** com o Firebase Cloud Messaging. A fila roda em Redis e Bull. Os envios em massa e os agendados esperam ali e são liberados em ondas, em ritmo controlado. Um celular sem as notificações push do Google busca suas mensagens na API aproximadamente a cada minuto.
 3. **O app Android envia o SMS** pela rede da operadora a partir do SIM que você escolheu e informa cada mudança de status: `dispatched`, `sent`, `delivered` ou `failed`.
 4. **Os SMS recebidos fazem o caminho inverso.** O celular recebe uma mensagem, o app a envia para a API e ela aparece no seu histórico de mensagens.
 5. **Os webhooks avisam seu servidor.** A API encaminha os SMS recebidos e as atualizações de status dos SMS para seu endpoint de webhook. Cada entrega é assinada com HMAC-SHA256, para que você possa verificar que ela veio do textbee.
