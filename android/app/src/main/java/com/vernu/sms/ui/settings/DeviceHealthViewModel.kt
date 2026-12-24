@@ -64,6 +64,13 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
         _rows.value = DeviceHealthRows.build(collect(context))
     }
 
+    /** The user may come back from a settings screen. */
+    fun resumed() {
+        PushState.appResumed(context)
+        refresh()
+        if (DeviceConfig.pollIntervalSeconds(context) > 0 && !KeepAlive.isRunning) refreshOnceStarted()
+    }
+
     /** Sends one heartbeat off the main thread. The helper stores the new timestamp. */
     fun sendHeartbeatNow() {
         if (_heartbeatSend.value == HeartbeatSend.SENDING) return
