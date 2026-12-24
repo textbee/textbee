@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Routes } from '@/config/routes'
 import { useToast } from '@/hooks/use-toast'
 import { useDeviceLinkSettings, useGenerateApiKey } from '@/lib/api'
+import { signInOffered } from '@/lib/device-link'
 import { cn } from '@/lib/utils'
 import { QrCode, KeyRound, Copy, Smartphone, Download, AlertTriangle } from 'lucide-react'
 import Link from 'next/link'
@@ -88,7 +89,7 @@ const GenerateApiKey = forwardRef<GenerateApiKeyHandle, GenerateApiKeyProps>(
 
     const { toast } = useToast()
     // While phone sign-in is on, a device on app 2.11.0 or newer needs no key
-    const signInOn = useDeviceLinkSettings().data?.enabled === true
+    const signInOn = signInOffered(useDeviceLinkSettings().data)
 
     const handleCopyKey = async () => {
       if (!generatedApiKey?.data) return

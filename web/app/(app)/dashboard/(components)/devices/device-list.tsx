@@ -74,7 +74,7 @@ import {
   type DevicePresence,
 } from './device-presence'
 import { HintPopover, SmartphoneCheck } from '@/components/shared/hint-popover'
-import { shortDate } from '@/lib/device-link'
+import { shortDate, signInOffered } from '@/lib/device-link'
 import {
   DeviceVersionCandidate,
   formatDeviceVersion,
@@ -337,7 +337,7 @@ export default function DeviceList() {
   const { data: currentSubscription } = useSubscription()
   const { hasPaymentIssue } = deriveBillingState(currentSubscription)
   // Reconnect uses the code from the app, so it shows while sign-in is on
-  const signInOn = useDeviceLinkSettings().data?.enabled === true
+  const signInOn = signInOffered(useDeviceLinkSettings().data)
   const reconnect = (device: Device) =>
     addDeviceRef.current?.open({ id: device._id, name: formatDeviceName(device) })
   const simNumbersDevice = devices?.find((d) => d._id === simNumbersDeviceId)

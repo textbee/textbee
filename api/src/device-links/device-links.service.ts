@@ -25,7 +25,7 @@ import {
 } from '../gateway/schemas/device.schema'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { SMSType } from '../gateway/sms-type.enum'
-import { appPublicUrl } from '../mail/email-links'
+import { appPublicUrl, hasAppPublicUrl } from '../mail/email-links'
 import { MailService } from '../mail/mail.service'
 import { UserRollupService } from '../users/user-rollup.service'
 import { UsersService } from '../users/users.service'
@@ -215,10 +215,15 @@ export class DeviceLinksService {
     private readonly moduleRef: ModuleRef,
   ) {}
 
+  // Never on without a secret for the server hashes, or without an address for
+  // the link: it would open the hosted dashboard from someone else's server.
+  private canRun(): boolean {
+    return !!linkHashSecret() && hasAppPublicUrl()
+  }
+
   // On for the whole platform, or for the accounts in the tester list.
-  // Never on without a secret for the server hashes.
   private signInOnFor(userId: Types.ObjectId | string): boolean {
-    if (!linkHashSecret()) return false
+    if (!this.canRun()) return false
     if (resolveSetting('deviceLinksEnabled') === true) return true
     return parseTesters(resolveSetting('deviceLinksTesters')).has(String(userId).toLowerCase())
   }
@@ -242,7 +247,7 @@ export class DeviceLinksService {
     this.assertFromApp(req)
     const testers = parseTesters(resolveSetting('deviceLinksTesters'))
     if (
-      !linkHashSecret() ||
+      !this.canRun() ||
       (resolveSetting('deviceLinksEnabled') !== true && testers.size === 0)
     ) {
       throw fail(HttpStatus.SERVICE_UNAVAILABLE, { error: ERRORS.off, code: 'DEVICE_LINKS_OFF' })
@@ -1432,9 +1437,9 @@ export class DeviceLinksService {
     const tester = parseTesters(resolveSetting('deviceLinksTesters')).has(
       String(user._id).toLowerCase(),
     )
-    // Off without a secret for the server hashes, like lookup and approve
+    // Off when sign-in cannot run here, like lookup and approve
     const enabled =
-      !!linkHashSecret() &&
+      this.canRun() &&
       (tester ||
         (resolveSetting('deviceLinksEnabled') === true &&
           resolveSetting('deviceLinksInDashboard') === true))

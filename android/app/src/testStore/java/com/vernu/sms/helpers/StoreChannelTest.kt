@@ -15,7 +15,6 @@ class StoreChannelTest {
         assertNull(ChannelLinks.dashboard)
         assertNull(ChannelLinks.account)
         assertNull(ChannelLinks.pricing)
-        assertNull(ChannelLinks.quotaUpgrade)
         assertNull(ChannelLinks.docs)
         assertNull(ChannelLinks.community)
         assertNull(ChannelLinks.communityTitle)
@@ -34,8 +33,7 @@ class StoreChannelTest {
     }
 
     @Test
-    fun limitTextsHaveNoUpgradeWording() {
-        assertEquals("Message limit reached.", ChannelLinks.sendLimitText)
+    fun limitTextHasNoUpgradeWording() {
         assertEquals("Device limit reached. Disable or delete another device to connect this one.", ChannelLinks.deviceLimitText)
     }
 

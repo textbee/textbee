@@ -247,11 +247,11 @@ export function useUpdateSimNumbers() {
 
 // ---------- phone sign-in ----------
 
-// The dashboard waits this long for the settings, then keeps the API key way
+// The dashboard waits this long for the settings, then offers sign-in without them
 export const DEVICE_LINK_SETTINGS_TIMEOUT_MS = 3000
 
-// Asked once per page session, when the dashboard loads. Nothing asks again:
-// what the dashboard shows is decided from the answer that is there.
+// Asked once per page session, when the dashboard loads. Only the add-device
+// dialog asks again, when it opens without an answer that says sign-in is on.
 
 export function useDeviceLinkSettings(options?: QueryOpts<DeviceLinkSettings>) {
   const { data: session } = useSession()

@@ -5,7 +5,6 @@ import com.vernu.sms.dtos.GatewayStatsResponse
 import com.vernu.sms.dtos.MessagesResponse
 import com.vernu.sms.dtos.RegisterDeviceInputDTO
 import com.vernu.sms.dtos.RegisterDeviceResponseDTO
-import com.vernu.sms.dtos.SendSmsRequest
 import com.vernu.sms.dtos.SubscriptionResponse
 import com.vernu.sms.dtos.UserProfileWrapper
 import okhttp3.ResponseBody
@@ -67,11 +66,4 @@ interface GatewayApiServiceKt {
         @Path("deviceId") deviceId: String,
         @Header("x-api-key") apiKey: String
     ): Response<ResponseBody>
-
-    @POST("gateway/devices/{deviceId}/send-sms")
-    suspend fun sendSms(
-        @Path("deviceId") deviceId: String,
-        @Header("x-api-key") apiKey: String,
-        @Body body: SendSmsRequest
-    ): Response<Any>
 }

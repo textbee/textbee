@@ -991,7 +991,7 @@
     "deviceLinksEnabled": {
       "type": "boolean",
       "env": "DEVICE_LINKS_ENABLED",
-      "default": false,
+      "default": true,
       "min": null,
       "max": null,
       "maxLength": null,
@@ -1030,7 +1030,7 @@
     "deviceLinksInDashboard": {
       "type": "boolean",
       "env": "DEVICE_LINKS_IN_DASHBOARD",
-      "default": false,
+      "default": true,
       "min": null,
       "max": null,
       "maxLength": null,

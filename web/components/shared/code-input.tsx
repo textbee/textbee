@@ -66,7 +66,8 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
       invalid = false,
       describedBy,
       readOnly = false,
-      placeholder = 'K7QX-2M9P',
+      // The shape of a code, not an example: a real looking code reads as filled in
+      placeholder = 'XXXX-XXXX',
       className,
     },
     ref
@@ -243,8 +244,8 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
             applyRaw(input.value, input.selectionStart ?? input.value.length)
           }}
           readOnly={readOnly}
-          // An empty field with an error shows no example code, which
-          // would read as the code that was refused
+          // An empty field with an error shows no placeholder, which could
+          // read as the code that was refused
           placeholder={invalid ? undefined : placeholder}
           autoComplete='one-time-code'
           autoCapitalize='characters'
@@ -255,9 +256,11 @@ const CodeInput = forwardRef<HTMLInputElement, CodeInputProps>(
           aria-invalid={invalid}
           aria-describedby={described || undefined}
           data-clarity-mask='true'
-          // One look wherever a code is typed: large, monospaced, centred
+          // Large, monospaced and centred wherever a code is typed,
+          // with a typed code darker and heavier than the placeholder
           className={cn(
-            'h-14 text-center font-mono text-xl uppercase tracking-[0.2em] sm:h-12 sm:text-lg',
+            'h-14 border-foreground/20 text-center font-mono text-xl font-medium uppercase tracking-[0.2em] sm:h-12 sm:text-lg',
+            'placeholder:font-normal placeholder:text-muted-foreground/75',
             'aria-[invalid=true]:border-destructive/60 aria-[invalid=true]:focus-visible:ring-destructive/20',
             className
           )}

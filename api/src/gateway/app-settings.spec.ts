@@ -188,12 +188,19 @@ describe('app settings', () => {
       },
     )
 
-    it('reads the sign-in switches as off and the tester list as empty by default', () => {
-      expect(resolveSetting('deviceLinksEnabled')).toBe(false)
-      expect(resolveSetting('deviceLinksInDashboard')).toBe(false)
+    it('reads the sign-in switches as on and the tester list as empty by default', () => {
+      expect(resolveSetting('deviceLinksEnabled')).toBe(true)
+      expect(resolveSetting('deviceLinksInDashboard')).toBe(true)
       expect(resolveSetting('deviceLinksAutoOpenBrowser')).toBe(false)
       expect(resolveSetting('deviceLinksMinVersionCode')).toBe(0)
       expect(resolveSetting('deviceLinksTesters')).toBe('')
+    })
+
+    it('turns each sign-in switch off with the env var or the platform document', () => {
+      process.env.DEVICE_LINKS_ENABLED = 'false'
+      setPlatformValues({ deviceLinksInDashboard: false })
+      expect(resolveSetting('deviceLinksEnabled')).toBe(false)
+      expect(resolveSetting('deviceLinksInDashboard')).toBe(false)
     })
 
     it('reads the tester list from the env var and the platform document', () => {
@@ -220,7 +227,7 @@ describe('app settings', () => {
     })
 
     it('ignores a device override of a sign-in switch', () => {
-      expect(resolveSetting('deviceLinksEnabled', { deviceLinksEnabled: true })).toBe(false)
+      expect(resolveSetting('deviceLinksEnabled', { deviceLinksEnabled: false })).toBe(true)
     })
 
     it('keeps spaces around an env integer allowed', () => {
