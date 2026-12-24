@@ -7,8 +7,13 @@ import { useWebhookHistoryFilters } from './use-filters'
 const user = userEvent.setup({ pointerEventsCheck: 0 })
 
 function Harness() {
+  const filters = useWebhookHistoryFilters()
+  const { start, end } = filters.dateQuery
   return (
-    <Filters filters={useWebhookHistoryFilters()} devices={[]} webhooks={[]} />
+    <>
+      <Filters filters={filters} devices={[]} webhooks={[]} />
+      <output>{`${start.split('T')[0]}..${end.split('T')[0]}`}</output>
+    </>
   )
 }
 
@@ -24,6 +29,13 @@ const pick = async (name: string) => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   )
   await settle()
+}
+
+const typeDates = async (start: string, end: string) => {
+  await user.clear(screen.getByLabelText('Start Date'))
+  await user.type(screen.getByLabelText('Start Date'), start)
+  await user.clear(screen.getByLabelText('End Date'))
+  await user.type(screen.getByLabelText('End Date'), end)
 }
 
 describe('webhook history date range', () => {
@@ -80,6 +92,66 @@ describe('webhook history date range', () => {
     await pick('Last 7 Days')
     await pick('Custom')
     expect(screen.getByLabelText('Start Date')).toHaveValue('')
+  })
+
+  it.each([
+    ['Escape', () => user.keyboard('{Escape}')],
+    ['a click outside', () => user.click(document.body)],
+    [
+      'opening the list',
+      async () => {
+        await user.click(dateRangeSelect())
+        await user.keyboard('{Escape}')
+      },
+    ],
+  ])('drops dates that were not applied on %s', async (_, dismiss) => {
+    render(<Harness />)
+    const query = screen.getByRole('status')
+    await pick('Custom')
+    await typeDates('2026-12-01', '2026-12-05')
+    await dismiss()
+    await settle()
+    expect(screen.queryByLabelText('Start Date')).not.toBeInTheDocument()
+    expect(query).toHaveTextContent(/^\.\.$/)
+
+    await pick('Custom')
+    await typeDates('2026-12-01', '2026-12-05')
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    await settle()
+    await pick('Custom')
+    await typeDates('2026-11-10', '2026-11-20')
+    await dismiss()
+    await settle()
+    expect(query).toHaveTextContent('2026-12-01..2026-12-05')
+    await pick('Custom')
+    expect(screen.getByLabelText('Start Date')).toHaveValue('2026-12-01')
+    expect(screen.getByLabelText('End Date')).toHaveValue('2026-12-05')
+  })
+
+  it('forgets the applied dates after Cancel or a preset', async () => {
+    render(<Harness />)
+    const leave = [
+      () => user.click(screen.getByRole('button', { name: 'Cancel' })),
+      () => pick('Last 7 Days'),
+    ]
+    for (const leaveCustom of leave) {
+      await pick('Custom')
+      await typeDates('2020-12-01', '2020-12-05')
+      await user.click(screen.getByRole('button', { name: 'Apply' }))
+      await settle()
+      await pick('Custom')
+      await leaveCustom()
+      await settle()
+      expect(screen.getByRole('status')).not.toHaveTextContent('2020-12-01')
+      expect(screen.getByRole('status')).toHaveTextContent(/\d\.\.\d/)
+
+      await pick('Custom')
+      expect(screen.getByLabelText('Start Date')).toHaveValue('')
+      await user.keyboard('{Escape}')
+      await settle()
+      expect(screen.getByRole('status')).toHaveTextContent(/^\.\.$/)
+      await pick('Last 90 Days')
+    }
   })
 
   it('stays closed when the list is dismissed on Custom', async () => {

@@ -70,7 +70,7 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
     status,
     dateRange,
     openCal,
-    setOpenCal,
+    handleOpenCalChange,
     dateQuery,
     setDateQuery,
     handleDeviceChange,
@@ -209,7 +209,9 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
           <Select
             value={dateRange}
             onValueChange={handleDateRangeChange}
-            onOpenChange={(open) => setOpenCal(!open && customChosen.current)}
+            onOpenChange={(open) =>
+              handleOpenCalChange(!open && customChosen.current)
+            }
           >
             <SelectTrigger ref={dateRangeRef} className='w-full h-9 text-sm'>
               <SelectValue placeholder='Date Range' />
@@ -234,7 +236,7 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
         </FilterField>
       </div>
 
-      <Popover open={openCal} onOpenChange={setOpenCal}>
+      <Popover open={openCal} onOpenChange={handleOpenCalChange}>
         <PopoverAnchor virtualRef={dateRangeRef} />
         <PopoverContent
           className='p-4 w-64'
