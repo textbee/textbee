@@ -1784,6 +1784,32 @@ describe('devices without push', () => {
         expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
       })
 
+      // App 2.10.0 names its install only from the first heartbeat on
+      it('serves a reinstalled app that connects without an install id', async () => {
+        await gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-b', appVersionCode: 22 } as any,
+          {},
+        )
+        const beat = () =>
+          gateway.heartbeat(
+            String(device._id),
+            {
+              installId: other,
+              fcmToken: 'token-b',
+              appVersionCode: 22,
+              pullCapable: true,
+            } as any,
+            undefined,
+            {},
+          )
+        await beat()
+        const reply = await beat()
+        expect(reply.config).toMatchObject({ deliveryMode: 'poll', notices: [] })
+        await send()
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
       it('hands a message to one of them only, when both count from the time with push', async () => {
         device.pushInstallId = other
         await send()

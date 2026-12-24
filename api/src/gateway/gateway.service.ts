@@ -4288,9 +4288,14 @@ export class GatewayService {
       signIn && !!device.turnedOffKeyId && String(device.turnedOffKeyId) === String(apiKeyId)
     // The device lives without push and belongs to another install, so a token
     // of this one must not take the messages away. A reconnect still does.
-    // On a server without push that is every device, also one with a token.
+    // On a server without push that is every device, also one with a token. An
+    // app that names the stored token holds it: older builds connect without an
+    // install id, so only their next heartbeat tells which install it is.
     const notOwner =
-      (!device.fcmToken || (pushIsOff() && !ownsClaims(device, requestInstallId))) &&
+      (!device.fcmToken ||
+        (pushIsOff() &&
+          input.fcmToken !== device.fcmToken &&
+          !ownsClaims(device, requestInstallId))) &&
       !!device.ownerInstallId &&
       device.ownerInstallId !== requestInstallId
     if (otherInstall || revokedKey || notOwner) dropPushOwner()
