@@ -7,6 +7,7 @@ import {
   heartbeatDropsToken,
   pushInfoReport,
   pushUnavailableSince,
+  registrationDropsToken,
   reportsNoPush,
 } from './delivery-mode'
 import { deviceConfigFor, fleetDeviceConfig } from './device-config'
@@ -271,6 +272,21 @@ describe('push reports', () => {
       ).toBe(false)
     },
   )
+
+  it('a build without push drops the token without a status', () => {
+    const report = {
+      pushUnavailable: true,
+      pushTokenError: 'PUSH_NOT_IN_BUILD',
+    }
+    const device = { pushInstallId: 'a' }
+    expect(heartbeatDropsToken(report, device, 'a')).toBe(true)
+    expect(registrationDropsToken(report, device, 'a')).toBe(true)
+    // Another install knows nothing about the push of the one that holds the token
+    expect(heartbeatDropsToken(report, device, 'b')).toBe(false)
+    const other = { ...report, pushTokenError: 'SERVICE_NOT_AVAILABLE' }
+    expect(heartbeatDropsToken(other, device, 'a')).toBe(false)
+    expect(registrationDropsToken(other, device, 'a')).toBe(false)
+  })
 
   it('stores checked and bounded facts', () => {
     expect(

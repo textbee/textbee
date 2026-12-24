@@ -518,6 +518,20 @@ describe('devices without push', () => {
       },
     )
 
+    it('polls at the first report of a build without push that replaced one with push', async () => {
+      const reply = await heartbeat({
+        pushUnavailable: true,
+        pushTokenError: 'PUSH_NOT_IN_BUILD',
+      })
+      expect(device).not.toHaveProperty('fcmToken')
+      expect(device.ownerInstallId).toBe(INSTALL)
+      expect(reply.config).toMatchObject({
+        deliveryMode: 'poll',
+        pullEnabled: true,
+        pollIntervalSeconds: 60,
+      })
+    })
+
     it('goes back to push with a token, and ends the stored problem', async () => {
       await heartbeat({
         pushUnavailable: true,

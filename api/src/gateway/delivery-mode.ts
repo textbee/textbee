@@ -113,6 +113,9 @@ export function deliveryMode(
 // Play services states in which a phone cannot get a push token: missing,
 // turned off, not genuine. Any other failure can be a short network problem.
 const NO_PUSH_STATUSES = [1, 3, 9]
+// The error an app build without push code reports. It says nothing about Play
+// services, so no status comes with it.
+const PUSH_NOT_IN_BUILD = 'PUSH_NOT_IN_BUILD'
 
 type PushReport = {
   fcmToken?: string
@@ -125,6 +128,14 @@ type PushReport = {
 // push call, whatever else it says.
 export function reportsNoPush(input: PushReport | null | undefined): boolean {
   return input?.pushUnavailable === true && !input.fcmToken
+}
+
+// Push cannot come back without a change on the phone, so a stored token is dead
+function pushIsImpossible(input: PushReport): boolean {
+  return (
+    NO_PUSH_STATUSES.includes(input.playServicesStatus) ||
+    input.pushTokenError === PUSH_NOT_IN_BUILD
+  )
 }
 
 type TokenHolder = {
@@ -146,7 +157,7 @@ export function heartbeatDropsToken(
 ): boolean {
   return (
     reportsNoPush(input) &&
-    NO_PUSH_STATUSES.includes(input.playServicesStatus) &&
+    pushIsImpossible(input) &&
     holdsToken(device, installId)
   )
 }
@@ -163,7 +174,7 @@ export function registrationDropsToken(
   return (
     device.pushInstallId !== installId ||
     !!device.fcmTokenInvalidatedAt ||
-    NO_PUSH_STATUSES.includes(input.playServicesStatus)
+    pushIsImpossible(input)
   )
 }
 
