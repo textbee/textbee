@@ -185,7 +185,7 @@ describe('add-device dialog while no answer is there', () => {
     const mounted = await mount({ settle: false })
     openNow(mounted)
     expect(codeTab()).toHaveAttribute('aria-selected', 'true')
-    const field = screen.getByLabelText('Code from the app')
+    const field = screen.getByLabelText('Enter the code the app shows')
     await userEvent.type(field, 'k7qx2')
 
     release()
@@ -194,7 +194,7 @@ describe('add-device dialog while no answer is there', () => {
     )
     expect(codeTab()).toHaveAttribute('aria-selected', 'true')
     // Found again, so a field that was replaced by an empty one fails the test
-    expect(screen.getByLabelText('Code from the app')).toHaveValue('K7QX-2')
+    expect(screen.getByLabelText('Enter the code the app shows')).toHaveValue('K7QX-2')
 
     // The next opening uses the answer
     await closeDialog()
@@ -268,7 +268,7 @@ describe('add-device dialog while no answer is there', () => {
     const mounted = await mount({ settle: false })
     act(() => mounted.ref.current?.open(target))
     expect(screen.getByRole('dialog')).toHaveTextContent('Reconnect Shop phone')
-    await userEvent.type(screen.getByLabelText('Code from the app'), 'k7qx2m9p{Enter}')
+    await userEvent.type(screen.getByLabelText('Enter the code the app shows'), 'k7qx2m9p{Enter}')
     expect(openLinkPage).toHaveBeenCalledWith(target.id)
   })
 })
@@ -283,20 +283,27 @@ describe('add-device dialog while phone sign-in is on', () => {
     expect(codeTab).toHaveAttribute('aria-selected', 'true')
     expect(
       screen.getByText(
-        'Use only a code from the textbee app on a phone you have with you. If someone sent you a code, do not enter it.'
+        'Only use a code from a phone you have with you. Never enter a code that someone sent you.'
       )
     ).toBeInTheDocument()
 
     expect(
       screen.getByRole('link', { name: 'textbee.dev/download' })
     ).toHaveAttribute('href', 'https://textbee.dev/download')
-    const field = screen.getByLabelText('Code from the app')
+    const field = screen.getByLabelText('Enter the code the app shows')
+    // The shape of a code, never one that reads as filled in
+    expect(field).toHaveAttribute('placeholder', 'XXXX-XXXX')
     // The same field as on the link page
     expect(field).toHaveClass('font-mono', 'text-center', 'tracking-[0.2em]')
     const continueButton = screen.getByRole('button', { name: 'Continue' })
     await userEvent.type(field, 'abc')
     expect(field).toHaveValue('ABC')
     expect(continueButton).toBeDisabled()
+    // Enter on the download link is not a submit of the code
+    fireEvent.keyDown(screen.getByRole('link', { name: 'textbee.dev/download' }), { key: 'Enter' })
+    expect(
+      screen.queryByText('Check the code. It has 8 letters and numbers.')
+    ).not.toBeInTheDocument()
     // An Enter that picks a keyboard suggestion shows no error
     fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
     expect(
@@ -335,7 +342,7 @@ describe('add-device dialog while phone sign-in is on', () => {
   it('works again when the browser brings the page back from its cache', async () => {
     settings({ enabled: true, defaultTab: 'code' })
     await openDialog()
-    const field = await screen.findByLabelText('Code from the app')
+    const field = await screen.findByLabelText('Enter the code the app shows')
     await userEvent.type(field, 'k7qx2m9p{Enter}')
     expect(openLinkPage).toHaveBeenCalledTimes(1)
     expect(field).toHaveAttribute('readonly')
@@ -380,7 +387,7 @@ describe('add-device dialog while phone sign-in is on', () => {
     const mounted = await mount()
     openNow(mounted)
     await userEvent.click(
-      screen.getByRole('button', { name: 'QR code or API key' })
+      screen.getByRole('button', { name: 'Use QR code or API key' })
     )
     expect(
       screen.getByRole('tab', { name: 'QR code or API key' })
@@ -452,11 +459,12 @@ describe('add-device dialog as a reconnect', () => {
     expect(dialog).toHaveTextContent('Reconnect Shop phone')
     expect(screen.getByRole('tab', { name: 'Enter code' })).toHaveAttribute('aria-selected', 'true')
     expect(
-      screen.getByText('Open the textbee app on Shop phone. Tap Reconnect, or Sign in with textbee if the app shows that.')
+      screen.getByText('Open the textbee app on Shop phone')
     ).toBeInTheDocument()
-    expect(screen.queryByText(/Install the textbee app on your phone/)).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Tap Reconnect, or Sign in with textbee')
+    expect(screen.queryByText(/Install the app/)).not.toBeInTheDocument()
 
-    const field = screen.getByLabelText('Code from the app')
+    const field = screen.getByLabelText('Enter the code the app shows')
     await userEvent.type(field, 'k7qx2m9p{Enter}')
     expect(window.sessionStorage.getItem(CODE_KEY)).toBe('K7QX2M9P')
     expect(openLinkPage).toHaveBeenCalledWith(target.id)
@@ -471,8 +479,8 @@ describe('add-device dialog as a reconnect', () => {
     await userEvent.keyboard('{Escape}')
     act(() => mounted.ref.current?.open())
     expect(screen.getByRole('dialog')).toHaveTextContent('Add a device')
-    expect(screen.getByText(/Install the textbee app on your phone/)).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText('Code from the app'), 'k7qx2m9p{Enter}')
+    expect(screen.getByText(/Install the app/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Enter the code the app shows'), 'k7qx2m9p{Enter}')
     expect(openLinkPage).toHaveBeenCalledWith(undefined)
   })
 })
