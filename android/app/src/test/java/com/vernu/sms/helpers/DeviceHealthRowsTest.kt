@@ -392,6 +392,10 @@ class DeviceHealthRowsTest {
         assertFalse(store.countsAsIssue)
         assertEquals(HealthAction.NONE, store.action)
         assertEquals("Connected. Checks about every minute while the app is open.", DeviceHealthRows.gatewayDetail(phone))
+        // The switch means nothing in a build without the service
+        val switchedOn = polling(sticky = true, available = false)
+        assertEquals(store.detail, DeviceHealthRows.deliveryRow(switchedOn).detail)
+        assertEquals(DeviceHealthRows.gatewayDetail(phone), DeviceHealthRows.gatewayDetail(switchedOn))
         // Without an interval from the server only the timer is left
         val slow = phone.copy(pollIntervalSeconds = 0)
         assertEquals("$CHECKS 30 minutes.", DeviceHealthRows.deliveryRow(slow).detail)

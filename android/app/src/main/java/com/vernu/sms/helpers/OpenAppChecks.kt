@@ -30,8 +30,8 @@ object OpenAppChecks : Application.ActivityLifecycleCallbacks {
         return maxOf(intervalMs - sinceLast, serverWaitMs, 0L)
     }
 
-    /** A new server config can start, stop or change the checks. Any thread. */
-    fun configRead() {
+    /** The server config, the sticky switch or the state of the key changed. Any thread. */
+    fun changed() {
         handler.post { if (visibleScreens > 0) plan() }
     }
 
@@ -50,14 +50,22 @@ object OpenAppChecks : Application.ActivityLifecycleCallbacks {
         val app = context ?: return
         val interval = intervalMs(app)
         if (interval == 0L) return
-        val delay = delayMs(System.currentTimeMillis(), PullClient.lastClaimMs(app), interval, PullClient.nextClaimInMs(app))
-        handler.postDelayed(check, delay)
+        handler.postDelayed(check, waitMs(app, interval))
     }
+
+    private fun waitMs(context: Context, interval: Long): Long =
+        delayMs(System.currentTimeMillis(), PullClient.lastClaimMs(context), interval, PullClient.nextClaimInMs(context))
 
     private fun claim() {
         val app = context ?: return
         val interval = intervalMs(app)
         if (interval == 0L) return
+        // Another claim ran since this one was planned, for example after a network change
+        val wait = waitMs(app, interval)
+        if (wait > 0L) {
+            handler.postDelayed(check, wait)
+            return
+        }
         PullClient.claimNow(app, PullClient.POLL)
         // Not from the last claim: a failed one must not lead to the next one at once
         handler.postDelayed(check, interval)

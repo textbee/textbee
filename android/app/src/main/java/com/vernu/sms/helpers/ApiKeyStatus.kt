@@ -121,7 +121,10 @@ object ApiKeyStatus {
                 else if (stored.atMs > 0L) cancelNotification(context)
                 stored.atMs to updated.atMs
             }
-            if (updated != stored) DeviceLog.log(context, if (updated > 0L) "api_key_rejected" else "api_key_accepted")
+            if (updated != stored) {
+                DeviceLog.log(context, if (updated > 0L) "api_key_rejected" else "api_key_accepted")
+                OpenAppChecks.changed()
+            }
         } catch (e: Throwable) {
             DeviceLog.log(context, "api_key_status_failed", e.javaClass.simpleName)
         }
