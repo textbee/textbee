@@ -33,7 +33,7 @@
       "shell": true,
       "listUnsubscribeHeader": false,
       "variables": {
-        "linkTtl": "20 minutes",
+        "linkTtl": "24 hours",
         "verificationUrl": "https://app.textbee.dev/verify-email?userId=…&verificationCode=…"
       },
       "subject": "Confirm your email for textbee",

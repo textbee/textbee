@@ -7,6 +7,8 @@ import type { AppConnectionView } from '@/lib/app-connection'
 import ConnectAppPanel, { NOTHING_HAPPENS_MS } from './connect-app-panel'
 
 const signOutMock = vi.hoisted(() => vi.fn())
+const toast = vi.hoisted(() => vi.fn())
+vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast, toasts: [] }) }))
 vi.mock('next-auth/react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next-auth/react')>()
   return {
@@ -296,6 +298,33 @@ describe('connect page, pending', () => {
     ).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Resend email' }))
     await waitFor(() => expect(calls.resends).toBe(1))
+  })
+
+  it('says how long to wait when the resend is refused', async () => {
+    mockApi({
+      get: () =>
+        HttpResponse.json(
+          view({ account: { email: 'sam@example.com', emailVerified: false, deviceCount: 1 } })
+        ),
+    })
+    server.use(
+      http.post(`${API_BASE_URL}/auth/send-email-verification-email`, () =>
+        HttpResponse.json(
+          { error: 'You can request another verification email in 3 minutes.' },
+          { status: 429 }
+        )
+      )
+    )
+    renderPanel()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Resend email' }))
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: 'You can request another verification email in 3 minutes.',
+        })
+      )
+    )
   })
 
   it('signs out and comes back to this page for another account', async () => {

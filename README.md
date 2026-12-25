@@ -109,7 +109,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 
 ## Quick start
 
-You need an Android phone (Android 7.0 or newer) with Google Play services and a SIM card. The app is an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
+You need an Android phone (Android 7.0 or newer) and a SIM card. Phones without Google services work too, from app version 2.12.0. The app is an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
 
 1. Create an account at [textbee.dev](https://textbee.dev?ref=gh-readme).
 2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
@@ -610,7 +610,7 @@ textbee has three parts: the API, the Android app, and the web dashboard. Your c
 How a message flows:
 
 1. **Your app sends a request** to the REST API, through the JavaScript or Python SDK, or from an AI agent over MCP. The API checks the API key and plan limits, stores the message as `pending`, and picks the device.
-2. **The API queues the send and pushes it to the phone** with Firebase Cloud Messaging. The queue runs on Redis and Bull. Bulk and scheduled sends wait there and are released in paced waves.
+2. **The API queues the send and pushes it to the phone** with Firebase Cloud Messaging. The queue runs on Redis and Bull. Bulk and scheduled sends wait there and are released in paced waves. A phone without Google push asks the API for its messages, about every minute.
 3. **The Android app sends the SMS** over the carrier network from the SIM you chose and reports back each state change: `dispatched`, `sent`, `delivered`, or `failed`.
 4. **Incoming SMS go the other way.** The phone receives a message, the app uploads it to the API, and it appears in your message history.
 5. **Webhooks notify your server.** The API forwards received SMS and SMS status updates to your webhook endpoint. Every delivery is signed with HMAC-SHA256 so you can verify it came from textbee.

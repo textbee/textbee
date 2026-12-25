@@ -7,6 +7,7 @@ import type { ApiKeyStatusFilter } from './types'
 export const queryKeys = {
   currentUser: ['currentUser'] as const,
   correctEmailEligibility: ['correctEmailEligibility'] as const,
+  verificationEmailStatus: ['verificationEmailStatus'] as const,
   subscription: ['currentSubscription'] as const,
   stats: ['stats'] as const,
   devices: ['devices'] as const,

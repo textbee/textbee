@@ -34,6 +34,7 @@ import {
   type AppConnectionView,
 } from '@/lib/app-connection'
 import { cn } from '@/lib/utils'
+import { apiErrorText } from '@/lib/utils/errorHandler'
 import { waitingButtonClass } from '@/components/shared/code-input'
 import {
   LinkCard,
@@ -202,7 +203,7 @@ export default function ConnectAppPanel({
       toast({
         variant: 'destructive',
         title: 'Could not send the email',
-        description: 'Please try again in a moment.',
+        description: apiErrorText(error, 'Please try again in a moment.'),
       })
     }
   }

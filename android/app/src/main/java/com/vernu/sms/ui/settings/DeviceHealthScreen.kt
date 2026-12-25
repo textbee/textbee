@@ -79,7 +79,7 @@ fun DeviceHealthScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.resumed()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -156,6 +156,7 @@ fun DeviceHealthScreen(
                             HealthAction.OPEN_BATTERY_SETTINGS -> SmsPermissionHelp.openBatterySettings(context)
                             HealthAction.TOGGLE_STICKY -> viewModel.setStickyNotification(true)
                             HealthAction.OPEN_APP_SETTINGS -> openAppSettings()
+                            HealthAction.OPEN_BRAND_BATTERY -> SmsPermissionHelp.openBrandBattery(context)
                             HealthAction.SEND_HEARTBEAT -> viewModel.sendHeartbeatNow()
                             HealthAction.ADD_API_KEY -> context.startActivity(OnboardingActivity.addApiKeyIntent(context))
                             HealthAction.NONE -> Unit
