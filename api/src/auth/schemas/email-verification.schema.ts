@@ -30,3 +30,5 @@ export class EmailVerification {
 
 export const EmailVerificationSchema =
   SchemaFactory.createForClass(EmailVerification)
+
+EmailVerificationSchema.index({ user: 1, createdAt: 1, expiresAt: 1 })

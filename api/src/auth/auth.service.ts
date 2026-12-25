@@ -612,7 +612,15 @@ export class AuthService {
   }
 
   async sendEmailVerificationEmail(user: UserDocument) {
-    await this.sendVerificationLink(user, user.email)
+    if ((await this.sendVerificationLink(user, user.email)) !== 'sent') {
+      throw new HttpException(
+        {
+          error:
+            'We could not send the email. Check your address or contact support.',
+        },
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      )
+    }
     return { message: 'Email verification email sent' }
   }
 
@@ -674,15 +682,23 @@ export class AuthService {
       )
     }
 
-    const verificationUrl = await this.mintEmailVerificationLink(user, email)
+    const rowId = new Types.ObjectId()
+    const verificationUrl = await this.mintEmailVerificationLink(user, email, {
+      rowId,
+    })
 
-    return this.mailService.sendTemplated({
+    const result = await this.mailService.sendTemplated({
       key: 'T1',
       userId: user._id,
       to: email,
       vars: { verificationUrl, linkTtl: '24 hours' },
       redactVars: ['verificationUrl'],
     })
+    // An email that never left must not add to the wait.
+    if (result !== 'sent') {
+      await this.emailVerificationModel.deleteOne({ _id: rowId })
+    }
+    return result
   }
 
   /** Stores a new hashed verification code for `email` and returns its link. */
@@ -692,14 +708,18 @@ export class AuthService {
     {
       lifetimeMs = VERIFICATION_LINK_LIFETIME_MS,
       source,
-    }: { lifetimeMs?: number; source?: 'reminder' } = {},
+      rowId = new Types.ObjectId(),
+    }: {
+      lifetimeMs?: number
+      source?: 'reminder'
+      rowId?: Types.ObjectId
+    } = {},
   ): Promise<string> {
-    const _id = new Types.ObjectId()
-    const verificationCode = `${_id}.${randomUUID()}`
+    const verificationCode = `${rowId}.${randomUUID()}`
     const hashedVerificationCode = await bcrypt.hash(verificationCode, 10)
 
     await new this.emailVerificationModel({
-      _id,
+      _id: rowId,
       user: user._id,
       email,
       verificationCode: hashedVerificationCode,

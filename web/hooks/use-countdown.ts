@@ -8,8 +8,9 @@ export function useCountdown(seconds: number, since: number): number {
   useEffect(() => {
     if (!seconds) return
     const timer = setInterval(() => {
-      setNow(Date.now())
-      if (Date.now() >= end) clearInterval(timer)
+      const time = Date.now()
+      setNow(time)
+      if (time >= end) clearInterval(timer)
     }, 1000)
     return () => clearInterval(timer)
   }, [end, seconds])

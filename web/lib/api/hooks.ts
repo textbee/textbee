@@ -428,6 +428,9 @@ export function useVerificationEmailStatus(
       httpBrowserClient
         .get(ApiEndpoints.auth.sendEmailVerificationEmail())
         .then(unwrapBody<VerificationEmailStatus>),
+    // Older APIs answer 404: then there is no countdown.
+    retry: false,
+    refetchOnMount: 'always',
     ...options,
   })
 }

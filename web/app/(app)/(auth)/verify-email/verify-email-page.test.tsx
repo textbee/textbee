@@ -497,7 +497,7 @@ describe('VerifyEmailPage signed out', () => {
 })
 
 describe('VerifyEmailPage readable errors', () => {
-  it('shows the API error text when resend hits the limit', async () => {
+  it('shows the API error text when the wait is not known', async () => {
     useEligibility({ eligible: true })
     server.use(
       http.post(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
@@ -578,13 +578,66 @@ describe('VerifyEmailPage resend wait and help', () => {
     ).toBeDisabled()
   })
 
-  it('keeps the resend button when the API has no status endpoint', async () => {
+  it('shows the countdown, not an error, when the API says to wait', async () => {
+    let refused = false
     server.use(
       http.get(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
-        HttpResponse.json({ message: 'Not Found' }, { status: 404 })
-      )
+        HttpResponse.json({ sentCount: 2, retryAfterSeconds: refused ? 180 : 0 })
+      ),
+      http.post(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () => {
+        refused = true
+        return HttpResponse.json(
+          { error: 'You can request another verification email in 3 minutes.' },
+          { status: 429 }
+        )
+      })
     )
     renderPage()
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Click to resend' })
+    )
+    expect(
+      await screen.findByRole('button', { name: /Resend in/ })
+    ).toBeDisabled()
+    expect(screen.queryByText(/You can request another/)).toBeNull()
+  })
+
+  it('clears an earlier error after a resend works', async () => {
+    let calls = 0
+    server.use(
+      http.post(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
+        ++calls === 1
+          ? HttpResponse.json(
+              { error: 'We could not send the email.' },
+              { status: 422 }
+            )
+          : HttpResponse.json({ message: 'Email verification email sent' })
+      )
+    )
+    renderPage('')
+
+    const button = await screen.findByRole('button', {
+      name: 'Send Verification Email',
+    })
+    await userEvent.click(button)
+    expect(await screen.findByText('We could not send the email.')).toBeInTheDocument()
+    await userEvent.click(button)
+    await waitFor(() =>
+      expect(screen.queryByText('We could not send the email.')).toBeNull()
+    )
+  })
+
+  it('keeps the resend button when the API has no status endpoint', async () => {
+    let answered = false
+    server.use(
+      http.get(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () => {
+        answered = true
+        return HttpResponse.json({ message: 'Not Found' }, { status: 404 })
+      })
+    )
+    renderPage()
+    await waitFor(() => expect(answered).toBe(true))
 
     expect(
       await screen.findByRole('button', { name: 'Click to resend' })
@@ -623,6 +676,28 @@ describe('VerifyEmailPage resend wait and help', () => {
     expect(
       screen.getByRole('button', { name: 'Continue with Google' })
     ).toBeInTheDocument()
+  })
+
+  it('shows the help when the daily maximum is reached on a new address', async () => {
+    useEmailStatus({ sentCount: 2, retryAfterSeconds: 12000 })
+    renderPage()
+
+    expect(await screen.findByText('Still no email?')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Resend in 3 h 20 min' })
+    ).toBeDisabled()
+  })
+
+  it('leaves Google sign-in out for a Gmail address with a tag', async () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', 'client-id')
+    currentEmail = 'bob+sms@gmail.com'
+    useEmailStatus({ sentCount: 3, retryAfterSeconds: 300 })
+    renderPage()
+
+    expect(await screen.findByText('Still no email?')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Continue with Google' })
+    ).toBeNull()
   })
 
   it('leaves the Google options out for other addresses', async () => {

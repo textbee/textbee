@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
+import { useQueryClient } from '@tanstack/react-query'
+import type { AxiosError } from 'axios'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,16 +22,20 @@ import {
   useSendEmailVerification,
   useVerificationEmailStatus,
   useVerifyEmail,
+  queryKeys,
   type CorrectEmailResult,
+  type VerificationEmailStatus,
 } from '@/lib/api'
 import { Routes } from '@/config/routes'
+import { formatWait, useCountdown } from '@/hooks/use-countdown'
 import { apiErrorText } from '@/lib/utils/errorHandler'
 import EmailAddressSection from './email-address-section'
 import MissingEmailHelp from './missing-email-help'
-import { formatWait, useCountdown } from './use-countdown'
 
 // The signup email and two resends
 const EMAILS_BEFORE_HELP = 3
+// Longer than this means the daily maximum is reached
+const LONGEST_WAIT_SECONDS = 3600
 
 // Reusable components
 const ErrorAlert = ({ message }: { message: string }) => (
@@ -114,17 +120,20 @@ export default function VerifyEmailPage() {
   const showAddress = isLoggedIn && !isEmailVerified && !!user?.email
   const linkSent = !!verificationEmailSent && !changeNotice
 
-  // An API without this endpoint answers 404: then there is no countdown.
+  const queryClient = useQueryClient()
   const { data: emailStatus, dataUpdatedAt } = useVerificationEmailStatus({
     enabled: showAddress,
-    retry: false,
   })
   const secondsLeft = useCountdown(
     emailStatus?.retryAfterSeconds ?? 0,
     dataUpdatedAt
   )
   const showHelp =
-    showAddress && (emailStatus?.sentCount ?? 0) >= EMAILS_BEFORE_HELP
+    showAddress &&
+    !!emailStatus &&
+    (emailStatus.sentCount >= EMAILS_BEFORE_HELP ||
+      secondsLeft > LONGEST_WAIT_SECONDS)
+  const waitIsOver = !!emailStatus?.retryAfterSeconds && secondsLeft === 0
 
   const { mutate: verifyEmailMutation, isPending: isVerifying } =
     useVerifyEmail()
@@ -151,16 +160,26 @@ export default function VerifyEmailPage() {
     sendVerificationEmailMutation(undefined, {
       onSuccess: () => {
         setChangeNotice('')
+        setErrorMessage('')
         if (!verificationEmailSent) {
           router.push('/verify-email?verificationEmailSent=true')
         } else {
           setSuccessMessage('Verification email has been sent to your inbox')
-          setErrorMessage('')
         }
       },
       onError: (error) => {
+        setSuccessMessage('')
+        // The countdown, read again by now, already shows how long to wait.
+        const status = queryClient.getQueryData<VerificationEmailStatus>(
+          queryKeys.verificationEmailStatus
+        )
+        const mustWait =
+          (error as AxiosError)?.response?.status === 429 &&
+          !!status?.retryAfterSeconds
         setErrorMessage(
-          apiErrorText(error, 'Failed to send verification email')
+          mustWait
+            ? ''
+            : apiErrorText(error, 'Failed to send verification email')
         )
       },
     })
@@ -389,6 +408,9 @@ export default function VerifyEmailPage() {
     <div className='flex min-h-screen items-center justify-center bg-background p-4'>
       <Card className='w-full max-w-md'>
         {renderContent()}
+        <span role='status' className='sr-only'>
+          {waitIsOver && 'You can resend the email now.'}
+        </span>
       </Card>
     </div>
   )

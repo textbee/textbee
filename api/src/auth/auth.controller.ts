@@ -509,6 +509,10 @@ export class AuthController {
     type: MessageResponseDTO,
   })
   @ApiResponse({
+    status: 422,
+    description: 'The email could not be sent, for example after a bounce.',
+  })
+  @ApiResponse({
     status: 429,
     description: 'Too early for another email. The error says how long to wait.',
   })

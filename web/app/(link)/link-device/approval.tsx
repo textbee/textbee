@@ -35,6 +35,7 @@ import type {
   DeviceLinkLookup,
 } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { apiErrorText } from '@/lib/utils/errorHandler'
 import {
   LinkCard,
   LinkFoot,
@@ -574,7 +575,7 @@ export default function Approval({
       toast({
         variant: 'destructive',
         title: 'Could not send the email',
-        description: 'Please try again in a moment.',
+        description: apiErrorText(error, 'Please try again in a moment.'),
       })
     }
   }
