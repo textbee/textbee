@@ -757,6 +757,32 @@ export class CorrectEmailInputDTO {
   currentPassword: string
 }
 
+export class VerificationResendStatusDTO {
+  @ApiProperty({
+    type: Number,
+    description:
+      'Verification emails requested for the current address in the last 24 hours. Automatic reminders are not counted.',
+    example: 1,
+  })
+  sentCount: number
+
+  @ApiProperty({
+    type: Number,
+    description:
+      'Seconds to wait before the next email. 0 means it can be requested now.',
+    example: 45,
+  })
+  retryAfterSeconds: number
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'The address verification emails come from.',
+    example: 'notifications@example.com',
+  })
+  sender?: string
+}
+
 export class CorrectEmailEligibilityDTO {
   @ApiProperty({
     type: Boolean,

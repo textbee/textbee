@@ -25,8 +25,14 @@ export class EmailVerification {
   @Prop({ type: String })
   source?: string
 
+  // The email did not go out, so the row adds no growing wait.
+  @Prop({ type: Boolean })
+  sendFailed?: boolean
+
   createdAt?: Date
 }
 
 export const EmailVerificationSchema =
   SchemaFactory.createForClass(EmailVerification)
+
+EmailVerificationSchema.index({ user: 1, createdAt: 1, expiresAt: 1 })

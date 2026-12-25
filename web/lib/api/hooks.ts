@@ -413,10 +413,40 @@ export function useChangePassword(
   })
 }
 
+export type VerificationEmailStatus = {
+  sentCount: number
+  retryAfterSeconds: number
+  sender?: string
+}
+
+export function useVerificationEmailStatus(
+  options?: QueryOpts<VerificationEmailStatus>
+) {
+  return useQuery({
+    queryKey: queryKeys.verificationEmailStatus,
+    queryFn: () =>
+      httpBrowserClient
+        // A resend waits for this answer, so it must not hang.
+        .get(ApiEndpoints.auth.sendEmailVerificationEmail(), { timeout: 10_000 })
+        .then(unwrapBody<VerificationEmailStatus>),
+    // Older APIs answer 404: then there is no countdown.
+    retry: false,
+    refetchOnMount: 'always',
+    ...options,
+  })
+}
+
 export function useSendEmailVerification() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () =>
       httpBrowserClient.post(ApiEndpoints.auth.sendEmailVerificationEmail()),
+    // Also after a refusal, which means the wait on screen was out of date.
+    // Returned, so the button stays busy until the new wait is known.
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.verificationEmailStatus,
+      }),
   })
 }
 
@@ -460,6 +490,9 @@ export function useCorrectEmail() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
     void queryClient.invalidateQueries({
       queryKey: queryKeys.correctEmailEligibility,
+    })
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.verificationEmailStatus,
     })
   }
   return useMutation({

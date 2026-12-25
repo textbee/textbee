@@ -1,47 +1,37 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import Link from 'next/link'
-import { useMutation } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Download, MailCheck, Send, Smartphone } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
-import httpBrowserClient from '@/lib/httpBrowserClient'
-import { ApiEndpoints } from '@/config/api'
+import { formatWait, useCountdown } from '@/hooks/use-countdown'
+import { useSendEmailVerification, useVerificationEmailStatus } from '@/lib/api'
+import { apiErrorText } from '@/lib/utils/errorHandler'
 import { Routes } from '@/config/routes'
 import GenerateApiKey from '../api-keys/generate-api-key'
 import AddDeviceDialog, { type AddDeviceHandle } from '../devices/add-device-dialog'
 import PlanPicker from './plan-picker'
 import InlineRegisterPanel from './inline-register-panel'
 
-const RESEND_COOLDOWN_SECONDS = 60
-
-// Inline "we sent a link to x@y.com" + resend with cooldown, so users don't
+// Inline "we sent a link to x@y.com" + resend with countdown, so users don't
 // have to leave the checklist to nudge the verification email.
 function VerifyEmailActions({ email }: { email?: string }) {
-  const [cooldown, setCooldown] = useState(0)
+  const { data: status, dataUpdatedAt } = useVerificationEmailStatus()
+  const secondsLeft = useCountdown(status?.retryAfterSeconds ?? 0, dataUpdatedAt)
+  const { mutate: resend, isPending } = useSendEmailVerification()
 
-  useEffect(() => {
-    if (cooldown <= 0) return
-    const t = setInterval(() => setCooldown((c) => c - 1), 1000)
-    return () => clearInterval(t)
-  }, [cooldown])
-
-  const { mutate: resend, isPending } = useMutation({
-    mutationFn: () =>
-      httpBrowserClient.post(ApiEndpoints.auth.sendEmailVerificationEmail()),
-    onSuccess: () => {
-      setCooldown(RESEND_COOLDOWN_SECONDS)
-      toast({ title: 'Verification email sent', description: email })
-    },
-    onError: () => {
-      toast({
-        variant: 'destructive',
-        title: 'Could not send the email',
-        description: 'Please try again in a moment.',
-      })
-    },
-  })
+  const onResend = () =>
+    resend(undefined, {
+      onSuccess: () =>
+        toast({ title: 'Verification email sent', description: email }),
+      onError: (error) =>
+        toast({
+          variant: 'destructive',
+          title: 'Could not send the email',
+          description: apiErrorText(error, 'Please try again in a moment.'),
+        }),
+    })
 
   return (
     <div className='w-full space-y-2'>
@@ -68,10 +58,11 @@ function VerifyEmailActions({ email }: { email?: string }) {
         <Button
           variant='outline'
           size='sm'
-          disabled={isPending || cooldown > 0}
-          onClick={() => resend()}
+          className='tabular-nums'
+          disabled={isPending || secondsLeft > 0}
+          onClick={onResend}
         >
-          {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend email'}
+          {secondsLeft > 0 ? `Resend in ${formatWait(secondsLeft)}` : 'Resend email'}
         </Button>
       </div>
     </div>

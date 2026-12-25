@@ -2731,13 +2731,18 @@ describe('AuthService', () => {
 })
 
 describe('AuthService account emails', () => {
-  const setup = (recentCount = 0) => {
+  const setup = () => {
     const saved: any[] = []
     const emailVerificationModel: any = jest.fn().mockImplementation((doc) => ({
       ...doc,
       save: jest.fn(async () => saved.push(doc)),
     }))
-    emailVerificationModel.countDocuments = jest.fn().mockResolvedValue(recentCount)
+    const query: any = {
+      sort: () => query,
+      select: () => query,
+      lean: async () => [],
+    }
+    emailVerificationModel.find = jest.fn(() => query)
     const mailService = { sendTemplated: jest.fn().mockResolvedValue('sent') }
     const service = new AuthService(
       {} as any,
@@ -2759,34 +2764,25 @@ describe('AuthService account emails', () => {
   }
   const user: any = { _id: '507f1f77bcf86cd799439011', email: 'a@example.com' }
 
-  it('sends T1 with a 20 minute link and leaves reminders out of the resend cap', async () => {
+  it('sends T1 with a 24 hour link and leaves reminders out of the resend waits', async () => {
     const { service, emailVerificationModel, mailService, saved } = setup()
 
     await service.sendEmailVerificationEmail(user)
 
-    expect(emailVerificationModel.countDocuments).toHaveBeenCalledWith(
+    expect(emailVerificationModel.find).toHaveBeenCalledWith(
       expect.objectContaining({ source: { $ne: 'reminder' } }),
     )
     const expiresIn = saved[0].expiresAt.getTime() - Date.now()
-    expect(expiresIn).toBeGreaterThan(19 * 60 * 1000)
-    expect(expiresIn).toBeLessThanOrEqual(20 * 60 * 1000)
+    expect(expiresIn).toBeGreaterThan(23 * 3600 * 1000)
+    expect(expiresIn).toBeLessThanOrEqual(24 * 3600 * 1000)
     expect(saved[0].source).toBeUndefined()
     expect(mailService.sendTemplated).toHaveBeenCalledWith(
       expect.objectContaining({
         key: 'T1',
-        vars: expect.objectContaining({ linkTtl: '20 minutes' }),
+        vars: expect.objectContaining({ linkTtl: '24 hours' }),
         redactVars: ['verificationUrl'],
       }),
     )
-  })
-
-  it('still caps manual resends at five a day', async () => {
-    const { service, mailService } = setup(5)
-
-    await expect(service.sendEmailVerificationEmail(user)).rejects.toMatchObject({
-      status: 429,
-    })
-    expect(mailService.sendTemplated).not.toHaveBeenCalled()
   })
 
   it('mints a reminder link with its own lifetime and marker', async () => {
@@ -2943,6 +2939,7 @@ describe('AuthService email trimming', () => {
 
 describe('AuthService verifyEmail', () => {
   const USER_ID = '507f1f77bcf86cd799439011'
+  const ROW_ID = '507f191e810c19729de860ea'
   const CODE = 'the-code'
   const HASH = bcrypt.hashSync(CODE, 4)
   const STALE = {
@@ -3005,6 +3002,35 @@ describe('AuthService verifyEmail', () => {
       response: { error: 'Invalid verification code' },
     })
     expect(ctx.usersService.markEmailVerified).not.toHaveBeenCalled()
+  })
+
+  it('looks up the row named in the code, so an earlier open link still works', async () => {
+    const code = `${ROW_ID}.the-code`
+    const ctx = setup({
+      link: {
+        email: 'new@example.com',
+        verificationCode: bcrypt.hashSync(code, 4),
+      },
+    })
+
+    await expect(verify(ctx, code)).resolves.toEqual({
+      message: 'Email verified successfully',
+    })
+    expect(ctx.emailVerificationModel.findOne).toHaveBeenCalledWith({
+      _id: ROW_ID,
+      user: USER_ID,
+      expiresAt: { $gt: expect.any(Date) },
+    })
+  })
+
+  it('matches a code without a row id against the newest open row', async () => {
+    const ctx = setup({ link: { email: 'new@example.com' } })
+
+    await verify(ctx)
+    expect(ctx.emailVerificationModel.findOne).toHaveBeenCalledWith({
+      user: USER_ID,
+      expiresAt: { $gt: expect.any(Date) },
+    })
   })
 
   it('answers already verified for a verified account', async () => {
@@ -3088,26 +3114,46 @@ describe('AuthService verifyEmail', () => {
   })
 })
 
-describe('AuthService verification resend limits', () => {
-  const DAY = 24 * 3600 * 1000
+describe('AuthService verification resend waits', () => {
+  const MINUTE = 60 * 1000
+  const HOUR = 60 * MINUTE
+  const DAY = 24 * HOUR
+  const START = new Date('2026-12-01T10:00:00Z').getTime()
   type Row = { email?: string; source?: string; createdAt: Date }
 
-  // Applies the user, window, source and email filters the service sends.
-  const setup = (rows: Row[]) => {
-    const matches = (row: Row, filter: any) => {
-      if (row.createdAt < filter.createdAt.$gte) return false
-      if (row.source === 'reminder') return false
-      if (filter.email === undefined) return true
-      if (typeof filter.email === 'string') return row.email === filter.email
-      return filter.email.$in.includes(row.email ?? null)
-    }
+  beforeEach(() => jest.useFakeTimers({ now: START, doNotFake: ['nextTick'] }))
+  afterEach(() => jest.useRealTimers())
+
+  // Applies the window and source filters the service sends.
+  const setup = (rows: Row[] = []) => {
     const emailVerificationModel: any = jest.fn().mockImplementation((doc) => ({
-      save: jest.fn(async () => rows.push({ ...doc, createdAt: new Date() })),
+      save: async () => rows.push({ ...doc, createdAt: new Date() }),
     }))
-    emailVerificationModel.countDocuments = jest.fn(
-      async (filter) => rows.filter((row) => matches(row, filter)).length,
-    )
-    const mailService = { sendTemplated: jest.fn().mockResolvedValue('sent') }
+    emailVerificationModel.updateOne = jest.fn(async ({ _id }, { $set }) => {
+      Object.assign(
+        rows.find((row: any) => row._id === _id),
+        $set,
+      )
+    })
+    emailVerificationModel.find = jest.fn((filter) => {
+      const found = rows
+        .filter(
+          (row) =>
+            row.createdAt >= filter.createdAt.$gte &&
+            row.source !== filter.source.$ne,
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      const query: any = {
+        sort: () => query,
+        select: () => query,
+        lean: async () => found,
+      }
+      return query
+    })
+    const mailService = {
+      sendTemplated: jest.fn().mockResolvedValue('sent'),
+      notificationsAddress: () => 'notifications@example.com',
+    }
     const service = new AuthService(
       {} as any,
       {} as any,
@@ -3124,83 +3170,167 @@ describe('AuthService verification resend limits', () => {
       {} as any, // deviceModel
       {} as any, // appConnectionModel
     )
-    return { service, rows, mailService }
+    return { service, rows, mailService, emailVerificationModel }
   }
-  const recent = (email?: string, source?: string): Row => ({
+  const ago = (ms: number, email?: string, source?: string): Row => ({
     email,
     source,
-    createdAt: new Date(Date.now() - 60 * 1000),
+    createdAt: new Date(START - ms),
   })
+  const pass = (ms: number) => jest.setSystemTime(Date.now() + ms)
   const old: any = { _id: 'user_1', email: 'bob@gmail.con' }
   const fixed: any = { _id: 'user_1', email: 'bob@gmail.com' }
-  const TOO_MANY = { status: 429 }
+  const refused = (wait: string) => ({
+    status: 429,
+    response: {
+      error: `You can request another verification email in ${wait}.`,
+    },
+  })
 
-  it('allows five per address and refuses the sixth', async () => {
-    const { service, mailService } = setup(
-      Array.from({ length: 4 }, () => recent('bob@gmail.con')),
-    )
-
+  it('waits 1, 3, 5, 30, then 60 minutes between emails', async () => {
+    const { service, mailService } = setup()
     await service.sendEmailVerificationEmail(old)
-    await expect(service.sendEmailVerificationEmail(old)).rejects.toMatchObject(
-      TOO_MANY,
+
+    for (const minutes of [1, 3, 5, 30, 60, 60]) {
+      pass(minutes * MINUTE - 1000)
+      await expect(
+        service.sendEmailVerificationEmail(old),
+      ).rejects.toMatchObject(refused('1 second'))
+      pass(1000)
+      await service.sendEmailVerificationEmail(old)
+    }
+    expect(mailService.sendTemplated).toHaveBeenCalledTimes(7)
+  })
+
+  it('refuses the eleventh email in a day, until the first one is a day old', async () => {
+    const rows = Array.from({ length: 10 }, (_, i) =>
+      ago((i + 2) * HOUR, 'bob@gmail.con'),
     )
+    const { service, mailService } = setup(rows)
+
+    // The oldest is 11 hours old.
+    await expect(service.sendEmailVerificationEmail(old)).rejects.toMatchObject(
+      refused('13 hours'),
+    )
+    pass(13 * HOUR + 1000)
+    await service.sendEmailVerificationEmail(old)
     expect(mailService.sendTemplated).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [1, 30 * 1000, '30 seconds'],
+    [3, 30 * 1000, '5 minutes'],
+    [5, 30 * 1000, '60 minutes'],
+  ])('says how long to wait after %i emails', async (count, last, wait) => {
+    const { service } = setup(
+      Array.from({ length: count }, (_, i) =>
+        ago(last + i * MINUTE, 'bob@gmail.con'),
+      ),
+    )
+
+    await expect(service.sendEmailVerificationEmail(old)).rejects.toMatchObject(
+      refused(wait),
+    )
   })
 
   it('counts rows without an address for the current address', async () => {
-    const { service } = setup([
-      ...Array.from({ length: 3 }, () => recent()),
-      ...Array.from({ length: 2 }, () => recent('bob@gmail.con')),
-    ])
+    const { service } = setup([ago(MINUTE), ago(2 * MINUTE, 'bob@gmail.con')])
 
-    await expect(service.sendEmailVerificationEmail(old)).rejects.toMatchObject(
-      TOO_MANY,
-    )
+    await expect(service.verificationResendStatus(old)).resolves.toEqual({
+      sentCount: 2,
+      retryAfterSeconds: 120,
+    })
   })
 
-  it('leaves reminder links out of both limits', async () => {
+  it('leaves reminder links and rows older than a day out', async () => {
     const { service, mailService } = setup([
-      ...Array.from({ length: 4 }, () => recent('bob@gmail.con')),
-      ...Array.from({ length: 6 }, () => recent('bob@gmail.con', 'reminder')),
+      ...Array.from({ length: 10 }, () => ago(1000, 'bob@gmail.con', 'reminder')),
+      ...Array.from({ length: 10 }, () => ago(DAY + 1000, 'bob@gmail.con')),
     ])
 
+    await expect(service.verificationResendStatus(old)).resolves.toEqual({
+      sentCount: 0,
+      retryAfterSeconds: 0,
+    })
     await service.sendEmailVerificationEmail(old)
     expect(mailService.sendTemplated).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores rows older than a day', async () => {
-    const { service, mailService } = setup(
-      Array.from({ length: 8 }, () => ({
-        email: 'bob@gmail.con',
-        createdAt: new Date(Date.now() - DAY - 60 * 1000),
-      })),
-    )
-
-    await service.sendEmailVerificationEmail(old)
-    expect(mailService.sendTemplated).toHaveBeenCalledTimes(1)
-  })
-
-  it('makes the change email the first for the new address, up to eight a day in all', async () => {
+  it('starts the waits again for a new address, within the daily maximum', async () => {
     const { service, rows, mailService } = setup(
-      Array.from({ length: 5 }, () => recent('bob@gmail.con')),
-    )
-    await expect(service.sendEmailVerificationEmail(old)).rejects.toMatchObject(
-      TOO_MANY,
+      Array.from({ length: 8 }, (_, i) => ago((i + 1) * 1000, 'bob@gmail.con')),
     )
 
     await expect(service.sendVerificationLink(old, 'bob@gmail.com')).resolves.toBe(
       'sent',
     )
-    expect(rows[5].email).toBe('bob@gmail.com')
+    expect(rows[8].email).toBe('bob@gmail.com')
     expect(mailService.sendTemplated).toHaveBeenLastCalledWith(
       expect.objectContaining({ key: 'T1', to: 'bob@gmail.com' }),
     )
 
+    pass(MINUTE)
     await service.sendEmailVerificationEmail(fixed)
-    await service.sendEmailVerificationEmail(fixed)
+    pass(HOUR)
     await expect(service.sendEmailVerificationEmail(fixed)).rejects.toMatchObject(
-      TOO_MANY,
+      refused('23 hours'),
     )
-    expect(rows.filter((row) => row.email === 'bob@gmail.com')).toHaveLength(3)
+  })
+
+  it('reports the count, the wait and the sender', async () => {
+    const { service } = setup([ago(15 * 1000, 'bob@gmail.con')])
+
+    await expect(service.verificationEmailStatus(old)).resolves.toEqual({
+      sentCount: 1,
+      retryAfterSeconds: 45,
+      sender: 'notifications@example.com',
+    })
+  })
+
+  it('reads only the rows of this account', async () => {
+    const { service, emailVerificationModel } = setup()
+
+    await service.verificationResendStatus(old)
+    expect(emailVerificationModel.find).toHaveBeenCalledWith(
+      expect.objectContaining({ user: 'user_1' }),
+    )
+  })
+
+  it.each(['failed', 'skipped'])(
+    'answers 422 and waits only a minute when the email is %s',
+    async (result) => {
+      const { service, mailService } = setup([
+        ago(4 * MINUTE, 'bob@gmail.con'),
+        ago(5 * MINUTE, 'bob@gmail.con'),
+      ])
+      mailService.sendTemplated.mockResolvedValue(result)
+
+      await expect(
+        service.sendEmailVerificationEmail(old),
+      ).rejects.toMatchObject({ status: 422 })
+      await expect(service.verificationResendStatus(old)).resolves.toEqual({
+        sentCount: 2,
+        retryAfterSeconds: 60,
+      })
+    },
+  )
+
+  it('adds no growing wait when the send throws', async () => {
+    const { service, rows, mailService } = setup()
+    mailService.sendTemplated.mockRejectedValue(new Error('down'))
+
+    await expect(service.sendEmailVerificationEmail(old)).rejects.toThrow('down')
+    expect((rows[0] as any).sendFailed).toBe(true)
+  })
+
+  it('names the row in each link', async () => {
+    const { service, rows, mailService } = setup()
+
+    await service.sendEmailVerificationEmail(old)
+    const { verificationUrl } = mailService.sendTemplated.mock.calls[0][0].vars
+    const code = new URL(verificationUrl).searchParams.get('verificationCode')
+    const row = rows[0] as any
+    expect(code.startsWith(`${row._id}.`)).toBe(true)
+    expect(bcrypt.compareSync(code, row.verificationCode)).toBe(true)
   })
 })
