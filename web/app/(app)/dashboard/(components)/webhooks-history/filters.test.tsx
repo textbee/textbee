@@ -166,8 +166,8 @@ describe('webhook history date range', () => {
     (close) => {
       const { result } = renderHook(() => useWebhookHistoryFilters())
       act(() => result.current.handleDateRangeChange('custom'))
+      act(() => result.current.handlePageChange(10))
       act(() => result.current.setDateQuery({ start: '2026-11-10', end: '' }))
-      act(() => result.current.setPage(10))
       act(() => result.current[close](false))
       expect(result.current.page).toBe(1)
     }
@@ -176,10 +176,46 @@ describe('webhook history date range', () => {
   it('keeps the page when the popover closes without an edit', () => {
     const { result } = renderHook(() => useWebhookHistoryFilters())
     act(() => result.current.handleDateRangeChange('custom'))
-    act(() => result.current.setPage(2))
+    act(() => result.current.handlePageChange(2))
     act(() => result.current.handleOpenCalChange(false))
     expect(result.current.page).toBe(2)
   })
+
+  it('keeps the page when an edited date is set back before closing', () => {
+    const applied = { start: '2026-12-01', end: '2026-12-05' }
+    const { result } = renderHook(() => useWebhookHistoryFilters())
+    act(() => result.current.handleDateRangeChange('custom'))
+    act(() => result.current.setDateQuery(applied))
+    act(() => result.current.applyCustomRange())
+    act(() => result.current.handlePageChange(3))
+    act(() => result.current.handleOpenCalChange(true))
+    act(() => result.current.setDateQuery({ ...applied, end: '2026-12-20' }))
+    act(() => result.current.setDateQuery({ ...applied }))
+    act(() => result.current.handleOpenCalChange(false))
+    expect(result.current.page).toBe(3)
+
+    act(() => result.current.handleOpenCalChange(true))
+    act(() => result.current.setDateQuery({ ...applied, end: '2026-12-20' }))
+    act(() => result.current.handleOpenCalChange(false))
+    expect(result.current.page).toBe(1)
+  })
+
+  it.each([true, false])(
+    'drops the edited dates when a page is pressed, closing first: %s',
+    (closing) => {
+      const { result } = renderHook(() => useWebhookHistoryFilters())
+      act(() => result.current.handleDateRangeChange('custom'))
+      act(() => result.current.setDateQuery({ start: '2026-11-10', end: '' }))
+      const { handleOpenCalChange, handlePageChange } = result.current
+      act(() => {
+        if (closing) handleOpenCalChange(false)
+        handlePageChange(10)
+      })
+      expect(result.current.page).toBe(1)
+      expect(result.current.openCal).toBe(false)
+      expect(result.current.dateQuery.start).toBe('')
+    }
+  )
 
   it('stays closed when the list is dismissed on Custom', async () => {
     render(<Harness />)

@@ -102,13 +102,25 @@ export function useWebhookHistoryFilters() {
     resetPage()
   }
 
+  const edited =
+    openCal &&
+    (dateQuery.start !== appliedRange.start ||
+      dateQuery.end !== appliedRange.end)
+
   // Closing without Apply or Cancel drops the edited dates
   const handleOpenCalChange = (open: boolean) => {
-    if (openCal && !open && dateQuery !== appliedRange) {
+    if (!open && edited) {
       setDateQuery(appliedRange)
       resetPage()
     }
     setOpenCal(open)
+  }
+
+  // Pages of the edited dates may not exist in the applied ones. A screen
+  // reader can press a page button before the popover has closed.
+  const handlePageChange = (next: number) => {
+    if (edited) handleOpenCalChange(false)
+    else setPage(next)
   }
 
   const cancelCustomRange = () => {
@@ -133,7 +145,7 @@ export function useWebhookHistoryFilters() {
     dateQuery,
     setDateQuery,
     page,
-    setPage,
+    handlePageChange,
     limit,
     handleDeviceChange,
     handleWebhookChange,
