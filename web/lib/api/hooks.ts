@@ -426,7 +426,8 @@ export function useVerificationEmailStatus(
     queryKey: queryKeys.verificationEmailStatus,
     queryFn: () =>
       httpBrowserClient
-        .get(ApiEndpoints.auth.sendEmailVerificationEmail())
+        // A resend waits for this answer, so it must not hang.
+        .get(ApiEndpoints.auth.sendEmailVerificationEmail(), { timeout: 10_000 })
         .then(unwrapBody<VerificationEmailStatus>),
     // Older APIs answer 404: then there is no countdown.
     retry: false,
