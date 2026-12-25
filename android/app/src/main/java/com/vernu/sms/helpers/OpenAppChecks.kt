@@ -1,0 +1,76 @@
+package com.vernu.sms.helpers
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+
+// Claims messages at the server's interval while a screen of the app is visible. For a phone without
+// push whose build has no sticky service, or whose sticky notification is off. The server cannot do
+// this: it has no way to reach such a phone. A phone with push gets no interval, so nothing runs there.
+object OpenAppChecks : Application.ActivityLifecycleCallbacks {
+    // So a claim is never a moment too early for the minimum gap
+    private const val MARGIN_MS = 1_000L
+
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val check = Runnable { claim() }
+
+    // Both are used on the main thread only
+    private var context: Context? = null
+    private var visibleScreens = 0
+
+    /** Time until the next claim, counted from the last claim of any kind, so checks never add up. */
+    fun delayMs(nowMs: Long, lastClaimMs: Long, intervalMs: Long, serverWaitMs: Long): Long {
+        // A last claim in the future can only come from a clock change
+        val sinceLast = (nowMs - lastClaimMs).takeIf { it >= 0 } ?: intervalMs
+        return maxOf(intervalMs - sinceLast, serverWaitMs, 0L)
+    }
+
+    /** A new server config can start, stop or change the checks. Any thread. */
+    fun configRead() {
+        handler.post { if (visibleScreens > 0) plan() }
+    }
+
+    override fun onActivityStarted(activity: Activity) {
+        context = activity.applicationContext
+        if (visibleScreens++ == 0) plan()
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        visibleScreens = maxOf(visibleScreens - 1, 0)
+        if (visibleScreens == 0) handler.removeCallbacks(check)
+    }
+
+    private fun plan() {
+        handler.removeCallbacks(check)
+        val app = context ?: return
+        val interval = intervalMs(app)
+        if (interval == 0L) return
+        val delay = delayMs(System.currentTimeMillis(), PullClient.lastClaimMs(app), interval, PullClient.nextClaimInMs(app))
+        handler.postDelayed(check, delay)
+    }
+
+    private fun claim() {
+        val app = context ?: return
+        val interval = intervalMs(app)
+        if (interval == 0L) return
+        PullClient.claimNow(app, PullClient.POLL)
+        // Not from the last claim: a failed one must not lead to the next one at once
+        handler.postDelayed(check, interval)
+    }
+
+    // 0 means no checks. A refused key can only get a 401.
+    private fun intervalMs(context: Context): Long {
+        val seconds = DeviceConfig.pollIntervalSeconds(context)
+        if (seconds == 0 || ApiKeyStatus.rejectedAt(context) > 0L) return 0L
+        return maxOf(seconds, DeviceConfig.claimMinGapSeconds(context)) * 1000L + MARGIN_MS
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+    override fun onActivityResumed(activity: Activity) {}
+    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+    override fun onActivityDestroyed(activity: Activity) {}
+}

@@ -98,6 +98,7 @@ object PushState {
         if (config.deliveryMode == "push") {
             SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY)
         }
+        OpenAppChecks.configRead()
         if (!KeepAlive.AVAILABLE) return
         val prefs = SharedPreferenceHelper.preferences(context)
         val change = stickyChange(
