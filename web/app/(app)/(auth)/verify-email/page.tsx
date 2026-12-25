@@ -133,7 +133,8 @@ export default function VerifyEmailPage() {
     !!emailStatus &&
     (emailStatus.sentCount >= EMAILS_BEFORE_HELP ||
       secondsLeft > LONGEST_WAIT_SECONDS)
-  const waitIsOver = !!emailStatus?.retryAfterSeconds && secondsLeft === 0
+  const waitIsOver =
+    showAddress && !!emailStatus?.retryAfterSeconds && secondsLeft === 0
 
   const { mutate: verifyEmailMutation, isPending: isVerifying } =
     useVerifyEmail()
@@ -170,12 +171,15 @@ export default function VerifyEmailPage() {
       onError: (error) => {
         setSuccessMessage('')
         // The countdown, read again by now, already shows how long to wait.
-        const status = queryClient.getQueryData<VerificationEmailStatus>(
+        const status = queryClient.getQueryState<VerificationEmailStatus>(
           queryKeys.verificationEmailStatus
         )
+        const waitEndsAt = status?.data
+          ? status.dataUpdatedAt + status.data.retryAfterSeconds * 1000
+          : 0
         const mustWait =
           (error as AxiosError)?.response?.status === 429 &&
-          !!status?.retryAfterSeconds
+          waitEndsAt > Date.now()
         setErrorMessage(
           mustWait
             ? ''

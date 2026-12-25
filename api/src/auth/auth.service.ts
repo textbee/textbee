@@ -61,6 +61,8 @@ const VERIFICATION_RESEND_WAITS = [1, 3, 5, 30, 60]
 // Verification emails per account in a day, across all its addresses.
 const MAX_VERIFICATION_EMAILS_PER_DAY = 10
 const VERIFICATION_LINK_LIFETIME_MS = DAY_MS
+// Wait after an email that could not be sent.
+const VERIFICATION_FAILED_SEND_WAIT_MS = 60 * 1000
 
 // A verification code starts with the id of its row.
 const VERIFICATION_ROW_ID = /^([0-9a-f]{24})\./
@@ -630,24 +632,29 @@ export class AuthService {
     email: string = user.email,
   ): Promise<{ sentCount: number; retryAfterSeconds: number }> {
     const now = Date.now()
-    const rows = await this.emailVerificationModel
+    const recent = await this.emailVerificationModel
       .find({
         user: user._id,
         createdAt: { $gte: new Date(now - DAY_MS) },
         source: { $ne: 'reminder' },
       })
       .sort({ createdAt: -1 })
-      .select('email createdAt')
+      .select('email createdAt sendFailed')
       .lean()
+    const rows = recent.filter((row) => !row.sendFailed)
     // Older rows carry no address and count for the current one.
     const forAddress = rows.filter((row) => (row.email ?? user.email) === email)
 
-    let nextAt = 0
+    let nextAt = recent[0]?.sendFailed
+      ? recent[0].createdAt.getTime() + VERIFICATION_FAILED_SEND_WAIT_MS
+      : 0
     if (forAddress.length) {
       const step = Math.min(forAddress.length, VERIFICATION_RESEND_WAITS.length)
-      nextAt =
+      nextAt = Math.max(
+        nextAt,
         forAddress[0].createdAt.getTime() +
-        VERIFICATION_RESEND_WAITS[step - 1] * 60 * 1000
+          VERIFICATION_RESEND_WAITS[step - 1] * 60 * 1000,
+      )
     }
     const oldestCounted = rows[MAX_VERIFICATION_EMAILS_PER_DAY - 1]
     if (oldestCounted) {
@@ -687,16 +694,23 @@ export class AuthService {
       rowId,
     })
 
-    const result = await this.mailService.sendTemplated({
-      key: 'T1',
-      userId: user._id,
-      to: email,
-      vars: { verificationUrl, linkTtl: '24 hours' },
-      redactVars: ['verificationUrl'],
-    })
-    // An email that never left must not add to the wait.
-    if (result !== 'sent') {
-      await this.emailVerificationModel.deleteOne({ _id: rowId })
+    let result: TemplatedResult = 'failed'
+    try {
+      result = await this.mailService.sendTemplated({
+        key: 'T1',
+        userId: user._id,
+        to: email,
+        vars: { verificationUrl, linkTtl: '24 hours' },
+        redactVars: ['verificationUrl'],
+      })
+    } finally {
+      // The row stays: after a timeout the email can still arrive.
+      if (result !== 'sent') {
+        await this.emailVerificationModel.updateOne(
+          { _id: rowId },
+          { $set: { sendFailed: true } },
+        )
+      }
     }
     return result
   }

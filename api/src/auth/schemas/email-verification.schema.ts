@@ -25,6 +25,10 @@ export class EmailVerification {
   @Prop({ type: String })
   source?: string
 
+  // The email did not go out, so the row adds no growing wait.
+  @Prop({ type: Boolean })
+  sendFailed?: boolean
+
   createdAt?: Date
 }
 

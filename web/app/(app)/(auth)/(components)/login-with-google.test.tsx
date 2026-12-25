@@ -30,12 +30,15 @@ vi.mock('@react-oauth/google', () => ({
   GoogleLogin: ({
     onSuccess,
     useOneTap,
+    login_hint,
   }: {
     onSuccess: (response: { credential: string }) => void
     useOneTap: boolean
+    login_hint?: string
   }) => (
     <button
       data-one-tap={useOneTap}
+      data-hint={login_hint}
       onClick={() => onSuccess({ credential: google.credential })}
     >
       Google
@@ -202,6 +205,7 @@ describe('LoginWithGoogle after sign-in', () => {
 
       const button = await screen.findByRole('button', { name: 'Google' })
       expect(button).toHaveAttribute('data-one-tap', 'false')
+      expect(button).toHaveAttribute('data-hint', 'bob@gmail.com')
       await userEvent.click(button)
       await waitFor(() => expect(loadPage).toHaveBeenCalledWith('/dashboard'))
       expect(push).not.toHaveBeenCalled()

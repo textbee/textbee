@@ -552,6 +552,37 @@ describe('VerifyEmailPage resend wait and help', () => {
     expect(
       await screen.findByRole('button', { name: label }, { timeout: 4000 })
     ).toBeEnabled()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'You can resend the email now.'
+    )
+  })
+
+  it('shows the error when the wait on screen is over and cannot be read again', async () => {
+    let reads = 0
+    server.use(
+      http.get(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
+        ++reads === 1
+          ? HttpResponse.json({ sentCount: 1, retryAfterSeconds: 1 })
+          : HttpResponse.json({}, { status: 500 })
+      ),
+      http.post(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
+        HttpResponse.json(
+          { error: 'You can request another verification email in 3 minutes.' },
+          { status: 429 }
+        )
+      )
+    )
+    renderPage()
+
+    await screen.findByRole('button', { name: /Resend in/ })
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Click to resend' },
+        { timeout: 4000 }
+      )
+    )
+    expect(await screen.findByText(/You can request another/)).toBeInTheDocument()
   })
 
   it('starts the next countdown after a resend', async () => {

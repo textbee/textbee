@@ -3129,9 +3129,11 @@ describe('AuthService verification resend waits', () => {
     const emailVerificationModel: any = jest.fn().mockImplementation((doc) => ({
       save: async () => rows.push({ ...doc, createdAt: new Date() }),
     }))
-    emailVerificationModel.deleteOne = jest.fn(async ({ _id }) => {
-      const at = rows.findIndex((row: any) => row._id === _id)
-      if (at >= 0) rows.splice(at, 1)
+    emailVerificationModel.updateOne = jest.fn(async ({ _id }, { $set }) => {
+      Object.assign(
+        rows.find((row: any) => row._id === _id),
+        $set,
+      )
     })
     emailVerificationModel.find = jest.fn((filter) => {
       const found = rows
@@ -3295,19 +3297,31 @@ describe('AuthService verification resend waits', () => {
   })
 
   it.each(['failed', 'skipped'])(
-    'answers 422 and adds no wait when the email is %s',
+    'answers 422 and waits only a minute when the email is %s',
     async (result) => {
-      const { service, rows, mailService } = setup([
-        ago(MINUTE, 'bob@gmail.con'),
+      const { service, mailService } = setup([
+        ago(4 * MINUTE, 'bob@gmail.con'),
+        ago(5 * MINUTE, 'bob@gmail.con'),
       ])
       mailService.sendTemplated.mockResolvedValue(result)
 
       await expect(
         service.sendEmailVerificationEmail(old),
       ).rejects.toMatchObject({ status: 422 })
-      expect(rows).toHaveLength(1)
+      await expect(service.verificationResendStatus(old)).resolves.toEqual({
+        sentCount: 2,
+        retryAfterSeconds: 60,
+      })
     },
   )
+
+  it('adds no growing wait when the send throws', async () => {
+    const { service, rows, mailService } = setup()
+    mailService.sendTemplated.mockRejectedValue(new Error('down'))
+
+    await expect(service.sendEmailVerificationEmail(old)).rejects.toThrow('down')
+    expect((rows[0] as any).sendFailed).toBe(true)
+  })
 
   it('names the row in each link', async () => {
     const { service, rows, mailService } = setup()
