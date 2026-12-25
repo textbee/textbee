@@ -171,7 +171,7 @@ object DeviceHealthRows {
             serviceStopped(i) -> Why(listOf(how, "The textbee notification is not running, so checks can take longer. Turn it on again."),
                 HealthAction.TOGGLE_STICKY, "Turn on")
             canBeFast && !i.snapshot.stickyNotificationEnabled ->
-                Why(listOf(how, "Turn on the sticky notification to check $fast."), HealthAction.TOGGLE_STICKY, "Turn on")
+                Why(listOf(how, "Turn on the sticky notification to check $fast when it is closed too."), HealthAction.TOGGLE_STICKY, "Turn on")
             i.ignoringBatteryOptimizations == false ->
                 Why(listOf("$how Android can pause these checks while the phone sleeps.",
                     "Set battery usage to Unrestricted, so messages go out on time."),
@@ -184,8 +184,9 @@ object DeviceHealthRows {
         if (i.stickyAvailable && i.pollIntervalSeconds > 0 && i.snapshot.stickyNotificationEnabled) intervalText(i.pollIntervalSeconds)
         else everyText(i.periodMinutes)
 
-    // A build without the sticky service checks at the server's interval only while a screen is visible
-    private fun onlyFastWhileOpen(i: HealthInputs): Boolean = !i.stickyAvailable && i.pollIntervalSeconds > 0
+    // Without the sticky notification the app checks at the server's interval only while a screen is visible
+    private fun onlyFastWhileOpen(i: HealthInputs): Boolean =
+        i.pollIntervalSeconds > 0 && !(i.stickyAvailable && i.snapshot.stickyNotificationEnabled)
 
     private fun openAppText(i: HealthInputs): String =
         "textbee checks for new messages about every ${intervalText(i.pollIntervalSeconds)} while the app is open, " +
@@ -259,9 +260,10 @@ object DeviceHealthRows {
         val text = when {
             i.delivery == Delivery.OLD_SERVER -> cannotSendText(i)
             i.delivery == Delivery.UNKNOWN || !i.pullEnabled -> "textbee now asks the server how this phone can get messages to send."
-            onlyFastWhileOpen(i) -> openAppText(i)
             i.pollIntervalSeconds <= 0 -> slow
-            !i.snapshot.stickyNotificationEnabled -> "$slow Turn on Sticky Notification in Settings to check $fast."
+            !i.stickyAvailable -> openAppText(i)
+            !i.snapshot.stickyNotificationEnabled ->
+                "${openAppText(i)} Turn on Sticky Notification in Settings to check $fast when it is closed too."
             i.snapshot.hasPostNotificationsPermission ->
                 "textbee checks for new messages $fast. Keep the textbee notification on."
             else -> "textbee checks for new messages $fast."

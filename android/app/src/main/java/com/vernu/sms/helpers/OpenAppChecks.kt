@@ -6,6 +6,8 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import com.vernu.sms.AppConstants
+import com.vernu.sms.services.KeepAlive
 
 // Claims messages at the server's interval while a screen of the app is visible. For a phone without
 // push whose build has no sticky service, or whose sticky notification is off. The server cannot do
@@ -61,12 +63,18 @@ object OpenAppChecks : Application.ActivityLifecycleCallbacks {
         handler.postDelayed(check, interval)
     }
 
-    // 0 means no checks. A refused key can only get a 401.
+    // 0 means no checks. A refused key can only get a 401, and with the sticky notification on the
+    // alarm already checks at this interval.
     private fun intervalMs(context: Context): Long {
         val seconds = DeviceConfig.pollIntervalSeconds(context)
-        if (seconds == 0 || ApiKeyStatus.rejectedAt(context) > 0L) return 0L
+        if (seconds == 0 || ApiKeyStatus.rejectedAt(context) > 0L || stickyChecks(context)) return 0L
         return maxOf(seconds, DeviceConfig.claimMinGapSeconds(context)) * 1000L + MARGIN_MS
     }
+
+    private fun stickyChecks(context: Context): Boolean =
+        KeepAlive.AVAILABLE && SharedPreferenceHelper.getSharedPreferenceBoolean(
+            context, AppConstants.SHARED_PREFS_STICKY_NOTIFICATION_ENABLED_KEY, false
+        )
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
     override fun onActivityResumed(activity: Activity) {}
