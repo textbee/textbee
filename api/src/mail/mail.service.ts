@@ -104,6 +104,11 @@ export class MailService {
     return { replyTo: process.env.MAIL_REPLY_TO || undefined }
   }
 
+  /** The bare address that account emails come from. */
+  notificationsAddress(): string | undefined {
+    return toAddressList(this.senderAddresses('notifications').from)[0]
+  }
+
   /** Sends one bundled template after the eligibility and suppression checks. */
   async sendTemplated({
     key,

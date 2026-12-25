@@ -23,8 +23,12 @@ import LastUsedLabel from './last-used-label'
 // (login and register) instead of on every dashboard page.
 export default function LoginWithGoogle({
   showLastUsed = false,
+  signedIn = false,
 }: {
   showLastUsed?: boolean
+  // On a page with a session: no One Tap prompt, and a full page load after
+  // the sign-in, so no data of the earlier session stays in memory.
+  signedIn?: boolean
 }) {
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID
   // Without a client id there is no Google sign-in to offer, and rendering the
@@ -34,12 +38,18 @@ export default function LoginWithGoogle({
 
   return (
     <GoogleOAuthProvider clientId={clientId} locale='en'>
-      <GoogleLoginButton showLastUsed={showLastUsed} />
+      <GoogleLoginButton showLastUsed={showLastUsed} signedIn={signedIn} />
     </GoogleOAuthProvider>
   )
 }
 
-function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
+function GoogleLoginButton({
+  showLastUsed,
+  signedIn,
+}: {
+  showLastUsed: boolean
+  signedIn: boolean
+}) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const redirect = searchParams.get('redirect')
@@ -106,7 +116,7 @@ function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
     if (session?.user?.isNewUser) track('sign_up', { method: 'google' })
 
     // A sign-in return page arrives as its own document, with its own headers
-    if (isSignInReturnPath(destination)) loadPage(destination)
+    if (signedIn || isSignInReturnPath(destination)) loadPage(destination)
     else router.push(destination)
   }
 
@@ -128,7 +138,7 @@ function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
         <GoogleLogin
           onSuccess={onGoogleLoginSuccess}
           onError={onGoogleLoginError}
-          useOneTap={true}
+          useOneTap={!signedIn}
           width={buttonWidth}
           size='large'
           shape='rectangular'

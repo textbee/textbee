@@ -55,9 +55,25 @@ import { TemplatedResult } from '../mail/mail.service'
 const MAX_PASSWORD_RESET_ATTEMPTS = 5
 const DAY_MS = 24 * 60 * 60 * 1000
 
-// Verification emails per day, per address and across all addresses.
-const MAX_VERIFICATION_EMAILS_PER_ADDRESS = 5
-const MAX_VERIFICATION_EMAILS_PER_USER = 8
+// Minutes to wait after the 1st, 2nd, 3rd... verification email to one address
+// in a day. The last value repeats.
+const VERIFICATION_RESEND_WAITS = [1, 3, 5, 30, 60]
+// Verification emails per account in a day, across all its addresses.
+const MAX_VERIFICATION_EMAILS_PER_DAY = 10
+const VERIFICATION_LINK_LIFETIME_MS = DAY_MS
+
+// A verification code starts with the id of its row.
+const VERIFICATION_ROW_ID = /^([0-9a-f]{24})\./
+
+const waitText = (seconds: number): string => {
+  const [count, unit] =
+    seconds < 60
+      ? [seconds, 'second']
+      : seconds < 3600
+        ? [Math.ceil(seconds / 60), 'minute']
+        : [Math.ceil(seconds / 3600), 'hour']
+  return `${count} ${unit}${count === 1 ? '' : 's'}`
+}
 
 // The app an app connection key was made for, as GET /auth/api-keys shows it
 export type ConnectionKeyApp = {
@@ -600,32 +616,59 @@ export class AuthService {
     return { message: 'Email verification email sent' }
   }
 
-  /** Mails a T1 link bound to `email`, within the per-address and per-user limits. */
+  /** How many links went to `email` in the last day, and when the next one can. */
+  async verificationResendStatus(
+    user: Pick<UserDocument, '_id' | 'email'>,
+    email: string = user.email,
+  ): Promise<{ sentCount: number; retryAfterSeconds: number }> {
+    const now = Date.now()
+    const rows = await this.emailVerificationModel
+      .find({
+        user: user._id,
+        createdAt: { $gte: new Date(now - DAY_MS) },
+        source: { $ne: 'reminder' },
+      })
+      .sort({ createdAt: -1 })
+      .select('email createdAt')
+      .lean()
+    // Older rows carry no address and count for the current one.
+    const forAddress = rows.filter((row) => (row.email ?? user.email) === email)
+
+    let nextAt = 0
+    if (forAddress.length) {
+      const step = Math.min(forAddress.length, VERIFICATION_RESEND_WAITS.length)
+      nextAt =
+        forAddress[0].createdAt.getTime() +
+        VERIFICATION_RESEND_WAITS[step - 1] * 60 * 1000
+    }
+    const oldestCounted = rows[MAX_VERIFICATION_EMAILS_PER_DAY - 1]
+    if (oldestCounted) {
+      nextAt = Math.max(nextAt, oldestCounted.createdAt.getTime() + DAY_MS)
+    }
+
+    return {
+      sentCount: forAddress.length,
+      retryAfterSeconds: Math.max(0, Math.ceil((nextAt - now) / 1000)),
+    }
+  }
+
+  async verificationEmailStatus(user: UserDocument) {
+    return {
+      ...(await this.verificationResendStatus(user)),
+      sender: this.mailService.notificationsAddress(),
+    }
+  }
+
+  /** Mails a T1 link bound to `email`, unless the account must wait first. */
   async sendVerificationLink(
     user: Pick<UserDocument, '_id' | 'email'>,
     email: string,
   ): Promise<TemplatedResult> {
-    const recent = {
-      user: user._id,
-      createdAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-      source: { $ne: 'reminder' },
-    }
-    const [forAddress, forUser] = await Promise.all([
-      this.emailVerificationModel.countDocuments({
-        ...recent,
-        email: email === user.email ? { $in: [email, null] } : email,
-      }),
-      this.emailVerificationModel.countDocuments(recent),
-    ])
-
-    if (
-      forAddress >= MAX_VERIFICATION_EMAILS_PER_ADDRESS ||
-      forUser >= MAX_VERIFICATION_EMAILS_PER_USER
-    ) {
+    const { retryAfterSeconds } = await this.verificationResendStatus(user, email)
+    if (retryAfterSeconds > 0) {
       throw new HttpException(
         {
-          error:
-            'Too many email verification requests. Please try again later.',
+          error: `You can request another verification email in ${waitText(retryAfterSeconds)}.`,
         },
         HttpStatus.TOO_MANY_REQUESTS,
       )
@@ -637,7 +680,7 @@ export class AuthService {
       key: 'T1',
       userId: user._id,
       to: email,
-      vars: { verificationUrl, linkTtl: '20 minutes' },
+      vars: { verificationUrl, linkTtl: '24 hours' },
       redactVars: ['verificationUrl'],
     })
   }
@@ -647,14 +690,16 @@ export class AuthService {
     user: Pick<UserDocument, '_id'>,
     email: string,
     {
-      lifetimeMs = 20 * 60 * 1000,
+      lifetimeMs = VERIFICATION_LINK_LIFETIME_MS,
       source,
     }: { lifetimeMs?: number; source?: 'reminder' } = {},
   ): Promise<string> {
-    const verificationCode = randomUUID()
+    const _id = new Types.ObjectId()
+    const verificationCode = `${_id}.${randomUUID()}`
     const hashedVerificationCode = await bcrypt.hash(verificationCode, 10)
 
     await new this.emailVerificationModel({
+      _id,
       user: user._id,
       email,
       verificationCode: hashedVerificationCode,
@@ -670,8 +715,11 @@ export class AuthService {
     if (!user) {
       throw new HttpException({ error: 'User not found' }, HttpStatus.NOT_FOUND)
     }
+    // Codes made before the row id was added match only the newest open row.
+    const rowId = VERIFICATION_ROW_ID.exec(verificationCode)?.[1]
     const emailVerification = await this.emailVerificationModel
       .findOne({
+        ...(rowId && { _id: rowId }),
         user: user._id,
         expiresAt: { $gt: new Date() },
       })

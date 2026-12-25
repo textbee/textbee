@@ -20,6 +20,10 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => searchParams.current,
 }))
 
+vi.mock('../(components)/login-with-google', () => ({
+  default: () => <button type='button'>Continue with Google</button>,
+}))
+
 vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast }) }))
 
 const endpoint = (path: string) => `${API_BASE_URL}${path}`
@@ -33,6 +37,13 @@ const useEligibility = (body: Record<string, unknown> | null) =>
       body
         ? HttpResponse.json(body)
         : HttpResponse.json({ message: 'Not Found' }, { status: 404 })
+    )
+  )
+
+const useEmailStatus = (body: Record<string, unknown>) =>
+  server.use(
+    http.get(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
+      HttpResponse.json(body)
     )
   )
 
@@ -491,7 +502,7 @@ describe('VerifyEmailPage readable errors', () => {
     server.use(
       http.post(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
         HttpResponse.json(
-          { error: 'Too many email verification requests. Please try again later.' },
+          { error: 'You can request another verification email in 3 minutes.' },
           { status: 429 }
         )
       )
@@ -501,7 +512,7 @@ describe('VerifyEmailPage readable errors', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Click to resend' }))
     expect(
       await screen.findByText(
-        'Too many email verification requests. Please try again later.'
+        'You can request another verification email in 3 minutes.'
       )
     ).toBeInTheDocument()
   })
@@ -523,5 +534,122 @@ describe('VerifyEmailPage readable errors', () => {
         'This link is for a previous email address. Request a new link.'
       )
     ).toBeInTheDocument()
+  })
+})
+
+describe('VerifyEmailPage resend wait and help', () => {
+  beforeEach(() => useEligibility({ eligible: true }))
+
+  it.each([
+    ['verificationEmailSent=1', 'Click to resend'],
+    ['', 'Send Verification Email'],
+  ])('counts down, then allows a resend (%s)', async (query, label) => {
+    useEmailStatus({ sentCount: 1, retryAfterSeconds: 2 })
+    renderPage(query)
+
+    const button = await screen.findByRole('button', { name: /Resend in 0:0[12]/ })
+    expect(button).toBeDisabled()
+    expect(
+      await screen.findByRole('button', { name: label }, { timeout: 4000 })
+    ).toBeEnabled()
+  })
+
+  it('starts the next countdown after a resend', async () => {
+    let sent = 1
+    server.use(
+      http.get(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
+        HttpResponse.json({
+          sentCount: sent,
+          retryAfterSeconds: sent === 1 ? 0 : 180,
+        })
+      ),
+      http.post(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () => {
+        sent++
+        return HttpResponse.json({ message: 'Email verification email sent' })
+      })
+    )
+    renderPage()
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Click to resend' })
+    )
+    expect(
+      await screen.findByRole('button', { name: /Resend in (3:00|2:5\d)/ })
+    ).toBeDisabled()
+  })
+
+  it('keeps the resend button when the API has no status endpoint', async () => {
+    server.use(
+      http.get(endpoint(ApiEndpoints.auth.sendEmailVerificationEmail()), () =>
+        HttpResponse.json({ message: 'Not Found' }, { status: 404 })
+      )
+    )
+    renderPage()
+
+    expect(
+      await screen.findByRole('button', { name: 'Click to resend' })
+    ).toBeEnabled()
+    expect(screen.queryByText('Still no email?')).not.toBeInTheDocument()
+  })
+
+  it('shows no help after one resend', async () => {
+    useEmailStatus({
+      sentCount: 2,
+      retryAfterSeconds: 180,
+      sender: 'notifications@example.com',
+    })
+    renderPage()
+
+    await screen.findByRole('button', { name: /Resend in/ })
+    expect(screen.queryByText('Still no email?')).not.toBeInTheDocument()
+  })
+
+  it('offers a Gmail search and Google sign-in to a Gmail address after two resends', async () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', 'client-id')
+    currentEmail = 'bob@gmail.com'
+    useEmailStatus({
+      sentCount: 3,
+      retryAfterSeconds: 300,
+      sender: 'notifications@example.com',
+    })
+    renderPage()
+
+    expect(await screen.findByText('Still no email?')).toBeInTheDocument()
+    expect(screen.getByText('notifications@example.com')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Search in Gmail' })).toHaveAttribute(
+      'href',
+      'https://mail.google.com/mail/#search/in%3Aanywhere%20from%3Anotifications%40example.com'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Continue with Google' })
+    ).toBeInTheDocument()
+  })
+
+  it('leaves the Google options out for other addresses', async () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', 'client-id')
+    useEmailStatus({
+      sentCount: 3,
+      retryAfterSeconds: 300,
+      sender: 'notifications@example.com',
+    })
+    renderPage()
+
+    expect(await screen.findByText('Still no email?')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Search in Gmail' })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Continue with Google' })
+    ).toBeNull()
+  })
+
+  it('leaves Google sign-in out when it is not configured', async () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_CLIENT_ID', '')
+    currentEmail = 'bob@gmail.com'
+    useEmailStatus({ sentCount: 3, retryAfterSeconds: 300 })
+    renderPage()
+
+    expect(await screen.findByText('Still no email?')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Continue with Google' })
+    ).toBeNull()
   })
 })

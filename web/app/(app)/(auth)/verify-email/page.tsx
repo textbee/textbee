@@ -18,12 +18,18 @@ import { Loader2, CheckCircle, XCircle, Mail, ArrowRight } from 'lucide-react'
 import {
   useCurrentUser,
   useSendEmailVerification,
+  useVerificationEmailStatus,
   useVerifyEmail,
   type CorrectEmailResult,
 } from '@/lib/api'
 import { Routes } from '@/config/routes'
 import { apiErrorText } from '@/lib/utils/errorHandler'
 import EmailAddressSection from './email-address-section'
+import MissingEmailHelp from './missing-email-help'
+import { formatWait, useCountdown } from './use-countdown'
+
+// The signup email and two resends
+const EMAILS_BEFORE_HELP = 3
 
 // Reusable components
 const ErrorAlert = ({ message }: { message: string }) => (
@@ -107,6 +113,18 @@ export default function VerifyEmailPage() {
   const isLoggedIn = !isAuthError && !!user
   const showAddress = isLoggedIn && !isEmailVerified && !!user?.email
   const linkSent = !!verificationEmailSent && !changeNotice
+
+  // An API without this endpoint answers 404: then there is no countdown.
+  const { data: emailStatus, dataUpdatedAt } = useVerificationEmailStatus({
+    enabled: showAddress,
+    retry: false,
+  })
+  const secondsLeft = useCountdown(
+    emailStatus?.retryAfterSeconds ?? 0,
+    dataUpdatedAt
+  )
+  const showHelp =
+    showAddress && (emailStatus?.sentCount ?? 0) >= EMAILS_BEFORE_HELP
 
   const { mutate: verifyEmailMutation, isPending: isVerifying } =
     useVerifyEmail()
@@ -239,6 +257,12 @@ export default function VerifyEmailPage() {
             {errorMessage && (
               <ErrorAlert message={errorMessage} />
             )}
+            {showHelp && (
+              <MissingEmailHelp
+                email={user?.email ?? ''}
+                sender={emailStatus?.sender}
+              />
+            )}
             {isEmailVerified && (
               <SuccessAlert 
                 title="Already Verified" 
@@ -257,14 +281,16 @@ export default function VerifyEmailPage() {
                 <Button
                   variant='link'
                   onClick={() => sendVerificationEmail()}
-                  disabled={isSending}
-                  className='text-sm p-0 h-auto font-semibold'
+                  disabled={isSending || secondsLeft > 0}
+                  className='text-sm p-0 h-auto font-semibold tabular-nums'
                 >
                   {isSending ? (
                     <>
                       <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                       Sending...
                     </>
+                  ) : secondsLeft > 0 ? (
+                    `Resend in ${formatWait(secondsLeft)}`
                   ) : (
                     'Click to resend'
                   )}
@@ -306,6 +332,12 @@ export default function VerifyEmailPage() {
           {errorMessage && (
             <ErrorAlert message={errorMessage} />
           )}
+          {showHelp && (
+            <MissingEmailHelp
+              email={user?.email ?? ''}
+              sender={emailStatus?.sender}
+            />
+          )}
           {isEmailVerified && (
             <SuccessAlert 
               title="Already Verified" 
@@ -331,16 +363,18 @@ export default function VerifyEmailPage() {
               <DashboardButton />
             ) : (
               <Button
-                className='w-full py-5'
+                className='w-full py-5 tabular-nums'
                 onClick={() => sendVerificationEmail()}
-                disabled={isSending}
+                disabled={isSending || secondsLeft > 0}
               >
                 {isSending ? (
                   <Loader2 className='mr-2 h-5 w-5 animate-spin' />
                 ) : (
                   <Mail className='mr-2 h-5 w-5' />
                 )}
-                Send Verification Email
+                {secondsLeft > 0
+                  ? `Resend in ${formatWait(secondsLeft)}`
+                  : 'Send Verification Email'}
               </Button>
             )
           ) : (
