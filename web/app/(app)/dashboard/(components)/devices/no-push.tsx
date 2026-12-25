@@ -83,12 +83,13 @@ export function NoPushTag({ device }: { device: Device }) {
 }
 
 // What to say under the device choice on the send screens. An offline device
-// gets nothing more: it sends late with or without push.
+// that can get messages gets no hint: it sends late with or without push.
 export function sendHint(
   device: Device | undefined
 ): { text: string; warning: boolean } | null {
-  if (!device || hasOwnStatus(device) || devicePresence(device) === 'offline') return null
+  if (!device || hasOwnStatus(device)) return null
   if (device.deliveryMode === 'none') return { text: NO_PUSH_TEXT.unreachable, warning: true }
+  if (devicePresence(device) === 'offline') return null
   return device.deliveryMode === 'poll' ? { text: pollText(device), warning: false } : null
 }
 

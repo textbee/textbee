@@ -67,6 +67,12 @@ describe.each([
     expect(await screen.findByText(/cannot get messages to send/)).toHaveClass('text-warning')
   })
 
+  it('also warns when that device is offline', async () => {
+    serve('none', { lastHeartbeat: new Date(Date.now() - 5 * 3600 * 1000).toISOString() })
+    render(screenUnderTest, { wrapper: TestProviders })
+    expect(await screen.findByText(/cannot get messages to send/)).toHaveClass('text-warning')
+  })
+
   it.each([
     ['push', {}],
     [undefined, {}],
