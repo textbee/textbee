@@ -33,7 +33,7 @@ const serve = (deliveryMode?: string, over: object = {}) =>
       })
     )
   )
-const hint = /checks for messages often, about every minute|cannot get messages to send/
+const hint = /can take a few minutes to send|cannot get messages to send/
 
 const composer = (
   <SmsComposerDialog
