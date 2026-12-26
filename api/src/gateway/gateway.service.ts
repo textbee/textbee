@@ -4359,12 +4359,16 @@ export class GatewayService {
           update(),
         )
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())
-    const ownerChanged = !!readOwner && !written
+    let owner = device
     if (guarded && !written) {
       dropPushOwner()
-      // As for notOwner above: its build is not the owner's
-      if (ownerChanged) {
-        for (const field of APP_VERSION_FIELDS) delete updateData[field]
+      // Without push, another install may own the device now. As for notOwner
+      // above, the build of this one is then not the owner's.
+      if (pushIsOff()) {
+        owner = await this.deviceModel.findById(deviceId, { '+ownerInstallId': 1 })
+        if (!ownsClaims(owner, requestInstallId)) {
+          for (const field of APP_VERSION_FIELDS) delete updateData[field]
+        }
       }
       written = await this.deviceModel.findByIdAndUpdate(deviceId, update())
     }
@@ -4390,10 +4394,10 @@ export class GatewayService {
     }
 
     // Fetch updated device to get current name
-    const updatedDevice = await this.deviceModel.findById(deviceId, { '+ownerInstallId': 1 })
+    const updatedDevice = await this.deviceModel.findById(deviceId)
     const ownConfig = deviceConfigFor(updatedDevice, now)
     // Without push only the owner is told to ask often, and what waits for it
-    const owns = ownsClaims(ownerChanged ? updatedDevice : device, installId)
+    const owns = ownsClaims(owner, installId)
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'
     const config = notServed ? refusedConfig(ownConfig) : ownConfig
     const skipped = shouldSkipFcmSend(device.user, deviceId)

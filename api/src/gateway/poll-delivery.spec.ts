@@ -1794,6 +1794,36 @@ describe('devices without push', () => {
           await onlyTheOtherIsServed()
         })
 
+        it('does not store its build when it reports that push is gone', async () => {
+          const reply = await heartbeatDuring(
+            { pushUnavailable: true, pushTokenError: 'PUSH_NOT_IN_BUILD', appVersionCode: 18 },
+            () =>
+              gateway.updateDevice(
+                String(device._id),
+                { fcmToken: 'token-b', installId: other, appVersionCode: 27 } as any,
+                { phone: { installId: other } },
+              ),
+          )
+          expect(reply.config).toMatchObject({ pullEnabled: false, notices: [REFUSED_NOTICE] })
+          expect(device).toMatchObject({ fcmToken: 'token-b', appVersionCode: 27 })
+          await onlyTheOtherIsServed()
+        })
+
+        it('stores its build when only its own token changed', async () => {
+          await heartbeatDuring({ fcmToken: 'token-2', appVersionCode: 28 }, () =>
+            gateway.updateDevice(
+              String(device._id),
+              { fcmToken: 'token-3', installId: INSTALL } as any,
+              { phone: { installId: INSTALL } },
+            ),
+          )
+          expect(device).toMatchObject({
+            fcmToken: 'token-3',
+            pushInstallId: INSTALL,
+            appVersionCode: 28,
+          })
+        })
+
         it('does not become a second owner after a claim of the other', async () => {
           delete device.ownerInstallId
           delete device.pushInstallId
