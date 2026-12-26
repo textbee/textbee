@@ -65,6 +65,6 @@ class FossChannelTest {
     fun restrictedSettingsIntroIsNeutral() {
         val intro = SmsPermissionHelp.intro(restricted = true)
         assertEquals(ChannelLinks.restrictedSettingsIntro, intro)
-        assertFalse(intro.contains("Play Store"))
+        assertFalse(intro.contains("installed outside"))
     }
 }

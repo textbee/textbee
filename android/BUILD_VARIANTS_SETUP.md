@@ -109,6 +109,7 @@ This build needs no `google-services.json`. It does not download Firebase, Googl
 - For Android Studio, add `textbeeFoss=true` to `~/.gradle/gradle.properties` and sync. Remove it to get the other channels back.
 - The prod package name is `com.vernu.sms.foss` unless you set another one. To use your own, pass `-PtextbeeFossApplicationId=com.example.sms`.
 - To return to the app after sign-in in the browser, build the dashboard with `NEXT_PUBLIC_DEVICE_LINK_EXTRA_APPS` set to this package name.
+- Add this package name to `STORE_ONLY_PACKAGES` on the API. Without it, the app can show an update notice that links to the `direct` download.
 - You can install it over a `direct` or `store` build with the same package name and key. The connection stays. Update the server first: an older server can use push for up to 6 more hours.
 - Without the release signing values below, the release APK is unsigned. Sign it with your own key before you install it.
 
