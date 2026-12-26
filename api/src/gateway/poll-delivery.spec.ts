@@ -1752,7 +1752,7 @@ describe('devices without push', () => {
       })
 
       describe('when the other install writes after the heartbeat read the device', () => {
-        const heartbeatDuring = (fcmToken: string, meanwhile: () => Promise<unknown>) => {
+        const heartbeatDuring = (input: Row, meanwhile: () => Promise<unknown>) => {
           const read = devices.findById
           jest.spyOn(devices, 'findById').mockImplementationOnce((id) =>
             read(id).then(async (row: Row) => {
@@ -1760,7 +1760,7 @@ describe('devices without push', () => {
               return row
             }),
           )
-          return heartbeat({ fcmToken })
+          return heartbeat(input)
         }
         const onlyTheOtherIsServed = async () => {
           await send()
@@ -1771,13 +1771,19 @@ describe('devices without push', () => {
         it('does not put its id beside the token of the other', async () => {
           delete device.ownerInstallId
           delete device.pushInstallId
-          await heartbeatDuring('token', otherBeat)
-          expect(device).toMatchObject({ fcmToken: 'token-b', pushInstallId: other })
+          await heartbeatDuring({ fcmToken: 'token', appVersionCode: 18 }, otherBeat)
+          expect(device).toMatchObject({
+            fcmToken: 'token-b',
+            pushInstallId: other,
+            // The old build of the caller would stop the claims of the other
+            appVersionCode: 27,
+            appVersionInfo: { versionCode: 27 },
+          })
           await onlyTheOtherIsServed()
         })
 
         it('does not put a new token beside the id of the other', async () => {
-          await heartbeatDuring('token-2', () =>
+          await heartbeatDuring({ fcmToken: 'token-2' }, () =>
             gateway.updateDevice(
               String(device._id),
               { fcmToken: 'token-b', installId: other, appVersionCode: 27 } as any,
@@ -1791,7 +1797,8 @@ describe('devices without push', () => {
         it('does not become a second owner after a claim of the other', async () => {
           delete device.ownerInstallId
           delete device.pushInstallId
-          await heartbeatDuring('token', () => claim(other))
+          const reply = await heartbeatDuring({ fcmToken: 'token' }, () => claim(other))
+          expect(reply.config).toMatchObject({ pullEnabled: false, notices: [REFUSED_NOTICE] })
           expect(device.ownerInstallId).toBe(other)
           expect(device).not.toHaveProperty('pushInstallId')
         })

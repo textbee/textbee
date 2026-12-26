@@ -4359,8 +4359,13 @@ export class GatewayService {
           update(),
         )
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())
+    const ownerChanged = !!readOwner && !written
     if (guarded && !written) {
       dropPushOwner()
+      // As for notOwner above: its build is not the owner's
+      if (ownerChanged) {
+        for (const field of APP_VERSION_FIELDS) delete updateData[field]
+      }
       written = await this.deviceModel.findByIdAndUpdate(deviceId, update())
     }
 
@@ -4385,10 +4390,10 @@ export class GatewayService {
     }
 
     // Fetch updated device to get current name
-    const updatedDevice = await this.deviceModel.findById(deviceId)
+    const updatedDevice = await this.deviceModel.findById(deviceId, { '+ownerInstallId': 1 })
     const ownConfig = deviceConfigFor(updatedDevice, now)
     // Without push only the owner is told to ask often, and what waits for it
-    const owns = ownsClaims(device, installId)
+    const owns = ownsClaims(ownerChanged ? updatedDevice : device, installId)
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'
     const config = notServed ? refusedConfig(ownConfig) : ownConfig
     const skipped = shouldSkipFcmSend(device.user, deviceId)
