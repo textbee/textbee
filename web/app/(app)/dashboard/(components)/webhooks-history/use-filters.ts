@@ -61,6 +61,8 @@ export function useWebhookHistoryFilters() {
     start: '',
     end: '',
   })
+  // What a dismissed custom range popover goes back to, empty until Apply
+  const [appliedRange, setAppliedRange] = useState(dateQuery)
   const [page, setPage] = useState(1)
   const [limit] = useState(10)
 
@@ -88,7 +90,9 @@ export function useWebhookHistoryFilters() {
 
   const handleDateRangeChange = (range: string) => {
     if (range === 'custom') {
-      setDateQuery({ start: '', end: '' })
+      const empty = { start: '', end: '' }
+      setDateQuery(empty)
+      setAppliedRange(empty)
       setDateRange('custom')
       setOpenCal(true)
       return
@@ -98,13 +102,34 @@ export function useWebhookHistoryFilters() {
     resetPage()
   }
 
+  const edited =
+    openCal &&
+    (dateQuery.start !== appliedRange.start ||
+      dateQuery.end !== appliedRange.end)
+
+  // Closing without Apply or Cancel drops the edited dates
+  const handleOpenCalChange = (open: boolean) => {
+    if (!open && edited) {
+      setDateQuery(appliedRange)
+      resetPage()
+    }
+    setOpenCal(open)
+  }
+
+  // Pages of the edited dates may not exist in the applied ones. A screen
+  // reader can press a page button before the popover has closed.
+  const handlePageChange = (next: number) => {
+    if (edited) handleOpenCalChange(false)
+    else setPage(next)
+  }
+
   const cancelCustomRange = () => {
     setOpenCal(false)
-    setDateRange('90')
-    setDateQuery(presetToRange('90'))
+    handleDateRangeChange('90')
   }
 
   const applyCustomRange = () => {
+    setAppliedRange(dateQuery)
     resetPage()
     setOpenCal(false)
   }
@@ -116,11 +141,11 @@ export function useWebhookHistoryFilters() {
     status,
     dateRange,
     openCal,
-    setOpenCal,
+    handleOpenCalChange,
     dateQuery,
     setDateQuery,
     page,
-    setPage,
+    handlePageChange,
     limit,
     handleDeviceChange,
     handleWebhookChange,
