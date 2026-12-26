@@ -4330,8 +4330,17 @@ export class GatewayService {
             ...(requestInstallId ? [{ turnedOffInstallId: requestInstallId }] : []),
           ],
         }
+    // Without push the token and the install ids say who may claim, so they
+    // must not mix with those another install stored after the read above
+    const readOwner = pushIsOff() &&
+      ('fcmToken' in updateData || 'pushInstallId' in updateData) && {
+        fcmToken: device.fcmToken ?? null,
+        pushInstallId: device.pushInstallId ?? null,
+        ownerInstallId: device.ownerInstallId ?? null,
+      }
     const guarded =
       dropToken ||
+      !!readOwner ||
       (!!ownerGuard &&
         // The pull fields come with every heartbeat of a claiming build. Alone
         // they give a disconnected device nothing, so they need no guard.
@@ -4343,6 +4352,7 @@ export class GatewayService {
           {
             _id: deviceId,
             ...ownerGuard,
+            ...readOwner,
             // Never a token that a registration stored meanwhile
             ...(dropToken && { fcmToken: device.fcmToken }),
           } as Record<string, unknown>,

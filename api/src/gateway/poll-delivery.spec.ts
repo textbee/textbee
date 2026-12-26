@@ -1751,6 +1751,52 @@ describe('devices without push', () => {
         expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
       })
 
+      describe('when the other install writes after the heartbeat read the device', () => {
+        const heartbeatDuring = (fcmToken: string, meanwhile: () => Promise<unknown>) => {
+          const read = devices.findById
+          jest.spyOn(devices, 'findById').mockImplementationOnce((id) =>
+            read(id).then(async (row: Row) => {
+              await meanwhile()
+              return row
+            }),
+          )
+          return heartbeat({ fcmToken })
+        }
+        const onlyTheOtherIsServed = async () => {
+          await send()
+          expect((await claim()).ids).toEqual([])
+          expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+        }
+
+        it('does not put its id beside the token of the other', async () => {
+          delete device.ownerInstallId
+          delete device.pushInstallId
+          await heartbeatDuring('token', otherBeat)
+          expect(device).toMatchObject({ fcmToken: 'token-b', pushInstallId: other })
+          await onlyTheOtherIsServed()
+        })
+
+        it('does not put a new token beside the id of the other', async () => {
+          await heartbeatDuring('token-2', () =>
+            gateway.updateDevice(
+              String(device._id),
+              { fcmToken: 'token-b', installId: other, appVersionCode: 27 } as any,
+              { phone: { installId: other } },
+            ),
+          )
+          expect(device).toMatchObject({ fcmToken: 'token-b', pushInstallId: other })
+          await onlyTheOtherIsServed()
+        })
+
+        it('does not become a second owner after a claim of the other', async () => {
+          delete device.ownerInstallId
+          delete device.pushInstallId
+          await heartbeatDuring('token', () => claim(other))
+          expect(device.ownerInstallId).toBe(other)
+          expect(device).not.toHaveProperty('pushInstallId')
+        })
+      })
+
       it('a reconnect takes them over', async () => {
         await gateway.updateDevice(
           String(device._id),
