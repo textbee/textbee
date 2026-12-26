@@ -10,6 +10,10 @@ export const DEVICE_LINK_KEY_SOURCE = 'device-link'
 export const APP_CONNECTION_KEY_SOURCE = 'app-connection'
 export const API_KEY_SOURCES = [DEVICE_LINK_KEY_SOURCE, APP_CONNECTION_KEY_SOURCE] as const
 export type ApiKeySource = (typeof API_KEY_SOURCES)[number]
+// An app connection key with its own route list in key-scope.ts
+export const SHEETS_APP_SCOPE = 'sheets'
+export const APP_SCOPES = [SHEETS_APP_SCOPE] as const
+export type AppScope = (typeof APP_SCOPES)[number]
 // Keys the server made, not keys for the user's own code. They do not count
 // as the account's API keys.
 export const SERVER_MADE_KEY_SOURCES: readonly string[] = API_KEY_SOURCES
@@ -70,6 +74,11 @@ export class ApiKey {
   // The app connection that made this key
   @Prop({ type: SchemaTypes.ObjectId })
   appConnection?: Types.ObjectId
+
+  // Set by the server when it makes an app connection key, never from a
+  // request. Missing means the usual app connection routes.
+  @Prop({ type: String, enum: APP_SCOPES })
+  appScope?: AppScope
 
   // set by { timestamps: true }; declared here for typing only, no @Prop
   createdAt?: Date

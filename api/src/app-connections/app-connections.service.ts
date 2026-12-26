@@ -44,6 +44,7 @@ import {
   AppConnectionDocument,
   AppConnectionStatus,
 } from './schemas/app-connection.schema'
+import { appScopeOf } from './sheets-app'
 
 const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
@@ -58,6 +59,11 @@ export const ORPHAN_KEY_AGE_MS = DAY_MS
 // Stops one run of the clean-up job from going on without end
 const CLEANUP_MAX_BATCHES = 200
 export const EMAIL_TEMPLATE_KEY = 'T5'
+// What the email says the key can do, as in key-scope.ts
+export const APP_ABILITIES =
+  'It can send SMS, read messages and conversations, see your devices, account totals and plan usage, see, pause and cancel bulk sends, and manage message templates and webhooks.'
+export const SHEETS_ABILITIES =
+  'It can send bulk SMS, see, pause, resume and cancel bulk sends, read your messages, and see your devices, message templates and plan usage.'
 
 // Statuses after the key was handed out or the cancel reached the MCP server
 const USED_STATUSES: AppConnectionStatus[] = [
@@ -164,6 +170,7 @@ export class AppConnectionsService implements OnModuleInit {
         collectToken,
         approveUrl: `${appPublicUrl()}/connect-app?id=${publicId}&ref=${connectionRef(parsed.value)}`,
         expiresAt: expiresAt.toISOString(),
+        appScope: appScopeOf(parsed.value) ?? null,
       }
     }
   }
@@ -236,6 +243,7 @@ export class AppConnectionsService implements OnModuleInit {
       kind: connection.kind,
       identityHost: connection.identityHost ?? null,
       returnHost: connection.returnHost,
+      appScope: appScopeOf(connection) ?? null,
       expiresAt: connection.expiresAt.toISOString(),
       account: {
         email: user.email ?? '',
@@ -366,6 +374,7 @@ export class AppConnectionsService implements OnModuleInit {
         connection.user as Types.ObjectId,
         connection._id,
         keyName,
+        appScopeOf(connection),
       )
     } catch (error) {
       // The insert may have been stored before the error. Revoke any key of
@@ -453,6 +462,7 @@ export class AppConnectionsService implements OnModuleInit {
       userId: connection.user as Types.ObjectId,
       vars: {
         keyName: emailKeyName(connection),
+        abilities: appScopeOf(connection) ? SHEETS_ABILITIES : APP_ABILITIES,
         connectedAt: `${dateTimeFormat.format(now)} UTC`,
         apiKeysUrl: `${base}/dashboard`,
         changePasswordUrl: `${base}/dashboard/account/change-password`,

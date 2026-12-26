@@ -1011,9 +1011,23 @@ describe('AuthService', () => {
         hashedApiKeySha256: createHash('sha256').update(key.apiKey).digest('hex'),
       })
       expect(doc).not.toHaveProperty('linkedDevice')
+      expect(doc).not.toHaveProperty('appScope')
       expect(doc.apiKey).toBe(`${key.apiKey.slice(0, 17)}${'*'.repeat(18)}`)
       expect(JSON.stringify(doc)).not.toContain(key.apiKey)
       expect(usersService.markMilestone).not.toHaveBeenCalled()
+    })
+
+    it('stores the scope of a key that has one', async () => {
+      const { service, apiKeyModel } = build()
+      apiKeyModel.create = jest.fn(async (doc: any) => ({ ...doc, _id: new mongoose.Types.ObjectId() }))
+      const id = new mongoose.Types.ObjectId()
+
+      await service.createAppConnectionKey(id, id, 'Google Sheets', 'sheets')
+
+      expect(apiKeyModel.create.mock.calls[0][0]).toMatchObject({
+        source: 'app-connection',
+        appScope: 'sheets',
+      })
     })
   })
 

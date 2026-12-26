@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { APP_SCOPES } from '../auth/schemas/api-key.schema'
 import { APP_CONNECTION_KINDS } from './schemas/app-connection.schema'
 
 const KIND_TEXT =
@@ -117,6 +118,16 @@ export class AppConnectionCreatedDTO {
     example: '2026-12-07T12:30:00.000Z',
   })
   expiresAt: string
+
+  @ApiProperty({
+    type: String,
+    enum: APP_SCOPES,
+    nullable: true,
+    description:
+      'sheets when the key of this request will be limited to what textbee for Google Sheets needs. Null for every other app.',
+    example: null,
+  })
+  appScope: string | null
 }
 
 export class AppConnectionAccountDTO {
@@ -205,6 +216,16 @@ export class AppConnectionViewDTO {
 
   @ApiProperty({
     type: String,
+    enum: APP_SCOPES,
+    nullable: true,
+    description:
+      'What the key of this app may do, when it differs from other apps. sheets: textbee for Google Sheets. Its key works only for bulk sends, messages, devices, templates and plan usage. Null for every other app.',
+    example: null,
+  })
+  appScope: string | null
+
+  @ApiProperty({
+    type: String,
     format: 'date-time',
     description: 'When the request ends.',
     example: '2026-12-07T12:30:00.000Z',
@@ -290,7 +311,7 @@ export class AppConnectionCollectedDTO {
   @ApiPropertyOptional({
     type: String,
     description:
-      'Only when approved. The new key, shown this one time. It works only for sending SMS, reading messages and conversations, seeing, pausing and cancelling bulk sends, listing devices, account totals, templates, plan usage and webhooks.',
+      'Only when approved. The new key, shown this one time. It works only for sending SMS, reading messages and conversations, seeing, pausing and cancelling bulk sends, listing devices, account totals, templates, plan usage and webhooks. The key of textbee for Google Sheets works only for bulk sends, messages, devices, templates and plan usage.',
     example: 'txb_4fKq9ZxT2mPa7LsW1nVb8CyR3dHe6JuQ',
   })
   apiKey?: string

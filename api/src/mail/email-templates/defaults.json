@@ -129,13 +129,14 @@
       "variables": {
         "firstName": "Sam",
         "keyName": "Claude",
+        "abilities": "It can send SMS, read messages and conversations, see your devices, account totals and plan usage, see, pause and cancel bulk sends, and manage message templates and webhooks.",
         "connectedAt": "7 Dec 2026, 12:10 UTC",
         "apiKeysUrl": "https://app.textbee.dev/dashboard",
         "changePasswordUrl": "https://app.textbee.dev/dashboard/account/change-password"
       },
       "subject": "An app was connected to your textbee account",
       "preheader": "{{keyName}} can now send SMS from your account.",
-      "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. It can send SMS, read messages and conversations, see your devices, account totals and plan usage, see, pause and cancel bulk sends, and manage message templates and webhooks.\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
+      "body": "# An app was connected\n\nHi {{firstName}},\n\nAn app was connected to your textbee account. {{abilities}}\n\nApp: {{keyName}}\n\nWhen: {{connectedAt}}\n\nIf this was you, you can ignore this email. If this was not you, open API Keys in your dashboard ({{apiKeysUrl}}), find the app under Connected apps and choose Disconnect. Then change your password: {{changePasswordUrl}}."
     },
     {
       "key": "T6",

@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger'
+import { APP_SCOPES } from './schemas/api-key.schema'
 
 export class AttributionTouchDTO {
   @ApiProperty({
@@ -714,6 +715,15 @@ export class ApiKeyDTO {
       'The app a connected app key was made for. null when the record of the connection is gone. Absent on other keys.',
   })
   app?: ConnectedAppDTO | null
+
+  @ApiProperty({
+    type: String,
+    enum: APP_SCOPES,
+    required: false,
+    description:
+      'sheets on the key of textbee for Google Sheets, which works only for bulk sends, messages, devices, templates and plan usage. Absent on other keys.',
+  })
+  appScope?: string
 
   @ApiProperty({ type: Date, description: 'When the key was created.' })
   createdAt: Date

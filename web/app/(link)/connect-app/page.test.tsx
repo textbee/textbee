@@ -54,12 +54,15 @@ describe('connect page on the server', () => {
     expect((await renderPage({ id: ID })).props.selfHostedUrl).toBe(href)
   })
 
-  it('shows a signed-out Zapier user no self-hosted link and keeps the ref', async () => {
+  it.each([
+    ['Zapier', 'connect-zapier'],
+    ['Google Sheets', 'connect-google-sheets'],
+  ])('shows a signed-out %s user no self-hosted link and keeps the ref', async (_app, ref) => {
     vi.stubEnv('SELF_HOSTED_CONNECT_URL', 'https://mcp.example.com/oauth/self-hosted')
     getServerSession.mockResolvedValue(null)
-    const zapier = await renderPage({ id: ID, ref: 'connect-zapier' })
-    expect(zapier.props.other).toBeUndefined()
-    expect(zapier.props.returnTo).toBe(`/connect-app?id=${ID}&ref=connect-zapier`)
+    const page = await renderPage({ id: ID, ref })
+    expect(page.props.other).toBeUndefined()
+    expect(page.props.returnTo).toBe(`/connect-app?id=${ID}&ref=${ref}`)
 
     const claude = await renderPage({ id: ID, ref: 'connect-claude' })
     expect(claude.props.other).toBeDefined()
