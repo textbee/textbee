@@ -1,6 +1,8 @@
 package com.vernu.sms.services
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PollAlarmTest {
@@ -32,6 +34,18 @@ class PollAlarmTest {
         assertEquals(PollAlarm.IDLE_INTERVAL_MS, PollAlarm.delayMs(60, 30, 0, idle = true, batteryUnrestricted = false))
         assertEquals(61_000L, PollAlarm.delayMs(60, 30, 0, idle = true, batteryUnrestricted = true))
         assertEquals(901_000L, PollAlarm.delayMs(900, 30, 0, idle = true, batteryUnrestricted = false))
+    }
+
+    @Test
+    fun anAlarmForASleepingPhoneGivesWayToAFasterOne() {
+        val slow = PollAlarm.IDLE_INTERVAL_MS
+        assertTrue("limit turned off", PollAlarm.needsNew(100_000L, 2 * slow, slow, 61_000L))
+        assertFalse("still limited and asleep", PollAlarm.needsNew(100_000L, 2 * slow, slow, slow))
+        assertFalse("the slow one comes sooner", PollAlarm.needsNew(slow - 30_000L, 2 * slow, slow, 61_000L))
+        assertFalse("regular alarm on its way", PollAlarm.needsNew(10_000L, 122_000L, 61_000L, 61_000L))
+        assertFalse("just set", PollAlarm.needsNew(0L, 122_000L, 61_000L, 61_000L))
+        assertTrue("overdue", PollAlarm.needsNew(122_000L, 122_000L, 61_000L, 61_000L))
+        assertTrue("none", PollAlarm.needsNew(5_000L, 0L, 0L, 61_000L))
     }
 
     @Test

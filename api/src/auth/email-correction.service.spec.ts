@@ -520,18 +520,18 @@ describe('EmailCorrectionService correctEmail (POST /auth/correct-email)', () =>
     expect(ctx.emailHistoryModel.deleteOne).not.toHaveBeenCalled()
   })
 
-  it('answers 200 without a resend hint when the verification email limit is reached', async () => {
+  it('answers 200 with the wait when the next verification email must wait', async () => {
     const ctx = build()
     ctx.authService.sendVerificationLink.mockRejectedValue(
       new HttpException(
-        { error: 'Too many email verification requests. Please try again later.' },
+        { error: 'You can request another verification email in 3 hours.' },
         HttpStatus.TOO_MANY_REQUESTS,
       ),
     )
 
     await expect(ctx.service.correctEmail(session, body())).resolves.toEqual({
       message:
-        'Your email is now bob@gmail.com. You have reached the limit for verification emails. Try again tomorrow or contact support.',
+        'Your email is now bob@gmail.com. You can request another verification email in 3 hours.',
       email: 'bob@gmail.com',
       sent: false,
     })

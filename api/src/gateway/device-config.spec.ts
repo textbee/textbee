@@ -545,6 +545,31 @@ describe('device config', () => {
       dismissible: true,
     }
 
+    describe('for an app that a store updates', () => {
+      const store = { ...facts, updatedByStore: true }
+
+      it('sends no update notice, and keeps the set ones', () => {
+        expect(chooseNotices(store, settings, NOW)).toEqual([])
+        expect(chooseNotices(store, { ...settings, notice: set }, NOW)).toEqual([set])
+      })
+
+      it('sends the unsupported notice without a link', () => {
+        const { actionLabel, actionUrl, ...plain } = unsupported
+        expect(
+          chooseNotices(store, { ...settings, minSupportedVersionCode: 22 }, NOW),
+        ).toEqual([plain])
+      })
+
+      it('is decided by the caller of the config', () => {
+        const ids = (updatedByStore?: boolean) =>
+          deviceConfigFor(phone(BUCKET_1, 17, '2.7.0'), NOW, updatedByStore).notices.map(
+            (notice) => notice.id,
+          )
+        expect(ids()).toEqual(['update-18-2026-46'])
+        expect(ids(true)).toEqual([])
+      })
+    })
+
     it('lists the unsupported notice, then a set notice, and no update notice', () => {
       expect(
         chooseNotices(facts, { ...settings, minSupportedVersionCode: 22, notice: set }, NOW),

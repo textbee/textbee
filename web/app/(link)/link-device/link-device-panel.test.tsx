@@ -23,6 +23,8 @@ import {
 } from './shared'
 
 const signOutMock = vi.hoisted(() => vi.fn())
+const toast = vi.hoisted(() => vi.fn())
+vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast, toasts: [] }) }))
 vi.mock('next-auth/react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next-auth/react')>()
   return {
@@ -1118,6 +1120,31 @@ describe('link page with a code in the address', () => {
     expect(
       screen.getByRole('button', { name: 'Resend verification email' })
     ).toBeInTheDocument()
+  })
+
+  it('says how long to wait when the resend is refused', async () => {
+    mockApi({
+      lookup: () =>
+        HttpResponse.json({ data: lookupData({ emailVerified: false }) }),
+    })
+    server.use(
+      http.post(`${API_BASE_URL}/auth/send-email-verification-email`, () =>
+        HttpResponse.json(
+          { error: 'You can request another verification email in 3 minutes.' },
+          { status: 429 }
+        )
+      )
+    )
+    renderPanel('K7QX-2M9P')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Resend verification email' }))
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: 'You can request another verification email in 3 minutes.',
+        })
+      )
+    )
   })
 
   it('shows both places when the countries differ, and none when one is not known', async () => {

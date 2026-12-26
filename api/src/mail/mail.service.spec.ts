@@ -328,6 +328,14 @@ describe('MailService.sendTemplated', () => {
     process.env = env
   })
 
+  it('gives the bare address of the notifications sender', () => {
+    const { service } = setup()
+    expect(service.notificationsAddress()).toBe('notifications@textbee.dev')
+
+    process.env.MAIL_FROM_NOTIFICATIONS = 'Alerts <alerts@example.com>'
+    expect(service.notificationsAddress()).toBe('alerts@example.com')
+  })
+
   it('sends html and text from the notifications sender with the tag header', async () => {
     const { service, mailerService, sentEmailModel } = setup()
 

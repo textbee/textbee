@@ -1,4 +1,5 @@
 import { model } from 'mongoose'
+import * as pushSwitch from '../common/push-switch'
 import { setPlatformValues } from './app-settings'
 import {
   PUSH_TOKEN_ERROR_MAX,
@@ -6,6 +7,7 @@ import {
   heartbeatDropsToken,
   pushInfoReport,
   pushUnavailableSince,
+  registrationDropsToken,
   reportsNoPush,
 } from './delivery-mode'
 import { deviceConfigFor, fleetDeviceConfig } from './device-config'
@@ -119,6 +121,70 @@ describe('deliveryMode', () => {
     })
   })
 
+  describe('on a server without push', () => {
+    beforeEach(() => {
+      jest.spyOn(pushSwitch, 'pushIsOff').mockReturnValue(true)
+    })
+    afterEach(() => {
+      jest.restoreAllMocks()
+      setPlatformValues({})
+    })
+
+    it.each([
+      ['a token and claiming', { ...capable, fcmToken: 't' }, 'poll'],
+      [
+        'a token and an app that never reported a push problem',
+        { ...capable, fcmToken: 't', pushInfo: undefined },
+        'poll',
+      ],
+      ['no token and claiming', capable, 'poll'],
+      ['a token and an app that cannot ask', { fcmToken: 't' }, 'none'],
+      [
+        'a token and a build without send memory',
+        { ...capable, fcmToken: 't', appVersionCode: 18 },
+        'none',
+      ],
+      [
+        'a token and a release that has not said yet that it can ask',
+        { fcmToken: 't', appVersionCode: 22 },
+        'poll',
+      ],
+      [
+        'a token and an older build that has not said it',
+        { fcmToken: 't', appVersionCode: 21 },
+        'none',
+      ],
+      [
+        'a token and a release that says it cannot ask',
+        { fcmToken: 't', appVersionCode: 22, pullInfo: { pullCapable: false } },
+        'none',
+      ],
+      ['no token and a release that has not said it', { appVersionCode: 22 }, 'none'],
+      ['nothing known', {}, 'none'],
+      ['no device', null, 'none'],
+    ])('with %s is %s', (_name, device: any, mode) => {
+      expect(deliveryMode(device)).toBe(mode)
+    })
+
+    it('tells a device with a token to ask', () => {
+      expect(deviceConfigFor({ ...capable, fcmToken: 't' })).toMatchObject({
+        deliveryMode: 'poll',
+        pullEnabled: true,
+        pollIntervalSeconds: 60,
+      })
+    })
+
+    it('cannot reach a device that does not ask, with any switch', () => {
+      const old = { appVersionCode: 20, fcmToken: 't', lastHeartbeat: new Date() }
+      setPlatformValues({ recoveryPollEnabled: true })
+      process.env.RECOVERABLE_PUSH_FAILURES_ENABLED = 'true'
+      expect(deviceIsUnreachable(old)).toBe(true)
+      delete process.env.RECOVERABLE_PUSH_FAILURES_ENABLED
+      expect(deviceIsUnreachable(old)).toBe(true)
+      expect(deviceIsUnreachable({ ...capable, fcmToken: 't' })).toBe(false)
+    })
+  })
+
   it('is none for no device', () => {
     expect(deliveryMode(null)).toBe('none')
   })
@@ -206,6 +272,21 @@ describe('push reports', () => {
       ).toBe(false)
     },
   )
+
+  it('a build without push drops the token without a status', () => {
+    const report = {
+      pushUnavailable: true,
+      pushTokenError: 'PUSH_NOT_IN_BUILD',
+    }
+    const device = { pushInstallId: 'a' }
+    expect(heartbeatDropsToken(report, device, 'a')).toBe(true)
+    expect(registrationDropsToken(report, device, 'a')).toBe(true)
+    // Another install knows nothing about the push of the one that holds the token
+    expect(heartbeatDropsToken(report, device, 'b')).toBe(false)
+    const other = { ...report, pushTokenError: 'SERVICE_NOT_AVAILABLE' }
+    expect(heartbeatDropsToken(other, device, 'a')).toBe(false)
+    expect(registrationDropsToken(other, device, 'a')).toBe(false)
+  })
 
   it('stores checked and bounded facts', () => {
     expect(

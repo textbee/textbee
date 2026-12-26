@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import LoginWithGoogle from './login-with-google'
@@ -17,6 +17,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push }),
   useSearchParams: () => new URLSearchParams(search.value),
 }))
+const google = vi.hoisted(() => ({ credential: 'token' }))
 const loadPage = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/device-link', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/device-link')>()),
@@ -28,9 +29,21 @@ vi.mock('@react-oauth/google', () => ({
   GoogleOAuthProvider: ({ children }: { children: React.ReactNode }) => children,
   GoogleLogin: ({
     onSuccess,
+    useOneTap,
+    login_hint,
   }: {
     onSuccess: (response: { credential: string }) => void
-  }) => <button onClick={() => onSuccess({ credential: 'token' })}>Google</button>,
+    useOneTap: boolean
+    login_hint?: string
+  }) => (
+    <button
+      data-one-tap={useOneTap}
+      data-hint={login_hint}
+      onClick={() => onSuccess({ credential: google.credential })}
+    >
+      Google
+    </button>
+  ),
 }))
 
 describe('LoginWithGoogle last used', () => {
@@ -176,5 +189,40 @@ describe('LoginWithGoogle after sign-in', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Google' }))
     await waitFor(() => expect(push).toHaveBeenCalledWith('/dashboard'))
     expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  describe('for an account that is signed in', () => {
+    const tokenFor = (email: string) =>
+      `h.${btoa(JSON.stringify({ email })).replace(/=+$/, '')}.s`
+    afterEach(() => {
+      google.credential = 'token'
+    })
+
+    it('signs in with the same email and loads the page again', async () => {
+      google.credential = tokenFor('bob@gmail.com')
+      signIn.mockResolvedValue({ error: null, ok: true })
+      render(<LoginWithGoogle accountEmail='bob@gmail.com' />)
+
+      const button = await screen.findByRole('button', { name: 'Google' })
+      expect(button).toHaveAttribute('data-one-tap', 'false')
+      expect(button).toHaveAttribute('data-hint', 'bob@gmail.com')
+      await userEvent.click(button)
+      await waitFor(() => expect(loadPage).toHaveBeenCalledWith('/dashboard'))
+      expect(push).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [tokenFor('ada@gmail.com'), /uses ada@gmail\.com.*uses bob@gmail\.com/],
+      ['token', /Could not read the email/],
+    ])('refuses another Google account (%s)', async (credential, text) => {
+      google.credential = credential
+      render(<LoginWithGoogle accountEmail='bob@gmail.com' />)
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Google' }))
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ description: expect.stringMatching(text) })
+      )
+      expect(signIn).not.toHaveBeenCalled()
+    })
   })
 })

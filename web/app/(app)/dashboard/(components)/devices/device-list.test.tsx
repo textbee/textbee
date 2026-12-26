@@ -156,61 +156,63 @@ describe('DeviceList presence', () => {
   })
 })
 
-describe('DeviceList push label', () => {
-  const open = async (over: Partial<Device>) => {
+describe('DeviceList sending label', () => {
+  const open = async (over: Partial<Device>, name = 'Slower sending') => {
     devices = [device({ lastHeartbeat: ago(5), appVersionCode: 27, ...over })]
     render(<DeviceList />)
-    fireEvent.click(within(row(/Pixel 8/)).getByRole('button', { name: 'No push' }))
+    fireEvent.click(within(row(/Pixel 8/)).getByRole('button', { name }))
   }
   const label = (over: Partial<Device>) => {
     devices = [device({ lastHeartbeat: ago(5), appVersionCode: 27, ...over })]
     render(<DeviceList />)
-    return within(row(/Pixel 8/)).queryByRole('button', { name: 'No push' })
+    return within(row(/Pixel 8/)).queryByRole('button', {
+      name: /Slower sending|Cannot send/,
+    })
   }
 
-  it('says how a device without push gets its messages', async () => {
+  it('says how long a device without push can take to send', async () => {
     await open({ deliveryMode: 'poll', appStateInfo: { stickyNotificationEnabled: true } })
     expect(
-      await screen.findByText(
-        'This device checks for messages often, about every minute by default. Sending can take a little longer.'
-      )
+      await screen.findByText('Messages from this device can take a few minutes to send.')
     ).toBeInTheDocument()
   })
 
   it.each([
-    [60, 'about every minute.'],
-    [90, 'about every 90 seconds.'],
-    [300, 'about every 5 minutes.'],
-  ])('names the interval in force: %s seconds', async (pollIntervalSeconds, text) => {
+    [60, 'a few minutes'],
+    [300, 'a few minutes'],
+    [900, '15 minutes or more'],
+  ])('follows the interval in force: %s seconds', async (pollIntervalSeconds, text) => {
     await open({ deliveryMode: 'poll', pollIntervalSeconds })
-    expect(await screen.findByText(new RegExp(`checks for messages ${text}`))).toBeInTheDocument()
+    expect(
+      await screen.findByText(`Messages from this device can take ${text} to send.`)
+    ).toBeInTheDocument()
   })
 
   it.each([
     [
       'the notification is off',
       { appStateInfo: { stickyNotificationEnabled: false } },
-      'This device checks for messages about every 30 minutes. To send faster, keep the textbee notification on.',
+      'Messages from this device can take 30 minutes or more to send. To send faster, turn on the textbee notification in the app.',
     ],
     [
       'a faster build is published',
       { appVersionCode: 26, latestAppVersionCode: 27 },
-      'This device checks for messages about every 30 minutes. To send faster, update the textbee app and keep its notification on.',
+      'Messages from this device can take 30 minutes or more to send. To send faster, update the textbee app and keep its notification on.',
     ],
     [
       'no faster build is published yet',
       { appVersionCode: 26, latestAppVersionCode: 26 },
-      'This device checks for messages about every 30 minutes. Sending can take longer.',
+      'Messages from this device can take 30 minutes or more to send.',
     ],
     [
       'the server sets another interval',
       { appVersionCode: 26, periodicJobMinutes: 60 },
-      'This device checks for messages about every 60 minutes. Sending can take longer.',
+      'Messages from this device can take 60 minutes or more to send.',
     ],
     [
       'the device is offline',
       { lastHeartbeat: ago(300) },
-      'This device has no push. It gets waiting messages when it is online again.',
+      'This device is offline. It sends waiting messages when it is online again.',
     ],
   ])('has its own text when %s', async (_name, over, text) => {
     await open({ deliveryMode: 'poll', ...over })
@@ -218,7 +220,7 @@ describe('DeviceList push label', () => {
   })
 
   it('says what to do when no message can reach the device', async () => {
-    await open({ deliveryMode: 'none' })
+    await open({ deliveryMode: 'none' }, 'Cannot send')
     expect(
       await screen.findByText(/If that does not help, contact support\.$/)
     ).toBeInTheDocument()

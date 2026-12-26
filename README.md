@@ -109,7 +109,7 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 
 ## Quick start
 
-You need an Android phone (Android 7.0 or newer) with Google Play services and a SIM card. The app is an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
+You need an Android phone (Android 7.0 or newer) and a SIM card. Phones without Google services work too, from app version 2.12.0. The app is an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
 
 1. Create an account at [textbee.dev](https://textbee.dev?ref=gh-readme).
 2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
@@ -489,7 +489,7 @@ The complete guide, with every environment variable explained, is at [textbee.de
 
 - A server with Docker, or with Node.js 24.15 or newer, `pnpm`, `pm2`, MongoDB, and Redis
 - A domain with HTTPS. The phone and your code reach the API over the internet
-- A [Firebase](https://firebase.google.com) project with Cloud Messaging enabled: a service account key for the API and a `google-services.json` for the Android app
+- A [Firebase](https://firebase.google.com) project with Cloud Messaging enabled: a `google-services.json` to build the Android app, and a service account key for the API. The key is optional. Without it, each device asks the API for its messages and needs app version 2.12.0 or newer. The `direct` build from the steps below asks about every minute while its Sticky Notification is on. Without Sticky Notification, a device asks about every 30 minutes
 - An SMTP account for verification emails and notices
 - Android Studio or the Android SDK to build the app
 
@@ -514,7 +514,7 @@ Fill in the three `.env` files. The ones that matter first:
 | `api/.env` | `APP_PUBLIC_URL` | The public URL of your dashboard. Used in emails and redirects. `FRONTEND_URL` is the older name and still works when `APP_PUBLIC_URL` is unset |
 | `api/.env` | `API_PUBLIC_URL` | The public URL of your API. Used in email links, and to spot webhooks that point back at your API. Set it whenever `EMAIL_LINK_SECRET` is set, or unsubscribe links point to the hosted API |
 | `api/.env` | `EMAIL_LINK_SECRET` | A long random string that signs unsubscribe and checkout links in emails |
-| `api/.env` | `FIREBASE_*` | Fields from your Firebase service account JSON |
+| `api/.env` | `FIREBASE_*` | Fields from your Firebase service account JSON. Leave all of them empty to run without push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Your SMTP server |
 | `api/.env` | `USE_SMS_QUEUE` | `true` to run sends through the Redis queue. Scheduled messages need it |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | Your API URL with `/api/v1` |
@@ -610,7 +610,7 @@ textbee has three parts: the API, the Android app, and the web dashboard. Your c
 How a message flows:
 
 1. **Your app sends a request** to the REST API, through the JavaScript or Python SDK, or from an AI agent over MCP. The API checks the API key and plan limits, stores the message as `pending`, and picks the device.
-2. **The API queues the send and pushes it to the phone** with Firebase Cloud Messaging. The queue runs on Redis and Bull. Bulk and scheduled sends wait there and are released in paced waves.
+2. **The API queues the send and pushes it to the phone** with Firebase Cloud Messaging. The queue runs on Redis and Bull. Bulk and scheduled sends wait there and are released in paced waves. A phone without Google push asks the API for its messages, about every minute.
 3. **The Android app sends the SMS** over the carrier network from the SIM you chose and reports back each state change: `dispatched`, `sent`, `delivered`, or `failed`.
 4. **Incoming SMS go the other way.** The phone receives a message, the app uploads it to the API, and it appears in your message history.
 5. **Webhooks notify your server.** The API forwards received SMS and SMS status updates to your webhook endpoint. Every delivery is signed with HMAC-SHA256 so you can verify it came from textbee.
