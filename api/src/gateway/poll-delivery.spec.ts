@@ -1653,4 +1653,90 @@ describe('devices without push', () => {
       expect(device.pullInfo).not.toHaveProperty('pullCapable')
     })
   })
+
+  describe('the website link in the notices of one device with two apps', () => {
+    const PLAY = 'com.android.vending'
+    const FILE = 'com.google.android.packageinstaller'
+    const website = { installId: INSTALL, appPackage: 'com.vernu.sms' }
+    const store = { installId: 'install-b', appPackage: 'com.example.both' }
+    const version = { appVersionCode: 27, appVersionName: '2.12.0' }
+    const beat = (phone: Row, installerPackage?: string) =>
+      gateway.heartbeat(
+        String(device._id),
+        { ...version, installId: phone.installId, pullCapable: true, installerPackage } as any,
+        undefined,
+        phone,
+      )
+    const claimAs = (phone: Row) => {
+      delete device.lastClaimAt
+      return gateway.claimMessages(
+        String(device._id),
+        { installId: phone.installId } as any,
+        phone,
+      )
+    }
+    const links = ({ config }: { config?: any }) =>
+      config.notices.filter((notice: Row) => notice.actionUrl).length
+    const entry = (appPackage: string, installerPackage: string, hoursAgo: number) => ({
+      versionCode: 27,
+      versionName: '2.12.0',
+      installSource: installerPackage === PLAY ? 'play_store' : 'apk',
+      installerPackage,
+      appPackage,
+      firstSeenAt: new Date(Date.now() - hoursAgo * HOUR),
+      seeded: false,
+    })
+
+    beforeEach(() => {
+      process.env.LATEST_APP_VERSION_CODE = '28'
+      process.env.STORE_AND_WEBSITE_PACKAGES = 'com.example.both'
+      Object.assign(device, {
+        appVersionName: '2.12.0',
+        appVersionKey: `27|2.12.0|${FILE}`,
+        appPackage: website.appPackage,
+        installerPackage: FILE,
+        appVersionHistory: [entry(website.appPackage, FILE, 48)],
+      })
+    })
+
+    it.each(['0', '28'])(
+      'goes to the website app and not to a store app that does not own the device, minimum %s',
+      async (minimum) => {
+        process.env.MIN_SUPPORTED_APP_VERSION_CODE = minimum
+        const refused = await beat(store, PLAY)
+        expect(refused.config.notices[0]).toEqual(REFUSED_NOTICE)
+        expect(links(refused)).toBe(0)
+        expect(links(await claimAs(store))).toBe(0)
+        expect(device.appPackage).toBe(website.appPackage)
+        expect(links(await beat(website, FILE))).toBe(1)
+        expect(links(await claimAs(website))).toBe(1)
+      },
+    )
+
+    // A claim reports no installer, and the stored one can be out of date
+    it('goes to a copy from a file with its heartbeat, and to no copy with a claim', async () => {
+      Object.assign(device, {
+        ownerInstallId: store.installId,
+        appPackage: store.appPackage,
+        appVersionHistory: [
+          entry(store.appPackage, FILE, 2),
+          entry(store.appPackage, FILE, 1),
+        ],
+      })
+      expect(links(await beat(store, FILE))).toBe(1)
+      expect(links(await claimAs(store))).toBe(0)
+      expect(links(await beat(store, PLAY))).toBe(0)
+      expect(links(await beat(store))).toBe(0)
+    })
+
+    it.each([
+      ['STORE_ONLY_PACKAGES', FILE],
+      ['STORE_AND_WEBSITE_PACKAGES', PLAY],
+    ])('does not go to a listed original app that names no package, %s', async (list, installer) => {
+      process.env[list] = website.appPackage
+      const unnamed = { installId: INSTALL }
+      expect(links(await beat(unnamed, installer))).toBe(0)
+      expect(links(await claimAs(unnamed))).toBe(0)
+    })
+  })
 })

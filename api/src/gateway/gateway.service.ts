@@ -53,7 +53,7 @@ import { SmsQueueService, jobsKeptAfter } from './queue/sms-queue.service'
 import { PartiallySentError } from './partially-sent.error'
 import { escapeRegExp } from '../common/escape-regexp'
 import { normalizeOsFields } from './os-version'
-import { InstallSource, installSourceFor } from './install-source'
+import { InstallSource, installSourceFor, updatedByStore } from './install-source'
 import { assertValidRecipients } from './recipients'
 import { encodeCursor } from './cursor'
 import {
@@ -290,6 +290,7 @@ const PUSH_OWNER_FIELDS = [
 
 // The heartbeat fields that say which build the device runs
 const APP_VERSION_FIELDS = [
+  'appPackage',
   'appVersionCode',
   'appVersionName',
   'appVersionInfo.versionCode',
@@ -3547,7 +3548,11 @@ export class GatewayService {
       )
     }
     const claimId = cleanClaimId(input?.claimId)
-    const config = deviceConfigFor(device)
+    const config = deviceConfigFor(
+      device,
+      new Date(),
+      updatedByStore(phone.appPackage, undefined),
+    )
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     // The last claim got no reply, so the app asks for the same messages again
     const repeats = !!claimId && claimId === device.lastClaimId
@@ -4357,7 +4362,14 @@ export class GatewayService {
 
     // Fetch updated device to get current name
     const updatedDevice = await this.deviceModel.findById(deviceId)
-    const ownConfig = deviceConfigFor(updatedDevice, now)
+    const ownConfig = deviceConfigFor(
+      updatedDevice,
+      now,
+      updatedByStore(
+        phone.appPackage,
+        cleanAppInstallReport(input, now).installerPackage,
+      ),
+    )
     // Without push only the owner is told to ask often, and what waits for it
     const owns = ownsClaims(device, installId)
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'

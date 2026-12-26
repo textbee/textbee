@@ -17,6 +17,37 @@ const OTHER_STORES = new Set([
   'com.aurora.store',
 ])
 
+// The package of entries and app builds that name none
+export const ORIGINAL_APP_PACKAGE = 'com.vernu.sms'
+
+// Android's own installer, which opens a downloaded file. Phone makers ship it
+// under their own prefix. An empty or unknown name proves nothing.
+const FILE_INSTALLER = /(^|\.)packageinstaller$/
+
+function envPackages(key: string): string[] {
+  return (process.env[key] ?? '')
+    .replace(/["']/g, '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
+}
+
+// Whether a store updates the app that makes a call. Such an app never gets a
+// link to the website download, see STORE_ONLY_PACKAGES in .env.example. For a
+// package that the website offers too, only a call that reports an install from
+// a file gets the link, so a claim, which reports no installer, never does.
+export function updatedByStore(
+  appPackage: string | null | undefined,
+  installerPackage: string | null | undefined,
+): boolean {
+  const name = appPackage || ORIGINAL_APP_PACKAGE
+  if (envPackages('STORE_ONLY_PACKAGES').includes(name)) return true
+  return (
+    envPackages('STORE_AND_WEBSITE_PACKAGES').includes(name) &&
+    !FILE_INSTALLER.test(installerPackage ?? '')
+  )
+}
+
 // undefined means the build does not report an installer; any other unlisted name is an APK install
 export function installSourceFor(installerPackage: string | undefined): InstallSource {
   if (installerPackage === undefined) return 'unknown'
