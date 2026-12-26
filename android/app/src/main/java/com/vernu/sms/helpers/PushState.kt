@@ -98,6 +98,7 @@ object PushState {
         if (config.deliveryMode == "push") {
             SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_LATE_BANNER_CLOSED_KEY)
         }
+        OpenAppChecks.changed()
         if (!KeepAlive.AVAILABLE) return
         val prefs = SharedPreferenceHelper.preferences(context)
         val change = stickyChange(
@@ -133,6 +134,9 @@ object PushState {
     }
 
     /** The user moved the sticky notification switch, so the app never moves it again. */
-    fun stickyTouched(context: Context) =
+    fun stickyTouched(context: Context) {
         SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY)
+        // Runs after the caller stored the new switch
+        OpenAppChecks.changed()
+    }
 }
