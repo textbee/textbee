@@ -1,7 +1,7 @@
 // App version history of a device: each app version it ran and how that version was installed.
 
 import { deviceFacts } from './device-config'
-import { InstallSource, installSourceFor } from './install-source'
+import { InstallSource, ORIGINAL_APP_PACKAGE, installSourceFor } from './install-source'
 
 export const MAX_APP_VERSION_HISTORY = 100
 export const APP_VERSION_FLAP_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -16,9 +16,6 @@ const PACKAGE_NAME_PATTERN = /^(?:[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)?$/
 const MAX_VERSION_NAME_LENGTH = 255
 const MIN_UPDATE_TIME_MS = Date.UTC(2008, 0, 1)
 const MAX_UPDATE_TIME_DRIFT_MS = 24 * 60 * 60 * 1000
-
-// The package of entries and app builds that name none
-const ORIGINAL_APP_PACKAGE = 'com.vernu.sms'
 
 // The newest entries a device load needs for the rules below
 export const APP_VERSION_HISTORY_PROJECTION = {

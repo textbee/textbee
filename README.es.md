@@ -491,7 +491,7 @@ La guía completa, con cada variable de entorno explicada, está en [textbee.dev
 
 - Un servidor con Docker, o con Node.js 24.15 o superior, `pnpm`, `pm2`, MongoDB y Redis
 - Un dominio con HTTPS. El teléfono y tu código acceden a la API por internet
-- Un proyecto de [Firebase](https://firebase.google.com) con Cloud Messaging habilitado: una clave de cuenta de servicio para la API y un `google-services.json` para la app de Android
+- Un proyecto de [Firebase](https://firebase.google.com) con Cloud Messaging habilitado: un `google-services.json` para compilar la app de Android y una clave de cuenta de servicio para la API. La clave es opcional. Sin ella, cada dispositivo pide sus mensajes a la API y necesita la versión 2.12.0 o posterior de la app. La versión `direct` de los pasos de abajo los pide más o menos cada minuto mientras su Sticky Notification esté activada. Sin Sticky Notification, un dispositivo los pide más o menos cada 30 minutos
 - Una cuenta SMTP para los correos de verificación y los avisos
 - Android Studio o el SDK de Android para compilar la app
 
@@ -516,7 +516,7 @@ Completa los tres archivos `.env`. Las variables que debes completar primero:
 | `api/.env` | `APP_PUBLIC_URL` | La URL pública de tu panel. Se usa en correos y redirecciones. `FRONTEND_URL` es el nombre anterior y sigue funcionando cuando `APP_PUBLIC_URL` no está definida |
 | `api/.env` | `API_PUBLIC_URL` | La URL pública de tu API. Se usa en los enlaces de los correos y para detectar webhooks que apuntan de vuelta a tu API. Defínela siempre que definas `EMAIL_LINK_SECRET`, o los enlaces de baja apuntarán a la API alojada |
 | `api/.env` | `EMAIL_LINK_SECRET` | Una cadena aleatoria larga que firma los enlaces de baja y de pago de los correos |
-| `api/.env` | `FIREBASE_*` | Campos del JSON de tu cuenta de servicio de Firebase |
+| `api/.env` | `FIREBASE_*` | Campos del JSON de tu cuenta de servicio de Firebase. Déjalos todos vacíos para funcionar sin push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Tu servidor SMTP |
 | `api/.env` | `USE_SMS_QUEUE` | `true` para hacer los envíos a través de la cola de Redis. Los mensajes programados la necesitan |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | La URL de tu API con `/api/v1` |

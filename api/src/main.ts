@@ -9,7 +9,16 @@ import * as express from 'express'
 import { NestExpressApplication } from '@nestjs/platform-express'
 import { applyApiConventions, buildSwaggerConfig } from './openapi/swagger-config'
 import { IDEMPOTENT_REPLAYED_HEADER } from './gateway/idempotency.interceptor'
-import { runStartupChecks, trustProxyHops } from './common/startup-checks'
+import {
+  firebaseIsBlank,
+  runStartupChecks,
+  trustProxyHops,
+} from './common/startup-checks'
+import {
+  PUSH_OFF_WARNING,
+  pushIsOff,
+  turnPushOff,
+} from './common/push-switch'
 
 // Ensure crypto is available globally for @nestjs/schedule
 if (typeof globalThis.crypto === 'undefined') {
@@ -36,6 +45,12 @@ async function bootstrap() {
   if (errors.length > 0) {
     errors.forEach((error) => startupLogger.error(error))
     process.exit(1)
+  }
+
+  // Before the app exists, so no queue job or timer runs without the answer
+  if (firebaseIsBlank(process.env)) {
+    turnPushOff()
+    startupLogger.warn(PUSH_OFF_WARNING)
   }
 
   const app: NestExpressApplication = await NestFactory.create(AppModule)
@@ -69,22 +84,24 @@ async function bootstrap() {
     },
   })
 
-  const firebaseConfig = {
-    type: 'service_account',
-    projectId: process.env.FIREBASE_PROJECT_ID,
-    privateKeyId: process.env.FIREBASE_PRIVATE_KEY_ID,
-    privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-    clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-    clientId: process.env.FIREBASE_CLIENT_ID,
-    authUri: 'https://accounts.google.com/o/oauth2/auth',
-    tokenUri: 'https://oauth2.googleapis.com/token',
-    authProviderX509CertUrl: 'https://www.googleapis.com/oauth2/v1/certs',
-    clientC509CertUrl: process.env.FIREBASE_CLIENT_C509_CERT_URL,
-  }
+  if (!pushIsOff()) {
+    const firebaseConfig = {
+      type: 'service_account',
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      privateKeyId: process.env.FIREBASE_PRIVATE_KEY_ID,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      clientId: process.env.FIREBASE_CLIENT_ID,
+      authUri: 'https://accounts.google.com/o/oauth2/auth',
+      tokenUri: 'https://oauth2.googleapis.com/token',
+      authProviderX509CertUrl: 'https://www.googleapis.com/oauth2/v1/certs',
+      clientC509CertUrl: process.env.FIREBASE_CLIENT_C509_CERT_URL,
+    }
 
-  firebase.initializeApp({
-    credential: firebase.credential.cert(firebaseConfig),
-  })
+    firebase.initializeApp({
+      credential: firebase.credential.cert(firebaseConfig),
+    })
+  }
 
   app.use(
     '/api/v1/billing/webhook/polar',

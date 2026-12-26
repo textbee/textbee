@@ -491,7 +491,7 @@ O guia completo, com todas as variáveis de ambiente explicadas, está em [textb
 
 - Um servidor com Docker, ou com Node.js 24.15 ou superior, `pnpm`, `pm2`, MongoDB e Redis
 - Um domínio com HTTPS. O celular e seu código acessam a API pela internet
-- Um projeto [Firebase](https://firebase.google.com) com o Cloud Messaging ativado: uma chave de conta de serviço para a API e um `google-services.json` para o app Android
+- Um projeto [Firebase](https://firebase.google.com) com o Cloud Messaging ativado: um `google-services.json` para compilar o app Android e uma chave de conta de serviço para a API. A chave é opcional. Sem ela, cada dispositivo pede suas mensagens à API e precisa da versão 2.12.0 ou mais recente do app. A versão `direct` dos passos abaixo pede mais ou menos a cada minuto enquanto a Sticky Notification está ativada. Sem a Sticky Notification, um dispositivo pede mais ou menos a cada 30 minutos
 - Uma conta SMTP para e-mails de verificação e avisos
 - Android Studio ou o Android SDK para compilar o app
 
@@ -516,7 +516,7 @@ Preencha os três arquivos `.env`. As variáveis mais importantes para começar:
 | `api/.env` | `APP_PUBLIC_URL` | A URL pública do seu painel. Usada em e-mails e redirecionamentos. `FRONTEND_URL` é o nome antigo e ainda funciona quando `APP_PUBLIC_URL` não está definida |
 | `api/.env` | `API_PUBLIC_URL` | A URL pública da sua API. Usada em links de e-mail e para detectar webhooks que apontam de volta para sua API. Defina-a sempre que `EMAIL_LINK_SECRET` estiver definida, senão os links de cancelamento de inscrição apontam para a API hospedada |
 | `api/.env` | `EMAIL_LINK_SECRET` | Uma string aleatória longa que assina os links de cancelamento de inscrição e de checkout nos e-mails |
-| `api/.env` | `FIREBASE_*` | Campos do JSON da conta de serviço do Firebase |
+| `api/.env` | `FIREBASE_*` | Campos do JSON da conta de serviço do Firebase. Deixe todos vazios para funcionar sem push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Seu servidor SMTP |
 | `api/.env` | `USE_SMS_QUEUE` | `true` para que os envios passem pela fila do Redis. As mensagens agendadas precisam disso |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | A URL da sua API com `/api/v1` |
