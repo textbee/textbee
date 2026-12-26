@@ -43,6 +43,26 @@ object Diagnostics {
         FirebaseCrashlytics.getInstance().log(if (smsId == null) event else "$event [$smsId]")
     }
 
+    /** Reports an exception that did not stop the app. Can throw; TextbeeUtils.logException catches it. */
+    @JvmStatic
+    fun record(throwable: Throwable, message: String, customData: Map<String, Any?>?) {
+        val crashlytics = FirebaseCrashlytics.getInstance()
+        crashlytics.log(message)
+        customData?.forEach { (key, value) ->
+            when (value) {
+                null -> Unit
+                is String -> crashlytics.setCustomKey(key, value)
+                is Boolean -> crashlytics.setCustomKey(key, value)
+                is Int -> crashlytics.setCustomKey(key, value)
+                is Long -> crashlytics.setCustomKey(key, value)
+                is Float -> crashlytics.setCustomKey(key, value)
+                is Double -> crashlytics.setCustomKey(key, value)
+                else -> crashlytics.setCustomKey(key, value.toString())
+            }
+        }
+        crashlytics.recordException(throwable)
+    }
+
     // Screen views are the only analytics event the app logs
     @JvmStatic
     fun screen(context: Context, name: String) = safely {

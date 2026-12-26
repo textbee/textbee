@@ -69,14 +69,14 @@ class BootCompletedReceiver : BroadcastReceiver() {
     }
 
     private fun updateDeviceInfo(context: Context, deviceId: String, apiKey: String) {
-        PushToken.get(context).addOnCompleteListener { task ->
-            if (!task.isSuccessful) {
+        PushToken.get(context) { token ->
+            if (token == null) {
                 Log.e(TAG, "Failed to obtain FCM token after boot")
-                return@addOnCompleteListener
+                return@get
             }
 
             val input = RegisterDeviceInputDTO().apply {
-                fcmToken = task.result
+                fcmToken = token
                 appVersionCode = BuildConfig.VERSION_CODE
                 appVersionName = BuildConfig.VERSION_NAME
                 InstallSource.applyTo(this, context)

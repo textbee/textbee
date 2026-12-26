@@ -1,6 +1,7 @@
 package com.vernu.sms.helpers
 
 import android.content.Context
+import android.util.Log
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
@@ -17,13 +18,28 @@ import kotlin.coroutines.resumeWithException
 
 // The push token. Every call is safe on a phone without Google Play services: it fails the task.
 object PushToken {
+    private const val TAG = "PushToken"
+
     // Google Play services can hang; a setup screen must not wait for ever
     private const val REQUEST_LIMIT_MS = 30_000L
 
     private var resetting: Task<String>? = null
 
-    // The token for a registration; deletes the token of a disconnect first, so a dead token is never stored
-    fun get(context: Context): Task<String> {
+    /** The token for a registration, or null when there is none. [onDone] runs on the main thread. */
+    fun get(context: Context, onDone: (String?) -> Unit) {
+        fetch(context).addOnCompleteListener { task -> onDone(if (task.isSuccessful) task.result else null) }
+    }
+
+    /** Deletes the token after a disconnect. Until it succeeds, the next registration deletes it first. */
+    fun delete(context: Context) {
+        val app = context.applicationContext
+        FirebaseMessaging.getInstance().deleteToken()
+            .addOnSuccessListener { resetDone(app) }
+            .addOnFailureListener { Log.w(TAG, "Push token not deleted: ${it.message}") }
+    }
+
+    // Deletes the token of a disconnect first, so a dead token is never stored
+    private fun fetch(context: Context): Task<String> {
         val app = context.applicationContext
         return ask(app) { messaging ->
             if (!SharedPreferenceHelper.getSharedPreferenceBoolean(app, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY, false)) {
@@ -63,7 +79,7 @@ object PushToken {
         return try {
             val token = withTimeoutOrNull(REQUEST_LIMIT_MS) {
                 suspendCancellableCoroutine<String> { cont ->
-                    get(context)
+                    fetch(context)
                         .addOnSuccessListener { token -> if (cont.isActive) cont.resume(token) }
                         .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
                 }
@@ -93,6 +109,6 @@ object PushToken {
         null
     }
 
-    fun resetDone(context: Context) =
+    private fun resetDone(context: Context) =
         SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY)
 }
