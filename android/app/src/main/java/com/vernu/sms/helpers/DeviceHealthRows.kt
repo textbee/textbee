@@ -8,7 +8,7 @@ enum class HealthStatus { GREEN, AMBER, RED }
 
 enum class HealthAction {
     NONE, GRANT_SMS, GRANT_PHONE_STATE, GRANT_NOTIFICATIONS, OPEN_BATTERY_SETTINGS, TOGGLE_STICKY,
-    OPEN_APP_SETTINGS, SEND_HEARTBEAT, ADD_API_KEY
+    OPEN_APP_SETTINGS, OPEN_BRAND_BATTERY, SEND_HEARTBEAT, ADD_API_KEY
 }
 
 enum class AppPermission { SEND_SMS, RECEIVE_SMS, PHONE_STATE, NOTIFICATIONS }
@@ -128,9 +128,12 @@ object DeviceHealthRows {
         rows += sendDelayRow(i.sendDelaySeconds)
         rows += heartbeatRow(i.lastHeartbeatMs, i.nowMs, i.gatewayEnabled, i.periodMinutes)
 
-        oemTips(i.manufacturer)?.let { (brand, tips) ->
+        openTips(i)?.let { (brand, tips) ->
+            // The Xiaomi steps start on the app info screen, all others on the battery screen
+            val onAppInfo = brand == "Xiaomi"
             val row = HealthRow("oem", "Tips for $brand phones", tips, HealthStatus.GREEN,
-                HealthAction.OPEN_APP_SETTINGS, "Open app settings", countsAsIssue = false)
+                if (onAppInfo) HealthAction.OPEN_APP_SETTINGS else HealthAction.OPEN_BRAND_BATTERY,
+                if (onAppInfo) "Open app settings" else "Open battery settings", countsAsIssue = false)
             // The home screen sends the user here, so without push the tips come right after the delivery row
             rows.add(if (polls(i)) rows.indexOfFirst { it.id == "delivery" } + 1 else rows.size, row)
         }
@@ -209,7 +212,7 @@ object DeviceHealthRows {
             HealthAction.OPEN_BATTERY_SETTINGS -> DeliveryBanner(LATE_TITLE, listOf("Set battery usage to Unrestricted to avoid delays."),
                 HealthAction.OPEN_BATTERY_SETTINGS, "Open battery settings", closable = true)
             // The app cannot read the setting of the brand, so this shows until the user closes it
-            else -> oemTips(i.manufacturer)?.let {
+            else -> openTips(i)?.let {
                 DeliveryBanner("One more battery setting", listOf("This phone can still pause textbee."),
                     HealthAction.NONE, "See the steps", closable = true)
             }
@@ -434,6 +437,11 @@ object DeviceHealthRows {
         }
     }
 
+    // Samsung leaves an app with unrestricted battery usage out of the list that its steps name,
+    // so there is nothing left to do
+    private fun openTips(i: HealthInputs): Pair<String, String>? =
+        oemTips(i.manufacturer)?.takeUnless { (brand, _) -> brand == "Samsung" && i.ignoringBatteryOptimizations == true }
+
     // Steps from the support playbook, one entry per app killer we get tickets about
     fun oemTips(manufacturer: String): Pair<String, String>? {
         val m = manufacturer.lowercase()
@@ -443,7 +451,7 @@ object DeviceHealthRows {
             "huawei" in m || "honor" in m -> "Huawei" to
                 "Settings > Battery > App launch > textbee: turn off automatic management and allow Auto-launch, Secondary launch and Run in background."
             "samsung" in m -> "Samsung" to
-                "Settings > Battery and device care > Battery > Background usage limits: add textbee to Never sleeping apps, and make sure Put unused apps to sleep does not include it."
+                "Tap Background usage limits, then Never sleeping apps, and add textbee."
             "oppo" in m || "realme" in m -> "OPPO" to
                 "Settings > Battery > App battery management > textbee: allow background activity. Also enable Auto-launch under App management."
             "vivo" in m || "iqoo" in m -> "vivo" to

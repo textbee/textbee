@@ -1,5 +1,6 @@
 import { Types } from 'mongoose'
 import * as firebaseAdmin from 'firebase-admin'
+import * as pushSwitch from '../common/push-switch'
 import { NestedModel } from '../../test/nested-model'
 import { Row } from '../../test/in-memory-model'
 import { GatewayService } from './gateway.service'
@@ -300,6 +301,42 @@ describe('devices without push', () => {
       )
     })
 
+    it('reconnects a device whose own install stores a token after the read', async () => {
+      Object.assign(device, {
+        enabled: false,
+        turnedOffBy: 'dashboard-disconnect',
+        turnedOffAt: new Date(),
+        turnedOffInstallId: INSTALL,
+        pushInstallId: INSTALL,
+        ownerInstallId: INSTALL,
+      })
+      delete device.fcmTokenInvalidatedAt
+      const read = devices.findById
+      jest.spyOn(devices, 'findById').mockImplementationOnce((id) =>
+        read(id).then((row: Row) => {
+          device.fcmToken = 'newer'
+          return row
+        }),
+      )
+      await update({
+        ...noPush,
+        playServicesStatus: undefined,
+        pushTokenError: 'PUSH_NOT_IN_BUILD',
+      })
+      expect(device.enabled).toBe(true)
+      expect(device).not.toHaveProperty('turnedOffBy')
+      // As for any phone that cannot have push: its next heartbeat brings it again
+      await heartbeat({ fcmToken: 'newer' })
+      expect(device).toMatchObject({ fcmToken: 'newer', pushInstallId: INSTALL })
+    })
+
+    it('forgets no answer about claiming on a server with push', async () => {
+      device.pullInfo = { pullCapable: false }
+      device.appVersionCode = 18
+      await update({ appVersionCode: 27, fcmToken: 'new', installId: INSTALL })
+      expect(device.pullInfo.pullCapable).toBe(false)
+    })
+
     it('removes a token no install is known for', async () => {
       delete device.pushInstallId
       await update(noPush)
@@ -516,6 +553,20 @@ describe('devices without push', () => {
         expect(reply.config).not.toHaveProperty('pollIntervalSeconds')
       },
     )
+
+    it('polls at the first report of a build without push that replaced one with push', async () => {
+      const reply = await heartbeat({
+        pushUnavailable: true,
+        pushTokenError: 'PUSH_NOT_IN_BUILD',
+      })
+      expect(device).not.toHaveProperty('fcmToken')
+      expect(device.ownerInstallId).toBe(INSTALL)
+      expect(reply.config).toMatchObject({
+        deliveryMode: 'poll',
+        pullEnabled: true,
+        pollIntervalSeconds: 60,
+      })
+    })
 
     it('goes back to push with a token, and ends the stored problem', async () => {
       await heartbeat({
@@ -1539,6 +1590,396 @@ describe('devices without push', () => {
     })
   })
 
+  // The mode of a device that has a push token, on a server without Firebase
+  describe('on a server without push', () => {
+    const recipients = ['+15555550123']
+    const send = () =>
+      gateway.sendSMS(String(device._id), { message: 'a', recipients } as any)
+    const sendBulk = () =>
+      gateway.sendBulkSMS(String(device._id), {
+        messageTemplate: 'b',
+        messages: [{ message: 'b', recipients }],
+      } as any)
+
+    beforeEach(() => {
+      jest.spyOn(gateway as any, 'getRecipientsPreview').mockReturnValue('')
+      jest.spyOn(pushSwitch, 'pushIsOff').mockReturnValue(true)
+      // As the library does without its setup
+      ;(firebaseAdmin.messaging as unknown as jest.Mock).mockImplementation(() => {
+        throw new Error('The default Firebase app does not exist.')
+      })
+      device.fcmToken = 'token'
+      device.pushInstallId = INSTALL
+      delete device.pushInfo
+    })
+    afterEach(() => {
+      expect(firebaseAdmin.messaging).not.toHaveBeenCalled()
+      ;(firebaseAdmin.messaging as unknown as jest.Mock).mockImplementation(
+        () => ({ sendEach }),
+      )
+    })
+
+    it('tells the device to ask, also in the reply that brings a token', async () => {
+      const reply = await heartbeat({ fcmToken: 'token-2' })
+      expect(device.fcmToken).toBe('token-2')
+      expect(reply.config).toMatchObject({
+        deliveryMode: 'poll',
+        pullEnabled: true,
+        pollIntervalSeconds: 60,
+      })
+    })
+
+    it('leaves direct, bulk and queued messages for the claim', async () => {
+      await send()
+      await sendBulk()
+      const queued = message()
+      await run([queued])
+      expect((await claim()).ids).toHaveLength(3)
+      expect(queued.status).toBe('dispatched')
+    })
+
+    it('keeps a message sent before the first heartbeat of a device with a token', async () => {
+      const created: any = await gateway.registerDevice(
+        {
+          brand: 'Google',
+          model: 'New',
+          buildId: 'b',
+          appVersionCode: 22,
+          fcmToken: 'token-new',
+          installId: INSTALL,
+        } as any,
+        user,
+        new Types.ObjectId(),
+        { installId: INSTALL },
+      )
+      expect(created).not.toHaveProperty('pullInfo')
+      device = devices.rows.find((row) => String(row._id) === String(created._id))
+      await send()
+      await heartbeat({ fcmToken: 'token-new', appVersionCode: 22 })
+      expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+    })
+
+    it('keeps a message sent before the first heartbeat of a device that is back with a newer build', async () => {
+      device.pullInfo = undefined
+      device.appVersionCode = 18
+      device.appVersionInfo = { versionCode: 18, versionName: '2.8.0' }
+      await gateway.updateDevice(
+        String(device._id),
+        {
+          appVersionCode: 27,
+          appVersionName: '2.12.0',
+          fcmToken: 'token-new',
+          installId: INSTALL,
+        } as any,
+        { phone: { installId: INSTALL } },
+      )
+      await send()
+      expect(sms.rows[0].status).toBe('pending')
+      await heartbeat({ fcmToken: 'token-new', appVersionCode: 27 })
+      expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+    })
+
+    it('keeps serving the app after a call that names an old version and no token', async () => {
+      // As its heartbeat stored it
+      device.appVersionInfo = { versionCode: 27, versionName: '2.12.0' }
+      await gateway.updateDevice(String(device._id), { appVersionCode: 18 } as any, {})
+      await send()
+      expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+    })
+
+    describe('when an older build said that it cannot claim', () => {
+      const register = (input: Row) =>
+        gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-new', installId: INSTALL, ...input } as any,
+          { phone: { installId: INSTALL } },
+        )
+      beforeEach(() => {
+        device.pullInfo = { pullCapable: false }
+        device.appVersionInfo = { versionCode: 18, versionName: '2.8.0' }
+      })
+
+      it('keeps a message sent before the first heartbeat of a newer build', async () => {
+        await register({ appVersionCode: 27 })
+        await send()
+        expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      it.each([
+        ['the same build', { appVersionCode: 18 }],
+        ['a call without a build', {}],
+        ['a build that says it cannot', { appVersionCode: 27, pullCapable: false }],
+      ])('still counts for %s', async (_name, input) => {
+        await register(input)
+        expect(device.pullInfo.pullCapable).toBe(false)
+      })
+    })
+
+    describe('with two installs of the device', () => {
+      const other = 'install-b'
+      const otherBeat = () =>
+        gateway.heartbeat(
+          String(device._id),
+          {
+            installId: other,
+            fcmToken: 'token-b',
+            appVersionCode: 27,
+            pullCapable: true,
+          } as any,
+          undefined,
+          { installId: other },
+        )
+
+      it('a heartbeat with a token does not take the messages over', async () => {
+        const reply = await otherBeat()
+        expect(reply).toMatchObject({
+          fcmTokenUpdated: false,
+          config: { pullEnabled: false, notices: [REFUSED_NOTICE] },
+        })
+        expect(device).toMatchObject({ fcmToken: 'token', pushInstallId: INSTALL })
+        await send()
+        expect((await claim(other)).ids).toEqual([])
+        expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      it('nor when only the token names the install that holds the device', async () => {
+        delete device.ownerInstallId
+        await otherBeat()
+        expect(device).toMatchObject({ fcmToken: 'token', pushInstallId: INSTALL })
+        await send()
+        expect((await claim(other)).ids).toEqual([])
+        expect((await claim()).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      describe('when the other install writes after the heartbeat read the device', () => {
+        const heartbeatDuring = (input: Row, meanwhile: () => Promise<unknown>) => {
+          const read = devices.findById
+          jest.spyOn(devices, 'findById').mockImplementationOnce((id) =>
+            read(id).then(async (row: Row) => {
+              await meanwhile()
+              return row
+            }),
+          )
+          return heartbeat(input)
+        }
+        const onlyTheOtherIsServed = async () => {
+          await send()
+          expect((await claim()).ids).toEqual([])
+          expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+        }
+
+        it('does not put its id beside the token of the other', async () => {
+          delete device.ownerInstallId
+          delete device.pushInstallId
+          await heartbeatDuring({ fcmToken: 'token', appVersionCode: 18 }, otherBeat)
+          expect(device).toMatchObject({
+            fcmToken: 'token-b',
+            pushInstallId: other,
+            // The old build of the caller would stop the claims of the other
+            appVersionCode: 27,
+            appVersionInfo: { versionCode: 27 },
+          })
+          await onlyTheOtherIsServed()
+        })
+
+        it('does not put a new token beside the id of the other', async () => {
+          await heartbeatDuring({ fcmToken: 'token-2' }, () =>
+            gateway.updateDevice(
+              String(device._id),
+              { fcmToken: 'token-b', installId: other, appVersionCode: 27 } as any,
+              { phone: { installId: other } },
+            ),
+          )
+          expect(device).toMatchObject({ fcmToken: 'token-b', pushInstallId: other })
+          await onlyTheOtherIsServed()
+        })
+
+        it('does not store its build when it reports that push is gone', async () => {
+          const reply = await heartbeatDuring(
+            { pushUnavailable: true, pushTokenError: 'PUSH_NOT_IN_BUILD', appVersionCode: 18 },
+            () =>
+              gateway.updateDevice(
+                String(device._id),
+                { fcmToken: 'token-b', installId: other, appVersionCode: 27 } as any,
+                { phone: { installId: other } },
+              ),
+          )
+          expect(reply.config).toMatchObject({ pullEnabled: false, notices: [REFUSED_NOTICE] })
+          expect(device).toMatchObject({ fcmToken: 'token-b', appVersionCode: 27 })
+          await onlyTheOtherIsServed()
+        })
+
+        it('stores its build when only its own token changed', async () => {
+          await heartbeatDuring({ fcmToken: 'token-2', appVersionCode: 28 }, () =>
+            gateway.updateDevice(
+              String(device._id),
+              { fcmToken: 'token-3', installId: INSTALL } as any,
+              { phone: { installId: INSTALL } },
+            ),
+          )
+          expect(device).toMatchObject({
+            fcmToken: 'token-3',
+            pushInstallId: INSTALL,
+            appVersionCode: 28,
+          })
+        })
+
+        it('does not become a second owner after a claim of the other', async () => {
+          delete device.ownerInstallId
+          delete device.pushInstallId
+          const reply = await heartbeatDuring({ fcmToken: 'token' }, () => claim(other))
+          expect(reply.config).toMatchObject({ pullEnabled: false, notices: [REFUSED_NOTICE] })
+          expect(device.ownerInstallId).toBe(other)
+          expect(device).not.toHaveProperty('pushInstallId')
+        })
+      })
+
+      it('a reconnect takes them over', async () => {
+        await gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-b', installId: other, appVersionCode: 27 } as any,
+          { phone: { installId: other } },
+        )
+        await send()
+        expect((await claim()).ids).toEqual([])
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      // Such a build names its install in the body only, so the owner stays old
+      it('serves a reinstalled app that sends no install header', async () => {
+        await gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-b', installId: other, appVersionCode: 22 } as any,
+          {},
+        )
+        const reply = await gateway.heartbeat(
+          String(device._id),
+          {
+            installId: other,
+            fcmToken: 'token-b',
+            appVersionCode: 22,
+            pullCapable: true,
+          } as any,
+          undefined,
+          {},
+        )
+        expect(reply.config).toMatchObject({ deliveryMode: 'poll', notices: [] })
+        await send()
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      // App 2.10.0 names its install only from the first heartbeat on
+      it('serves a reinstalled app that connects without an install id', async () => {
+        await gateway.updateDevice(
+          String(device._id),
+          { fcmToken: 'token-b', appVersionCode: 22 } as any,
+          {},
+        )
+        const beat = () =>
+          gateway.heartbeat(
+            String(device._id),
+            {
+              installId: other,
+              fcmToken: 'token-b',
+              appVersionCode: 22,
+              pullCapable: true,
+            } as any,
+            undefined,
+            {},
+          )
+        await beat()
+        const reply = await beat()
+        expect(reply.config).toMatchObject({ deliveryMode: 'poll', notices: [] })
+        await send()
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+      })
+
+      it('hands a message to one of them only, when both count from the time with push', async () => {
+        device.pushInstallId = other
+        await send()
+        expect((await claim(other)).ids).toEqual([String(sms.rows[0]._id)])
+        // Not to the other one, also after the lease
+        sms.rows[0].metadata.claimableAt = new Date(Date.now() - 1000)
+        expect((await claim()).ids).toEqual([])
+        // The next heartbeat of the owner ends it
+        await heartbeat({ fcmToken: 'token' })
+        await otherBeat()
+        await send()
+        expect((await claim(other)).data.map((row) => row.smsId)).not.toContain(
+          String(sms.rows[1]._id),
+        )
+        expect((await claim()).ids).toEqual([String(sms.rows[1]._id)])
+      })
+    })
+
+    describe('after push comes back', () => {
+      const pushIsBack = () => {
+        jest.spyOn(pushSwitch, 'pushIsOff').mockReturnValue(false)
+      }
+
+      it('collects a waiting message by a claim, and never pushes it', async () => {
+        const row = message()
+        await run([row])
+        pushIsBack()
+        await run([row])
+        expect((await heartbeat({ fcmToken: 'token' })).config).toMatchObject({
+          deliveryMode: 'push',
+          pullEnabled: true,
+        })
+        expect((await claim()).ids).toEqual([String(row._id)])
+        await expect(claim()).rejects.toMatchObject({ status: 403 })
+      })
+
+      it('gives a claimed message again after a lost reply, while its lease runs', async () => {
+        const row = message()
+        await run([row])
+        await claim(INSTALL, 'c1')
+        pushIsBack()
+        expect((await claim(INSTALL, 'c1')).ids).toEqual([String(row._id)])
+        expect(row.dispatchAttempts).toBe(1)
+      })
+
+      it('ends one that was not taken again in its lease as failed after 73 hours', async () => {
+        const row = message()
+        await run([row])
+        await claim(INSTALL, 'c1')
+        pushIsBack()
+        const old = new Date(Date.now() - 74 * HOUR)
+        Object.assign(row, { requestedAt: old, dispatchedAt: old, dispatchDueAt: old })
+        row.metadata.claimableAt = new Date(old.getTime() + HOUR)
+        await expect(claim(INSTALL, 'c1')).rejects.toMatchObject({ status: 403 })
+        await run([row])
+        expect(row.status).toBe('dispatched')
+        await sweep.handlePendingSmsTimeout()
+        expect(row).toMatchObject({ status: 'failed', errorCode: 'NO_STATUS_REPORT' })
+      })
+    })
+
+    it('fails the messages of a build that cannot ask, with the reason', async () => {
+      device.pullInfo = undefined
+      device.appVersionCode = 18
+      await expect(send()).rejects.toMatchObject({
+        status: 400,
+        response: { errorCode: 'PUSH_UNAVAILABLE' },
+      })
+      expect(await sendBulk()).toMatchObject({ success: false, failureCount: 1 })
+      await run([message()])
+      expect(sms.rows.map((row) => row.errorCode)).toEqual(
+        Array(3).fill('PUSH_UNAVAILABLE'),
+      )
+    })
+
+    it('fails a queued message of a deleted device', async () => {
+      const row = message()
+      devices.rows = []
+      await run([row])
+      expect(row).toMatchObject({
+        status: 'failed',
+        errorCode: 'DISPATCH_FAILED',
+      })
+    })
+  })
+
   describe('a phone that does not come', () => {
     const age = (row: Row, hours: number) => {
       const at = new Date(Date.now() - hours * HOUR)
@@ -1651,6 +2092,92 @@ describe('devices without push', () => {
       })
       expect(batchStatus.refresh).toHaveBeenCalledWith([row.smsBatch])
       expect(device.pullInfo).not.toHaveProperty('pullCapable')
+    })
+  })
+
+  describe('the website link in the notices of one device with two apps', () => {
+    const PLAY = 'com.android.vending'
+    const FILE = 'com.google.android.packageinstaller'
+    const website = { installId: INSTALL, appPackage: 'com.vernu.sms' }
+    const store = { installId: 'install-b', appPackage: 'com.example.both' }
+    const version = { appVersionCode: 27, appVersionName: '2.12.0' }
+    const beat = (phone: Row, installerPackage?: string) =>
+      gateway.heartbeat(
+        String(device._id),
+        { ...version, installId: phone.installId, pullCapable: true, installerPackage } as any,
+        undefined,
+        phone,
+      )
+    const claimAs = (phone: Row) => {
+      delete device.lastClaimAt
+      return gateway.claimMessages(
+        String(device._id),
+        { installId: phone.installId } as any,
+        phone,
+      )
+    }
+    const links = ({ config }: { config?: any }) =>
+      config.notices.filter((notice: Row) => notice.actionUrl).length
+    const entry = (appPackage: string, installerPackage: string, hoursAgo: number) => ({
+      versionCode: 27,
+      versionName: '2.12.0',
+      installSource: installerPackage === PLAY ? 'play_store' : 'apk',
+      installerPackage,
+      appPackage,
+      firstSeenAt: new Date(Date.now() - hoursAgo * HOUR),
+      seeded: false,
+    })
+
+    beforeEach(() => {
+      process.env.LATEST_APP_VERSION_CODE = '28'
+      process.env.STORE_AND_WEBSITE_PACKAGES = 'com.example.both'
+      Object.assign(device, {
+        appVersionName: '2.12.0',
+        appVersionKey: `27|2.12.0|${FILE}`,
+        appPackage: website.appPackage,
+        installerPackage: FILE,
+        appVersionHistory: [entry(website.appPackage, FILE, 48)],
+      })
+    })
+
+    it.each(['0', '28'])(
+      'goes to the website app and not to a store app that does not own the device, minimum %s',
+      async (minimum) => {
+        process.env.MIN_SUPPORTED_APP_VERSION_CODE = minimum
+        const refused = await beat(store, PLAY)
+        expect(refused.config.notices[0]).toEqual(REFUSED_NOTICE)
+        expect(links(refused)).toBe(0)
+        expect(links(await claimAs(store))).toBe(0)
+        expect(device.appPackage).toBe(website.appPackage)
+        expect(links(await beat(website, FILE))).toBe(1)
+        expect(links(await claimAs(website))).toBe(1)
+      },
+    )
+
+    // A claim reports no installer, and the stored one can be out of date
+    it('goes to a copy from a file with its heartbeat, and to no copy with a claim', async () => {
+      Object.assign(device, {
+        ownerInstallId: store.installId,
+        appPackage: store.appPackage,
+        appVersionHistory: [
+          entry(store.appPackage, FILE, 2),
+          entry(store.appPackage, FILE, 1),
+        ],
+      })
+      expect(links(await beat(store, FILE))).toBe(1)
+      expect(links(await claimAs(store))).toBe(0)
+      expect(links(await beat(store, PLAY))).toBe(0)
+      expect(links(await beat(store))).toBe(0)
+    })
+
+    it.each([
+      ['STORE_ONLY_PACKAGES', FILE],
+      ['STORE_AND_WEBSITE_PACKAGES', PLAY],
+    ])('does not go to a listed original app that names no package, %s', async (list, installer) => {
+      process.env[list] = website.appPackage
+      const unnamed = { installId: INSTALL }
+      expect(links(await beat(unnamed, installer))).toBe(0)
+      expect(links(await claimAs(unnamed))).toBe(0)
     })
   })
 })

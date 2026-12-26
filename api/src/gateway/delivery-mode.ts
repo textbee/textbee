@@ -1,3 +1,4 @@
+import { pushIsOff } from '../common/push-switch'
 import { deviceOverride, resolveSetting } from './app-settings'
 
 // How messages reach a device. Always computed from what the device last
@@ -6,12 +7,16 @@ import { deviceOverride, resolveSetting } from './app-settings'
 //   poll: the app still reports, has no token that works, and asks the server
 //         for its messages
 //   none: no token, and the app cannot ask or has not reported since it had one
+// On a server without push a token is worth nothing: the app asks, or nothing works.
 export const DELIVERY_MODES = ['push', 'poll', 'none'] as const
 export type DeliveryMode = (typeof DELIVERY_MODES)[number]
 
 // versionCode of the first build that carries the send dedupe store. The
 // pending-message endpoint refuses older builds.
 export const RECOVERY_MIN_VERSION_CODE = 20
+
+// versionCode of the first release whose every heartbeat says that it can claim
+const ALWAYS_PULL_CAPABLE_VERSION_CODE = 22
 
 type VersionedDevice = {
   appVersionCode?: number
@@ -38,14 +43,18 @@ export function deviceVersionCode(
 
 // The app says in its heartbeat or registration that it can use the claim
 // endpoint. The build check keeps out a phone that went back to a build
-// without send memory.
+// without send memory. A registration with a token does not say it, so on a
+// server without push the build answers until the first heartbeat does.
 export function deviceIsPullCapable(
   device: DeliveryDevice | null | undefined,
 ): boolean {
-  return (
-    device?.pullInfo?.pullCapable === true &&
-    deviceVersionCode(device) >= RECOVERY_MIN_VERSION_CODE
-  )
+  const versionCode = deviceVersionCode(device)
+  const capable =
+    device?.pullInfo?.pullCapable ??
+    (pushIsOff() &&
+      !!device?.fcmToken &&
+      versionCode >= ALWAYS_PULL_CAPABLE_VERSION_CODE)
+  return capable === true && versionCode >= RECOVERY_MIN_VERSION_CODE
 }
 
 // The app can ask, and no device override switches asking off
@@ -92,6 +101,7 @@ export function deliveryMode(
   if (!device.fcmToken) {
     return canPoll && device.pushInfo?.checkedAt ? 'poll' : 'none'
   }
+  if (pushIsOff()) return canPoll ? 'poll' : 'none'
   // A token is mostly rejected because the app was uninstalled. Only an app
   // that reported after that is still there to ask.
   const tokenLost = device.fcmTokenInvalidatedAt
@@ -103,6 +113,9 @@ export function deliveryMode(
 // Play services states in which a phone cannot get a push token: missing,
 // turned off, not genuine. Any other failure can be a short network problem.
 const NO_PUSH_STATUSES = [1, 3, 9]
+// The error an app build without push code reports. It says nothing about Play
+// services, so no status comes with it.
+const PUSH_NOT_IN_BUILD = 'PUSH_NOT_IN_BUILD'
 
 type PushReport = {
   fcmToken?: string
@@ -115,6 +128,14 @@ type PushReport = {
 // push call, whatever else it says.
 export function reportsNoPush(input: PushReport | null | undefined): boolean {
   return input?.pushUnavailable === true && !input.fcmToken
+}
+
+// Push cannot come back without a change on the phone, so a stored token is dead
+function pushIsImpossible(input: PushReport): boolean {
+  return (
+    NO_PUSH_STATUSES.includes(input.playServicesStatus) ||
+    input.pushTokenError === PUSH_NOT_IN_BUILD
+  )
 }
 
 type TokenHolder = {
@@ -136,7 +157,7 @@ export function heartbeatDropsToken(
 ): boolean {
   return (
     reportsNoPush(input) &&
-    NO_PUSH_STATUSES.includes(input.playServicesStatus) &&
+    pushIsImpossible(input) &&
     holdsToken(device, installId)
   )
 }
@@ -153,7 +174,7 @@ export function registrationDropsToken(
   return (
     device.pushInstallId !== installId ||
     !!device.fcmTokenInvalidatedAt ||
-    NO_PUSH_STATUSES.includes(input.playServicesStatus)
+    pushIsImpossible(input)
   )
 }
 

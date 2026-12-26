@@ -112,7 +112,7 @@ To gotowa **alternatywa dla Twilio** do kodów OTP, alertów, przypomnień i dwu
 
 ## Szybki start
 
-Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy), na którym działają usługi Google Play, i karty SIM. Aplikacja to plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
+Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy) i karty SIM. Od wersji 2.12.0 aplikacja działa też na telefonach bez usług Google. Aplikacja to plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
 
 1. Załóż konto na [textbee.dev](https://textbee.dev/pl?ref=gh-readme).
 2. Zainstaluj aplikację na Androida ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
@@ -492,7 +492,7 @@ Pełny przewodnik, z opisem każdej zmiennej środowiskowej, jest na stronie [te
 
 - Serwer z Dockerem albo z Node.js 24.15 lub nowszym, `pnpm`, `pm2`, MongoDB i Redis
 - Domena z HTTPS. Telefon i Twój kod łączą się z API przez internet
-- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: klucz konta usługi dla API i plik `google-services.json` dla aplikacji na Androida
+- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: plik `google-services.json` do zbudowania aplikacji na Androida i klucz konta usługi dla API. Klucz jest opcjonalny. Bez niego każde urządzenie pyta API o swoje wiadomości i wymaga aplikacji w wersji 2.12.0 lub nowszej. Wersja `direct` z kroków poniżej pyta mniej więcej co minutę, gdy jej Sticky Notification jest włączone. Bez Sticky Notification urządzenie pyta mniej więcej co 30 minut
 - Konto SMTP do e-maili weryfikacyjnych i powiadomień
 - Android Studio lub Android SDK do zbudowania aplikacji
 
@@ -517,7 +517,7 @@ Uzupełnij trzy pliki `.env`. Najważniejsze zmienne na początek:
 | `api/.env` | `APP_PUBLIC_URL` | Publiczny adres URL Twojego panelu. Używany w e-mailach i przekierowaniach. `FRONTEND_URL` to starsza nazwa i nadal działa, gdy `APP_PUBLIC_URL` nie jest ustawiony |
 | `api/.env` | `API_PUBLIC_URL` | Publiczny adres URL Twojego API. Używany w linkach w e-mailach i do wykrywania webhooków, które wskazują z powrotem na Twoje API. Ustaw go zawsze, gdy ustawiony jest `EMAIL_LINK_SECRET`, inaczej linki do wypisania się prowadzą do hostowanego API |
 | `api/.env` | `EMAIL_LINK_SECRET` | Długi losowy ciąg znaków, który podpisuje linki do wypisania się i linki do płatności w e-mailach |
-| `api/.env` | `FIREBASE_*` | Pola z pliku JSON konta usługi Firebase |
+| `api/.env` | `FIREBASE_*` | Pola z pliku JSON konta usługi Firebase. Zostaw wszystkie puste, aby działać bez push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Twój serwer SMTP |
 | `api/.env` | `USE_SMS_QUEUE` | `true`, aby wysyłki szły przez kolejkę Redis. Wymagają tego zaplanowane wiadomości |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | Adres URL Twojego API z `/api/v1` |
@@ -613,7 +613,7 @@ textbee ma trzy części: API, aplikację na Androida i panel webowy. Twój kod 
 Droga wiadomości:
 
 1. **Twoja aplikacja wysyła żądanie** do REST API, przez SDK dla JavaScriptu lub Pythona albo od agenta AI przez MCP. API sprawdza klucz API i limity planu, zapisuje wiadomość jako `pending` i wybiera urządzenie.
-2. **API dodaje wysyłkę do kolejki i przekazuje ją do telefonu** przez Firebase Cloud Messaging. Kolejka działa na Redis i Bull. Masowe i zaplanowane wysyłki czekają w niej i wychodzą falami w ustalonym tempie.
+2. **API dodaje wysyłkę do kolejki i przekazuje ją do telefonu** przez Firebase Cloud Messaging. Kolejka działa na Redis i Bull. Masowe i zaplanowane wysyłki czekają w niej i wychodzą falami w ustalonym tempie. Telefon, który nie obsługuje wiadomości push od Google, sam pyta API o nowe wiadomości, mniej więcej co minutę.
 3. **Aplikacja na Androida wysyła SMS** przez sieć operatora z wybranej karty SIM i zgłasza każdą zmianę stanu: `dispatched`, `sent`, `delivered` lub `failed`.
 4. **Przychodzące SMS-y idą w drugą stronę.** Telefon odbiera wiadomość, aplikacja przesyła ją do API, a wiadomość pojawia się w Twojej historii wiadomości.
 5. **Webhooki powiadamiają Twój serwer.** API przekazuje odebrane SMS-y i zmiany statusu SMS-ów do Twojego endpointu webhooka. Każde żądanie webhooka jest podpisane HMAC-SHA256, więc możesz sprawdzić, czy pochodzi od textbee.

@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
+import { useQueryClient } from '@tanstack/react-query'
+import type { AxiosError } from 'axios'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import {
@@ -18,12 +20,22 @@ import { Loader2, CheckCircle, XCircle, Mail, ArrowRight } from 'lucide-react'
 import {
   useCurrentUser,
   useSendEmailVerification,
+  useVerificationEmailStatus,
   useVerifyEmail,
+  queryKeys,
   type CorrectEmailResult,
+  type VerificationEmailStatus,
 } from '@/lib/api'
 import { Routes } from '@/config/routes'
+import { formatWait, useCountdown } from '@/hooks/use-countdown'
 import { apiErrorText } from '@/lib/utils/errorHandler'
 import EmailAddressSection from './email-address-section'
+import MissingEmailHelp from './missing-email-help'
+
+// The signup email and two resends
+const EMAILS_BEFORE_HELP = 3
+// Longer than this means the daily maximum is reached
+const LONGEST_WAIT_SECONDS = 3600
 
 // Reusable components
 const ErrorAlert = ({ message }: { message: string }) => (
@@ -108,6 +120,22 @@ export default function VerifyEmailPage() {
   const showAddress = isLoggedIn && !isEmailVerified && !!user?.email
   const linkSent = !!verificationEmailSent && !changeNotice
 
+  const queryClient = useQueryClient()
+  const { data: emailStatus, dataUpdatedAt } = useVerificationEmailStatus({
+    enabled: showAddress,
+  })
+  const secondsLeft = useCountdown(
+    emailStatus?.retryAfterSeconds ?? 0,
+    dataUpdatedAt
+  )
+  const showHelp =
+    showAddress &&
+    !!emailStatus &&
+    (emailStatus.sentCount >= EMAILS_BEFORE_HELP ||
+      secondsLeft > LONGEST_WAIT_SECONDS)
+  const waitIsOver =
+    showAddress && !!emailStatus?.retryAfterSeconds && secondsLeft === 0
+
   const { mutate: verifyEmailMutation, isPending: isVerifying } =
     useVerifyEmail()
   const { mutate: sendVerificationEmailMutation, isPending: isSending } =
@@ -133,16 +161,29 @@ export default function VerifyEmailPage() {
     sendVerificationEmailMutation(undefined, {
       onSuccess: () => {
         setChangeNotice('')
+        setErrorMessage('')
         if (!verificationEmailSent) {
           router.push('/verify-email?verificationEmailSent=true')
         } else {
           setSuccessMessage('Verification email has been sent to your inbox')
-          setErrorMessage('')
         }
       },
       onError: (error) => {
+        setSuccessMessage('')
+        // The countdown, read again by now, already shows how long to wait.
+        const status = queryClient.getQueryState<VerificationEmailStatus>(
+          queryKeys.verificationEmailStatus
+        )
+        const waitEndsAt = status?.data
+          ? status.dataUpdatedAt + status.data.retryAfterSeconds * 1000
+          : 0
+        const mustWait =
+          (error as AxiosError)?.response?.status === 429 &&
+          waitEndsAt > Date.now()
         setErrorMessage(
-          apiErrorText(error, 'Failed to send verification email')
+          mustWait
+            ? ''
+            : apiErrorText(error, 'Failed to send verification email')
         )
       },
     })
@@ -239,6 +280,12 @@ export default function VerifyEmailPage() {
             {errorMessage && (
               <ErrorAlert message={errorMessage} />
             )}
+            {showHelp && (
+              <MissingEmailHelp
+                email={user?.email ?? ''}
+                sender={emailStatus?.sender}
+              />
+            )}
             {isEmailVerified && (
               <SuccessAlert 
                 title="Already Verified" 
@@ -257,14 +304,16 @@ export default function VerifyEmailPage() {
                 <Button
                   variant='link'
                   onClick={() => sendVerificationEmail()}
-                  disabled={isSending}
-                  className='text-sm p-0 h-auto font-semibold'
+                  disabled={isSending || secondsLeft > 0}
+                  className='text-sm p-0 h-auto font-semibold tabular-nums'
                 >
                   {isSending ? (
                     <>
                       <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                       Sending...
                     </>
+                  ) : secondsLeft > 0 ? (
+                    `Resend in ${formatWait(secondsLeft)}`
                   ) : (
                     'Click to resend'
                   )}
@@ -306,6 +355,12 @@ export default function VerifyEmailPage() {
           {errorMessage && (
             <ErrorAlert message={errorMessage} />
           )}
+          {showHelp && (
+            <MissingEmailHelp
+              email={user?.email ?? ''}
+              sender={emailStatus?.sender}
+            />
+          )}
           {isEmailVerified && (
             <SuccessAlert 
               title="Already Verified" 
@@ -331,16 +386,18 @@ export default function VerifyEmailPage() {
               <DashboardButton />
             ) : (
               <Button
-                className='w-full py-5'
+                className='w-full py-5 tabular-nums'
                 onClick={() => sendVerificationEmail()}
-                disabled={isSending}
+                disabled={isSending || secondsLeft > 0}
               >
                 {isSending ? (
                   <Loader2 className='mr-2 h-5 w-5 animate-spin' />
                 ) : (
                   <Mail className='mr-2 h-5 w-5' />
                 )}
-                Send Verification Email
+                {secondsLeft > 0
+                  ? `Resend in ${formatWait(secondsLeft)}`
+                  : 'Send Verification Email'}
               </Button>
             )
           ) : (
@@ -355,6 +412,9 @@ export default function VerifyEmailPage() {
     <div className='flex min-h-screen items-center justify-center bg-background p-4'>
       <Card className='w-full max-w-md'>
         {renderContent()}
+        <span role='status' className='sr-only'>
+          {waitIsOver && 'You can resend the email now.'}
+        </span>
       </Card>
     </div>
   )

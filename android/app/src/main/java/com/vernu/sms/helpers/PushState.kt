@@ -126,6 +126,12 @@ object PushState {
         if (change != StickyChange.NONE) HeartbeatManager.triggerHeartbeat(context)
     }
 
+    /** The user may come back from the battery settings, so fast checks start now. Does nothing with push. */
+    fun appResumed(context: Context) {
+        if (DeviceConfig.pollIntervalSeconds(context) == 0) return
+        if (HeartbeatHelper.isDeviceEligibleForHeartbeat(context)) KeepAlive.restartForPolling(context)
+    }
+
     /** The user moved the sticky notification switch, so the app never moves it again. */
     fun stickyTouched(context: Context) =
         SharedPreferenceHelper.clearSharedPreference(context, AppConstants.SHARED_PREFS_STICKY_BY_APP_KEY)

@@ -25,6 +25,14 @@ const plainValue = (raw: string | undefined): string => {
     .trim()
 }
 
+/** True only when all are blank, so a half-filled setup still fails at start. */
+export const firebaseIsBlank = (env: Env): boolean =>
+  [
+    env.FIREBASE_PROJECT_ID,
+    env.FIREBASE_PRIVATE_KEY,
+    env.FIREBASE_CLIENT_EMAIL,
+  ].every((value) => !plainValue(value))
+
 /** Errors stop the API at boot. Warnings are only logged. */
 export function runStartupChecks(env: Env): StartupChecks {
   const errors: string[] = []
@@ -62,6 +70,25 @@ export function runStartupChecks(env: Env): StartupChecks {
     warnings.push(
       'Phone sign-in stays off because APP_PUBLIC_URL is not set. Set it to the address of your dashboard.',
     )
+  }
+
+  if (firebaseIsBlank(env)) {
+    if (['true', '1'].includes(plainValue(env.REQUIRE_FIREBASE).toLowerCase())) {
+      errors.push(
+        'REQUIRE_FIREBASE is on, but the FIREBASE_* values are empty. Set them, or set REQUIRE_FIREBASE to false to run without push.',
+      )
+    }
+    // Read as the setting itself is read: there a quoted value, or one with a
+    // comment, is not true
+    if (
+      !['', 'true', '1'].includes(
+        (env.POLL_MODE_ENABLED ?? '').trim().toLowerCase(),
+      )
+    ) {
+      warnings.push(
+        'No device can get messages: the FIREBASE_* values are empty and POLL_MODE_ENABLED is not true. Set it to true, without quotes or a comment, or set the FIREBASE_* values.',
+      )
+    }
   }
 
   if (parseProxyHops(env.TRUST_PROXY_HOPS) === undefined) {

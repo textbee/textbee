@@ -241,13 +241,16 @@ export class EmailCorrectionService implements OnModuleDestroy {
     }
 
     let result: string | undefined
-    let limited = false
+    let wait: string | undefined
     try {
       result = await this.authService.sendVerificationLink(user, newEmail)
     } catch (e) {
-      limited =
+      if (
         e instanceof HttpException &&
         e.getStatus() === HttpStatus.TOO_MANY_REQUESTS
+      ) {
+        wait = (e.getResponse() as { error: string }).error
+      }
       this.logger.error(`Failed to send verification email: ${e?.message ?? e}`)
     }
     if (result === 'sent') {
@@ -258,8 +261,8 @@ export class EmailCorrectionService implements OnModuleDestroy {
       }
     }
     return {
-      message: limited
-        ? `Your email is now ${newEmail}. You have reached the limit for verification emails. Try again tomorrow or contact support.`
+      message: wait
+        ? `Your email is now ${newEmail}. ${wait}`
         : `Your email is now ${newEmail}. Press resend to get the verification link.`,
       email: newEmail,
       sent: false,

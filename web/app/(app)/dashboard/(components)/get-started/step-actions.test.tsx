@@ -26,6 +26,27 @@ describe('StepActions verify_email', () => {
     ).toHaveAttribute('href', '/verify-email')
     expect(screen.queryByText('Enter verification code')).not.toBeInTheDocument()
   })
+
+  it('shows the wait from the API on the resend button', async () => {
+    server.use(
+      http.get(`${API_BASE_URL}/auth/send-email-verification-email`, () =>
+        HttpResponse.json({ sentCount: 2, retryAfterSeconds: 180 })
+      )
+    )
+    renderWithProviders(
+      <StepActions
+        stepId='verify_email'
+        isSaving={false}
+        subLoading={false}
+        userEmail='bob@gmail.com'
+        onSkipStep={vi.fn()}
+      />
+    )
+
+    expect(
+      await screen.findByRole('button', { name: /Resend in (3:00|2:5\d)/ })
+    ).toBeDisabled()
+  })
 })
 
 describe('StepActions register_device', () => {

@@ -31,6 +31,10 @@ object PollAlarm {
     @Volatile
     private var setUntilMs = 0L
 
+    // When the alarm on its way is planned for
+    @Volatile
+    private var plannedMs = 0L
+
     // 0 means no fast claims. A refused key can only get a 401; the heartbeat finds out when it works again.
     fun activeSeconds(
         configured: Int, pullEnabled: Boolean, gatewayEnabled: Boolean, registered: Boolean,
@@ -44,9 +48,15 @@ object PollAlarm {
         return if (idle && !batteryUnrestricted) maxOf(delay, IDLE_INTERVAL_MS) else delay
     }
 
-    /** Starts the series unless it runs. Never claims, so a claim reply can call it. */
+    // True when no alarm is on its way, or when it was planned for a sleeping phone or a longer interval
+    // and one set now would come sooner. A regular alarm always comes before one set now.
+    fun needsNew(nowMs: Long, setUntilMs: Long, plannedMs: Long, delayMs: Long): Boolean =
+        nowMs >= setUntilMs || nowMs + delayMs < plannedMs
+
+    /** Starts the series unless it runs at the right pace. Never claims, so a claim reply can call it. */
     fun ensure(context: Context) {
-        if (SystemClock.elapsedRealtime() >= setUntilMs) next(context)
+        val seconds = activeSeconds(context)
+        if (seconds == 0 || needsNew(SystemClock.elapsedRealtime(), setUntilMs, plannedMs, delayMs(context, seconds))) next(context)
     }
 
     /** Sets the next alarm. Returns false when a condition is gone, and the series ends. */
@@ -56,17 +66,22 @@ object PollAlarm {
             setUntilMs = 0L
             return false
         }
-        val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val delay = delayMs(
-            seconds, DeviceConfig.claimMinGapSeconds(context), PullClient.nextClaimInMs(context),
-            idle = power?.isDeviceIdleMode == true,
-            batteryUnrestricted = power?.isIgnoringBatteryOptimizations(context.packageName) == true,
-        )
+        val delay = delayMs(context, seconds)
         val now = SystemClock.elapsedRealtime()
         alarms(context)?.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + delay, alarmIntent(context))
         // Android may run an inexact alarm late by most of its delay
         setUntilMs = now + 2 * delay
+        plannedMs = now + delay
         return true
+    }
+
+    private fun delayMs(context: Context, seconds: Int): Long {
+        val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return delayMs(
+            seconds, DeviceConfig.claimMinGapSeconds(context), PullClient.nextClaimInMs(context),
+            idle = power?.isDeviceIdleMode == true,
+            batteryUnrestricted = power?.isIgnoringBatteryOptimizations(context.packageName) == true,
+        )
     }
 
     fun cancel(context: Context) {

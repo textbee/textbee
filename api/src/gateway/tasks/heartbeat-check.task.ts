@@ -9,6 +9,7 @@ import { BatchResponse, Message } from 'firebase-admin/messaging'
 import { heartbeatAndroidConfig, pushData } from '../fcm-push-options'
 import { withSendTimeout } from '../queue/send-timeout'
 import { MonitoredJob, pingJob } from '../../common/job-monitor'
+import { pushIsOff } from '../../common/push-switch'
 import { resolveSetting } from '../app-settings'
 import {
   PERIODIC_JOB_MIN_VERSION_CODE,
@@ -147,6 +148,9 @@ export class HeartbeatCheckTask {
       invalidated: 0,
       devicesSkipped: 0,
     }
+
+    // The run still counts as done, so its monitor stays quiet
+    if (pushIsOff()) return summary
 
     const devices = await this.findStaleDevices()
     summary.devices = devices.length

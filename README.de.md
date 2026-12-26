@@ -111,7 +111,7 @@ Es ist eine direkt einsetzbare **Twilio-Alternative** für OTP-Codes, Warnmeldun
 
 ## Schnellstart
 
-Sie brauchen ein Android-Smartphone (Android 7.0 oder neuer) mit Google-Play-Diensten und einer SIM-Karte. Die App gibt es als APK unter [textbee.dev/download](https://textbee.dev/de/download?ref=gh-readme).
+Sie brauchen ein Android-Smartphone (Android 7.0 oder neuer) und eine SIM-Karte. Ab App-Version 2.12.0 funktionieren auch Smartphones ohne Google-Dienste. Die App gibt es als APK unter [textbee.dev/download](https://textbee.dev/de/download?ref=gh-readme).
 
 1. Erstellen Sie ein Konto auf [textbee.dev](https://textbee.dev/de?ref=gh-readme).
 2. Installieren Sie die Android-App von [textbee.dev/download](https://textbee.dev/de/download?ref=gh-readme).
@@ -491,7 +491,7 @@ Die vollständige Anleitung, mit einer Erklärung jeder Umgebungsvariable, finde
 
 - Einen Server mit Docker oder mit Node.js 24.15 oder neuer, `pnpm`, `pm2`, MongoDB und Redis
 - Eine Domain mit HTTPS. Das Smartphone und Ihr Code erreichen die API über das Internet
-- Ein [Firebase](https://firebase.google.com)-Projekt mit aktiviertem Cloud Messaging: einen Dienstkonto-Schlüssel für die API und eine `google-services.json` für die Android-App
+- Ein [Firebase](https://firebase.google.com)-Projekt mit aktiviertem Cloud Messaging: eine `google-services.json`, um die Android-App zu bauen, und einen Dienstkonto-Schlüssel für die API. Der Schlüssel ist optional. Ohne ihn fragt jedes Gerät die API nach seinen Nachrichten und braucht die App-Version 2.12.0 oder neuer. Der `direct`-Build aus den Schritten unten fragt etwa jede Minute, solange seine Sticky Notification eingeschaltet ist. Ohne Sticky Notification fragt ein Gerät etwa alle 30 Minuten
 - Ein SMTP-Konto für Bestätigungs-E-Mails und Hinweise
 - Android Studio oder das Android SDK, um die App zu bauen
 
@@ -516,7 +516,7 @@ Füllen Sie die drei `.env`-Dateien aus. Auf diese Werte kommt es zuerst an:
 | `api/.env` | `APP_PUBLIC_URL` | Die öffentliche URL Ihres Dashboards. Wird in E-Mails und Weiterleitungen genutzt. `FRONTEND_URL` ist der ältere Name und funktioniert weiterhin, wenn `APP_PUBLIC_URL` nicht gesetzt ist |
 | `api/.env` | `API_PUBLIC_URL` | Die öffentliche URL Ihrer API. Wird in Links in E-Mails genutzt und um Webhooks zu erkennen, die zurück auf Ihre API zeigen. Setzen Sie sie immer, wenn `EMAIL_LINK_SECRET` gesetzt ist, sonst zeigen Abmeldelinks auf die gehostete API |
 | `api/.env` | `EMAIL_LINK_SECRET` | Eine lange Zufallszeichenfolge, die Abmelde- und Checkout-Links in E-Mails signiert |
-| `api/.env` | `FIREBASE_*` | Felder aus der JSON-Datei Ihres Firebase-Dienstkontos |
+| `api/.env` | `FIREBASE_*` | Felder aus der JSON-Datei Ihres Firebase-Dienstkontos. Lassen Sie alle leer, um ohne Push zu arbeiten |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Ihr SMTP-Server |
 | `api/.env` | `USE_SMS_QUEUE` | `true`, um den Versand über die Redis-Warteschlange laufen zu lassen. Geplante Nachrichten brauchen das |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | Ihre API-URL mit `/api/v1` |
@@ -612,7 +612,7 @@ textbee hat drei Teile: die API, die Android-App und das Web-Dashboard. Ihr Code
 So läuft eine Nachricht durch das System:
 
 1. **Ihre App sendet eine Anfrage** an die REST-API, über das JavaScript- oder Python-SDK oder von einem KI-Agenten über MCP. Die API prüft den API-Schlüssel und die Tariflimits, speichert die Nachricht als `pending` und wählt das Gerät.
-2. **Die API stellt den Versand in die Warteschlange und schickt ihn per Push an das Smartphone**, mit Firebase Cloud Messaging. Die Warteschlange läuft auf Redis und Bull. Massenversände und geplante Nachrichten warten dort und werden in getakteten Wellen freigegeben.
+2. **Die API stellt den Versand in die Warteschlange und schickt ihn per Push an das Smartphone**, mit Firebase Cloud Messaging. Die Warteschlange läuft auf Redis und Bull. Massenversände und geplante Nachrichten warten dort und werden in getakteten Wellen freigegeben. Ein Smartphone ohne Google-Push fragt selbst etwa jede Minute bei der API nach Nachrichten.
 3. **Die Android-App sendet die SMS** über das Mobilfunknetz von der gewählten SIM und meldet jede Statusänderung zurück: `dispatched`, `sent`, `delivered` oder `failed`.
 4. **Eingehende SMS nehmen den umgekehrten Weg.** Das Smartphone empfängt eine Nachricht, die App lädt sie zur API hoch, und sie erscheint in Ihrem Nachrichtenverlauf.
 5. **Webhooks benachrichtigen Ihren Server.** Die API leitet empfangene SMS und Statusänderungen von SMS an Ihren Webhook-Endpunkt weiter. Jede Zustellung ist mit HMAC-SHA256 signiert, damit Sie prüfen können, dass sie von textbee kommt.

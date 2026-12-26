@@ -2,7 +2,12 @@ import express from 'express'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parse } from 'dotenv'
-import { runStartupChecks, trustProxyHops } from './startup-checks'
+import { envBool } from '../gateway/app-settings'
+import {
+  firebaseIsBlank,
+  runStartupChecks,
+  trustProxyHops,
+} from './startup-checks'
 
 const STRONG = 'f'.repeat(64)
 
@@ -99,6 +104,73 @@ describe('runStartupChecks', () => {
     expect(check({ ...example, JWT_SECRET: STRONG }).errors).toEqual(
       [],
     )
+  })
+})
+
+describe('firebaseIsBlank', () => {
+  const set = {
+    FIREBASE_PROJECT_ID: 'my-project',
+    FIREBASE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----\\n',
+    FIREBASE_CLIENT_EMAIL: 'push@my-project.example.com',
+  }
+
+  it('is true for a copy of the example file and for no values', () => {
+    const example = parse(
+      readFileSync(join(__dirname, '../../.env.example'), 'utf8'),
+    )
+    expect(firebaseIsBlank(example)).toBe(true)
+    expect(firebaseIsBlank({})).toBe(true)
+    expect(
+      firebaseIsBlank({
+        FIREBASE_PROJECT_ID: ' ',
+        FIREBASE_PRIVATE_KEY: '""',
+        FIREBASE_CLIENT_EMAIL: '# none',
+      }),
+    ).toBe(true)
+  })
+
+  it('is false when all are set, and when only one is', () => {
+    expect(firebaseIsBlank(set)).toBe(false)
+    for (const [name, value] of Object.entries(set)) {
+      expect(firebaseIsBlank({ [name]: value })).toBe(false)
+    }
+  })
+
+  it('warns only when devices can neither get a push nor ask', () => {
+    const warnings = (env: Record<string, string>) =>
+      check({ JWT_SECRET: STRONG, ...env }).warnings
+    expect(warnings({ POLL_MODE_ENABLED: 'false' })).toEqual([
+      expect.stringContaining('No device can get messages'),
+    ])
+    expect(warnings({ ...set, POLL_MODE_ENABLED: 'false' })).toEqual([])
+    for (const POLL_MODE_ENABLED of ['', 'true', ' TRUE ', '1'])
+      expect(warnings({ POLL_MODE_ENABLED })).toEqual([])
+  })
+
+  it.each(['"true"', "'true'", 'true # ask every minute', '""'])(
+    'warns about POLL_MODE_ENABLED=%s, which the setting does not read as true',
+    (POLL_MODE_ENABLED) => {
+      process.env.POLL_MODE_ENABLED = POLL_MODE_ENABLED
+      const on = envBool('POLL_MODE_ENABLED', true)
+      delete process.env.POLL_MODE_ENABLED
+      expect(on).toBe(false)
+      expect(check({ JWT_SECRET: STRONG, POLL_MODE_ENABLED }).warnings).toEqual([
+        expect.stringContaining('No device can get messages'),
+      ])
+    },
+  )
+
+  it('stops the start without the values only when they are required', () => {
+    const errors = (env: Record<string, string>) =>
+      check({ JWT_SECRET: STRONG, ...env }).errors
+    for (const REQUIRE_FIREBASE of ['true', '1', '"true"', 'true # hosted']) {
+      expect(errors({ REQUIRE_FIREBASE })).toEqual([
+        expect.stringContaining('REQUIRE_FIREBASE'),
+      ])
+      expect(errors({ ...set, REQUIRE_FIREBASE })).toEqual([])
+    }
+    for (const REQUIRE_FIREBASE of ['', 'false', '0'])
+      expect(errors({ REQUIRE_FIREBASE })).toEqual([])
   })
 })
 
