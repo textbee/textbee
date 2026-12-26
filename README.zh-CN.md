@@ -491,7 +491,7 @@ textbee 可以完全自托管。你需要运行 API、Web 仪表盘、MongoDB �
 
 - 一台装有 Docker 的服务器，或者装有 Node.js 24.15 或更高版本、`pnpm`、`pm2`、MongoDB 和 Redis 的服务器
 - 一个启用 HTTPS 的域名。手机和你的代码通过互联网访问 API
-- 一个启用了 Cloud Messaging 的 [Firebase](https://firebase.google.com) 项目：API 需要服务账号密钥，Android 应用需要 `google-services.json`
+- 一个启用了 Cloud Messaging 的 [Firebase](https://firebase.google.com) 项目：构建 Android 应用需要 `google-services.json`，API 需要服务账号密钥。密钥是可选的。没有密钥时，每台设备向 API 查询自己的消息，并且需要 2.12.0 或更高版本的应用。按下面步骤构建的 `direct` 版本在 Sticky Notification 开启时大约每分钟查询一次。没有 Sticky Notification 时，设备大约每 30 分钟查询一次
 - 一个 SMTP 账号，用于验证邮件和通知
 - Android Studio 或 Android SDK，用于构建应用
 
@@ -516,7 +516,7 @@ cp web/.env.example web/.env
 | `api/.env` | `APP_PUBLIC_URL` | 你的仪表盘的公开 URL。用于邮件和重定向。`FRONTEND_URL` 是旧名称，在未设置 `APP_PUBLIC_URL` 时仍然有效 |
 | `api/.env` | `API_PUBLIC_URL` | 你的 API 的公开 URL。用于邮件链接，也用于识别指回你自己 API 的 Webhook。只要设置了 `EMAIL_LINK_SECRET`，就要设置它，否则退订链接会指向托管 API |
 | `api/.env` | `EMAIL_LINK_SECRET` | 一个较长的随机字符串，用于签名邮件中的退订链接和结账链接 |
-| `api/.env` | `FIREBASE_*` | 来自 Firebase 服务账号 JSON 的字段 |
+| `api/.env` | `FIREBASE_*` | 来自 Firebase 服务账号 JSON 的字段。全部留空则不使用推送 |
 | `api/.env` | `MAIL_*`、`ADMIN_EMAIL` | 你的 SMTP 服务器 |
 | `api/.env` | `USE_SMS_QUEUE` | 设为 `true` 时通过 Redis 队列发送。定时消息需要开启它 |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | 你的 API URL，带 `/api/v1` |

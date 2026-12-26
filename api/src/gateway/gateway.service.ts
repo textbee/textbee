@@ -88,6 +88,7 @@ import {
   registrationDropsToken,
   reportsNoPush,
 } from './delivery-mode'
+import { pushIsOff } from '../common/push-switch'
 import {
   HANDED_BY_PUSH,
   PULL_TRANSPORT,
@@ -975,19 +976,30 @@ export class GatewayService {
     if (emptiesToken) {
       for (const field of Object.keys(PUSH_REPORT_UNSET)) delete updateData[field]
     }
-    if (typeof input.pullCapable === 'boolean') {
+    const saysPullCapable = typeof input.pullCapable === 'boolean'
+    if (saysPullCapable) {
       updateData['pullInfo.pullCapable'] = input.pullCapable
       updateData['pullInfo.lastUpdated'] = now
-      // The build the last heartbeat named may be older than the one that
-      // registers, and the first message can come before the next heartbeat
-      if (input.appVersionCode) {
-        updateData['appVersionInfo.versionCode'] = input.appVersionCode
-        if (input.appVersionName) {
-          updateData['appVersionInfo.versionName'] = input.appVersionName
-        }
-        updateData['appVersionInfo.lastUpdated'] = now
-      }
     }
+    // The build the last heartbeat named may be older than the one that
+    // registers, and the first message can come before the next heartbeat.
+    // On a server without push the build of a call with a token decides too. A
+    // call with a version alone may not come from the app that asks.
+    const buildDecides = pushIsOff() && !!input.fcmToken && !saysPullCapable
+    if (input.appVersionCode && (saysPullCapable || buildDecides)) {
+      updateData['appVersionInfo.versionCode'] = input.appVersionCode
+      if (input.appVersionName) {
+        updateData['appVersionInfo.versionName'] = input.appVersionName
+      }
+      updateData['appVersionInfo.lastUpdated'] = now
+    }
+    // The stored "cannot claim" is of the build before this one. Without push
+    // it would fail every message until the first heartbeat of the new build.
+    const forgetsPullCapable =
+      buildDecides &&
+      !!input.appVersionCode &&
+      device.pullInfo?.pullCapable === false &&
+      input.appVersionCode !== deviceVersionCode(device)
     // set-default is the only writer; there is no ValidationPipe to strip it
     delete updateData.isDefault
     // The heartbeat is the only writer
@@ -1081,6 +1093,9 @@ export class GatewayService {
     )
     if (emptiesToken) {
       update.$unset = { ...(update.$unset as object), ...PUSH_REPORT_UNSET }
+    }
+    if (forgetsPullCapable) {
+      update.$unset = { ...(update.$unset as object), 'pullInfo.pullCapable': 1 }
     }
     // The disconnect record ends when enabled is set any other way, and when
     // a phone connects by sign-in: the approval decided on or off
@@ -4265,10 +4280,14 @@ export class GatewayService {
       signIn && !!device.turnedOffKeyId && String(device.turnedOffKeyId) === String(apiKeyId)
     // The device lives without push and belongs to another install, so a token
     // of this one must not take the messages away. A reconnect still does.
-    const notOwner =
-      !device.fcmToken &&
-      !!device.ownerInstallId &&
-      device.ownerInstallId !== requestInstallId
+    // On a server without push that is every device, also one with a token. An
+    // app that names the stored token holds it: older builds connect without an
+    // install id, so only their next heartbeat tells which install it is.
+    const notOwner = device.fcmToken
+      ? pushIsOff() &&
+        input.fcmToken !== device.fcmToken &&
+        !ownsClaims(device, requestInstallId)
+      : !!device.ownerInstallId && device.ownerInstallId !== requestInstallId
     if (otherInstall || revokedKey || notOwner) dropPushOwner()
     // Its build is not the owner's: an old one would stop the owner's claims
     if (notOwner) {
@@ -4316,8 +4335,17 @@ export class GatewayService {
             ...(requestInstallId ? [{ turnedOffInstallId: requestInstallId }] : []),
           ],
         }
+    // Without push the token and the install ids say who may claim, so they
+    // must not mix with those another install stored after the read above
+    const readOwner = pushIsOff() &&
+      ('fcmToken' in updateData || 'pushInstallId' in updateData) && {
+        fcmToken: device.fcmToken ?? null,
+        pushInstallId: device.pushInstallId ?? null,
+        ownerInstallId: device.ownerInstallId ?? null,
+      }
     const guarded =
       dropToken ||
+      !!readOwner ||
       (!!ownerGuard &&
         // The pull fields come with every heartbeat of a claiming build. Alone
         // they give a disconnected device nothing, so they need no guard.
@@ -4329,14 +4357,24 @@ export class GatewayService {
           {
             _id: deviceId,
             ...ownerGuard,
+            ...readOwner,
             // Never a token that a registration stored meanwhile
             ...(dropToken && { fcmToken: device.fcmToken }),
           } as Record<string, unknown>,
           update(),
         )
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())
+    let owner = device
     if (guarded && !written) {
       dropPushOwner()
+      // Without push, another install may own the device now. As for notOwner
+      // above, the build of this one is then not the owner's.
+      if (pushIsOff()) {
+        owner = await this.deviceModel.findById(deviceId, { '+ownerInstallId': 1 })
+        if (!ownsClaims(owner, requestInstallId)) {
+          for (const field of APP_VERSION_FIELDS) delete updateData[field]
+        }
+      }
       written = await this.deviceModel.findByIdAndUpdate(deviceId, update())
     }
 
@@ -4371,7 +4409,7 @@ export class GatewayService {
       ),
     )
     // Without push only the owner is told to ask often, and what waits for it
-    const owns = ownsClaims(device, installId)
+    const owns = ownsClaims(owner, installId)
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'
     const config = notServed ? refusedConfig(ownConfig) : ownConfig
     const skipped = shouldSkipFcmSend(device.user, deviceId)

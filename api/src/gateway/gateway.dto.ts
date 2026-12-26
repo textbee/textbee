@@ -294,7 +294,7 @@ export class RegisterDeviceInputDTO {
     type: Boolean,
     required: false,
     description:
-      'True when the app asked for a push token and got none. Send it without fcmToken. The stored push token is then removed when playServicesStatus is 1, 3 or 9, or when another app install or an unknown one brought it, and an app that can claim messages gets them by asking the server. Otherwise the token stays, because the failure can be a short network problem. Ignored when fcmToken is sent. Omit it to change nothing.',
+      'True when the app asked for a push token and got none. Send it without fcmToken. The stored push token is then removed when playServicesStatus is 1, 3 or 9, when pushTokenError is PUSH_NOT_IN_BUILD, or when another app install or an unknown one brought it, and an app that can claim messages gets them by asking the server. Otherwise the token stays, because the failure can be a short network problem. Ignored when fcmToken is sent. Omit it to change nothing.',
   })
   pushUnavailable?: boolean
 
@@ -314,7 +314,7 @@ export class RegisterDeviceInputDTO {
     required: false,
     maxLength: 200,
     description:
-      'Raw error name of the failed push token request, without any token. Cut at 200 characters. Cleared when a push token arrives. Omit it to keep the stored value.',
+      'Raw error name of the failed push token request, without any token. PUSH_NOT_IN_BUILD means that the app build has no push. Cut at 200 characters. Cleared when a push token arrives. Omit it to keep the stored value.',
     example: 'SERVICE_NOT_AVAILABLE',
   })
   pushTokenError?: string
@@ -2141,7 +2141,7 @@ export class HeartbeatInputDTO {
     type: Boolean,
     required: false,
     description:
-      'True when the app asked for a push token and got none. The stored push token is removed only when playServicesStatus is 1, 3 or 9, because any other failure can be a short network problem. After 6 hours of such reports in a row, an app that can claim messages gets them by asking the server until it sends a token again. Ignored when fcmToken is sent. Omit it to change nothing.',
+      'True when the app asked for a push token and got none. The stored push token is removed only when playServicesStatus is 1, 3 or 9 or pushTokenError is PUSH_NOT_IN_BUILD, because any other failure can be a short network problem. After 6 hours of such reports in a row, an app that can claim messages gets them by asking the server until it sends a token again. Ignored when fcmToken is sent. Omit it to change nothing.',
   })
   pushUnavailable?: boolean
 
@@ -2161,7 +2161,7 @@ export class HeartbeatInputDTO {
     required: false,
     maxLength: 200,
     description:
-      'Raw error name of the failed push token request, without any token. Cut at 200 characters. Cleared when a push token arrives. Omit it to keep the stored value.',
+      'Raw error name of the failed push token request, without any token. PUSH_NOT_IN_BUILD means that the app build has no push. Cut at 200 characters. Cleared when a push token arrives. Omit it to keep the stored value.',
     example: 'SERVICE_NOT_AVAILABLE',
   })
   pushTokenError?: string

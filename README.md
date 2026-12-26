@@ -489,7 +489,7 @@ The complete guide, with every environment variable explained, is at [textbee.de
 
 - A server with Docker, or with Node.js 24.15 or newer, `pnpm`, `pm2`, MongoDB, and Redis
 - A domain with HTTPS. The phone and your code reach the API over the internet
-- A [Firebase](https://firebase.google.com) project with Cloud Messaging enabled: a service account key for the API and a `google-services.json` for the Android app
+- A [Firebase](https://firebase.google.com) project with Cloud Messaging enabled: a `google-services.json` to build the Android app, and a service account key for the API. The key is optional. Without it, each device asks the API for its messages and needs app version 2.12.0 or newer. The `direct` build from the steps below asks about every minute while its Sticky Notification is on. Without Sticky Notification, a device asks about every 30 minutes
 - An SMTP account for verification emails and notices
 - Android Studio or the Android SDK to build the app
 
@@ -514,7 +514,7 @@ Fill in the three `.env` files. The ones that matter first:
 | `api/.env` | `APP_PUBLIC_URL` | The public URL of your dashboard. Used in emails and redirects. `FRONTEND_URL` is the older name and still works when `APP_PUBLIC_URL` is unset |
 | `api/.env` | `API_PUBLIC_URL` | The public URL of your API. Used in email links, and to spot webhooks that point back at your API. Set it whenever `EMAIL_LINK_SECRET` is set, or unsubscribe links point to the hosted API |
 | `api/.env` | `EMAIL_LINK_SECRET` | A long random string that signs unsubscribe and checkout links in emails |
-| `api/.env` | `FIREBASE_*` | Fields from your Firebase service account JSON |
+| `api/.env` | `FIREBASE_*` | Fields from your Firebase service account JSON. Leave all of them empty to run without push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Your SMTP server |
 | `api/.env` | `USE_SMS_QUEUE` | `true` to run sends through the Redis queue. Scheduled messages need it |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | Your API URL with `/api/v1` |

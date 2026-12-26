@@ -1,6 +1,7 @@
 import { Types } from 'mongoose'
 import * as firebaseAdmin from 'firebase-admin'
 import * as jobMonitor from '../../common/job-monitor'
+import * as pushSwitch from '../../common/push-switch'
 import {
   BATCH_RETRY_DELAY_MS,
   FCM_BATCH_SIZE,
@@ -90,6 +91,16 @@ describe('HeartbeatCheckTask', () => {
 
   it('pings without pushing when no device is stale', async () => {
     await task.checkAndTriggerStaleHeartbeats()
+    expect(sendEach).not.toHaveBeenCalled()
+    expect(pingSpy).toHaveBeenCalledWith(jobMonitor.MonitoredJob.heartbeatCheck)
+  })
+
+  it('does nothing on a server without push, and counts as done', async () => {
+    stale = devices(2)
+    const off = jest.spyOn(pushSwitch, 'pushIsOff').mockReturnValue(true)
+    await task.checkAndTriggerStaleHeartbeats()
+    off.mockRestore()
+    expect(deviceModel.find).not.toHaveBeenCalled()
     expect(sendEach).not.toHaveBeenCalled()
     expect(pingSpy).toHaveBeenCalledWith(jobMonitor.MonitoredJob.heartbeatCheck)
   })

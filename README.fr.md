@@ -492,7 +492,7 @@ Le guide complet, avec l’explication de chaque variable d’environnement, est
 
 - Un serveur avec Docker, ou avec Node.js 24.15 ou une version ultérieure, `pnpm`, `pm2`, MongoDB et Redis
 - Un domaine en HTTPS. Le téléphone et votre code joignent l’API par Internet
-- Un projet [Firebase](https://firebase.google.com) avec Cloud Messaging activé : une clé de compte de service pour l’API et un fichier `google-services.json` pour l’app Android
+- Un projet [Firebase](https://firebase.google.com) avec Cloud Messaging activé : un fichier `google-services.json` pour compiler l’app Android et une clé de compte de service pour l’API. La clé est facultative. Sans elle, chaque appareil demande ses messages à l’API et a besoin de la version 2.12.0 de l’app ou d’une version plus récente. La version `direct` des étapes ci-dessous les demande environ toutes les minutes tant que sa Sticky Notification est activée. Sans Sticky Notification, un appareil les demande environ toutes les 30 minutes
 - Un compte SMTP pour les e-mails de vérification et les avis
 - Android Studio ou le SDK Android pour compiler l’app
 
@@ -517,7 +517,7 @@ Remplissez les trois fichiers `.env`. Les variables à renseigner en priorité 
 | `api/.env` | `APP_PUBLIC_URL` | L’URL publique de votre tableau de bord. Utilisée dans les e-mails et les redirections. `FRONTEND_URL` est l’ancien nom et fonctionne encore quand `APP_PUBLIC_URL` n’est pas défini |
 | `api/.env` | `API_PUBLIC_URL` | L’URL publique de votre API. Utilisée dans les liens des e-mails et pour repérer les webhooks qui pointent vers votre propre API. Définissez-la dès que `EMAIL_LINK_SECRET` est défini, sinon les liens de désinscription pointent vers l’API hébergée |
 | `api/.env` | `EMAIL_LINK_SECRET` | Une longue chaîne aléatoire qui signe les liens de désinscription et de paiement dans les e-mails |
-| `api/.env` | `FIREBASE_*` | Les champs du JSON de votre compte de service Firebase |
+| `api/.env` | `FIREBASE_*` | Les champs du JSON de votre compte de service Firebase. Laissez-les tous vides pour fonctionner sans push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Votre serveur SMTP |
 | `api/.env` | `USE_SMS_QUEUE` | `true` pour faire passer les envois par la file Redis. Les messages programmés en ont besoin |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | L’URL de votre API avec `/api/v1` |
