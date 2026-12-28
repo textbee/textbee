@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { forwardRef } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import DeviceList from './device-list'
 import { canMove, moveSignInPath, newAppLinks } from './move-app-helpers'
 import { pollText } from './no-push'
@@ -10,6 +11,7 @@ const MINUTE_MS = 60 * 1000
 const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE_MS).toISOString()
 
 let devices: Device[] = []
+let signIn = { enabled: true }
 
 vi.mock('@/lib/api', () => ({
   useDevices: () => ({ isPending: false, error: null, data: devices, refetch: vi.fn() }),
@@ -18,7 +20,7 @@ vi.mock('@/lib/api', () => ({
   useSetDefaultDevice: () => ({ mutate: vi.fn(), isPending: false }),
   useSetOfflineAlerts: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateSimNumbers: () => ({ mutate: vi.fn(), isPending: false, error: null }),
-  useDeviceLinkSettings: () => ({ data: { enabled: true } }),
+  useDeviceLinkSettings: () => ({ data: signIn }),
 }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('./add-device-dialog', () => {
@@ -53,6 +55,7 @@ describe('move to the new app', () => {
     vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', APK)
   })
   afterEach(() => {
+    signIn = { enabled: true }
     vi.unstubAllEnvs()
   })
 
@@ -60,15 +63,16 @@ describe('move to the new app', () => {
     expect(newAppLinks()).toEqual({ listingUrl: LISTING, apkUrl: APK })
     vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', '')
     expect(newAppLinks()).toBeNull()
-    expect(canMove(device({ appKind: 'old' }))).toBe(false)
+    expect(canMove(device({ appKind: 'old' }), true)).toBe(false)
     vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', 'http://example.com/app.apk')
     expect(newAppLinks()).toBeNull()
   })
 
   it('moves only a device on the old app', () => {
-    expect(canMove(device({ appKind: 'old' }))).toBe(true)
-    expect(canMove(device({ appKind: 'new' }))).toBe(false)
-    expect(canMove(device({}))).toBe(false)
+    expect(canMove(device({ appKind: 'old' }), true)).toBe(true)
+    expect(canMove(device({ appKind: 'old' }), false)).toBe(false)
+    expect(canMove(device({ appKind: 'new' }), true)).toBe(false)
+    expect(canMove(device({}), true)).toBe(false)
   })
 
   it('shows which app each device runs', () => {
@@ -95,6 +99,7 @@ describe('move to the new app', () => {
     expect(within(dialog).getByText(/3\. Pick .Shop phone./)).toBeInTheDocument()
     expect(within(dialog).getByText('4. Set up the new app')).toBeInTheDocument()
     expect(within(dialog).getByText('5. Remove the old app')).toBeInTheDocument()
+    expect(within(dialog).getByText(/first send yourself a test message/)).toBeInTheDocument()
     expect(within(dialog).getByRole('link', { name: /Open the app link/ })).toHaveAttribute('href', LISTING)
     expect(within(dialog).getByRole('link', { name: /download the APK/ })).toHaveAttribute('href', APK)
     expect(
@@ -119,21 +124,35 @@ describe('move to the new app', () => {
       moveNeedsApk: true,
       deliveryMode: 'poll',
       appVersionCode: 23,
-      latestAppVersionCode: 23,
+      latestAppVersionCode: 27,
     })
-    expect(pollText(slow)).toBe(
+    expect(pollText(slow, true)).toBe(
       'Messages from this device can take 30 minutes or more to send. To send faster, move this device to the new textbee app and keep its notification on.',
     )
+    const noAdvice = 'Messages from this device can take 30 minutes or more to send.'
+    expect(pollText(slow, false)).toBe(noAdvice)
     vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', '')
-    expect(pollText(slow)).toBe('Messages from this device can take 30 minutes or more to send.')
+    expect(pollText(slow, true)).toBe(noAdvice)
   })
 
-  it('offers no move without the install links', () => {
-    vi.stubEnv('NEXT_PUBLIC_NEW_APP_LISTING_URL', '')
-    devices = [device({ appKind: 'old' })]
+  it.each([
+    ['the listing link', () => vi.stubEnv('NEXT_PUBLIC_NEW_APP_LISTING_URL', '')],
+    ['the APK link', () => vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', '')],
+    ['phone sign-in', () => void (signIn = { enabled: false })],
+  ])('shows nothing about the apps without %s', async (_name, turnOff) => {
+    turnOff()
+    devices = [
+      device({ appKind: 'old' }),
+      device({ _id: 'device_2', name: 'Second', appKind: 'new', oldAppRunning: true }),
+      device({ _id: 'device_3', name: 'Third', appKind: 'new', oldAppRunning: true, newAppNotRunning: true }),
+      device({ _id: 'device_4', name: 'Fourth', appKind: 'old', samePhoneAs: ['device_2'] }),
+    ]
     render(<DeviceList />)
-    expect(screen.queryByText('This device runs the old app.')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Move to the new app' })).not.toBeInTheDocument()
+    expect(screen.getByText('Shop phone')).toBeInTheDocument()
+    expect(screen.queryByText(/new app|old app|new textbee app|same phone/i)).not.toBeInTheDocument()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Device actions' })[0])
+    expect(await screen.findByRole('menuitem', { name: 'SIM numbers' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Move to the new app' })).not.toBeInTheDocument()
   })
 
   it('offers no update to a device on the old app', () => {
@@ -159,7 +178,7 @@ describe('move to the new app', () => {
     render(<DeviceList />)
     expect(
       screen.getByText(
-        'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove textbee.dev.',
+        'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app and send yourself a test message first. Then go to Settings > Apps on the phone and remove textbee.dev.',
       ),
     ).toBeInTheDocument()
   })

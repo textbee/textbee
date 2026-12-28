@@ -1,5 +1,6 @@
 import { Info } from 'lucide-react'
-import type { Device } from '@/lib/api'
+import { useDeviceLinkSettings, type Device } from '@/lib/api'
+import { signInOffered } from '@/lib/device-link'
 import { HintPopover } from '@/components/shared/hint-popover'
 import { cn } from '@/lib/utils'
 import { devicePresence } from './device-presence'
@@ -33,13 +34,14 @@ function fastText(seconds = 60): string {
   )
 }
 
-export function pollText(device: Device): string {
+export function pollText(device: Device, signInOn: boolean): string {
   const slow = takes(`${device.periodicJobMinutes ?? 30} minutes or more`)
   const code = getDeviceVersionCode(device)
   if (code !== null && code < FAST_POLL_MIN_VERSION_CODE) {
-    if (canMove(device)) return `${slow} ${NO_PUSH_TEXT.moveApp}`
-    // No advice while no published build checks faster
-    return (device.latestAppVersionCode ?? 0) >= FAST_POLL_MIN_VERSION_CODE
+    if (canMove(device, signInOn)) return `${slow} ${NO_PUSH_TEXT.moveApp}`
+    // No advice while no published build checks faster, or for the old app, which has no update
+    return device.appKind !== 'old' &&
+      (device.latestAppVersionCode ?? 0) >= FAST_POLL_MIN_VERSION_CODE
       ? `${slow} ${NO_PUSH_TEXT.updateApp}`
       : slow
   }
@@ -60,17 +62,17 @@ export const showsNoPush = (device: Device) =>
   (device.deliveryMode === 'poll' ||
     (device.deliveryMode === 'none' && Boolean(device.lastHeartbeat)))
 
-function labelText(device: Device): string {
+function labelText(device: Device, signInOn: boolean): string {
   if (device.deliveryMode === 'none') return NO_PUSH_TEXT.unreachable
-  return devicePresence(device) === 'offline' ? NO_PUSH_TEXT.offline : pollText(device)
+  return devicePresence(device) === 'offline' ? NO_PUSH_TEXT.offline : pollText(device, signInOn)
 }
 
-export function NoPushTag({ device }: { device: Device }) {
+export function NoPushTag({ device, signInOn }: { device: Device; signInOn: boolean }) {
   if (!showsNoPush(device)) return null
   const cannotSend = device.deliveryMode === 'none'
   return (
     <HintPopover
-      hint={labelText(device)}
+      hint={labelText(device, signInOn)}
       contentLabel='Message delivery'
       className={cn(
         'rounded-full border px-2 py-0 text-[11px] font-semibold leading-[18px]',
@@ -89,12 +91,15 @@ export function NoPushTag({ device }: { device: Device }) {
 // What to say under the device choice on the send screens. An offline device
 // that can get messages gets no hint: it sends late with or without push.
 export function sendHint(
-  device: Device | undefined
+  device: Device | undefined,
+  signInOn = true
 ): { text: string; warning: boolean } | null {
   if (!device || hasOwnStatus(device)) return null
   if (device.deliveryMode === 'none') return { text: NO_PUSH_TEXT.unreachable, warning: true }
   if (devicePresence(device) === 'offline') return null
-  return device.deliveryMode === 'poll' ? { text: pollText(device), warning: false } : null
+  return device.deliveryMode === 'poll'
+    ? { text: pollText(device, signInOn), warning: false }
+    : null
 }
 
 // Give the device field aria-describedby={sendHintId(id, device)}
@@ -102,7 +107,8 @@ export const sendHintId = (id: string, device: Device | undefined) =>
   sendHint(device) ? id : undefined
 
 export function DeviceSendHint({ id, device }: { id: string; device?: Device }) {
-  const hint = sendHint(device)
+  const signInOn = signInOffered(useDeviceLinkSettings().data)
+  const hint = sendHint(device, signInOn)
   if (!hint) return null
   return (
     <p id={id} className={cn('text-xs', hint.warning ? 'text-warning' : 'text-muted-foreground')}>

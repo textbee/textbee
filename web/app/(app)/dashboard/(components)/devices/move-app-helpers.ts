@@ -9,9 +9,15 @@ export function newAppLinks(): { listingUrl: string; apkUrl: string } | null {
   return { listingUrl, apkUrl }
 }
 
-// The device runs the old app and both install links are set
-export function canMove(device: Pick<Device, 'appKind'>): boolean {
-  return device.appKind === 'old' && newAppLinks() !== null
+// The dashboard shows the move only while it can be finished: both install links
+// are set, and phone sign-in, which connects the new app, is on for the account
+export function moveOffered(signInOn: boolean): boolean {
+  return signInOn && newAppLinks() !== null
+}
+
+// The device runs the old app and can move to the new one
+export function canMove(device: Pick<Device, 'appKind'>, signInOn: boolean): boolean {
+  return device.appKind === 'old' && moveOffered(signInOn)
 }
 
 // The sign-in page, asked to suggest this device

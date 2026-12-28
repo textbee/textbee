@@ -64,7 +64,7 @@ import GenerateApiKey, {
 import { NoPushTag, showsNoPush } from './no-push'
 import { SimNumbersDialog } from './sim-numbers-dialog'
 import { MoveDeviceDialog } from './move-device-dialog'
-import { canMove } from './move-app-helpers'
+import { canMove, moveOffered } from './move-app-helpers'
 import { savedSimNumbers } from '@/lib/sim-slots'
 import {
   devicePresence,
@@ -118,13 +118,13 @@ const STATUS_CHIP =
   'max-md:rounded-full max-md:px-2 max-md:text-xs max-md:leading-5 max-md:no-underline'
 
 // Opens on hover with a mouse and on tap or Enter otherwise; a tooltip never opens on touch.
-function PresenceStatus({ device }: { device: Device }) {
+function PresenceStatus({ device, signInOn }: { device: Device; signInOn: boolean }) {
   const presence = devicePresence(device)
   return (
     <>
       {/* Colour and text come from the same field. */}
       <HintPopover
-        hint={presenceHint(device)}
+        hint={presenceHint(device, Date.now(), signInOn)}
         contentLabel='Status details'
         underline
         className={cn(
@@ -176,11 +176,11 @@ const PRESENCE_DOT: Record<DevicePresence, string> = {
 }
 
 // Tags sit on their own line under the name, so a long name is never cut.
-function DeviceTags({ device }: { device: Device }) {
+function DeviceTags({ device, signInOn }: { device: Device; signInOn: boolean }) {
   const smsOff = reportsSmsPermissionOff(device)
   const outdated = isDeviceOutdated(device as DeviceVersionCandidate)
   const noPush = showsNoPush(device)
-  const app = device.appKind
+  const app = moveOffered(signInOn) ? device.appKind : undefined
   if (!device.isDefault && !smsOff && !outdated && !noPush && !app) return null
 
   return (
@@ -227,7 +227,7 @@ function DeviceTags({ device }: { device: Device }) {
           SMS permission off
         </Badge>
       )}
-      <NoPushTag device={device} />
+      <NoPushTag device={device} signInOn={signInOn} />
       {outdated && (
         <a
           href={Routes.downloadAndroidApp}
@@ -316,12 +316,15 @@ function RevokedKeyNotice({
 function MoveNotices({
   device,
   devices,
+  signInOn,
   onMove,
 }: {
   device: Device
   devices: Device[]
+  signInOn: boolean
   onMove: () => void
 }) {
+  if (!moveOffered(signInOn)) return null
   const twins = (device.samePhoneAs ?? [])
     .map((id) => devices.find((other) => other._id === id))
     .filter((other): other is Device => !!other)
@@ -336,7 +339,7 @@ function MoveNotices({
     lines.push({
       key: 'old-app-running',
       tone: 'info',
-      text: 'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove textbee.dev.',
+      text: 'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app and send yourself a test message first. Then go to Settings > Apps on the phone and remove textbee.dev.',
     })
   }
   // The new app was connected as a new device; the old device ID can still be kept
@@ -353,7 +356,7 @@ function MoveNotices({
   }
   // A device that is off or has a revoked key shows how to fix that first
   if (
-    canMove(device) &&
+    canMove(device, signInOn) &&
     twins.length === 0 &&
     device.enabled !== false &&
     device.apiKeyRevoked !== true
@@ -696,7 +699,7 @@ export default function DeviceList() {
                       </p>
                       {/* Phones put the tags and the status chip on one row. */}
                       <div className='max-md:mt-2 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-1.5'>
-                        <DeviceTags device={device} />
+                        <DeviceTags device={device} signInOn={signInOn} />
                         {/* No battery or signal indicators: the app does not
                             report either, so they only ever rendered "unknown"
                             and "-" next to a meaningful-looking icon. */}
@@ -723,7 +726,7 @@ export default function DeviceList() {
                                 )}
                             </>
                           ) : (
-                            <PresenceStatus device={device} />
+                            <PresenceStatus device={device} signInOn={signInOn} />
                           )}
                           <span aria-hidden className='max-md:hidden'>·</span>
                           <span className='hidden md:inline'>
@@ -808,6 +811,7 @@ export default function DeviceList() {
                       <MoveNotices
                         device={device}
                         devices={devices ?? []}
+                        signInOn={signInOn}
                         onMove={() => setMoveDeviceId(device._id)}
                       />
                       <RevokedKeyNotice
@@ -880,7 +884,7 @@ export default function DeviceList() {
                             Reconnect
                           </DropdownMenuItem>
                         )}
-                        {canMove(device) && (
+                        {canMove(device, signInOn) && (
                           <DropdownMenuItem onClick={() => setMoveDeviceId(device._id)}>
                             Move to the new app
                           </DropdownMenuItem>

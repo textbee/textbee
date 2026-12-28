@@ -106,7 +106,9 @@ export function MoveDeviceDialog({ device, open, onOpenChange }: MoveDeviceDialo
           <li>
             <p className='font-medium'>5. Remove the old app</p>
             <p className='mt-1 text-muted-foreground'>
-              On the phone, go to Settings &gt; Apps and remove textbee.dev. Keep textbee.
+              If you receive SMS, first send yourself a test message and check that it shows
+              in the dashboard. Then go to Settings &gt; Apps on the phone and remove
+              textbee.dev. Keep textbee.
             </p>
           </li>
         </ol>

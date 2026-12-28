@@ -76,7 +76,8 @@ export function needsNewerAppForPresence(
 
 export function presenceHint(
   device: HintInput,
-  now: number = Date.now()
+  now: number = Date.now(),
+  signInOn = true
 ): string {
   const presence = devicePresence(device, now)
   const interval =
@@ -111,7 +112,7 @@ export function presenceHint(
   if (needsNewerAppForPresence(device, now)) {
     const version = formatDeviceVersionShort(device)
     // The old app has no update, and a move is named only where the row offers it
-    const fix = canMove(device)
+    const fix = canMove(device, signInOn)
       ? ' Move it to the new textbee app.'
       : device.appKind === 'old'
         ? ''
