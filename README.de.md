@@ -50,7 +50,7 @@
 
 textbee ist ein kostenloses Open-Source-**SMS-Gateway**, das ein Android-Smartphone und seine SIM-Karte nutzt, um SMS zu senden und zu empfangen. Ihr Code spricht mit einer REST-API, die API schickt jede Nachricht per Push an das Smartphone, und das Smartphone sendet sie über das Mobilfunknetz. Eingehende Nachrichten kommen über die API, das Web-Dashboard oder Webhooks zu Ihnen zurück.
 
-Es ist eine direkt einsetzbare **Twilio-Alternative** für OTP-Codes, Warnmeldungen, Erinnerungen und Zwei-Wege-SMS, zum Preis Ihres Mobilfunkvertrags. Über 40.000 Entwickler und Unternehmen nutzen es, und der gesamte Stack liegt in diesem Repository: die NestJS-API, das Next.js-Dashboard und die Kotlin-Android-App. textbee wird von [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme) entwickelt und gepflegt, einem kleinen Softwarestudio.
+Es ist eine direkt einsetzbare **Twilio-Alternative** für OTP-Codes, Warnmeldungen, Erinnerungen und Zwei-Wege-SMS, zum Preis Ihres Mobilfunkvertrags. Über 50.000 Entwickler und Unternehmen nutzen es, und der gesamte Stack liegt in diesem Repository: die NestJS-API, das Next.js-Dashboard und die Kotlin-Android-App. textbee wird von [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme) entwickelt und gepflegt, einem kleinen Softwarestudio.
 
 ## Inhaltsverzeichnis
 

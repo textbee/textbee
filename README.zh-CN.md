@@ -50,7 +50,7 @@
 
 textbee 是一个免费、开源的**短信网关**，它使用 Android 手机和手机里的 SIM 卡收发短信。你的代码调用 REST API，API 把每条消息推送到手机，手机再通过运营商网络发出短信。收到的短信可以通过 API、Web 仪表盘或 Webhook 获取。
 
-它是即插即用的 **Twilio 替代方案**，适用于验证码、告警、提醒和双向短信，成本只是你的运营商套餐费用。已有超过 40,000 名开发者和企业在使用。完整的技术栈都在这个仓库里：NestJS API、Next.js 仪表盘和 Kotlin Android 应用。textbee 由小型软件工作室 [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme) 开发和维护。
+它是即插即用的 **Twilio 替代方案**，适用于验证码、告警、提醒和双向短信，成本只是你的运营商套餐费用。已有超过 50,000 名开发者和企业在使用。完整的技术栈都在这个仓库里：NestJS API、Next.js 仪表盘和 Kotlin Android 应用。textbee 由小型软件工作室 [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme) 开发和维护。
 
 ## 目录
 
