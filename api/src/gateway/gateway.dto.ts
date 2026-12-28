@@ -5,6 +5,7 @@ import {
   OmitType,
 } from '@nestjs/swagger'
 import { DELIVERY_MODES, DeliveryMode } from './delivery-mode'
+import { INSTALL_SOURCES, InstallSource } from './install-source'
 import { SMSType } from './sms-type.enum'
 import { SIM_SELECTIONS } from './sim-report'
 
@@ -1245,6 +1246,24 @@ export class DeviceDTO {
       'When the account turned this device off, in the dashboard or on the link page. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
   })
   disconnectedAt?: Date
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Package name of the textbee app on the device. Returned by the device list only.',
+    example: 'app.textbee',
+  })
+  appPackage?: string
+
+  @ApiProperty({
+    enum: INSTALL_SOURCES,
+    required: false,
+    description:
+      'Where the textbee app on the device was installed from: play_store is Google Play, apk is an APK file, other_store is another app store. unknown when the app does not report it, which includes every version up to 2.9.0. Returned by the device list only.',
+    example: 'play_store',
+  })
+  installSource?: InstallSource
 
   @ApiProperty({
     type: BatteryInfoDTO,

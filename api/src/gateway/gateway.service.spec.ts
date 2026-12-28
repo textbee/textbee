@@ -735,6 +735,8 @@ describe('GatewayService', () => {
       expect(result).toEqual(
         mockDevices.map((device) => ({
           ...device.toJSON(),
+          appPackage: 'com.vernu.sms',
+          installSource: 'unknown',
           apiKeyRevoked: false,
         })),
       )
@@ -804,10 +806,25 @@ describe('GatewayService', () => {
         heartbeatIntervalMinutes: 30,
         receiveSMSEnabled: false,
         smsSendDelaySeconds: 5,
+        appPackage: 'com.vernu.sms',
+        installSource: 'unknown',
         apiKeyRevoked: false,
         deliveryMode: 'none',
       })
       expect(device).not.toHaveProperty('apiKey')
+    })
+
+    it('names the app of each device and where it came from', async () => {
+      findDevices([
+        stored({ _id: new Types.ObjectId(), appPackage: 'app.textbee', installSource: 'play_store' }),
+        stored({ _id: new Types.ObjectId(), installSource: 'apk', installerPackage: 'com.miui.x' }),
+      ])
+      const result = await service.getDevicesForUser(mockUser)
+      expect(mockDeviceModel.find.mock.calls[0][1]).toContain('+appPackage +installSource')
+      expect(result[0]).toMatchObject({ appPackage: 'app.textbee', installSource: 'play_store' })
+      expect(result[1]).toMatchObject({ appPackage: 'com.vernu.sms', installSource: 'apk' })
+      // The raw installer name stays on the server
+      expect(result[1]).not.toHaveProperty('installerPackage')
     })
 
     it('says how often a device without push asks, and only for such a device', async () => {

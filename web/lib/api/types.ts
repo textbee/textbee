@@ -96,6 +96,19 @@ export interface Device {
   pollIntervalSeconds?: number
   // Minutes between two checks without the always-on service, with it
   periodicJobMinutes?: number
+  // The app on the device and where it came from. Absent from an older API.
+  appPackage?: string
+  installSource?: 'play_store' | 'apk' | 'other_store' | 'unknown'
+  // As of the last heartbeat, so up to one interval old
+  batteryInfo?: {
+    percentage?: number
+    isCharging?: boolean
+    lastUpdated?: string
+  } | null
+  networkInfo?: { networkType?: string } | null
+  sentSMSCount?: number
+  receivedSMSCount?: number
+  receiveSMSEnabled?: boolean
   // The phone's last SIM report, replaced whole on every heartbeat.
   simInfo?: {
     lastUpdated?: string

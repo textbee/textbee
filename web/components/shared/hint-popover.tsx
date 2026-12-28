@@ -1,15 +1,8 @@
 'use client'
 
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { createLucideIcon } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
-
-// A phone with a check mark, drawn like the lucide icons (lucide has none)
-export const SmartphoneCheck = createLucideIcon('smartphone-check', [
-  ['rect', { x: '5', y: '2', width: '14', height: '20', rx: '2', key: 'phone' }],
-  ['path', { d: 'm9 12 2 2 4-4', key: 'check' }],
-])
 
 /**
  * A short label or icon whose explanation opens on hover with a mouse, and
@@ -21,7 +14,9 @@ export function HintPopover({
   contentLabel,
   triggerLabel,
   underline = false,
+  tabIndex,
   className,
+  contentClassName,
   children,
 }: {
   hint: ReactNode
@@ -31,7 +26,9 @@ export function HintPopover({
   triggerLabel?: string
   // A dotted underline marks a word that explains itself on hover or tap
   underline?: boolean
+  tabIndex?: number
   className?: string
+  contentClassName?: string
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -43,6 +40,7 @@ export function HintPopover({
       <PopoverTrigger asChild>
         <button
           type='button'
+          tabIndex={tabIndex}
           aria-label={triggerLabel}
           aria-describedby={open ? hintId : undefined}
           className={cn(
@@ -80,7 +78,10 @@ export function HintPopover({
         id={hintId}
         role='status'
         aria-label={contentLabel}
-        className='w-auto max-w-[280px] rounded-md p-2.5 text-xs leading-relaxed'
+        className={cn(
+          'w-auto max-w-[280px] rounded-md p-2.5 text-xs leading-relaxed',
+          contentClassName
+        )}
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {hint}

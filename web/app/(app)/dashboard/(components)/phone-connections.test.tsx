@@ -298,37 +298,20 @@ describe('devices list for a phone connected by sign-in', () => {
     )
   const SIGN_IN_HINT = 'Connected with Sign in with textbee. This device has its own key.'
 
-  it('shows how the device is connected as an icon whose text opens on tap', async () => {
-    mockDevices([SIGNED_IN])
+  it.each([
+    ['names the sign-in in the details of a signed-in device', SIGNED_IN, 1],
+    ['names no sign-in for a device on a hand-made key', { ...SIGNED_IN, apiKeySource: undefined }, 0],
+  ])('%s', async (_name, device, count) => {
+    mockDevices([device])
     const { container } = renderWithProviders(<DeviceList />)
-    const icon = await screen.findByRole('button', { name: 'How this device is connected' })
-    expect(screen.queryByText(SIGN_IN_HINT)).not.toBeInTheDocument()
-    await userEvent.click(icon)
-    expect(await screen.findByText(SIGN_IN_HINT)).toBeInTheDocument()
-    expect(screen.queryByText('Connected by phone sign-in')).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Details of Pixel 8' }))
+    const details = await screen.findByRole('status', { name: 'Device details' })
+    expect(within(details).queryAllByText('Sign in with textbee')).toHaveLength(count)
     // The target of "View device"
-    expect(container.querySelector('#device-device_phone')).not.toBeNull()
+    expect(container.querySelectorAll('#device-device_phone')).toHaveLength(count)
   })
 
-  it('opens the connection text from the keyboard', async () => {
-    mockDevices([SIGNED_IN])
-    renderWithProviders(<DeviceList />)
-    const icon = await screen.findByRole('button', { name: 'How this device is connected' })
-    icon.focus()
-    await userEvent.keyboard('{Enter}')
-    expect(await screen.findByText(SIGN_IN_HINT)).toBeInTheDocument()
-  })
-
-  it('shows no connection icon for a device on a hand-made key', async () => {
-    mockDevices([{ ...SIGNED_IN, apiKeySource: undefined }])
-    renderWithProviders(<DeviceList />)
-    await screen.findByText('Online')
-    expect(
-      screen.queryByRole('button', { name: 'How this device is connected' })
-    ).not.toBeInTheDocument()
-  })
-
-  it('shows a device the dashboard disconnected as Disconnected, with the date on tap and Reconnect', async () => {
+  it('shows a device the dashboard disconnected as Disconnected, with the date and Reconnect', async () => {
     signInSettings()
     const at = new Date(new Date().getFullYear(), 10, 27, 12).toISOString()
     mockDevices([
@@ -341,12 +324,12 @@ describe('devices list for a phone connected by sign-in', () => {
     ])
     renderWithProviders(<DeviceList />)
 
-    const status = await screen.findByRole('button', { name: 'Disconnected' })
+    expect(await screen.findByText('Disconnected on 27 Nov')).toBeInTheDocument()
     expect(screen.queryByText('Disabled')).not.toBeInTheDocument()
-    await userEvent.click(status)
+    // Without the sentence about the app, once the settings say sign-in is on
     expect(
       await screen.findByText(
-        'Turned off on 27 Nov. This device cannot send or receive messages until you reconnect it.'
+        'This device cannot send or receive messages until you reconnect it.'
       )
     ).toBeInTheDocument()
     expect(
@@ -385,7 +368,7 @@ describe('devices list for a phone connected by sign-in', () => {
     const queryClient = makeTestQueryClient()
     mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
     renderWithProviders(<DeviceList />, { queryClient })
-    await screen.findByRole('button', { name: 'Disconnected' })
+    await screen.findByText(/^Disconnected on /)
     await waitFor(() =>
       expect(
         queryClient.getQueryState(queryKeys.deviceLinkSettings(mockUser.id))?.status
@@ -398,11 +381,10 @@ describe('devices list for a phone connected by sign-in', () => {
     signInSettings(false)
     mockDevices([{ ...SIGNED_IN, enabled: false, apiKeyRevoked: true, disconnectedAt: minutesAgo(10) }])
     renderWithProviders(<DeviceList />)
-    const status = await screen.findByRole('button', { name: 'Disconnected' })
+    await screen.findByText(/^Disconnected on /)
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
     )
-    await userEvent.click(status)
     expect(
       await screen.findByText(
         /This device cannot send or receive messages until you reconnect it\. Reconnect it from the textbee app\.$/
@@ -416,25 +398,20 @@ describe('devices list for a phone connected by sign-in', () => {
     mockDevices([{ ...SIGNED_IN, enabled: false, disconnectedAt: null }])
     renderWithProviders(<DeviceList />)
     expect(await screen.findByText('Disabled')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Disconnected' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Disconnected/)).not.toBeInTheDocument()
   })
 
   it('tells how to reconnect a disconnected phone instead of asking for a key', async () => {
     mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
     renderWithProviders(<DeviceList />)
 
-    // One copy for desktop in the text column, one for phones across the card
-    const notices = await screen.findAllByText(
-      'Disconnected. Open the app on the phone and tap Reconnect.'
-    )
-    expect(notices).toHaveLength(2)
+    expect(
+      await screen.findByText('Disconnected. Open the app on the phone and tap Reconnect.')
+    ).toBeInTheDocument()
     expect(screen.getByText('Disconnected')).toBeInTheDocument()
     expect(screen.queryByText('API key revoked')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Create API key' })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'How this device is connected' })
     ).not.toBeInTheDocument()
   })
 
@@ -445,33 +422,14 @@ describe('devices list for a phone connected by sign-in', () => {
     expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeInTheDocument()
   })
 
-  it('puts the revoked key notice right above Reconnect on phones, with the same edges', async () => {
+  it('puts Reconnect under the notice, full width and 44px high on phones', async () => {
     signInSettings()
     mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
     renderWithProviders(<DeviceList />)
     const reconnect = await screen.findByRole('button', { name: 'Reconnect' })
-    const [desktop, phone] = screen
-      .getAllByText('Disconnected. Open the app on the phone and tap Reconnect.')
-      .map((text) => text.closest('div') as HTMLElement)
-
-    expect(desktop).toHaveClass('max-md:hidden')
-    expect(desktop.closest('div.min-w-0.flex-1')).not.toBeNull()
-    expect(phone).toHaveClass('md:hidden', 'max-md:order-last', 'max-md:basis-full', 'max-md:mr-2.5')
-    expect(phone.nextElementSibling).toBe(reconnect)
-    expect(reconnect).toHaveClass('max-md:order-last', 'max-md:basis-full', 'max-md:mr-2.5')
-  })
-
-  it('puts Reconnect at the bottom of the card on phones, full width and 44px high', async () => {
-    signInSettings()
-    mockDevices([{ ...SIGNED_IN, apiKeyRevoked: true }])
-    renderWithProviders(<DeviceList />)
-    const reconnect = await screen.findByRole('button', { name: 'Reconnect' })
-    expect(reconnect).toHaveClass(
-      'max-md:order-last',
-      'max-md:basis-full',
-      'max-md:h-11',
-      'max-md:text-warning'
+    expect(reconnect).toHaveClass('max-md:w-full', 'max-md:h-11')
+    expect(reconnect.previousElementSibling).toHaveTextContent(
+      'Disconnected. Open the app on the phone and tap Reconnect.'
     )
-    expect(reconnect.parentElement).toHaveClass('max-md:flex-wrap')
   })
 })
