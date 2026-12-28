@@ -53,7 +53,7 @@ import { SmsQueueService, jobsKeptAfter } from './queue/sms-queue.service'
 import { PartiallySentError } from './partially-sent.error'
 import { escapeRegExp } from '../common/escape-regexp'
 import { normalizeOsFields } from './os-version'
-import { InstallSource, installSourceFor, updatedByStore } from './install-source'
+import { InstallSource, installFacts, installSourceFor, updatedByStore } from './install-source'
 import { assertValidRecipients } from './recipients'
 import { encodeCursor } from './cursor'
 import {
@@ -654,7 +654,7 @@ export class GatewayService {
     // to compute deliveryMode
     const devices = await this.deviceModel.find(
       { user: user._id },
-      '-serial +apiKey',
+      '-serial +apiKey +appPackage +installSource',
     )
 
     const recordedKeyIds = devices
@@ -671,6 +671,7 @@ export class GatewayService {
     // key is a phone sign-in key carries apiKeySource.
     return devices.map((device) => ({
       ...device.toJSON(),
+      ...installFacts(device),
       apiKeyRevoked:
         device.apiKey != null && !activeKeyIds.has(String(device.apiKey)),
       ...(device.apiKey != null &&
