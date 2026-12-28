@@ -99,7 +99,7 @@ describe('move to the new app', () => {
     expect(within(dialog).getByText(/3\. Pick .Shop phone./)).toBeInTheDocument()
     expect(within(dialog).getByText('4. Set up the new app')).toBeInTheDocument()
     expect(within(dialog).getByText('5. Remove the old app')).toBeInTheDocument()
-    expect(within(dialog).getByText(/first send yourself a test message/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/first turn off Receive SMS in the old app/)).toBeInTheDocument()
     expect(within(dialog).getByRole('link', { name: /Open the app link/ })).toHaveAttribute('href', LISTING)
     expect(within(dialog).getByRole('link', { name: /download the APK/ })).toHaveAttribute('href', APK)
     expect(
@@ -178,7 +178,7 @@ describe('move to the new app', () => {
     render(<DeviceList />)
     expect(
       screen.getByText(
-        'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app and send yourself a test message first. Then go to Settings > Apps on the phone and remove textbee.dev.',
+        'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove textbee.dev.',
       ),
     ).toBeInTheDocument()
   })
