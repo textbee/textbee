@@ -5,8 +5,12 @@ import type { Device } from '@/lib/api'
 export function newAppLinks(): { listingUrl: string; apkUrl: string } | null {
   const listingUrl = process.env.NEXT_PUBLIC_NEW_APP_LISTING_URL?.trim() ?? ''
   const apkUrl = process.env.NEXT_PUBLIC_NEW_APP_APK_URL?.trim() ?? ''
-  if (!listingUrl.startsWith('https://') || !apkUrl.startsWith('https://')) return null
+  if (!isHttpsLink(listingUrl) || !isHttpsLink(apkUrl)) return null
   return { listingUrl, apkUrl }
+}
+
+function isHttpsLink(link: string): boolean {
+  return link.startsWith('https://') && URL.canParse(link)
 }
 
 // The dashboard shows the move only while it can be finished: both install links

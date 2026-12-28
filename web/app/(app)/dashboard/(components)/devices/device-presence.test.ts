@@ -122,6 +122,8 @@ describe('presenceHint', () => {
     vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', '')
     expect(presenceHint(old, now)).toMatch(noAdvice)
     vi.stubEnv('NEXT_PUBLIC_NEW_APP_LISTING_URL', 'https://example.com/listing')
+    vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', 'https://')
+    expect(presenceHint(old, now)).toMatch(noAdvice)
     vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', 'https://example.com/app.apk')
     expect(presenceHint(old, now)).toMatch(
       /cannot tell if this phone is online\. Move it to the new textbee app\.$/
