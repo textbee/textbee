@@ -51,7 +51,7 @@
 
 textbee est une **passerelle SMS** gratuite et open source qui utilise un téléphone Android et sa carte SIM pour envoyer et recevoir des SMS. Votre code appelle une API REST, l’API transmet chaque message au téléphone, et le téléphone l’envoie sur le réseau de l’opérateur. Les messages entrants vous reviennent par l’API, le tableau de bord web ou les webhooks.
 
-C’est une **alternative à Twilio** prête à l’emploi pour les codes OTP, les alertes, les rappels et les SMS bidirectionnels, au prix de votre forfait mobile. Plus de 40 000 développeurs et entreprises l’utilisent, et toute la pile est dans ce dépôt : l’API NestJS, le tableau de bord Next.js et l’app Android en Kotlin. textbee est développé et maintenu par [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme), un petit studio logiciel.
+C’est une **alternative à Twilio** prête à l’emploi pour les codes OTP, les alertes, les rappels et les SMS bidirectionnels, au prix de votre forfait mobile. Plus de 50 000 développeurs et entreprises l’utilisent, et toute la pile est dans ce dépôt : l’API NestJS, le tableau de bord Next.js et l’app Android en Kotlin. textbee est développé et maintenu par [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme), un petit studio logiciel.
 
 ## Table des matières
 
