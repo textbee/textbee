@@ -20,6 +20,9 @@ const OTHER_STORES = new Set([
 // The package of entries and app builds that name none
 export const ORIGINAL_APP_PACKAGE = 'com.vernu.sms'
 
+// Newest released build of that package. Raise it if one more is released.
+export const LAST_ORIGINAL_APP_VERSION_CODE = 27
+
 // Android's own installer, which opens a downloaded file. Phone makers ship it
 // under their own prefix. An empty or unknown name proves nothing.
 const FILE_INSTALLER = /(^|\.)packageinstaller$/

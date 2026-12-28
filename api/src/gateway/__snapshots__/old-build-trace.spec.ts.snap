@@ -639,6 +639,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
       "devices",
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
+      "+appPackage",
     ],
     [
       "sms",
@@ -1132,6 +1133,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat of a buil
       "devices",
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
+      "+appPackage",
     ],
     [
       "sms",
@@ -1618,6 +1620,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat of an old
       "devices",
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
+      "+appPackage",
     ],
     [
       "sms",
@@ -2127,6 +2130,7 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
       {
+        "+appPackage": 1,
         "+lastClaimId": 1,
         "+ownerInstallId": 1,
         "+replacedInstallAt": 1,
@@ -4537,6 +4541,7 @@ exports[`full trace of older app builds with a hand-made key messages claim of a
       "findById",
       "665f1c2ab3d4e5f6a7b8c9d0",
       {
+        "+appPackage": 1,
         "+lastClaimId": 1,
         "+ownerInstallId": 1,
         "+replacedInstallAt": 1,

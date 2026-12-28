@@ -280,6 +280,7 @@ describe('a device that a newer install took over', () => {
       expect((write?.[2] as any).$unset).toEqual({
         replacingInstallReceivesAt: 1,
         replacedInstallLastSeenAt: 1,
+        replacedInstallPackage: 1,
       })
     })
 
@@ -354,6 +355,19 @@ describe('a device that a newer install took over', () => {
         })
         expect(calls(smsCalls, 'countDocuments')).toEqual([])
       }
+    })
+
+    it('stores the package that a replaced install names', async () => {
+      await service.heartbeat(DEVICE_ID, {} as any, KEY_ID, {
+        installId: OLD_INSTALL,
+        appPackage: 'com.vernu.sms',
+      })
+      expect(calls(deviceCalls, 'updateOne')[0][2]).toEqual({
+        $set: {
+          replacedInstallLastSeenAt: expect.any(Date),
+          replacedInstallPackage: 'com.vernu.sms',
+        },
+      })
     })
 
     it('treats a body install id as the caller on builds that send no header', async () => {

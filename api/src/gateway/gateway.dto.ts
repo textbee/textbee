@@ -1,4 +1,5 @@
 import {
+  ApiHideProperty,
   ApiProperty,
   ApiPropertyOptional,
   getSchemaPath,
@@ -1245,6 +1246,23 @@ export class DeviceDTO {
       'When the account turned this device off, in the dashboard or on the link page. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
   })
   disconnectedAt?: Date
+
+  // The move fields below are for the dashboard only. They are in the device
+  // list while the server knows a newer app, see MoveStatus.
+  @ApiHideProperty()
+  appKind?: 'new' | 'old'
+
+  @ApiHideProperty()
+  moveNeedsApk?: boolean
+
+  @ApiHideProperty()
+  oldAppRunning?: boolean
+
+  @ApiHideProperty()
+  newAppNotRunning?: boolean
+
+  @ApiHideProperty()
+  samePhoneAs?: string[]
 
   @ApiProperty({
     type: BatteryInfoDTO,

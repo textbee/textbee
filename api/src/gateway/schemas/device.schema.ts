@@ -512,6 +512,11 @@ export class Device {
   @Prop({ type: Date, select: false })
   replacedInstallLastSeenAt?: Date
 
+  // Package name of that install. Absent for builds that send none, which run
+  // the original package.
+  @Prop({ type: String, select: false })
+  replacedInstallPackage?: string
+
   // set by { timestamps: true }; declared here for typing only, no @Prop
   createdAt?: Date
   updatedAt?: Date
@@ -556,6 +561,7 @@ export const DEVICE_HIDDEN_FIELDS = [
   'replacingInstallId',
   'replacingInstallReceivesAt',
   'replacedInstallLastSeenAt',
+  'replacedInstallPackage',
   'turnedOffBy',
   'turnedOffAt',
   'turnedOffInstallId',

@@ -15,6 +15,8 @@ import {
   resolveSetting,
   safeText,
 } from './app-settings'
+import { MOVE_ACTION_LABEL, appKind, moveNoticeFor, moveUrlFor } from './device-move'
+import { LAST_ORIGINAL_APP_VERSION_CODE } from './install-source'
 
 // The config sent in heartbeat and claim replies; server-only settings stay out
 
@@ -49,6 +51,8 @@ type ConfigDevice = DeliveryDevice & {
   _id?: unknown
   appVersionName?: string
   appVersionInfo?: { versionCode?: number; versionName?: string } | null
+  // Package the app reported; absent for the original package
+  appPackage?: string | null
 }
 
 // What the server knows about the device; a build of 0 is unknown
@@ -58,6 +62,11 @@ export type DeviceFacts = {
   versionName?: string
   // A store updates this app, so no notice may link to the website download
   updatedByStore?: boolean
+  // The original app while a newer app is set: the website download would
+  // install the newer app next to it, so no notice may offer an update
+  oldApp?: boolean
+  // Where that app gets the newer app, when the device can move
+  moveUrl?: string
 }
 
 export type NoticeSettings = {
@@ -72,6 +81,9 @@ export { RECOVERY_MIN_VERSION_CODE }
 
 export const UNSUPPORTED_NOTICE_TEXT =
   'This version of textbee is no longer supported. Update to get fixes and support.'
+export const OLD_APP_UNSUPPORTED_TEXT = 'This version of textbee is no longer supported.'
+export const OLD_APP_UNSUPPORTED_MOVE_TEXT =
+  'This version of textbee is no longer supported. Move to the new textbee app to get fixes and support.'
 
 export const CLOSED_NOTICE_IDS_MAX = 50
 // A longer list is ignored, to bound the work per heartbeat
@@ -154,7 +166,9 @@ export function isoWeek(now: Date): { year: number; week: number } {
 // list, else platform, else env), then the update notice when it applies, then the
 // remaining admin notices in their order. With no update notice the admin order stays.
 // The unsupported and update notices never both apply. An app that a store updates gets
-// no update notice, and the unsupported notice without a link.
+// no update notice, and the unsupported notice without a link. While a newer app is set,
+// the original app gets no update notice either, and its unsupported notice links to the
+// newer app. Without that link it can be closed, because nothing on the phone clears it.
 export const ADMIN_NOTICES_BEFORE_UPDATE = 2
 
 export function chooseNotices(
@@ -165,7 +179,15 @@ export function chooseNotices(
   const server: AppNotice[] = []
   const build = facts.versionCode
   const unsupported = build > 0 && build < settings.minSupportedVersionCode
-  if (unsupported) {
+  if (unsupported && facts.oldApp) {
+    server.push({
+      id: `unsupported-${settings.minSupportedVersionCode}`,
+      level: 'warning',
+      text: facts.moveUrl ? OLD_APP_UNSUPPORTED_MOVE_TEXT : OLD_APP_UNSUPPORTED_TEXT,
+      ...(facts.moveUrl && { actionLabel: MOVE_ACTION_LABEL, actionUrl: facts.moveUrl }),
+      dismissible: !facts.moveUrl,
+    })
+  } else if (unsupported) {
     server.push({
       id: `unsupported-${settings.minSupportedVersionCode}`,
       level: 'warning',
@@ -182,6 +204,7 @@ export function chooseNotices(
   if (
     !unsupported &&
     !facts.updatedByStore &&
+    !facts.oldApp &&
     build > 0 &&
     build < settings.latestVersionCode
   ) {
@@ -223,12 +246,13 @@ export function cleanClosedNoticeIds(value: unknown): string[] | undefined {
     .slice(-CLOSED_NOTICE_IDS_MAX)
 }
 
-// updatedByStore is about the app that gets the reply. The device cannot tell:
-// a second textbee app on the phone can use the same device.
+// updatedByStore and callerPackage are about the app that gets the reply. The
+// device cannot tell: a second textbee app on the phone can use the same device.
 export function deviceConfigFor(
   device: ConfigDevice | null | undefined,
   now: Date = new Date(),
   updatedByStore = false,
+  callerPackage: string | null | undefined = device?.appPackage,
 ): DeviceConfig {
   const overrides = device?.configOverrides
   const config: Record<string, unknown> = {}
@@ -244,35 +268,52 @@ export function deviceConfigFor(
   if (mode === 'poll') config.pullEnabled = true
   else delete config.pollIntervalSeconds
 
-  const facts = { ...deviceFacts(device), updatedByStore }
+  const oldApp = appKind(callerPackage) === 'old'
+  const facts: DeviceFacts = {
+    ...deviceFacts(device),
+    updatedByStore,
+    oldApp,
+    moveUrl: oldApp ? moveUrlFor(device) : undefined,
+  }
+  if (oldApp) config.updateNotificationsEnabled = false
   const latestVersionCode = config.latestVersionCode as number
   // Outside the update group a device is told its own build, so released builds show no prompt
+  // While a newer app is set, the original app never gets a version to update to
   if (
-    deviceOverride('latestVersionCode', overrides) === undefined &&
     facts.versionCode > 0 &&
     latestVersionCode > facts.versionCode &&
-    !inUpdateGroup(
-      facts.deviceId,
-      resolveSetting('updateRolloutPercent') as number,
-    )
+    (oldApp ||
+      (deviceOverride('latestVersionCode', overrides) === undefined &&
+        !inUpdateGroup(
+          facts.deviceId,
+          resolveSetting('updateRolloutPercent') as number,
+        )))
   ) {
     config.latestVersionCode = facts.versionCode
     const ownName = safeText(facts.versionName, VERSION_NAME_MAX)
-    if (deviceOverride('latestVersionName', overrides) === undefined && ownName)
+    if (ownName && (oldApp || deviceOverride('latestVersionName', overrides) === undefined))
       config.latestVersionName = ownName
   }
 
   const minimum = resolveSetting('minSupportedVersionCode', overrides) as number
+  const newestBuild = oldApp
+    ? Math.min(latestVersionCode, LAST_ORIGINAL_APP_VERSION_CODE)
+    : latestVersionCode
   config.notices = chooseNotices(
     facts,
     {
       latestVersionCode: config.latestVersionCode as number,
       latestVersionName: config.latestVersionName as string,
-      // A minimum above the latest version would leave a banner nobody can clear
-      minSupportedVersionCode: minimum <= latestVersionCode ? minimum : 0,
+      // A minimum above the newest build of the app would leave a banner nobody can clear
+      minSupportedVersionCode: minimum <= newestBuild ? minimum : 0,
       notice: resolveSetting('notice', overrides) as AppNotice | AppNotice[] | null,
     },
     now,
   )
+  // First, so it stays in the places the app shows. An unsupported notice has the same link.
+  const notices = config.notices as AppNotice[]
+  const move = oldApp ? moveNoticeFor(device, facts.versionCode) : undefined
+  if (move && notices[0]?.id !== `unsupported-${minimum}`)
+    config.notices = [move, ...notices.filter((notice) => notice.id !== move.id)]
   return config as DeviceConfig
 }

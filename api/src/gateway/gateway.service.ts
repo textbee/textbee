@@ -207,6 +207,7 @@ import {
 } from '../device-links/schemas/device-link.schema'
 import { makeDefaultDevice } from './default-device'
 import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
+import { moveStatuses } from './device-move'
 import {
   REPLACED_INSTALL_PROJECTION,
   callerInstallId,
@@ -654,8 +655,9 @@ export class GatewayService {
     // to compute deliveryMode
     const devices = await this.deviceModel.find(
       { user: user._id },
-      '-serial +apiKey',
+      '-serial +apiKey +appPackage +phoneId +phoneSigner +replacedInstallAt +replacedInstallLastSeenAt +replacedInstallPackage',
     )
+    const moves = moveStatuses(devices)
 
     const recordedKeyIds = devices
       .map((device) => device.apiKey)
@@ -669,8 +671,9 @@ export class GatewayService {
 
     // toJSON keeps schema defaults and drops the key id. Only a device whose
     // key is a phone sign-in key carries apiKeySource.
-    return devices.map((device) => ({
+    return devices.map((device, index) => ({
       ...device.toJSON(),
+      ...moves[index],
       apiKeyRevoked:
         device.apiKey != null && !activeKeyIds.has(String(device.apiKey)),
       ...(device.apiKey != null &&
@@ -3533,6 +3536,7 @@ export class GatewayService {
       ...REPLACED_INSTALL_PROJECTION,
       '+ownerInstallId': 1,
       '+lastClaimId': 1,
+      '+appPackage': 1,
     })
     if (!device) {
       throw new HttpException(
@@ -3546,7 +3550,9 @@ export class GatewayService {
         data: [],
         more: false,
         retryAfterSeconds: claimRetryAfterSeconds(),
-        config: movedConfig(deviceConfigFor(device)),
+        config: movedConfig(
+          deviceConfigFor(device, new Date(), false, phone.appPackage ?? null),
+        ),
       }
     }
     const installId = cleanInstallId(input?.installId)
@@ -3567,6 +3573,7 @@ export class GatewayService {
       device,
       new Date(),
       updatedByStore(phone.appPackage, undefined),
+      phone.appPackage ?? null,
     )
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     // The last claim got no reply, so the app asks for the same messages again
@@ -3981,7 +3988,7 @@ export class GatewayService {
     const now = new Date()
     const caller = callerInstallId(phone, input)
     if (fromReplacedInstall(device, caller, signIn, replacedKey)) {
-      return this.replacedInstallHeartbeat(device, now)
+      return this.replacedInstallHeartbeat(device, now, phone.appPackage)
     }
 
     const updateData: any = {
@@ -4399,7 +4406,7 @@ export class GatewayService {
     }
 
     // Fetch updated device to get current name
-    const updatedDevice = await this.deviceModel.findById(deviceId)
+    const updatedDevice = await this.deviceModel.findById(deviceId, '+appPackage')
     const ownConfig = deviceConfigFor(
       updatedDevice,
       now,
@@ -4407,6 +4414,7 @@ export class GatewayService {
         phone.appPackage,
         cleanAppInstallReport(input, now).installerPackage,
       ),
+      phone.appPackage ?? null,
     )
     // Without push only the owner is told to ask often, and what waits for it
     const owns = ownsClaims(owner, installId)
@@ -4449,18 +4457,24 @@ export class GatewayService {
   }
   /**
    * The answer to a heartbeat of a replaced install: the moved notice, and
-   * nothing to send. Only the time of the call is stored; the device keeps
-   * the facts of the install that took it over.
+   * nothing to send. Only the time and the app of the call are stored; the
+   * device keeps the facts of the install that took it over.
    */
   private async replacedInstallHeartbeat(
     device: { _id?: unknown; name?: string } & Parameters<
       typeof deviceConfigFor
     >[0],
     now: Date,
+    appPackage?: string,
   ): Promise<HeartbeatResponseDTO> {
     await this.deviceModel.updateOne(
       { _id: device._id },
-      { $set: { replacedInstallLastSeenAt: now } },
+      {
+        $set: {
+          replacedInstallLastSeenAt: now,
+          ...(appPackage && { replacedInstallPackage: appPackage }),
+        },
+      },
       { timestamps: false },
     )
     return {
@@ -4469,7 +4483,7 @@ export class GatewayService {
       lastHeartbeat: now,
       name: device.name,
       pendingCount: 0,
-      config: movedConfig(deviceConfigFor(device, now)),
+      config: movedConfig(deviceConfigFor(device, now, false, appPackage ?? null)),
     }
   }
 
@@ -4540,6 +4554,7 @@ export class GatewayService {
             $unset: {
               replacingInstallReceivesAt: 1,
               replacedInstallLastSeenAt: 1,
+              replacedInstallPackage: 1,
             },
           },
           { timestamps: false },
