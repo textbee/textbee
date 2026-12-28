@@ -3,6 +3,7 @@ import type { Device } from '@/lib/api'
 import { HintPopover } from '@/components/shared/hint-popover'
 import { cn } from '@/lib/utils'
 import { devicePresence } from './device-presence'
+import { canMove } from './move-app-helpers'
 import { getDeviceVersionCode } from './update-app-helpers'
 
 // First build whose always-on service checks for messages about every minute
@@ -11,6 +12,8 @@ export const FAST_POLL_MIN_VERSION_CODE = 27
 export const NO_PUSH_TEXT = {
   notificationOff: 'To send faster, turn on the textbee notification in the app.',
   updateApp: 'To send faster, update the textbee app and keep its notification on.',
+  moveApp:
+    'To send faster, move this device to the new textbee app and keep its notification on.',
   offline: 'This device is offline. It sends waiting messages when it is online again.',
   unreachable:
     'This device cannot get messages to send. Open the textbee app on it. If that does not help, contact support.',
@@ -34,6 +37,7 @@ export function pollText(device: Device): string {
   const slow = takes(`${device.periodicJobMinutes ?? 30} minutes or more`)
   const code = getDeviceVersionCode(device)
   if (code !== null && code < FAST_POLL_MIN_VERSION_CODE) {
+    if (canMove(device)) return `${slow} ${NO_PUSH_TEXT.moveApp}`
     // No advice while no published build checks faster
     return (device.latestAppVersionCode ?? 0) >= FAST_POLL_MIN_VERSION_CODE
       ? `${slow} ${NO_PUSH_TEXT.updateApp}`

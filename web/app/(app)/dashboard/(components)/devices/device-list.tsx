@@ -38,7 +38,7 @@ import {
 import EmptyState from '@/components/shared/empty-state'
 import ErrorState from '@/components/shared/error-state'
 import RelativeTime from '@/components/shared/relative-time'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -63,6 +63,8 @@ import GenerateApiKey, {
 } from '../api-keys/generate-api-key'
 import { NoPushTag, showsNoPush } from './no-push'
 import { SimNumbersDialog } from './sim-numbers-dialog'
+import { MoveDeviceDialog } from './move-device-dialog'
+import { canMove } from './move-app-helpers'
 import { savedSimNumbers } from '@/lib/sim-slots'
 import {
   devicePresence,
@@ -178,16 +180,25 @@ function DeviceTags({ device }: { device: Device }) {
   const smsOff = reportsSmsPermissionOff(device)
   const outdated = isDeviceOutdated(device as DeviceVersionCandidate)
   const noPush = showsNoPush(device)
-  if (!device.isDefault && !smsOff && !outdated && !noPush) return null
+  const app = device.appKind
+  if (!device.isDefault && !smsOff && !outdated && !noPush && !app) return null
 
   return (
     <div
       className={cn(
         'mt-1 flex flex-wrap items-center gap-1 max-md:mt-0',
         // The Update chip is phone only, so without other tags the line is empty on desktop.
-        !device.isDefault && !smsOff && !noPush && 'md:hidden'
+        !device.isDefault && !smsOff && !noPush && !app && 'md:hidden'
       )}
     >
+      {app && (
+        <Badge
+          variant='outline'
+          className='shrink-0 px-2 py-0 text-[11px] text-muted-foreground'
+        >
+          {app === 'new' ? 'New app' : 'Old app'}
+        </Badge>
+      )}
       {device.isDefault && (
         <TooltipProvider delayDuration={200}>
           <Tooltip>
@@ -301,6 +312,96 @@ function RevokedKeyNotice({
   )
 }
 
+// The move to the new app: what still needs doing on the phone
+function MoveNotices({
+  device,
+  devices,
+  onMove,
+}: {
+  device: Device
+  devices: Device[]
+  onMove: () => void
+}) {
+  const twins = (device.samePhoneAs ?? [])
+    .map((id) => devices.find((other) => other._id === id))
+    .filter((other): other is Device => !!other)
+  const lines: { key: string; tone: 'info' | 'warning'; text: string; action?: ReactNode }[] = []
+  if (device.newAppNotRunning) {
+    lines.push({
+      key: 'new-app-quiet',
+      tone: 'warning',
+      text: 'The new textbee app is not running on this phone. Open it, or install it again and sign in.',
+    })
+  } else if (device.oldAppRunning) {
+    lines.push({
+      key: 'old-app-running',
+      tone: 'info',
+      text: 'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove textbee.dev.',
+    })
+  }
+  // The new app was connected as a new device; the old device ID can still be kept
+  if (twins.length > 0) {
+    const names = twins.map((other) => formatDeviceName(other)).join(', ')
+    lines.push({
+      key: 'same-phone',
+      tone: 'warning',
+      text:
+        device.appKind === 'old'
+          ? `This looks like the same phone as ${names}, which runs the new app. To keep this device ID, open the new textbee app, go to Settings and tap Disconnect Device. Then sign in again and choose ${formatDeviceName(device)}, not a new device.`
+          : `This looks like the same phone as ${names}, which runs the old app. To keep the device ID of ${names}, follow the steps on that device.`,
+    })
+  }
+  // A device that is off or has a revoked key shows how to fix that first
+  if (
+    canMove(device) &&
+    twins.length === 0 &&
+    device.enabled !== false &&
+    device.apiKeyRevoked !== true
+  ) {
+    lines.push({
+      key: 'move',
+      tone: 'info',
+      text: 'This device runs the old app.',
+      action: (
+        <button
+          type='button'
+          onClick={onMove}
+          className="relative shrink-0 rounded-sm text-xs font-medium text-primary underline-offset-2 after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Move to the new app
+        </button>
+      ),
+    })
+  }
+  if (lines.length === 0) return null
+  return (
+    <>
+      {lines.map((line) => (
+        <div
+          key={line.key}
+          className={cn(
+            'mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border px-2.5 py-1.5',
+            line.tone === 'warning'
+              ? 'border-warning/30 bg-warning/[0.08]'
+              : 'border-border bg-muted/40'
+          )}
+        >
+          <p
+            className={cn(
+              'flex min-w-0 items-start gap-1.5 text-xs',
+              line.tone === 'warning' ? 'text-warning' : 'text-muted-foreground'
+            )}
+          >
+            <Smartphone aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
+            <span>{line.text}</span>
+          </p>
+          {line.action}
+        </div>
+      ))}
+    </>
+  )
+}
+
 // formatDeviceName in two parts, so phones can put the model on the next line
 function nameParts(device: Device): { name: string; model: string | null } {
   const model = `${device.brand ?? ''} ${device.model ?? ''}`.trim()
@@ -328,6 +429,7 @@ export default function DeviceList() {
   const [devicePendingDelete, setDevicePendingDelete] =
     useState<DeviceRow | null>(null)
   const [simNumbersDeviceId, setSimNumbersDeviceId] = useState<string | null>(null)
+  const [moveDeviceId, setMoveDeviceId] = useState<string | null>(null)
   const { toast } = useToast()
   // Polled so online status and last seen stay current while the page is open.
   const { isPending, error, data: devices, refetch } = useDevices({
@@ -341,6 +443,7 @@ export default function DeviceList() {
   const reconnect = (device: Device) =>
     addDeviceRef.current?.open({ id: device._id, name: formatDeviceName(device) })
   const simNumbersDevice = devices?.find((d) => d._id === simNumbersDeviceId)
+  const moveDevice = devices?.find((d) => d._id === moveDeviceId)
 
   // -1 (or missing) means unlimited; only enabled devices count toward the limit
   const deviceLimit = currentSubscription?.usage?.deviceLimit ?? -1
@@ -702,6 +805,11 @@ export default function DeviceList() {
                         </Button>
                       </div>
                       <SimNumbersLine device={device} />
+                      <MoveNotices
+                        device={device}
+                        devices={devices ?? []}
+                        onMove={() => setMoveDeviceId(device._id)}
+                      />
                       <RevokedKeyNotice
                         device={device}
                         onCreateKey={() => generateApiKeyRef.current?.open()}
@@ -772,6 +880,11 @@ export default function DeviceList() {
                             Reconnect
                           </DropdownMenuItem>
                         )}
+                        {canMove(device) && (
+                          <DropdownMenuItem onClick={() => setMoveDeviceId(device._id)}>
+                            Move to the new app
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
                           onClick={() => setSimNumbersDeviceId(device._id)}
                         >
@@ -804,6 +917,14 @@ export default function DeviceList() {
           </div>
       </CardContent>
       </Card>
+
+      <MoveDeviceDialog
+        device={moveDevice}
+        open={Boolean(moveDeviceId)}
+        onOpenChange={(open) => {
+          if (!open) setMoveDeviceId(null)
+        }}
+      />
 
       <SimNumbersDialog
         device={simNumbersDevice}
