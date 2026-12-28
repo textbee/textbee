@@ -351,7 +351,10 @@ describe('a device that a newer install took over', () => {
         const writes = calls(deviceCalls, 'updateOne')
         expect(writes).toHaveLength(1)
         expect(writes[0][2]).toEqual({
-          $set: { replacedInstallLastSeenAt: expect.any(Date) },
+          $set: {
+            replacedInstallLastSeenAt: expect.any(Date),
+            replacedInstallPackage: null,
+          },
         })
         expect(calls(smsCalls, 'countDocuments')).toEqual([])
       }
@@ -655,7 +658,12 @@ describe('a device that a newer install took over', () => {
       expect(answer).toMatchObject({ success: true, fcmTokenUpdated: false, pendingCount: 0 })
       expect(answer.config.notices).toEqual([MOVED_NOTICE])
       expect(writes()).toHaveLength(1)
-      expect(writes()[0][2]).toEqual({ $set: { replacedInstallLastSeenAt: expect.any(Date) } })
+      expect(writes()[0][2]).toEqual({
+        $set: {
+          replacedInstallLastSeenAt: expect.any(Date),
+          replacedInstallPackage: null,
+        },
+      })
     })
 
     it('changes nothing on an update and answers the device', async () => {

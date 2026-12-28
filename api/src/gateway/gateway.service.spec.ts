@@ -754,7 +754,13 @@ describe('GatewayService', () => {
       const [oldId, newId] = [new Types.ObjectId(), new Types.ObjectId()]
       const devices = [
         stored({ _id: oldId, ...phone }),
-        stored({ _id: newId, fcmToken: 'push-token', appPackage: 'com.example.new', ...phone }),
+        stored({
+          _id: newId,
+          fcmToken: 'push-token',
+          appPackage: 'com.example.new',
+          lastHeartbeat: new Date(),
+          ...phone,
+        }),
       ]
       findDevices(devices)
       const keys = ['appKind', 'moveNeedsApk', 'samePhoneAs']

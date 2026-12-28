@@ -71,7 +71,7 @@ export const APP_SETTINGS = {
   replacedKeyServeDays: { type: 'integer', env: 'REPLACED_KEY_SERVE_DAYS', default: 90, min: 0, max: 3650, target: 'server', deviceOverride: true },
   // Package of the newer app that devices of the original app move to; empty turns the whole move off
   newAppPackage: { type: 'string', env: 'NEW_APP_PACKAGE', default: '', maxLength: 255, allowEmpty: true, target: 'server', deviceOverride: false },
-  // The move notice on devices of the original app; needs newAppPackage and moveNoticeUrl
+  // Every prompt to move in the original app: the move notice and the link of its unsupported notice; needs newAppPackage and moveNoticeUrl
   moveNoticeEnabled: { type: 'boolean', env: 'MOVE_NOTICE_ENABLED', default: false, target: 'server', deviceOverride: true },
   // https link of the move notice button, where the newer app is installed
   moveNoticeUrl: { type: 'string', env: 'MOVE_NOTICE_URL', default: '', maxLength: 500, allowEmpty: true, target: 'server', deviceOverride: false },

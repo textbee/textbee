@@ -4472,7 +4472,8 @@ export class GatewayService {
       {
         $set: {
           replacedInstallLastSeenAt: now,
-          ...(appPackage && { replacedInstallPackage: appPackage }),
+          // Of the same call as the time; null for builds that send no package
+          replacedInstallPackage: appPackage ?? null,
         },
       },
       { timestamps: false },

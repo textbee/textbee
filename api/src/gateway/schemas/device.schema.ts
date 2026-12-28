@@ -512,7 +512,7 @@ export class Device {
   @Prop({ type: Date, select: false })
   replacedInstallLastSeenAt?: Date
 
-  // Package name of that install. Absent for builds that send none, which run
+  // Package name of that install. Null for builds that send none, which run
   // the original package.
   @Prop({ type: String, select: false })
   replacedInstallPackage?: string

@@ -65,7 +65,7 @@ export type DeviceFacts = {
   // The original app while a newer app is set: the website download would
   // install the newer app next to it, so no notice may offer an update
   oldApp?: boolean
-  // Where that app gets the newer app, when the device can move
+  // Where that app gets the newer app, when the device can move and is asked to
   moveUrl?: string
 }
 

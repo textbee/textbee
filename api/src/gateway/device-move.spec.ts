@@ -244,9 +244,25 @@ describe('move notice', () => {
       setPlatformValues({ ...on, [key]: undefined })
       expect(moveNoticeFor(device(), 25)).toBeUndefined()
     }
-    setPlatformValues({ ...on, moveNoticeUrl: 'http://example.com/app' })
-    expect(moveNoticeFor(device(), 25)).toBeUndefined()
   })
+
+  it.each(['http://example.com/app', 'textbee://device-health'])(
+    'takes only an https link, not %s',
+    (moveNoticeUrl) => {
+      setPlatformValues({
+        ...on,
+        moveNoticeUrl,
+        latestVersionCode: 30,
+        minSupportedVersionCode: 25,
+      })
+      expect(moveNoticeFor(device(), 25)).toBeUndefined()
+      const old = deviceConfigFor(device({ appVersionCode: 24 }), NOW)
+      expect(old.notices.map((notice) => notice.text)).toEqual([
+        OLD_APP_UNSUPPORTED_TEXT,
+      ])
+      expect(old.notices[0].actionUrl).toBeUndefined()
+    },
+  )
 
   it('goes to a device on the old app', () => {
     setPlatformValues(on)
@@ -341,31 +357,29 @@ describe('config of an app while a newer app is set', () => {
     expect(deviceConfigFor(device(), NOW)).toMatchObject(updated)
   })
 
-  it.each([true, false])(
-    'sends an unsupported old app to the new one, move notice on: %s',
-    (moveNoticeEnabled) => {
-      setPlatformValues({
-        ...on,
-        ...newer,
-        moveNoticeEnabled,
-        minSupportedVersionCode: 26,
-      })
-      expect(deviceConfigFor(device(), NOW).notices).toEqual([
-        {
-          id: 'unsupported-26',
-          level: 'warning',
-          text: OLD_APP_UNSUPPORTED_MOVE_TEXT,
-          actionLabel: 'Get the new app',
-          actionUrl: on.moveNoticeUrl,
-          dismissible: false,
-        },
-      ])
-    },
-  )
+  it('sends an unsupported old app to the new one', () => {
+    setPlatformValues({ ...on, ...newer, minSupportedVersionCode: 26 })
+    expect(deviceConfigFor(device(), NOW).notices).toEqual([
+      {
+        id: 'unsupported-26',
+        level: 'warning',
+        text: OLD_APP_UNSUPPORTED_MOVE_TEXT,
+        actionLabel: 'Get the new app',
+        actionUrl: on.moveNoticeUrl,
+        dismissible: false,
+      },
+    ])
+  })
 
   it.each([
     ...withoutPush.map(([name, facts]) => [name, facts, on] as const),
-    ['no install link', {}, { newAppPackage: NEW_APP }] as const,
+    ['no install link', {}, { ...on, moveNoticeUrl: '' }] as const,
+    ['the move notice off', {}, { ...on, moveNoticeEnabled: false }] as const,
+    [
+      'the move notice off for it',
+      { configOverrides: { moveNoticeEnabled: false } },
+      on,
+    ] as const,
   ])(
     'names no move to an unsupported old app with %s',
     (_name, facts, values) => {

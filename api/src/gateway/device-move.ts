@@ -43,14 +43,19 @@ function pushWorks(device: MovableDevice | null | undefined): boolean {
   )
 }
 
-// The install link for a device on the original app whose push works. The newer
-// app from a store has no always-on service, so without push it would send late.
+// The install link for a device on the original app whose push works, while the
+// move notice is on: that switch stops every prompt in the app. The newer app from
+// a store has no always-on service, so without push it would send late.
 export function moveUrlFor(
   device: MovableDevice | null | undefined,
 ): string | undefined {
   if (appKind(device?.appPackage) !== 'old' || !pushWorks(device))
     return undefined
-  return noticeUrl(resolveSetting('moveNoticeUrl')) ?? undefined
+  if (resolveSetting('moveNoticeEnabled', device?.configOverrides) !== true)
+    return undefined
+  const url = noticeUrl(resolveSetting('moveNoticeUrl'))
+  // Not a link to a screen of the app, which other notices may use
+  return url?.startsWith('https://') ? url : undefined
 }
 
 // Undefined while switched off, for a build that shows no notices, and without a valid link
@@ -60,8 +65,6 @@ export function moveNoticeFor(
 ): AppNotice | undefined {
   const actionUrl = moveUrlFor(device)
   if (versionCode < NOTICES_MIN_VERSION_CODE || !actionUrl) return undefined
-  if (resolveSetting('moveNoticeEnabled', device?.configOverrides) !== true)
-    return undefined
   return validNotice({
     id: MOVE_NOTICE_ID,
     level: 'info',
