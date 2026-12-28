@@ -26,6 +26,10 @@
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=app.textbee"><img src=".github/assets/google-play/pl.png" alt="Pobierz z Google Play" height="50"></a>
+</p>
+
+<p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <b>Polski</b>
 </p>
 
@@ -112,16 +116,16 @@ To gotowa **alternatywa dla Twilio** do kodów OTP, alertów, przypomnień i dwu
 
 ## Szybki start
 
-Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy) i karty SIM. Od wersji 2.12.0 aplikacja działa też na telefonach bez usług Google. Aplikacja to plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
+Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy) i karty SIM. Od wersji 2.12.0 aplikacja działa też na telefonach bez usług Google. Aplikacja jest dostępna w [Google Play](https://play.google.com/store/apps/details?id=app.textbee). Na telefonie bez Google Play użyj pliku APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
 
 1. Załóż konto na [textbee.dev](https://textbee.dev/pl?ref=gh-readme).
-2. Zainstaluj aplikację na Androida ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
+2. Zainstaluj aplikację na Androida z [Google Play](https://play.google.com/store/apps/details?id=app.textbee) albo z pliku APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
 3. Otwórz aplikację. Na ekranie **Connect this phone** kliknij **Sign in with textbee**. Aplikacja pokaże krótki kod.
 4. Zatwierdź kod. Na telefonie kliknij **Continue on this phone** i zaloguj się. Na komputerze kliknij **Add device** w [panelu](https://textbee.dev/dashboard?ref=gh-readme) i wpisz kod na karcie **Enter code**. Potem kliknij **Connect device**.
 5. Przyznaj uprawnienia SMS, gdy aplikacja o nie poprosi.
 6. Wyślij pierwszą wiadomość z panelu. Aby wysyłać ze swojego kodu, kliknij **Generate API Key** w panelu i użyj klucza tak, jak pokazano niżej.
 
-Jeśli masz aplikację w wersji 2.10.0 lub starszej albo klikniesz w niej **Use an API key instead**, połącz telefon przez klucz API: w panelu kliknij **Add device**, otwórz kartę **QR code or API key** i zeskanuj kod QR w aplikacji. Tak powstaje klucz API, a urządzenie zostaje dodane do konta.
+Jeśli masz aplikację w wersji 2.10.0 lub starszej albo klikniesz w niej **Use an API key instead**, połącz telefon przez klucz API: w panelu kliknij **Add device**, otwórz kartę **QR code or API key** i zeskanuj kod QR w aplikacji. Tak powstaje klucz API, a urządzenie zostaje dodane do konta. Aplikacja z Google Play nie ma skanera QR, więc wklej w niej klucz.
 
 To cała konfiguracja. [Przewodnik „Pierwsze kroki”](https://textbee.dev/docs/getting-started?ref=gh-readme) opisuje każdy krok ze zrzutami ekranu.
 
@@ -660,7 +664,11 @@ Tak. Dodaj tyle urządzeń, na ile pozwala Twój plan, i przekaż `deviceId`, ab
 <details>
 <summary><b>Jak zainstalować aplikację na Androida?</b></summary>
 
-Pobierz plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme) i otwórz go na telefonie. Strona pokazuje każdy krok instalacji. Jeśli uprawnienie SMS jest na Androidzie wyszarzone, zobacz [przewodnik po uprawnieniu SMS](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+Zainstaluj ją z [Google Play](https://play.google.com/store/apps/details?id=app.textbee). Aktualizacje instalują się automatycznie.
+
+Na telefonie bez Google Play pobierz plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme) i otwórz go na telefonie. Strona pokazuje każdy krok instalacji. Jeśli uprawnienie SMS jest na Androidzie wyszarzone, zobacz [przewodnik po uprawnieniu SMS](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+
+To dwie osobne aplikacje, więc jedna nie zastąpi drugiej przy instalacji. Jeśli używasz wersji z pliku APK, będzie działać dalej. Jak przejść na aplikację z Google Play i zachować urządzenie, opisuje [przewodnik po zmianie aplikacji](https://textbee.dev/docs/getting-started/reconnecting-an-old-device?ref=gh-readme#switch-from-the-apk-to-google-play).
 
 </details>
 
@@ -724,3 +732,5 @@ Nie opisuj podatności w publicznym zgłoszeniu. [Zgłoś ją prywatnie na GitHu
 ## Licencja
 
 textbee to oprogramowanie open source na licencji [GNU Affero General Public License v3.0](LICENSE).
+
+Google Play i logo Google Play są znakami towarowymi firmy Google LLC.

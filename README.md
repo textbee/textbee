@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=app.textbee"><img src=".github/assets/google-play/en.png" alt="Get it on Google Play" height="50"></a>
+</p>
+
+<p align="center">
   <b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pl.md">Polski</a>
 </p>
 
@@ -109,16 +113,16 @@ It is a drop-in **Twilio alternative** for OTP codes, alerts, reminders, and two
 
 ## Quick start
 
-You need an Android phone (Android 7.0 or newer) and a SIM card. Phones without Google services work too, from app version 2.12.0. The app is an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
+You need an Android phone (Android 7.0 or newer) and a SIM card. Phones without Google services work too, from app version 2.12.0. The app is on [Google Play](https://play.google.com/store/apps/details?id=app.textbee). Phones without Google Play use the APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
 
 1. Create an account at [textbee.dev](https://textbee.dev?ref=gh-readme).
-2. Install the Android app from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
+2. Install the Android app from [Google Play](https://play.google.com/store/apps/details?id=app.textbee) or as an APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme).
 3. Open the app. On **Connect this phone**, tap **Sign in with textbee**. The app shows a short code.
 4. Approve the code. On the phone, tap **Continue on this phone** and log in. On a computer, click **Add device** in the [dashboard](https://textbee.dev/dashboard?ref=gh-readme) and enter the code in the **Enter code** tab. Then click **Connect device**.
 5. Grant the SMS permissions when the app asks.
 6. Send your first message from the dashboard. To send from your code, click **Generate API Key** in the dashboard and use the key as shown below.
 
-On app 2.10.0 or older, or if you tap **Use an API key instead** in the app, connect with an API key: in the dashboard, click **Add device**, open the **QR code or API key** tab and scan the QR code with the app. This creates an API key and registers the device.
+On app 2.10.0 or older, or if you tap **Use an API key instead** in the app, connect with an API key: in the dashboard, click **Add device**, open the **QR code or API key** tab and scan the QR code with the app. This creates an API key and registers the device. The Google Play app has no QR scanner, so paste the key there.
 
 That is the whole setup. The [getting started guide](https://textbee.dev/docs/getting-started?ref=gh-readme) covers each step with screenshots.
 
@@ -657,7 +661,11 @@ Yes. Register as many devices as your plan allows and pass `deviceId` to choose 
 <details>
 <summary><b>How do I install the Android app?</b></summary>
 
-Download the APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) and open it on your phone. The page shows each install step. If Android greys out the SMS permission, see the [SMS permission guide](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+Install it from [Google Play](https://play.google.com/store/apps/details?id=app.textbee). Updates install automatically.
+
+On a phone without Google Play, download the APK from [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) and open it on your phone. The page shows each install step. If Android greys out the SMS permission, see the [SMS permission guide](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+
+The two are separate apps, so one does not install over the other. If you use the APK, it keeps working. To change to the Google Play app and keep your device, see [how to switch](https://textbee.dev/docs/getting-started/reconnecting-an-old-device?ref=gh-readme#switch-from-the-apk-to-google-play).
 
 </details>
 
@@ -721,3 +729,5 @@ Do not open a public issue for a vulnerability. [Report it privately on GitHub](
 ## License
 
 textbee is open source under the [GNU Affero General Public License v3.0](LICENSE).
+
+Google Play and the Google Play logo are trademarks of Google LLC.
