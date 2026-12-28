@@ -249,6 +249,19 @@ describe('DeviceList status explanation', () => {
     await waitFor(() => expect(screen.queryByText(hint)).not.toBeInTheDocument())
   })
 
+  it('leaves the focus alone when the mouse goes on to the next popover', async () => {
+    const btn = status()
+    fireEvent.pointerEnter(btn, { pointerType: 'mouse' })
+    await screen.findByText(hint)
+    fireEvent.pointerLeave(btn, { pointerType: 'mouse' })
+    const name = screen.getByRole('button', { name: 'Google Pixel 8' })
+    fireEvent.pointerEnter(name, { pointerType: 'mouse' })
+    await waitFor(() => expect(screen.queryByText(hint)).not.toBeInTheDocument())
+    await new Promise((done) => setTimeout(done, 20))
+    expect(btn).not.toHaveFocus()
+    expect(screen.getByRole('status', { name: 'Device details' })).toBeInTheDocument()
+  })
+
   it('stays open when the hovering mouse clicks', async () => {
     const btn = status()
     fireEvent.pointerEnter(btn, { pointerType: 'mouse' })
@@ -353,9 +366,30 @@ describe('DeviceList details', () => {
       Package: 'app.textbee',
       'Installed from': 'Google Play',
       'Connected with': 'Sign in with textbee',
-      Registered: '1 month ago',
+      Registered: expect.stringMatching(/^1 month ago \(\w{3} \d+, \d{4}\)$/),
       'Device ID': '6a081173e3544f0d897a9046',
     })
+  })
+
+  it.each([
+    [{ lastHeartbeat: ago(5), receiveSMSEnabled: true, receivedSMSCount: 1200 }, '1,200'],
+    [{ lastHeartbeat: ago(5), receiveSMSEnabled: false, receivedSMSCount: 12 }, '12, now off in the app'],
+    // Never reported the setting, so nobody knows that it is off
+    [{ receiveSMSEnabled: false, receivedSMSCount: 340 }, '340'],
+  ])('says what was received: %j', async (over, text) => {
+    devices = [device(over)]
+    render(<DeviceList />)
+    fireEvent.click(screen.getByRole('button', { name: 'Google Pixel 8' }))
+    const details = await screen.findByRole('status', { name: 'Device details' })
+    expect(rowsOf(details).Received).toBe(text)
+  })
+
+  it('gives the exact time an offline device was last seen', async () => {
+    devices = [device({ lastHeartbeat: ago(180) })]
+    render(<DeviceList />)
+    fireEvent.click(screen.getByRole('button', { name: 'Google Pixel 8' }))
+    const details = await screen.findByRole('status', { name: 'Device details' })
+    expect(rowsOf(details)['Last seen']).toMatch(/^3 hours ago \(\w{3} \d+, \d+:\d\d [AP]M\)$/)
   })
 
   it('leaves out what a device or an older API does not report', async () => {
@@ -364,7 +398,7 @@ describe('DeviceList details', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Google Pixel 8' }))
     expect(rowsOf(await screen.findByRole('status', { name: 'Device details' }))).toEqual({
       App: 'version unknown',
-      Registered: '1 month ago',
+      Registered: expect.stringMatching(/^1 month ago \(\w{3} \d+, \d{4}\)$/),
       'Device ID': 'device_1',
     })
   })
@@ -588,6 +622,16 @@ describe('DeviceList at the device limit', () => {
 
     expect(screen.getByText(/You've reached your plan's limit of/)).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Upgrade plan' })).not.toBeInTheDocument()
+  })
+
+  it('does not ask to turn on a device that the limit keeps off', () => {
+    devices = [device({}), device({ _id: 'device_2', model: 'Pixel 9', enabled: false })]
+    subscription = atLimit('active')
+    render(<DeviceList />)
+    expect(screen.queryByText(/^Turn on the gateway/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText('You cannot turn on this device while your plan is at its device limit.')
+    ).toBeInTheDocument()
   })
 })
 

@@ -4,12 +4,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import {
   Smartphone,
   Copy,
   Plus,
@@ -54,13 +48,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { cn, formatDeviceName } from '@/lib/utils'
+import { formatDeviceName } from '@/lib/utils'
 import { SIGN_IN_KEY_SOURCE } from '@/lib/api/types'
 import AddDeviceDialog, { type AddDeviceHandle } from './add-device-dialog'
 import GenerateApiKey, {
   type GenerateApiKeyHandle,
 } from '../api-keys/generate-api-key'
-import { NoPushTag, showsNoPush } from './no-push'
+import { NoPushTag } from './no-push'
 import { SimNumbersDialog } from './sim-numbers-dialog'
 import { SimTags } from './sim-tags'
 import { DeviceApp } from './device-app'
@@ -157,14 +151,21 @@ function DeviceStatus({ device }: { device: Device }) {
 // The next step for a device that is not working, or null. A revoked key has
 // its own notice.
 // signInOn: the row has a Reconnect button; without it the text says where to reconnect
-function helpText(device: Device, signInOn: boolean): string | null {
+function helpText(
+  device: Device,
+  { signInOn, limitReached }: { signInOn: boolean; limitReached: boolean }
+): string | null {
   if (disconnectedInDashboard(device)) {
     return `This device cannot send or receive messages until you reconnect it.${signInOn ? '' : ' Reconnect it from the textbee app.'}`
   }
   if (device.apiKeyRevoked === true) return null
   const presence = devicePresence(device)
   if (presence === 'offline') return 'Open the textbee app on this device to bring it back.'
-  if (presence === 'disabled') return 'Turn on the gateway in the textbee app on this device.'
+  if (presence === 'disabled') {
+    return limitReached
+      ? 'You cannot turn on this device while your plan is at its device limit.'
+      : 'Turn on the gateway in the textbee app on this device.'
+  }
   // Builds older than 2.7.0 never send status updates.
   if (needsNewerAppForPresence(device)) {
     return `Online status needs app ${STATUS_UPDATE_MIN_VERSION_LABEL}+`
@@ -477,7 +478,7 @@ export default function DeviceList() {
 
             {devices?.map((device) => {
               const parts = nameParts(device)
-              const help = helpText(device, signInOn)
+              const help = helpText(device, { signInOn, limitReached: isDeviceLimitReached })
               const needsReconnect =
                 disconnectedInDashboard(device) || device.apiKeyRevoked === true
               return (

@@ -13,7 +13,6 @@ export function HintPopover({
   hint,
   contentLabel,
   triggerLabel,
-  underline = false,
   tabIndex,
   className,
   contentClassName,
@@ -24,8 +23,6 @@ export function HintPopover({
   contentLabel: string
   // Names a trigger that shows only an icon
   triggerLabel?: string
-  // A dotted underline marks a word that explains itself on hover or tap
-  underline?: boolean
   tabIndex?: number
   className?: string
   contentClassName?: string
@@ -34,6 +31,7 @@ export function HintPopover({
   const [open, setOpen] = useState(false)
   const hintId = useId()
   const pointerType = useRef<string | null>(null)
+  const closedByMouse = useRef(false)
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -46,7 +44,6 @@ export function HintPopover({
           className={cn(
             // The ::after widens the tap target on phones without moving the text.
             "relative inline-flex shrink-0 cursor-default items-center gap-1 rounded-sm font-medium after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']",
-            underline && 'underline decoration-dotted underline-offset-2',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             className
           )}
@@ -55,11 +52,17 @@ export function HintPopover({
           }}
           onPointerEnter={(e) => {
             pointerType.current = e.pointerType
-            if (e.pointerType === 'mouse') setOpen(true)
+            if (e.pointerType === 'mouse') {
+              closedByMouse.current = false
+              setOpen(true)
+            }
           }}
           onPointerLeave={(e) => {
             pointerType.current = null
-            if (e.pointerType === 'mouse') setOpen(false)
+            if (e.pointerType === 'mouse') {
+              closedByMouse.current = true
+              setOpen(false)
+            }
           }}
           onClick={(e) => {
             // Hover already opened it, so a mouse click must not toggle it
@@ -83,6 +86,11 @@ export function HintPopover({
           contentClassName
         )}
         onOpenAutoFocus={(e) => e.preventDefault()}
+        // Focus back on this trigger would close the popover the mouse went to
+        onCloseAutoFocus={(e) => {
+          if (closedByMouse.current) e.preventDefault()
+          closedByMouse.current = false
+        }}
       >
         {hint}
       </PopoverContent>

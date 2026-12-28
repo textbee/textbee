@@ -1260,7 +1260,7 @@ export class DeviceDTO {
     enum: INSTALL_SOURCES,
     required: false,
     description:
-      'Where the textbee app on the device was installed from: play_store is Google Play, apk is an APK file, other_store is another app store. unknown when the app does not report it, which includes every version up to 2.9.0. Returned by the device list only.',
+      'Where the textbee app on the device was installed from: play_store is Google Play, apk is an APK file, other_store is another app store. unknown when the source is not reported, which includes every version up to 2.9.0, or not confirmed. Returned by the device list only.',
     example: 'play_store',
   })
   installSource?: InstallSource

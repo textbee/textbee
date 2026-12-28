@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { format } from 'date-fns'
 import { Zap } from 'lucide-react'
 import type { Device } from '@/lib/api'
 import { SIGN_IN_KEY_SOURCE } from '@/lib/api/types'
@@ -13,11 +14,12 @@ import { formatDeviceVersion } from './update-app-helpers'
 
 const NETWORKS: Record<string, string> = { wifi: 'Wi-Fi', cellular: 'Mobile data' }
 
-function relative(value: string | null | undefined): string | null {
+// "3 hours ago", with a pattern "3 hours ago (Dec 28, 10:12 AM)"
+function relative(value: string | null | undefined, exact?: string): string | null {
   const date = value ? new Date(value) : null
   if (!date || Number.isNaN(date.getTime())) return null
-  const label = toRelativeLabel(date)
-  return label === 'Just now' ? 'just now' : label
+  const label = toRelativeLabel(date).replace('Just now', 'just now')
+  return exact ? `${label} (${format(date, exact)})` : label
 }
 
 /** "84%, charging, 4 minutes ago": the level is as old as the last report. */
@@ -35,7 +37,8 @@ function batteryText(device: Device): string | null {
 
 function receivedText(device: Device): string | null {
   const count = device.receivedSMSCount ?? 0
-  if (device.receiveSMSEnabled !== false) {
+  // Builds that send no status updates never report the setting
+  if (device.receiveSMSEnabled !== false || !device.lastHeartbeat) {
     return device.receivedSMSCount === undefined ? null : count.toLocaleString()
   }
   return count > 0 ? `${count.toLocaleString()}, now off in the app` : 'Off in the app'
@@ -45,7 +48,13 @@ function receivedText(device: Device): string | null {
 function DetailsList({ device, name, model }: { device: Device; name: string; model: string | null }) {
   const code = (text: string) => <span className='break-all font-mono'>{text}</span>
   const rows: [string, ReactNode][] = [
-    ['Last seen', relative(device.lastHeartbeat)],
+    [
+      'Last seen',
+      relative(
+        device.lastHeartbeat,
+        devicePresence(device) === 'online' ? undefined : 'MMM d, h:mm a'
+      ),
+    ],
     ['Battery', batteryText(device)],
     ['Network', NETWORKS[device.networkInfo?.networkType ?? ''] ?? null],
     ...deviceSims(device).map((sim): [string, ReactNode] => [
@@ -58,7 +67,7 @@ function DetailsList({ device, name, model }: { device: Device; name: string; mo
     ['Package', device.appPackage && code(device.appPackage)],
     ['Installed from', device.appPackage && installSourceLabel(device)],
     ['Connected with', device.apiKeySource === SIGN_IN_KEY_SOURCE && 'Sign in with textbee'],
-    ['Registered', relative(device.createdAt)],
+    ['Registered', relative(device.createdAt, 'MMM d, yyyy')],
     ['Device ID', code(device._id)],
   ]
   return (

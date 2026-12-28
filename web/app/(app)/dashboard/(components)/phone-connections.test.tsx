@@ -296,7 +296,7 @@ describe('devices list for a phone connected by sign-in', () => {
         HttpResponse.json({ data: { enabled, defaultTab: 'code' } })
       )
     )
-  const SIGN_IN_HINT = 'Connected with Sign in with textbee. This device has its own key.'
+  
 
   it.each([
     ['names the sign-in in the details of a signed-in device', SIGNED_IN, 1],
