@@ -95,6 +95,7 @@ const details = (props: DetailsProps) => ({
   hint: <DetailsList {...props} />,
   contentLabel: 'Device details',
   contentClassName: 'w-[300px] max-w-[calc(100vw-2rem)] p-3.5',
+  hoverable: true,
 })
 
 /** The device name, which opens the details on hover or tap. */

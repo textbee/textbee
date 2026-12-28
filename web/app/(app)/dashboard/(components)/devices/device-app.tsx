@@ -79,8 +79,9 @@ export function DeviceApp({ device }: { device: Device }) {
     >
       <span
         className={cn(
-          'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px]',
-          isNew ? 'bg-[#fff0d2] ring-1 ring-[#f3ddb0]' : 'bg-muted dark:bg-[#8a8783]'
+          'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] ring-1',
+          // The launcher backgrounds of the two apps
+          isNew ? 'bg-[#fff0d2] ring-[#f3ddb0]' : 'bg-[#f3f3f3] ring-[#dcdcdc]'
         )}
       >
         <Image

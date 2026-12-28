@@ -392,6 +392,21 @@ describe('DeviceList details', () => {
     expect(rowsOf(details)['Last seen']).toMatch(/^3 hours ago \(\w{3} \d+, \d+:\d\d [AP]M\)$/)
   })
 
+  it('stays open while the mouse is on the details', async () => {
+    devices = [device({ lastHeartbeat: ago(5) })]
+    render(<DeviceList />)
+    const name = screen.getByRole('button', { name: 'Google Pixel 8' })
+    const mouse = { pointerType: 'mouse' }
+    fireEvent.pointerEnter(name, mouse)
+    const details = await screen.findByRole('status', { name: 'Device details' })
+    fireEvent.pointerLeave(name, mouse)
+    fireEvent.pointerEnter(details, mouse)
+    await new Promise((done) => setTimeout(done, 200))
+    expect(details).toBeInTheDocument()
+    fireEvent.pointerLeave(details, mouse)
+    await waitFor(() => expect(details).not.toBeInTheDocument())
+  })
+
   it('leaves out what a device or an older API does not report', async () => {
     devices = [device({})]
     render(<DeviceList />)

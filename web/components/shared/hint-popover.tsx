@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 
@@ -16,6 +16,7 @@ export function HintPopover({
   tabIndex,
   className,
   contentClassName,
+  hoverable = false,
   children,
 }: {
   hint: ReactNode
@@ -26,12 +27,31 @@ export function HintPopover({
   tabIndex?: number
   className?: string
   contentClassName?: string
+  // Stays open while the mouse is on the content, for text worth selecting
+  hoverable?: boolean
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const hintId = useId()
   const pointerType = useRef<string | null>(null)
   const closedByMouse = useRef(false)
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(closeTimer.current), [])
+
+  const openByMouse = () => {
+    clearTimeout(closeTimer.current)
+    closedByMouse.current = false
+    setOpen(true)
+  }
+  const closeByMouse = () => {
+    const close = () => {
+      closedByMouse.current = true
+      setOpen(false)
+    }
+    // Time to cross the gap between the trigger and the content
+    if (hoverable) closeTimer.current = setTimeout(close, 120)
+    else close()
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -52,17 +72,11 @@ export function HintPopover({
           }}
           onPointerEnter={(e) => {
             pointerType.current = e.pointerType
-            if (e.pointerType === 'mouse') {
-              closedByMouse.current = false
-              setOpen(true)
-            }
+            if (e.pointerType === 'mouse') openByMouse()
           }}
           onPointerLeave={(e) => {
             pointerType.current = null
-            if (e.pointerType === 'mouse') {
-              closedByMouse.current = true
-              setOpen(false)
-            }
+            if (e.pointerType === 'mouse') closeByMouse()
           }}
           onClick={(e) => {
             // Hover already opened it, so a mouse click must not toggle it
@@ -85,6 +99,12 @@ export function HintPopover({
           'w-auto max-w-[280px] rounded-md p-2.5 text-xs leading-relaxed',
           contentClassName
         )}
+        onPointerEnter={(e) => {
+          if (hoverable && e.pointerType === 'mouse') openByMouse()
+        }}
+        onPointerLeave={(e) => {
+          if (hoverable && e.pointerType === 'mouse') closeByMouse()
+        }}
         onOpenAutoFocus={(e) => e.preventDefault()}
         // Focus back on this trigger would close the popover the mouse went to
         onCloseAutoFocus={(e) => {
