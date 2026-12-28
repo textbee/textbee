@@ -26,6 +26,10 @@
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=app.textbee"><img src=".github/assets/google-play/es.png" alt="Disponible en Google Play" height="50"></a>
+</p>
+
+<p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>Español</b> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pl.md">Polski</a>
 </p>
 <p align="center"><sub>Esta es una traducción del README en inglés. Si los dos no coinciden, el README en inglés es el correcto.</sub></p>
@@ -46,7 +50,7 @@
 
 textbee es un **gateway SMS** gratuito y de código abierto que usa un teléfono Android y su tarjeta SIM para enviar y recibir SMS. Tu código se comunica con una API REST, la API le pasa cada mensaje al teléfono y el teléfono lo envía por la red del operador. Los mensajes entrantes te llegan a través de la API, el panel web o webhooks.
 
-Es una **alternativa a Twilio** lista para usar en códigos OTP, alertas, recordatorios y SMS bidireccionales, por el precio del plan de tu operador. Más de 40,000 desarrolladores y empresas lo usan, y todo el stack está en este repositorio: la API en NestJS, el panel en Next.js y la app de Android en Kotlin. textbee lo desarrolla y mantiene [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme), un pequeño estudio de software.
+Es una **alternativa a Twilio** lista para usar en códigos OTP, alertas, recordatorios y SMS bidireccionales, por el precio del plan de tu operador. Más de 50,000 desarrolladores y empresas lo usan, y todo el stack está en este repositorio: la API en NestJS, el panel en Next.js y la app de Android en Kotlin. textbee lo desarrolla y mantiene [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme), un pequeño estudio de software.
 
 ## Índice
 
@@ -111,16 +115,16 @@ Es una **alternativa a Twilio** lista para usar en códigos OTP, alertas, record
 
 ## Inicio rápido
 
-Necesitas un teléfono Android (Android 7.0 o superior) y una tarjeta SIM. Desde la versión 2.12.0 de la app, también funcionan los teléfonos sin servicios de Google. La app es un APK que se descarga desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme).
+Necesitas un teléfono Android (Android 7.0 o superior) y una tarjeta SIM. Desde la versión 2.12.0 de la app, también funcionan los teléfonos sin servicios de Google. La app está en [Google Play](https://play.google.com/store/apps/details?id=app.textbee). En teléfonos sin Google Play, usa el APK de [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme).
 
 1. Crea una cuenta en [textbee.dev](https://textbee.dev/es?ref=gh-readme).
-2. Instala la app de Android desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme).
+2. Instala la app de Android desde [Google Play](https://play.google.com/store/apps/details?id=app.textbee) o como APK desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme).
 3. Abre la app. En la pantalla **Connect this phone**, toca **Sign in with textbee**. La app muestra un código corto.
 4. Aprueba el código. En el teléfono, toca **Continue on this phone** e inicia sesión. En tu PC, haz clic en **Add device** en el [panel](https://textbee.dev/dashboard?ref=gh-readme) y escribe el código en la pestaña **Enter code**. Luego haz clic en **Connect device**.
 5. Concede los permisos de SMS cuando la app los pida.
 6. Envía tu primer mensaje desde el panel. Para enviar desde tu código, haz clic en **Generate API Key** en el panel y usa la clave como se muestra abajo.
 
-Con la versión 2.10.0 o anterior de la app, o si tocas **Use an API key instead** en la app, conecta el teléfono con una clave de API: en el panel, haz clic en **Add device**, abre la pestaña **QR code or API key** y escanea el código QR con la app. Esto crea una clave de API y registra el dispositivo.
+Con la versión 2.10.0 o anterior de la app, o si tocas **Use an API key instead** en la app, conecta el teléfono con una clave de API: en el panel, haz clic en **Add device**, abre la pestaña **QR code or API key** y escanea el código QR con la app. Esto crea una clave de API y registra el dispositivo. La app de Google Play no tiene escáner de códigos QR, así que pega la clave ahí.
 
 Esa es toda la configuración. La [guía de inicio](https://textbee.dev/docs/getting-started?ref=gh-readme) explica cada paso con capturas de pantalla.
 
@@ -659,7 +663,11 @@ Sí. Registra tantos dispositivos como permita tu plan y pasa `deviceId` para el
 <details>
 <summary><b>¿Cómo instalo la app de Android?</b></summary>
 
-Descarga el APK desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme) y ábrelo en tu teléfono. La página muestra cada paso de la instalación. Si el permiso de SMS aparece en gris en Android, consulta la [guía del permiso de SMS](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+Instálala desde [Google Play](https://play.google.com/store/apps/details?id=app.textbee). Las actualizaciones se instalan solas.
+
+En un teléfono sin Google Play, descarga el APK desde [textbee.dev/download](https://textbee.dev/es/download?ref=gh-readme) y ábrelo en el teléfono. La página muestra cada paso de la instalación. Si el permiso de SMS aparece en gris en Android, consulta la [guía del permiso de SMS](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+
+Son dos apps distintas y una no se instala sobre la otra. Si usas el APK, seguirá funcionando. Para pasar a la app de Google Play y conservar tu dispositivo, consulta [cómo cambiar](https://textbee.dev/docs/getting-started/reconnecting-an-old-device?ref=gh-readme#switch-from-the-apk-to-google-play).
 
 </details>
 
@@ -723,3 +731,5 @@ No abras un issue público para reportar una vulnerabilidad. [Repórtala de form
 ## Licencia
 
 textbee es de código abierto bajo la [GNU Affero General Public License v3.0](LICENSE).
+
+Google Play y el logotipo de Google Play son marcas comerciales de Google LLC.
