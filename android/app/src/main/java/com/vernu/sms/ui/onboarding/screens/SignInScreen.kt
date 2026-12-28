@@ -48,8 +48,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.repeatOnLifecycle
 import com.vernu.sms.BuildConfig
 import com.vernu.sms.helpers.BrowserTab
+import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.DeviceLink
 import com.vernu.sms.ui.components.DeliveryNote
+import com.vernu.sms.ui.components.OldAppStep
 import com.vernu.sms.ui.components.rememberDeliveryInputs
 import com.vernu.sms.ui.onboarding.SignInPhase
 import com.vernu.sms.ui.onboarding.SignInState
@@ -144,8 +146,8 @@ fun SignInScreen(
                 )
                 SignInPhase.DONE -> Done(
                     state = state,
-                    // Without it the last setup screen shows the note
-                    showDelivery = viewModel.addingApiKey,
+                    // Without them the last setup screen shows the notes
+                    showNotes = viewModel.addingApiKey,
                     onContinue = continueOn
                 )
                 SignInPhase.FINISH_FAILED -> Problem(
@@ -411,7 +413,7 @@ private fun ChoiceCard(heading: String, content: @Composable ColumnScope.() -> U
 }
 
 @Composable
-private fun Done(state: SignInState, showDelivery: Boolean, onContinue: () -> Unit) {
+private fun Done(state: SignInState, showNotes: Boolean, onContinue: () -> Unit) {
     val label = state.accountLabel ?: "your textbee account"
     val name = state.deviceName.orEmpty()
     Column(
@@ -440,7 +442,14 @@ private fun Done(state: SignInState, showDelivery: Boolean, onContinue: () -> Un
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        if (showDelivery) DeliveryNote(rememberDeliveryInputs())
+        if (showNotes) {
+            val delivery = rememberDeliveryInputs()
+            DeliveryNote(delivery)
+            OldAppStep(
+                state.oldAppStep, state.deviceName,
+                canSend = delivery.snapshot.hasSendSmsPermission && !DeviceHealthRows.cannotSend(delivery)
+            )
+        }
         Spacer(modifier = Modifier.height(32.dp))
         Button(
             onClick = onContinue,

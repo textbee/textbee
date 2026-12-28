@@ -3,7 +3,9 @@ package com.vernu.sms.ui.onboarding.screens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,7 +18,9 @@ import androidx.compose.ui.unit.dp
 import com.vernu.sms.R
 import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.Links
+import com.vernu.sms.helpers.OldApp
 import com.vernu.sms.ui.components.AppOutlinedButton
+import com.vernu.sms.ui.components.rememberOldAppFound
 
 @Composable
 fun WelcomeScreen(
@@ -24,12 +28,15 @@ fun WelcomeScreen(
     onHaveDeviceId: () -> Unit
 ) {
     val context = LocalContext.current
+    val oldAppFound = rememberOldAppFound()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .safeDrawingPadding()
+            // The old app notice makes the screen taller than small phones
+            .verticalScroll(rememberScrollState())
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -66,6 +73,21 @@ fun WelcomeScreen(
         )
 
         Spacer(modifier = Modifier.height(24.dp))
+
+        if (oldAppFound) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = OldApp.FOUND,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
 
         Column(
             modifier = Modifier.fillMaxWidth(),

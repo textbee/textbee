@@ -130,6 +130,7 @@ private fun OnboardingNavGraph(
     // Moved to the saved setup state as soon as the sign-in is done, since the sign-in state is not saved.
     // Taken once, so a recreated screen does not bring back a question the user already answered.
     LaunchedEffect(signInState.phase) {
+        if (signInState.phase == SignInPhase.DONE) viewModel.setOldAppStep(signInState.oldAppStep)
         if (signInState.phase == SignInPhase.DONE && signInViewModel.takeSuggestReceiveSms()) viewModel.setSuggestReceiveSms(true)
     }
     // Back to the connect step, unless the sign-in screen was already left

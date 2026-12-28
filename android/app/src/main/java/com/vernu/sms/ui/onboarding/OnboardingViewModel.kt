@@ -17,6 +17,7 @@ import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
+import com.vernu.sms.helpers.OldApp
 import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
@@ -46,6 +47,8 @@ data class OnboardingState(
     val registeredDeviceName: String? = null,
     // The sign-in suggested receiving SMS and the user has not answered yet, so the done screen asks
     val suggestReceiveSms: Boolean = false,
+    // What the sign-in says about the old app, shown on the done screen
+    val oldAppStep: OldApp.Step = OldApp.Step.NONE,
     // Only the key changes; the device and its settings stay
     val isAddingApiKey: Boolean = false
 )
@@ -65,7 +68,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             isReturningUser = saved[KEY_RETURNING] ?: false,
             useExistingDeviceId = saved[KEY_USE_EXISTING] ?: false,
             isAddingApiKey = saved[KEY_ADDING_API_KEY] ?: false,
-            suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false
+            suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false,
+            oldAppStep = saved[KEY_OLD_APP_STEP] ?: OldApp.Step.NONE
         )
     )
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
@@ -78,6 +82,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 saved[KEY_USE_EXISTING] = it.useExistingDeviceId
                 saved[KEY_ADDING_API_KEY] = it.isAddingApiKey
                 saved[KEY_SUGGEST_RECEIVE_SMS] = it.suggestReceiveSms
+                saved[KEY_OLD_APP_STEP] = it.oldAppStep
             }
         }
     }
@@ -88,6 +93,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_USE_EXISTING = "use_existing_device_id"
         private const val KEY_ADDING_API_KEY = "adding_api_key"
         private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
+        private const val KEY_OLD_APP_STEP = "old_app_step"
     }
 
     private val pushToken = SetupPushToken(viewModelScope)
@@ -137,6 +143,10 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
     // Set when the sign-in suggests it, cleared once the user answers the question
     fun setSuggestReceiveSms(suggest: Boolean) {
         _state.update { it.copy(suggestReceiveSms = suggest) }
+    }
+
+    fun setOldAppStep(step: OldApp.Step) {
+        _state.update { it.copy(oldAppStep = step) }
     }
 
     fun registerOrUpdateDevice(context: Context) {
@@ -221,6 +231,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     val registeredId = data["_id"] as? String
                         ?: throw IllegalStateException("missing_id")
                     val name = data["name"] as? String ?: ""
+                    if (!shouldUpdate) OldApp.saveAdded(context, registeredId)
 
                     SharedPreferenceHelper.setSharedPreferenceString(
                         context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, registeredId
