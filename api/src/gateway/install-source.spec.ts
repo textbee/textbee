@@ -1,4 +1,17 @@
-import { installSourceFor, updatedByStore } from './install-source'
+import { installFacts, installSourceFor, updatedByStore } from './install-source'
+
+describe('installFacts', () => {
+  it.each([
+    [{}, 'com.vernu.sms', 'unknown'],
+    [{ appPackage: '', installSource: 'apk' }, 'com.vernu.sms', 'apk'],
+    [{ appPackage: 'app.textbee', installSource: 'play_store' }, 'app.textbee', 'play_store'],
+    // Never on Google Play, so the claim proves nothing
+    [{ installSource: 'play_store' }, 'com.vernu.sms', 'unknown'],
+    [{ appPackage: 'com.vernu.sms', installSource: 'play_store' }, 'com.vernu.sms', 'unknown'],
+  ] as const)('reads %j', (device, appPackage, installSource) => {
+    expect(installFacts(device)).toEqual({ appPackage, installSource })
+  })
+})
 
 describe('installSourceFor', () => {
   it('reads the Play Store installer as play_store', () => {

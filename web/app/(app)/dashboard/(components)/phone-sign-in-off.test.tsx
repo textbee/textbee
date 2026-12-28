@@ -8,7 +8,8 @@ import DeviceList from './devices/device-list'
 
 // An account without a phone sign-in key sees the API keys and devices lists
 // exactly as before phone sign-in. The expected markup was captured from the
-// version before that change, with the same data and the same clock.
+// version before that change, with the same data and the same clock. The devices
+// list was captured again after its redesign.
 
 const NOW = new Date('2026-11-26T12:00:00.000Z')
 const minutesAgo = (minutes: number) =>
