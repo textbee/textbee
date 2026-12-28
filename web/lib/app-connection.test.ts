@@ -216,20 +216,34 @@ describe('app names on the API keys page', () => {
     returnHost: 'localhost',
   })
 
-  it('shows the known name, or the key name with its unconfirmed mark', () => {
+  it('keeps the unconfirmed mark for a web app and a desktop app scheme', () => {
+    for (const kind of ['web', 'app']) {
+      expect(
+        connectedAppName({
+          name: 'Some App (unconfirmed)',
+          app: { name: 'app.example.com', confirmed: false, kind, returnHost: 'app.example.com' },
+        })
+      ).toBe('Some App (unconfirmed)')
+    }
+    expect(connectedAppName({ name: 'Old App (unconfirmed)', app: null })).toBe(
+      'Old App (unconfirmed)'
+    )
+  })
+
+  it('shows the known name, and a local app without the unconfirmed mark', () => {
     expect(connectedAppName({ name: 'Claude', app: app('Claude', true) })).toBe('Claude')
     expect(
       connectedAppName({
         name: 'Gemini CLI MCP Client (unconfirmed)',
         app: app('Gemini CLI MCP Client', false),
       })
-    ).toBe('Gemini CLI MCP Client (unconfirmed)')
+    ).toBe('Gemini CLI MCP Client')
     expect(
       connectedAppName({
         name: 'an app on your computer (unconfirmed)',
         app: app('an app on your computer', false),
       })
-    ).toBe('An app on your computer (unconfirmed)')
+    ).toBe('An app on your computer')
     expect(connectedAppName({ name: '', app: null })).toBe('Connected app')
   })
 
