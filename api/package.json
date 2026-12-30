@@ -53,7 +53,7 @@
     "inline-css": "^4.0.3",
     "ioredis": "^6.1.1",
     "libphonenumber-js": "^1.13.18",
-    "mongoose": "^9.13.3",
+    "mongoose": "^9.13.5",
     "nodemailer": "^10.6.5",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
