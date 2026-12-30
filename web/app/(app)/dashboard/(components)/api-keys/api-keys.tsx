@@ -12,7 +12,6 @@ import {
   BadgeCheck,
   ChevronRight,
   Info,
-  Plug,
   Smartphone,
 } from 'lucide-react'
 import {
@@ -50,6 +49,7 @@ import {
 } from '@/lib/app-connection'
 import { shortDate } from '@/lib/device-link'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AppIcon } from '@/components/shared/app-icon'
 import EmptyState from '@/components/shared/empty-state'
 import ErrorState from '@/components/shared/error-state'
 import { HintPopover } from '@/components/shared/hint-popover'
@@ -544,7 +544,7 @@ export default function ApiKeys() {
         key={apiKey._id}
         className='flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted/50 max-md:min-h-16 max-md:items-center max-md:rounded-none max-md:py-2.5 max-md:pl-3.5 max-md:pr-2'
       >
-        <Plug className='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground max-md:mt-0' />
+        <AppIcon app={apiKey.app} className='mt-0.5 max-md:mt-0' />
         <div className='min-w-0 flex-1 space-y-1 max-md:space-y-0.5'>
           <div className='flex min-w-0 items-center gap-2'>
             <h3 className='truncate text-sm font-medium' title={name}>
