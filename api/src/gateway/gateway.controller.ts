@@ -411,17 +411,21 @@ export class GatewayController {
   }
 
   @ApiOperation({
-    summary: 'Turn offline alerts for a device on or off',
+    summary: 'Change the offline alerts of a device',
     description:
-      'textbee tells you when this device stops reporting, by email, on the dashboard and through webhooks that subscribe to DEVICE_OFFLINE. Alerts are on for every device until you turn them off here. Turning them off also closes the alert that is open now.',
+      'textbee tells you when this device stops reporting, by email, on the dashboard and through webhooks that subscribe to DEVICE_OFFLINE. Alerts are on for every device until you turn them off here. Turning them off also closes the alert that is open now. Set afterMinutes to get the alert sooner or later than the default.',
   })
   @ApiParam(DEVICE_ID_PARAM)
   @ApiResponse({
     status: 200,
-    description: 'The switch is stored.',
+    description: 'The change is stored.',
     type: OfflineAlertsResponseDTO,
   })
-  @ApiResponse({ status: 400, description: 'enabled is not true or false.' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'enabled is not true or false, afterMinutes is not a whole number from 60 to 2880 or null, or the body has neither.',
+  })
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
@@ -433,7 +437,7 @@ export class GatewayController {
   ) {
     const data = await this.gatewayService.setOfflineAlerts(
       deviceId,
-      input?.enabled,
+      input ?? {},
     )
     return { data }
   }

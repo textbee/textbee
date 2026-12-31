@@ -14,7 +14,10 @@ const FRESH_QUERY = (since: Date) => ({
   'offlineAlert.since': null,
   lastHeartbeat: { $gte: since, $lt: ago(120) },
   user: { $ne: null },
+  offlineAlertAfterMinutes: { $not: { $gte: 60, $lte: 2880 } },
 })
+// The read of the devices with their own alert time
+const isOwnRead = (filter: any) => !!filter.offlineAlertAfterMinutes?.$gte
 
 // A mongoose query: every builder returns itself, lean() gives the result
 const query = (result: unknown) => {
@@ -62,17 +65,25 @@ describe('DeviceAlertsService', () => {
   let webhook: jest.Mocked<DeviceAlertChannel>
   let service: DeviceAlertsService
   let settingsDoc: Record<string, unknown> | null
-  // What the two device queries return
+  // What the three device queries return
   let fresh: Record<string, unknown>[]
+  let own: Record<string, unknown>[]
   let due: Record<string, unknown>[]
 
   beforeEach(() => {
     settingsDoc = {}
     fresh = [device()]
+    own = []
     due = []
     deviceModel = {
       find: jest.fn((filter: Record<string, unknown>) =>
-        query(filter['offlineAlert.retryAt'] ? due : fresh),
+        query(
+          filter['offlineAlert.retryAt']
+            ? due
+            : isOwnRead(filter)
+              ? own
+              : fresh,
+        ),
       ),
       updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
       findOneAndUpdate: jest.fn(() => query(null)),
@@ -494,6 +505,7 @@ describe('DeviceAlertsService', () => {
           lastHeartbeat: ago(180),
           enabled: true,
           offlineAlertsEnabled: { $ne: false },
+          offlineAlertAfterMinutes: null,
         },
         {
           $set: {
@@ -599,6 +611,7 @@ describe('DeviceAlertsService', () => {
           lastHeartbeat: ago(130),
           enabled: true,
           offlineAlertsEnabled: { $ne: false },
+          offlineAlertAfterMinutes: null,
         },
         {
           $set: {
@@ -641,6 +654,43 @@ describe('DeviceAlertsService', () => {
       )
     })
 
+    describe('a device with its own alert time', () => {
+      it('reads those devices from the shortest time on', async () => {
+        await service.checkOffline(NOW)
+
+        expect(deviceModel.find).toHaveBeenCalledWith({
+          'offlineAlert.since': null,
+          lastHeartbeat: { $gte: ago(7 * 24 * 60), $lt: ago(60) },
+          user: { $ne: null },
+          offlineAlertAfterMinutes: { $gte: 60, $lte: 2880 },
+        })
+      })
+
+      it('alerts sooner than the setting', async () => {
+        fresh = []
+        own = [device({ offlineAlertAfterMinutes: 60, lastHeartbeat: ago(65) })]
+
+        expect((await service.checkOffline(NOW)).alerted).toBe(1)
+        // A time changed after the read makes the write miss
+        expect(deviceModel.updateOne.mock.calls[0][0]).toMatchObject({
+          offlineAlertAfterMinutes: 60,
+        })
+      })
+
+      it('waits longer than the setting', async () => {
+        fresh = []
+        own = [
+          device({ offlineAlertAfterMinutes: 1440, lastHeartbeat: ago(1439) }),
+        ]
+
+        expect(await service.checkOffline(NOW)).toMatchObject({
+          alerted: 0,
+          waiting: 1,
+        })
+        expect(deviceModel.updateOne).not.toHaveBeenCalled()
+      })
+    })
+
     describe('pages past devices that wait for their own job period', () => {
       const waiting = (minutesAgo: number) =>
         device({
@@ -655,14 +705,14 @@ describe('DeviceAlertsService', () => {
       const pages = (answer: (from: Date) => unknown[]) =>
         deviceModel.find.mockImplementation((filter: any) =>
           query(
-            filter['offlineAlert.retryAt']
+            filter['offlineAlert.retryAt'] || isOwnRead(filter)
               ? []
               : answer(filter.lastHeartbeat.$gte),
           ),
         )
       const freshReads = () =>
         deviceModel.find.mock.calls.filter(
-          ([f]: any[]) => !f['offlineAlert.retryAt'],
+          ([f]: any[]) => !f['offlineAlert.retryAt'] && !isOwnRead(f),
         )
 
       it('alerts a device behind a full page of waiting devices', async () => {
