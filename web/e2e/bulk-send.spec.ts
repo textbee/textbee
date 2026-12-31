@@ -91,7 +91,8 @@ test.describe('bulk send (mocked API, no real backend)', () => {
 
     await page.getByRole('button', { name: /send 2 messages/i }).click()
 
-    await expect(page.getByText('2 messages queued')).toBeVisible()
+    // The mocked job runs at once, so the queued title may never be seen
+    await expect(page.getByRole('heading', { name: 'Sending 2 messages' })).toBeVisible()
 
     // The payloads are the real assertion: create, one rows call, start.
     expect(posted.map((call) => call.path.replace(/[a-f\d]{24}/, ':id'))).toEqual([
@@ -168,7 +169,7 @@ test.describe('bulk send (mocked API, no real backend)', () => {
     await page.getByLabel('Message template').fill('Hi {{ name }}')
     await page.getByRole('button', { name: /send 2 messages/i }).click()
 
-    await expect(page.getByText('2 messages queued')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Sending 2 messages' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'View in history' })).toHaveAttribute(
       'href',
       /\/dashboard\/messaging\/history\?batch=[a-f\d]{24}/
