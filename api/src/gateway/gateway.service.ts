@@ -208,6 +208,10 @@ import {
 import { makeDefaultDevice } from './default-device'
 import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
 import {
+  isOwnOfflineAfter,
+  OWN_OFFLINE_AFTER_MINUTES,
+} from '../device-alerts/rules/watch-rules'
+import {
   REPLACED_INSTALL_PROJECTION,
   callerInstallId,
   dropsReceivedSms,
@@ -667,10 +671,16 @@ export class GatewayService {
         ])
       : [new Set<string>(), new Set<string>()]
 
+    // Lets the dashboard name the default alert time
+    const offlineAlertDefaultMinutes = devices.length
+      ? await this.deviceAlerts?.defaultOfflineAfterMinutes()
+      : undefined
+
     // toJSON keeps schema defaults and drops the key id. Only a device whose
     // key is a phone sign-in key carries apiKeySource.
     return devices.map((device) => ({
       ...device.toJSON(),
+      ...(offlineAlertDefaultMinutes && { offlineAlertDefaultMinutes }),
       ...installFacts(device),
       apiKeyRevoked:
         device.apiKey != null && !activeKeyIds.has(String(device.apiKey)),
@@ -773,53 +783,87 @@ export class GatewayService {
   }
 
   /**
-   * The owner's switch for offline alerts on one device. Off also closes the
-   * open alert, so its dashboard notice goes away. On drops an episode the
-   * switch kept silent, so the next check can alert; a sent alert stays.
+   * The owner's switch and time for offline alerts on one device. Off also
+   * closes the open alert, so its dashboard notice goes away. On drops an
+   * episode the switch kept silent, and a new time drops one that waits to
+   * repeat, so the next check decides again; a sent alert stays.
    */
   async setOfflineAlerts(
     deviceId: string,
-    enabled: unknown,
-  ): Promise<{ offlineAlertsEnabled: boolean }> {
-    if (typeof enabled !== 'boolean') {
+    input: { enabled?: unknown; afterMinutes?: unknown },
+  ): Promise<{
+    offlineAlertsEnabled: boolean
+    offlineAlertAfterMinutes: number | null
+  }> {
+    const enabled = input?.enabled
+    const afterMinutes = input?.afterMinutes
+    if (enabled === undefined && afterMinutes === undefined) {
+      throw new HttpException(
+        { error: 'Send enabled, afterMinutes or both' },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+    if (enabled !== undefined && typeof enabled !== 'boolean') {
       throw new HttpException(
         { error: 'enabled must be true or false' },
         HttpStatus.BAD_REQUEST,
       )
     }
-    const result = enabled
-      ? await this.deviceModel.updateOne(
-          { _id: deviceId },
-          [
-            {
-              $set: {
-                offlineAlertsEnabled: true,
-                offlineAlert: {
-                  $cond: [
-                    { $eq: ['$offlineAlert.skipped', 'switch-off'] },
-                    '$$REMOVE',
-                    '$offlineAlert',
-                  ],
-                },
-              },
-            },
-          ],
-          { updatePipeline: true },
-        )
-      : await this.deviceModel.updateOne(
-          { _id: deviceId },
+    if (
+      afterMinutes !== undefined &&
+      afterMinutes !== null &&
+      !isOwnOfflineAfter(afterMinutes)
+    ) {
+      const { min, max } = OWN_OFFLINE_AFTER_MINUTES
+      throw new HttpException(
+        {
+          error: `afterMinutes must be a whole number from ${min} to ${max}, or null for the default`,
+        },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+
+    const dropped = [
+      ...(enabled === true ? ['switch-off'] : []),
+      ...(afterMinutes !== undefined ? ['repeat'] : []),
+    ]
+    const device = await this.deviceModel
+      .findOneAndUpdate(
+        { _id: deviceId },
+        [
           {
-            $set: { offlineAlertsEnabled: false },
-            $unset: { offlineAlert: 1 },
+            $set: {
+              ...(enabled !== undefined && { offlineAlertsEnabled: enabled }),
+              ...(afterMinutes !== undefined && {
+                offlineAlertAfterMinutes: afterMinutes ?? '$$REMOVE',
+              }),
+              offlineAlert:
+                enabled === false
+                  ? '$$REMOVE'
+                  : {
+                      $cond: [
+                        { $in: ['$offlineAlert.skipped', dropped] },
+                        '$$REMOVE',
+                        '$offlineAlert',
+                      ],
+                    },
+            },
           },
-        )
-    if (!result.matchedCount) {
+        ],
+        { updatePipeline: true, returnDocument: 'after' },
+      )
+      .select('offlineAlertsEnabled offlineAlertAfterMinutes')
+      .lean()
+    if (!device) {
       throw new HttpException(
         { error: 'Device not found' },
         HttpStatus.NOT_FOUND,
       )
     }
-    return { offlineAlertsEnabled: enabled }
+    return {
+      offlineAlertsEnabled: device.offlineAlertsEnabled !== false,
+      offlineAlertAfterMinutes: device.offlineAlertAfterMinutes ?? null,
+    }
   }
 
   async setDefaultDevice(deviceId: string): Promise<any> {

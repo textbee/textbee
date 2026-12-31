@@ -695,4 +695,33 @@ describe('DeviceList offline alerts', () => {
       )
     )
   })
+
+  it('opens the alert time from the menu', async () => {
+    devices = [
+      device({ offlineAlertDefaultMinutes: 720, offlineAlertAfterMinutes: 60 }),
+    ]
+    render(<DeviceList />)
+    await openMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /Alert time\s*1 hour/ }))
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Offline alert time' })
+    ).toBeInTheDocument()
+  })
+
+  it('has no alert time with alerts off, or from an API without it', async () => {
+    devices = [
+      device({ offlineAlertDefaultMinutes: 720, offlineAlertsEnabled: false }),
+    ]
+    const { unmount } = render(<DeviceList />)
+    await openMenu()
+    expect(screen.queryByText('Alert time')).not.toBeInTheDocument()
+    unmount()
+
+    devices = [device({})]
+    render(<DeviceList />)
+    await openMenu()
+    expect(screen.queryByText('Alert time')).not.toBeInTheDocument()
+  })
 })
