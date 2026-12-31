@@ -106,6 +106,8 @@ export interface Device {
     lastUpdated?: string
   } | null
   networkInfo?: { networkType?: string } | null
+  // Absent from older app builds
+  powerInfo?: { isIgnoringBatteryOptimizations?: boolean } | null
   sentSMSCount?: number
   receivedSMSCount?: number
   receiveSMSEnabled?: boolean
@@ -124,6 +126,10 @@ export interface Device {
   disconnectedAt?: string | null
   // The owner's offline alerts switch; absent means on
   offlineAlertsEnabled?: boolean
+  // The owner's minutes of silence before an alert; absent means the default
+  offlineAlertAfterMinutes?: number
+  // The default of the server. Absent from an API without the setting above
+  offlineAlertDefaultMinutes?: number
   createdAt?: string
 }
 

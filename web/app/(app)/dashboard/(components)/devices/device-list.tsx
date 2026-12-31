@@ -54,6 +54,8 @@ import AddDeviceDialog, { type AddDeviceHandle } from './add-device-dialog'
 import GenerateApiKey, {
   type GenerateApiKeyHandle,
 } from '../api-keys/generate-api-key'
+import { alertMinutes, alertTimeLabel } from './alert-time'
+import { AlertTimeDialog } from './alert-time-dialog'
 import { NoPushTag } from './no-push'
 import { SimNumbersDialog } from './sim-numbers-dialog'
 import { SimTags } from './sim-tags'
@@ -269,6 +271,7 @@ export default function DeviceList() {
   const [devicePendingDelete, setDevicePendingDelete] =
     useState<DeviceRow | null>(null)
   const [simNumbersDeviceId, setSimNumbersDeviceId] = useState<string | null>(null)
+  const [alertTimeDeviceId, setAlertTimeDeviceId] = useState<string | null>(null)
   const { toast } = useToast()
   // Polled so online status and last seen stay current while the page is open.
   const { isPending, error, data: devices, refetch } = useDevices({
@@ -282,6 +285,7 @@ export default function DeviceList() {
   const reconnect = (device: Device) =>
     addDeviceRef.current?.open({ id: device._id, name: formatDeviceName(device) })
   const simNumbersDevice = devices?.find((d) => d._id === simNumbersDeviceId)
+  const alertTimeDevice = devices?.find((d) => d._id === alertTimeDeviceId)
 
   // -1 (or missing) means unlimited; only enabled devices count toward the limit
   const deviceLimit = currentSubscription?.usage?.deviceLimit ?? -1
@@ -479,6 +483,7 @@ export default function DeviceList() {
             {devices?.map((device) => {
               const parts = nameParts(device)
               const help = helpText(device, { signInOn, limitReached: isDeviceLimitReached })
+              const alertAfter = alertMinutes(device)
               const needsReconnect =
                 disconnectedInDashboard(device) || device.apiKeyRevoked === true
               return (
@@ -561,6 +566,17 @@ export default function DeviceList() {
                             >
                               Offline alerts
                             </DropdownMenuCheckboxItem>
+                            {alertAfter !== null && (
+                              <DropdownMenuItem
+                                inset
+                                onClick={() => setAlertTimeDeviceId(device._id)}
+                              >
+                                Alert time
+                                <span className='ml-auto pl-4 text-xs text-muted-foreground'>
+                                  {alertTimeLabel(alertAfter)}
+                                </span>
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               className='text-destructive focus:text-destructive'
                               onClick={() =>
@@ -630,6 +646,14 @@ export default function DeviceList() {
         open={Boolean(simNumbersDeviceId)}
         onOpenChange={(open) => {
           if (!open) setSimNumbersDeviceId(null)
+        }}
+      />
+
+      <AlertTimeDialog
+        device={alertTimeDevice}
+        open={Boolean(alertTimeDeviceId)}
+        onOpenChange={(open) => {
+          if (!open) setAlertTimeDeviceId(null)
         }}
       />
 

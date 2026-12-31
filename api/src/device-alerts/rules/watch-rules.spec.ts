@@ -3,8 +3,9 @@ import {
   alertVersionCode,
   nextRunAfter,
   offlineAfterMs,
-  offlineBefore,
+  offlineAfterMinutes,
   offlineDecision,
+  offlineReads,
   PERIODIC_JOB_MIN_VERSION_CODE,
   planNamesByUser,
   repeatEndsAt,
@@ -188,6 +189,45 @@ describe('offlineAfterMs', () => {
   })
 })
 
+describe('the own alert time of a device', () => {
+  it.each([60, 720, 2880])('uses %s minutes in place of the setting', (own) => {
+    const d = (minutes: number) =>
+      device({ offlineAlertAfterMinutes: own, lastHeartbeat: ago(minutes) })
+    expect(offlineAfterMinutes(d(0), settings)).toBe(own)
+    expect(reason(d(own))).toBe('not-offline')
+    expect(reason(d(own + 1))).toBeNull()
+  })
+
+  it.each([undefined, null, 0, 59, 2881, 60.5, NaN, '60'])(
+    'uses the setting for %s',
+    (own) => {
+      expect(
+        offlineAfterMinutes({ offlineAlertAfterMinutes: own as any }, settings),
+      ).toBe(120)
+    },
+  )
+
+  it('alerts after 48 hours with a watch window of 1 day', () => {
+    const short = { ...settings, watchWindowDays: 1 }
+    const silent = { lastHeartbeat: ago(2881) }
+    const own = device({ ...silent, offlineAlertAfterMinutes: 2880 })
+    expect(reason(own, account, 'free', short)).toBeNull()
+    expect(reason(device(silent), account, 'free', short)).toBe(
+      'silent-too-long',
+    )
+  })
+
+  it('never goes below the limit of the job period', () => {
+    const slow = device({
+      appVersionCode: PERIODIC_JOB_MIN_VERSION_CODE,
+      offlineAlertAfterMinutes: 60,
+    })
+    expect(offlineAfterMs(slow, settings, 180)).toBe(195 * MINUTE_MS)
+    // The default job period fits under the shortest time
+    expect(offlineAfterMs(slow, settings, 30)).toBe(60 * MINUTE_MS)
+  })
+})
+
 describe('staleLimitMs', () => {
   it('is the fixed limit before the periodic job build', () => {
     expect(staleLimitMs({ appVersionCode: 21 }, 180)).toBe(STALE_AFTER_MS)
@@ -298,7 +338,10 @@ describe('repeatEndsAt', () => {
 
 describe('query bounds', () => {
   it('match the watch rules', () => {
-    expect(offlineBefore(settings, NOW)).toEqual(ago(120))
+    expect(offlineReads(settings, NOW).map((r) => r.before)).toEqual([
+      ago(120),
+      ago(60),
+    ])
     expect(watchWindowStart(settings, NOW)).toEqual(ago(7 * 24 * 60))
   })
 

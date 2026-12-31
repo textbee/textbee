@@ -2299,6 +2299,16 @@
             "type": "boolean",
             "description": "Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts."
           },
+          "offlineAlertAfterMinutes": {
+            "type": "integer",
+            "description": "Your time for this device: minutes without a heartbeat before an offline alert goes out. Absent means the default. Change it with PATCH /gateway/devices/{id}/offline-alerts.",
+            "example": 60
+          },
+          "offlineAlertDefaultMinutes": {
+            "type": "integer",
+            "description": "Minutes without a heartbeat before an offline alert goes out for a device without its own time. Returned by the device list only.",
+            "example": 720
+          },
           "offlineAlert": {
             "description": "Set while the device is offline and textbee has noticed it. Removed by the next heartbeat.",
             "allOf": [

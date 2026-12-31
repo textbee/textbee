@@ -4,6 +4,7 @@ import {
   getSchemaPath,
   OmitType,
 } from '@nestjs/swagger'
+import { OWN_OFFLINE_AFTER_MINUTES } from '../device-alerts/rules/watch-rules'
 import { DELIVERY_MODES, DeliveryMode } from './delivery-mode'
 import { INSTALL_SOURCES, InstallSource } from './install-source'
 import { SMSType } from './sms-type.enum'
@@ -1011,16 +1012,36 @@ export class DeviceOfflineAlertDTO {
 export class OfflineAlertsInputDTO {
   @ApiProperty({
     type: Boolean,
-    required: true,
+    required: false,
     description:
-      'True to get offline alerts for this device, false to stop them.',
+      'True to get offline alerts for this device, false to stop them. Leave it out to keep the current state.',
   })
-  enabled: boolean
+  enabled?: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    nullable: true,
+    minimum: OWN_OFFLINE_AFTER_MINUTES.min,
+    maximum: OWN_OFFLINE_AFTER_MINUTES.max,
+    description:
+      'Minutes without a heartbeat before the alert goes out, for this device only. Null goes back to the default. Leave it out to keep the current time.',
+    example: 60,
+  })
+  afterMinutes?: number | null
 }
 
 export class OfflineAlertsResultDTO {
   @ApiProperty({ type: Boolean, description: 'The switch as stored.' })
   offlineAlertsEnabled: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    nullable: true,
+    description:
+      'Your alert time for this device in minutes, or null when it uses the default.',
+  })
+  offlineAlertAfterMinutes: number | null
 }
 
 export class OfflineAlertsResponseDTO {
@@ -1222,6 +1243,24 @@ export class DeviceDTO {
       'Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts.',
   })
   offlineAlertsEnabled?: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Your time for this device: minutes without a heartbeat before an offline alert goes out. Absent means the default. Change it with PATCH /gateway/devices/{id}/offline-alerts.',
+    example: 60,
+  })
+  offlineAlertAfterMinutes?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Minutes without a heartbeat before an offline alert goes out for a device without its own time. Returned by the device list only.',
+    example: 720,
+  })
+  offlineAlertDefaultMinutes?: number
 
   @ApiProperty({
     type: () => DeviceOfflineAlertDTO,
