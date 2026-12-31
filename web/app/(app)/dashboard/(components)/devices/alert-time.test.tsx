@@ -121,6 +121,16 @@ describe('AlertTimeDialog', () => {
     )
   })
 
+  it('clears an own time that equals the default', () => {
+    open(device({ offlineAlertAfterMinutes: 720 }))
+    save()
+
+    expect(mutate).toHaveBeenCalledWith(
+      { id: 'device_1', afterMinutes: null },
+      expect.anything()
+    )
+  })
+
   it('cannot be closed while a save runs', async () => {
     const onOpenChange = open(device())
     await pick('1 hour')
@@ -134,6 +144,21 @@ describe('AlertTimeDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('can be closed again when the device goes away during a save', async () => {
+    const onOpenChange = vi.fn()
+    const dialog = (d: Device | null) => (
+      <AlertTimeDialog device={d} open onOpenChange={onOpenChange} />
+    )
+    const { rerender } = render(dialog(device()))
+    await pick('1 hour')
+    save()
+    rerender(dialog(null))
+    rerender(dialog(device({ _id: 'device_2' })))
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   it('closes without a request when nothing changed', () => {
     const onOpenChange = open(device())
     save()
@@ -143,10 +168,10 @@ describe('AlertTimeDialog', () => {
   })
 
   it('stays open with the error of a failed save', () => {
-    state.error = { response: { status: 500, data: { message: 'Try later' } } }
+    state.error = { response: { status: 404, data: { error: 'Device not found' } } }
     const onOpenChange = open(device())
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Try later')
+    expect(screen.getByRole('alert')).toHaveTextContent('Device not found')
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 })

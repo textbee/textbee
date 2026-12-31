@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Loader2 } from 'lucide-react'
 import {
   Dialog,
@@ -22,7 +22,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { useSetOfflineAlerts, type Device } from '@/lib/api'
 import { formatDeviceName } from '@/lib/utils'
-import { formatError } from '@/lib/utils/errorHandler'
+import { apiErrorText } from '@/lib/utils/errorHandler'
 import {
   SHORT_ALERT_MINUTES,
   alertMinutes,
@@ -72,7 +72,7 @@ export function AlertTimeDialog({ device, open, onOpenChange }: AlertTimeDialogP
 function KeepAwakeNote({ device }: { device: Device }) {
   const unrestricted = device.powerInfo?.isIgnoringBatteryOptimizations === true
   return (
-    <p role='status' className='text-xs leading-5 text-muted-foreground'>
+    <p className='text-xs leading-5 text-muted-foreground'>
       {unrestricted ? (
         <>
           Battery usage is Unrestricted on this device, which helps to prevent
@@ -108,23 +108,27 @@ function AlertTimeForm({
 }) {
   const fieldId = useId()
   const { toast } = useToast()
-  const [saved] = useState(() => alertMinutes(device))
-  const [minutes, setMinutes] = useState(saved)
+  const [stored] = useState(device.offlineAlertAfterMinutes ?? null)
+  const [minutes, setMinutes] = useState(() => alertMinutes(device))
   const { mutate, isPending, error } = useSetOfflineAlerts()
+
+  // onSettled does not run when the device goes away during a save
+  useEffect(() => () => onSaving(false), [onSaving])
 
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     // The dialog is portalled, but React still bubbles submit to a parent form
     e.stopPropagation()
     if (isPending || minutes === null) return
-    if (minutes === saved) return onDone()
+    // The default is stored as no time, so the device follows it
+    const afterMinutes =
+      minutes === device.offlineAlertDefaultMinutes ? null : minutes
+    if (afterMinutes === stored) return onDone()
     onSaving(true)
     mutate(
       {
         id: device._id,
-        // The default is stored as no time, so the device follows it
-        afterMinutes:
-          minutes === device.offlineAlertDefaultMinutes ? null : minutes,
+        afterMinutes,
       },
       {
         onSuccess: () => {
@@ -163,14 +167,17 @@ function AlertTimeForm({
             ))}
           </SelectContent>
         </Select>
-        {minutes !== null && minutes < SHORT_ALERT_MINUTES && (
-          <KeepAwakeNote device={device} />
-        )}
+        {/* Always there, so a screen reader reads the note when it appears */}
+        <div role='status'>
+          {minutes !== null && minutes < SHORT_ALERT_MINUTES && (
+            <KeepAwakeNote device={device} />
+          )}
+        </div>
       </div>
 
       {error && (
         <p role='alert' className='text-sm text-destructive'>
-          {formatError(error).message}
+          {apiErrorText(error, 'The time was not saved. Try again.')}
         </p>
       )}
 
