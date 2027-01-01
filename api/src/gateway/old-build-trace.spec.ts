@@ -15,6 +15,7 @@ import { WebhookService } from '../webhook/webhook.service'
 import { APP_SETTINGS, SETTING_KEYS, setPlatformValues } from './app-settings'
 import { GatewayController } from './gateway.controller'
 import { MessageTemplatesService } from './templates/message-templates.service'
+import { RatingRequestService } from './rating-request'
 import { GatewayService } from './gateway.service'
 import { SmsQueueService } from './queue/sms-queue.service'
 import { Device } from './schemas/device.schema'
@@ -239,6 +240,7 @@ describe('full trace of older app builds with a hand-made key', () => {
         GatewayService,
         { provide: getModelToken(Device.name), useValue: devices },
         // A send without templateId keeps its body
+        { provide: RatingRequestService, useValue: {} },
         {
           provide: MessageTemplatesService,
           useValue: {

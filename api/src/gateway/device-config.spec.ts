@@ -68,6 +68,7 @@ describe('device config', () => {
       pullEnabled: false,
       partReportsEnabled: true,
       batteryPromptEnabled: true,
+      ratingRequestEnabled: false,
       latestVersionCode: 18,
       latestVersionName: '2.8.0',
       periodicJobMinutes: 30,
@@ -101,6 +102,7 @@ describe('device config', () => {
       pullEnabled: false,
       partReportsEnabled: true,
       batteryPromptEnabled: true,
+      ratingRequestEnabled: false,
       latestVersionCode: 20,
       latestVersionName: '2.9.0',
       periodicJobMinutes: 60,
@@ -178,6 +180,9 @@ describe('device config', () => {
     )
     expect(serverKeys).toEqual([
       'pollModeEnabled',
+      'ratingMinConnectedDays',
+      'ratingMinDelivered',
+      'ratingRepeatDays',
       'carrierVerdictEnabled',
       'multipartFailureFinalEnabled',
       'partReportsStoreEnabled',
@@ -1056,6 +1061,7 @@ describe('device config', () => {
             'partReportsEnabled',
             'periodicJobMinutes',
             'pullEnabled',
+            'ratingRequestEnabled',
             'recoveryPollEnabled',
             'refuseSendWithRejectedKey',
             'sendSchedulerV2Enabled',

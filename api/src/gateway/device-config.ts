@@ -37,6 +37,7 @@ export type DeviceConfig = {
   pollIntervalSeconds?: number
   partReportsEnabled: boolean
   batteryPromptEnabled: boolean
+  ratingRequestEnabled: boolean
   latestVersionCode: number
   latestVersionName: string
   periodicJobMinutes: number
