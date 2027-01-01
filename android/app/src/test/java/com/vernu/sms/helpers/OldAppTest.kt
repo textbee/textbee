@@ -82,8 +82,8 @@ class OldAppTest {
     @Test
     fun theRemoveHintComparesTheDeviceIdAndSaysWhatToDoFirst() {
         assertEquals(
-            "Open the old textbee app and check its Device ID. If it is also device1, you can remove the old app. " +
-                "First wait until it has sent its last messages, and turn on Receive SMS here if you need it.",
+            "Open the old textbee app, named textbee.dev on your phone, and check its Device ID. If it is also device1, " +
+                "you can remove the old app. First wait until it has sent its last messages, and turn on Receive SMS here if you need it.",
             OldApp.removeHint("device1")
         )
     }

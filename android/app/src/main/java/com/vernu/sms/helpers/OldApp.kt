@@ -15,8 +15,8 @@ object OldApp {
     const val PACKAGE = "com.vernu.sms"
     private const val DEV_PACKAGE = "com.vernu.sms.dev"
 
-    // Its name on the phone. The new app is called almost the same, so the texts say "the old app" and
-    // name it only for the list of apps in the phone settings.
+    // Its name on the phone. The new app is called almost the same, so the texts say "the old app". The name
+    // only helps to find it: this app shows a Device ID too, and comparing that one would always match.
     private const val NAME = "textbee.dev"
 
     const val MOVE_TITLE = "Moving from the old textbee app?"
@@ -61,7 +61,8 @@ object OldApp {
 
     /** Two devices on one phone have the same name by default, so the user compares the ID. */
     fun removeHint(deviceId: String): String =
-        "Open the old textbee app and check its Device ID. If it is also $deviceId, you can remove the old app. " +
+        "Open the old textbee app, named $NAME on your phone, and check its Device ID. If it is also $deviceId, " +
+            "you can remove the old app. " +
             "First wait until it has sent its last messages, and turn on Receive SMS here if you need it."
 
     /** This app was connected to the device already, now or before a disconnect. */
