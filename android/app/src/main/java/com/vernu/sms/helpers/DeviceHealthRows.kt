@@ -240,8 +240,8 @@ object DeviceHealthRows {
             listOf("Android can pause textbee while this phone sleeps. Set its battery usage to Unrestricted."),
             HealthAction.OPEN_BATTERY_SETTINGS, "Open battery settings", closable = true, noticeId = Notices.BATTERY_USAGE_ID)
 
-    /** The line under "Gateway enabled". */
-    fun gatewayDetail(i: HealthInputs): String = when {
+    /** The line under "Gateway enabled". It does not say ready when no SIM can send. */
+    fun gatewayDetail(i: HealthInputs, simsCanSend: Boolean = true): String = when {
         !i.gatewayEnabled -> "This phone is not handling messages."
         i.apiKeyRejectedAtMs > 0L -> "This phone is disconnected."
         cannotSend(i) -> "$STUCK_TITLE."
@@ -250,8 +250,8 @@ object DeviceHealthRows {
             else if (onlyFastWhileOpen(i)) "Connected. Checks about every ${intervalText(i.pollIntervalSeconds)} while the app is open."
             else "Connected. Checks about every ${checkEvery(i)}."
         }
-        hasPush(i) -> "This phone is connected and ready."
-        // Not known yet, or push did not answer
+        hasPush(i) && simsCanSend -> "This phone is connected and ready."
+        // Not known yet, push did not answer, or no SIM can send
         else -> "This phone is connected."
     }
 
