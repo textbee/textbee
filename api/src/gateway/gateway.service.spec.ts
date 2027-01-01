@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing'
+import { SIM_NUMBERS_SLOT_ERROR } from './sim-numbers'
 import { GatewayService } from './gateway.service'
 import { AuthModule } from '../auth/auth.module'
 import { getModelToken } from '@nestjs/mongoose'
@@ -1662,14 +1663,14 @@ describe('GatewayService', () => {
       it.each([
         [
           [{ slotIndex: 8, phoneNumber: '+15555550123' }],
-          'simNumbers needs one entry per SIM slot, with slotIndex from 0 to 7.',
+          SIM_NUMBERS_SLOT_ERROR,
         ],
         [
           [
             { slotIndex: 0, phoneNumber: '+15555550123' },
             { slotIndex: 0, phoneNumber: '+15555550177' },
           ],
-          'simNumbers needs one entry per SIM slot, with slotIndex from 0 to 7.',
+          SIM_NUMBERS_SLOT_ERROR,
         ],
         [
           [{ slotIndex: 0, phoneNumber: 'office' }],
@@ -2435,6 +2436,33 @@ describe('GatewayService', () => {
         })
       })
 
+      it('stores and pushes the slot of sim, never sim itself', async () => {
+        mockDeviceModel.findById.mockResolvedValue({
+          ...mockDevice,
+          appVersionCode: 20,
+          simInfo: dualSim,
+        })
+
+        await service.sendSMS(mockDeviceId, { ...mockSmsInput, sim: 2 })
+
+        const doc = mockSmsModel.create.mock.calls[0][0]
+        expect(doc.simSlotIndex).toBe(1)
+        expect(doc).not.toHaveProperty('sim')
+        const payload = JSON.parse(pushedPayloads()[0])
+        expect(payload).toMatchObject({ simSlotIndex: 1, simSubscriptionId: 7 })
+        expect(payload).not.toHaveProperty('sim')
+      })
+
+      it.each([
+        [{ sim: 0 }, 'sim must be a whole number from 1 to 8. 1 is SIM 1, 2 is SIM 2.'],
+        [{ sim: 1, simSlotIndex: 1 }, expect.stringContaining('name different SIMs')],
+      ])('refuses %j before billing or creating anything', async (sim, error) => {
+        await expect(
+          service.sendSMS(mockDeviceId, { ...mockSmsInput, ...sim } as SendSMSInputDTO),
+        ).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST, response: { success: false, error } })
+        expect(mockSmsModel.create).not.toHaveBeenCalled()
+      })
+
       it('sends only the slot when the slot release has no SIM report for it', async () => {
         mockDeviceModel.findById.mockResolvedValue({
           ...mockDevice,
@@ -2462,13 +2490,13 @@ describe('GatewayService', () => {
           'an app with no SIM report',
           { ...mockDevice, appVersionCode: 20 },
           { simSlotIndex: 0 },
-          "This device's textbee app cannot choose a SIM. Update the app, or send without simSlotIndex.",
+          "This device's textbee app cannot choose a SIM. Update the app, or send without sim and simSlotIndex.",
         ],
         [
           'an older app whose report shows no SIM in the slot',
           { ...mockDevice, appVersionCode: 20, simInfo: dualSim },
           { simSlotIndex: 2 },
-          "The phone's last report shows no SIM 3 (simSlotIndex 2). Open the textbee app to refresh, or update the app.",
+          "The phone's last report shows no SIM 3 (sim 3, simSlotIndex 2). Open the textbee app to refresh, or update the app.",
         ],
       ])('refuses %s before billing or creating anything', async (_name, device, sim, error) => {
         mockDeviceModel.findById.mockResolvedValue(device)
@@ -2924,6 +2952,43 @@ describe('GatewayService', () => {
           .flatMap(([messages]) => messages)
           .map((m) => m.data.smsData)
 
+      it.each([2, '2', 0, 'x'])('refuses sim %p on the request itself', async (sim) => {
+        await expect(
+          service.sendBulkSMS(mockDeviceId, {
+            sim,
+            messages: [{ message: 'a', recipients: ['+15555550100'] }],
+          } as any),
+        ).rejects.toMatchObject({
+          status: HttpStatus.BAD_REQUEST,
+          response: { error: 'Put sim on each entry of messages, not on the request.' },
+        })
+        expect(mockSmsModel.create).not.toHaveBeenCalled()
+      })
+
+      it.each([null, '', undefined])('takes sim %p on the request as not set', async (sim) => {
+        await service.sendBulkSMS(mockDeviceId, {
+          sim,
+          messages: [{ message: 'a', recipients: ['+15555550100'] }],
+        } as any)
+        expect(mockSmsModel.create).toHaveBeenCalled()
+      })
+
+      it('names the entry when its sim is not valid', async () => {
+        await expect(
+          service.sendBulkSMS(mockDeviceId, {
+            messages: [
+              { message: 'a', recipients: ['+15555550100'] },
+              { message: 'b', recipients: ['+15555550101'], sim: 0 },
+            ],
+          } as any),
+        ).rejects.toMatchObject({
+          response: {
+            error: 'messages[1].sim must be a whole number from 1 to 8. 1 is SIM 1, 2 is SIM 2.',
+          },
+        })
+        expect(mockSmsModel.create).not.toHaveBeenCalled()
+      })
+
       it('keeps simSubscriptionId-only entries exactly as before', async () => {
         await service.sendBulkSMS(mockDeviceId, {
           messageTemplate: 'x',
@@ -3026,12 +3091,12 @@ describe('GatewayService', () => {
         [
           'a slot the old app cannot send from',
           { simSlotIndex: 5 },
-          "messages[1]: The phone's last report shows no SIM 6 (simSlotIndex 5). Open the textbee app to refresh, or update the app.",
+          "messages[1]: The phone's last report shows no SIM 6 (sim 6, simSlotIndex 5). Open the textbee app to refresh, or update the app.",
         ],
         [
           'an invalid simSubscriptionId',
           { simSubscriptionId: 1.5 },
-          'messages[1].simSubscriptionId must be a whole number from 0 to 2147483646, as a number or a string. A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. To choose a SIM, send simSlotIndex.',
+          'messages[1].simSubscriptionId must be a whole number from 0 to 2147483646, as a number or a string. A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. To choose a SIM, send sim.',
         ],
       ])('refuses the whole batch for one entry with %s', async (_name, sim, error) => {
         mockDeviceModel.findById.mockResolvedValue(oldAppDevice)

@@ -1,14 +1,15 @@
 // Phone number labels the account owner types for each SIM slot. textbee never
 // checks them and never sends by them.
 
+import { resolveRequestedSlot } from './sim'
+
 export type SimNumber = { slotIndex: number; phoneNumber: string }
 
 export const SIM_NUMBERS_SLOT_ERROR =
-  'simNumbers needs one entry per SIM slot, with slotIndex from 0 to 7.'
+  'simNumbers needs one entry per SIM, with sim from 1 to 8 (or slotIndex from 0 to 7). When an entry has both, they must name the same SIM.'
 export const SIM_NUMBERS_PHONE_ERROR =
   'Enter the phone number with digits only, for example +15555550123.'
 
-const MAX_SLOT_INDEX = 7
 const SEPARATORS = /[\s\-.()[\]]/g
 const PHONE_NUMBER = /^\+?\d{3,15}$/
 
@@ -23,38 +24,36 @@ export function mergeSimNumbers(
 ): { ok: true; simNumbers: SimNumber[] } | { ok: false; error: string } {
   if (!Array.isArray(input)) return { ok: false, error: SIM_NUMBERS_SLOT_ERROR }
 
-  const seen = new Set<number>()
+  const requested = new Map<number, unknown>()
   for (const entry of input) {
-    const slot = entry?.slotIndex
+    const named = resolveRequestedSlot(entry?.sim, entry?.slotIndex)
     if (
-      typeof slot !== 'number' ||
-      !Number.isInteger(slot) ||
-      slot < 0 ||
-      slot > MAX_SLOT_INDEX ||
-      seen.has(slot)
+      named.ok === false ||
+      named.slot === undefined ||
+      requested.has(named.slot)
     ) {
       return { ok: false, error: SIM_NUMBERS_SLOT_ERROR }
     }
-    seen.add(slot)
+    requested.set(named.slot, entry.phoneNumber)
   }
 
   const bySlot = new Map<number, string>()
   for (const entry of Array.isArray(stored) ? stored : []) {
     bySlot.set(entry.slotIndex, entry.phoneNumber)
   }
-  for (const entry of input) {
-    if (typeof entry.phoneNumber !== 'string') {
+  for (const [slotIndex, typed] of requested) {
+    if (typeof typed !== 'string') {
       return { ok: false, error: SIM_NUMBERS_PHONE_ERROR }
     }
-    const phoneNumber = entry.phoneNumber.replace(SEPARATORS, '')
+    const phoneNumber = typed.replace(SEPARATORS, '')
     if (phoneNumber === '') {
-      bySlot.delete(entry.slotIndex)
+      bySlot.delete(slotIndex)
       continue
     }
     if (!PHONE_NUMBER.test(phoneNumber)) {
       return { ok: false, error: SIM_NUMBERS_PHONE_ERROR }
     }
-    bySlot.set(entry.slotIndex, phoneNumber)
+    bySlot.set(slotIndex, phoneNumber)
   }
 
   const simNumbers = [...bySlot.entries()]
