@@ -132,7 +132,7 @@ Se o textbee economiza seu dinheiro ou seu tempo, [dê uma estrela no repositór
 
 ## Enviar um SMS
 
-Uma requisição. As mensagens saem pelo seu dispositivo padrão ou pelo dispositivo ativado com o heartbeat mais recente. Passe `deviceId` para escolher um celular, `simSubscriptionId` para escolher um SIM, ou `scheduledAt` para enviar mais tarde.
+Uma requisição. As mensagens saem pelo seu dispositivo padrão ou pelo dispositivo ativado com o heartbeat mais recente. Passe `deviceId` para escolher um celular, `sim` para escolher um SIM, ou `scheduledAt` para enviar mais tarde.
 
 ```bash
 curl -X POST "https://api.textbee.dev/api/v1/gateway/send-sms" \
@@ -656,7 +656,7 @@ O SMS marketing é regulamentado na maioria dos países. O textbee é uma ferram
 <details>
 <summary><b>Posso usar mais de um celular ou SIM?</b></summary>
 
-Sim. Adicione quantos dispositivos seu plano permitir e passe `deviceId` para escolher o celular. Em celulares dual-SIM, passe `simSubscriptionId` para escolher o SIM. Veja [como escolher um SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
+Sim. Adicione quantos dispositivos seu plano permitir e passe `deviceId` para escolher o celular. Em celulares dual-SIM, passe `sim` para escolher o SIM. Veja [como escolher um SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
 
 </details>
 

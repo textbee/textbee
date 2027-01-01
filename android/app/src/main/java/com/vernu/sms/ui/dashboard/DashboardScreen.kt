@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,13 +27,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -49,9 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vernu.sms.R
-import com.vernu.sms.dtos.SimInfoDTO
 import com.vernu.sms.dtos.SubscriptionResponse
 import com.vernu.sms.dtos.UserProfile
 import com.vernu.sms.helpers.AppNotice
@@ -63,7 +60,7 @@ import com.vernu.sms.helpers.NoticeAction
 import com.vernu.sms.helpers.NoticeLevel
 import com.vernu.sms.helpers.Notices
 import com.vernu.sms.helpers.PushState
-import com.vernu.sms.helpers.SimReport
+import com.vernu.sms.helpers.SimStatus
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.RestrictedSettingsSteps
 import com.vernu.sms.ui.onboarding.OnboardingActivity
@@ -71,6 +68,7 @@ import com.vernu.sms.ui.theme.StatusColors
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.delay
 import com.vernu.sms.ui.components.AppOutlinedButton
 import com.vernu.sms.ui.components.rememberDeliveryInputs
 
@@ -94,6 +92,16 @@ fun DashboardScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Only while the screen is in front, so a fixed SIM clears its warning soon
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                viewModel.readSims()
+                delay(SimStatus.READ_EVERY_MS)
+            }
+        }
     }
 
     LaunchedEffect(state.userMessage) {
@@ -213,24 +221,11 @@ fun DashboardScreen(
             DeviceIdentityHeader(deviceName = state.deviceName, deviceId = state.deviceId)
             DeviceControlsCard(
                 state = state,
-                gatewayDetail = DeviceHealthRows.gatewayDetail(delivery.copy(gatewayEnabled = state.isGatewayEnabled)),
+                gatewayDetail = DeviceHealthRows.gatewayDetail(delivery.copy(gatewayEnabled = state.isGatewayEnabled), simsCanSend = state.sims.canSend),
                 onToggle = { viewModel.toggleGateway(it) },
                 onReceiveSmsToggle = { viewModel.setReceiveSms(it) }
             )
-            if (state.availableSims.isNotEmpty()) {
-                // Own gap, so the label sits close to its card
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "SIM Cards",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                    SimCardsSection(sims = state.availableSims)
-                }
-            }
+            SimCardsSection(state.sims)
             SubscriptionCard(
                 subscription = state.subscription,
                 isLoading = state.isSubscriptionLoading,
@@ -244,7 +239,7 @@ fun DashboardScreen(
 
 /** Flat surface card shared by the dashboard sections. */
 @Composable
-private fun FlatCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun FlatCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -257,10 +252,10 @@ private fun FlatCard(content: @Composable ColumnScope.() -> Unit) {
 
 /** Hairline color for dividers and outlines, subtle in dark and light. */
 @Composable
-private fun hairlineColor(): Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+internal fun hairlineColor(): Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
 
 @Composable
-private fun InsetDivider() {
+internal fun InsetDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(horizontal = 16.dp),
         thickness = 1.dp,
@@ -619,82 +614,6 @@ private fun NoticeBanner(notice: AppNotice, onClose: () -> Unit, onOpenDeviceHea
     )
 }
 
-
-@Composable
-private fun SimCardsSection(sims: List<SimInfoDTO>) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-
-    FlatCard {
-        sims.forEachIndexed { index, sim ->
-            if (index > 0) InsetDivider()
-            val slot = SimReport.usableSlotIndex(sim.simSlotIndex)
-            val subscriptionId = sim.subscriptionId.toString()
-            // The id is still accepted, so it stays reachable without taking room
-            val copySubscriptionId = {
-                clipboard.setText(AnnotatedString(subscriptionId))
-                Toast.makeText(context, "Subscription ID copied (older option)", Toast.LENGTH_SHORT).show()
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(subscriptionId) {
-                        detectTapGestures(onLongPress = { copySubscriptionId() })
-                    }
-                    .semantics {
-                        onLongClick(label = "Copy subscription ID") {
-                            copySubscriptionId()
-                            true
-                        }
-                    }
-                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "SIM ${(sim.simSlotIndex ?: 0) + 1} · ${sim.carrierName ?: sim.displayName ?: "Unknown"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                )
-                Text(
-                    // Key and value together, so a bare number never sits next to "SIM 1"
-                    text = if (slot != null) "simSlotIndex: $slot" else subscriptionId,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    // Cut the middle, so the slot number at the end stays visible
-                    overflow = TextOverflow.MiddleEllipsis,
-                    modifier = Modifier
-                        .widthIn(max = 160.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-                IconButton(
-                    onClick = {
-                        if (slot != null) {
-                            clipboard.setText(AnnotatedString(SimReport.slotRequestField(slot)))
-                            Toast.makeText(context, "Copied for SIM ${slot + 1}", Toast.LENGTH_SHORT).show()
-                        } else {
-                            clipboard.setText(AnnotatedString(subscriptionId))
-                            Toast.makeText(context, "Subscription ID copied", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        Icons.Default.ContentCopy,
-                        contentDescription = if (slot != null) "Copy simSlotIndex" else "Copy subscription ID",
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun SubscriptionCard(

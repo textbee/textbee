@@ -189,7 +189,7 @@ fun SettingsScreen(
                     onSelect = { viewModel.setPreferredSim(it) }
                 )
                 Text(
-                    text = "Used when a request names no SIM. simSlotIndex in a request overrides it.",
+                    text = "Used when a request names no SIM. A request with \"sim\" uses that SIM instead.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 56.dp, end = 16.dp, bottom = 8.dp)

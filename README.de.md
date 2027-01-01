@@ -132,7 +132,7 @@ Wenn textbee Ihnen Geld oder Zeit spart, [geben Sie dem Repo einen Stern](https:
 
 ## Eine SMS senden
 
-Eine Anfrage. Nachrichten werden über Ihr Standardgerät gesendet oder über das aktivierte Gerät mit dem jüngsten Heartbeat. Übergeben Sie `deviceId`, um ein Smartphone zu wählen, `simSubscriptionId`, um eine SIM zu wählen, oder `scheduledAt`, um die Nachricht später zu senden.
+Eine Anfrage. Nachrichten werden über Ihr Standardgerät gesendet oder über das aktivierte Gerät mit dem jüngsten Heartbeat. Übergeben Sie `deviceId`, um ein Smartphone zu wählen, `sim`, um eine SIM zu wählen, oder `scheduledAt`, um die Nachricht später zu senden.
 
 ```bash
 curl -X POST "https://api.textbee.dev/api/v1/gateway/send-sms" \
@@ -656,7 +656,7 @@ SMS-Marketing ist in den meisten Ländern reguliert. textbee ist ein Werkzeug. S
 <details>
 <summary><b>Kann ich mehr als ein Smartphone oder eine SIM nutzen?</b></summary>
 
-Ja. Registrieren Sie so viele Geräte, wie Ihr Tarif erlaubt, und übergeben Sie `deviceId`, um das Smartphone zu wählen. Bei Dual-SIM-Smartphones übergeben Sie `simSubscriptionId`, um die SIM zu wählen. Siehe [Eine SIM wählen](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
+Ja. Registrieren Sie so viele Geräte, wie Ihr Tarif erlaubt, und übergeben Sie `deviceId`, um das Smartphone zu wählen. Bei Dual-SIM-Smartphones übergeben Sie `sim`, um die SIM zu wählen. Siehe [Eine SIM wählen](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
 
 </details>
 

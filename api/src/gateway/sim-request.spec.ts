@@ -1,12 +1,12 @@
 import {
   SIM_SUBSCRIPTION_ID_INVALID_ERROR,
-  SIM_SLOT_INDEX_INVALID_ERROR,
   SIM_SLOT_MIN_APP_VERSION_CODE,
   SIM_SLOT_UNSUPPORTED_ERROR,
   resolveSimRequest,
   simPayloadFor,
   simSlotNotReportedError,
 } from './sim-request'
+import { SIM_SLOT_INDEX_INVALID_ERROR } from './sim'
 
 const dualSim = {
   sims: [
@@ -174,7 +174,7 @@ describe('resolveSimRequest mapping', () => {
     expect(resolveSimRequest(downgraded, { simSlotIndex: 4 })).toEqual({
       ok: false,
       error:
-        "The phone's last report shows no SIM 5 (simSlotIndex 4). Open the textbee app to refresh, or update the app.",
+        "The phone's last report shows no SIM 5 (sim 5, simSlotIndex 4). Open the textbee app to refresh, or update the app.",
     })
     expect(
       resolveSimRequest(
@@ -266,7 +266,7 @@ describe('resolveSimRequest on apps before the slot release', () => {
     expect(resolveSimRequest(device, { simSlotIndex: 0 })).toEqual({
       ok: false,
       error:
-        "This device's textbee app cannot choose a SIM. Update the app, or send without simSlotIndex.",
+        "This device's textbee app cannot choose a SIM. Update the app, or send without sim and simSlotIndex.",
     })
   })
 
@@ -274,7 +274,7 @@ describe('resolveSimRequest on apps before the slot release', () => {
     expect(resolveSimRequest(oldApp, { simSlotIndex: 2 })).toEqual({
       ok: false,
       error:
-        "The phone's last report shows no SIM 3 (simSlotIndex 2). Open the textbee app to refresh, or update the app.",
+        "The phone's last report shows no SIM 3 (sim 3, simSlotIndex 2). Open the textbee app to refresh, or update the app.",
     })
   })
 
@@ -286,7 +286,7 @@ describe('resolveSimRequest on apps before the slot release', () => {
     expect(resolveSimRequest(device, { simSlotIndex: 1 })).toEqual({
       ok: false,
       error:
-        "The phone's last report shows no SIM 2 (simSlotIndex 1). Open the textbee app to refresh, or update the app.",
+        "The phone's last report shows no SIM 2 (sim 2, simSlotIndex 1). Open the textbee app to refresh, or update the app.",
     })
   })
 

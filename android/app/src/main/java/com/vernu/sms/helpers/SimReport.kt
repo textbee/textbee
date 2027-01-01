@@ -75,7 +75,10 @@ data class SimReport(
             else -> SimDecision(preferredId, selectionFor(requestedId, false, preferredId != null))
         }
 
-        /** What the SIM Cards copy button puts on the clipboard, ready to paste into a request body. */
+        /** The field that chooses the SIM in a zero-based slot, ready to paste into a request body. */
+        fun simRequestField(slot: Int): String = "\"sim\": ${slot + 1}"
+
+        /** The same SIM in the older field, which counts from 0. */
         fun slotRequestField(slot: Int): String = "\"simSlotIndex\": $slot"
 
         /** "SIM 2 · Smart", or "SIM 2" when the carrier is unknown. Same style as the SIM filter. */
