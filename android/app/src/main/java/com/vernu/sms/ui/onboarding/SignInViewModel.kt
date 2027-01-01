@@ -240,6 +240,7 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(phase = SignInPhase.FINISH_FAILED, message = failureText(DeviceLink.CONNECTION_NOT_SAVED)) }
                         return@launch
                     }
+                    if (previousDeviceId != approved.deviceId) OldApp.saveEarlier(context, previousDeviceId)
                     endSession()
                     _state.update {
                         it.copy(phase = SignInPhase.DONE, deviceName = name, oldAppStep = oldAppStep, message = null)

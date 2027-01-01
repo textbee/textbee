@@ -84,7 +84,7 @@ class OldAppTest {
 
     @Test
     fun everyTextNamesTheOldAppAndNoStore() {
-        for (text in listOf(OldApp.MOVE_STEPS.last(), OldApp.KEEP, OldApp.REMOVE, OldApp.NO_APP_INFO, OldApp.removeHint("device1"))) {
+        for (text in listOf(OldApp.MOVE_TITLE, OldApp.KEEP, OldApp.REMOVE, OldApp.NO_APP_INFO, OldApp.removeHint("device1"))) {
             assertTrue(text, text.contains("textbee.dev"))
             assertFalse(text, text.contains("store", ignoreCase = true))
         }

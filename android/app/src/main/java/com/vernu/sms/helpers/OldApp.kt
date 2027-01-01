@@ -18,11 +18,12 @@ object OldApp {
     // Its name on the phone. Every text calls it this.
     const val NAME = "textbee.dev"
 
-    const val MOVE_TITLE = "Moving from the old app?"
+    const val MOVE_TITLE = "Moving from the old app, $NAME?"
     val MOVE_STEPS = listOf(
         "Tap Get Started and sign in with textbee",
         "Pick the same device",
-        "Remove the old app, $NAME, when setup is done",
+        // Only the last screen knows if the old app can go
+        "Keep the old app until this app says you can remove it",
     )
     const val MOVE_KEEPS = "Your device ID and API keys stay the same."
     const val KEEP = "You added a new device. Keep $NAME: it may still send and receive SMS as your other device. " +
