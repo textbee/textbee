@@ -159,7 +159,7 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 // A notice from before the last connect says nothing about this connection
                 otherInstall = DeviceConfig.deliveryMode(context) != null && Notices.saysOtherInstall(context),
                 pullEnabled = DeviceConfig.pullEnabled(context),
-                pollIntervalSeconds = DeviceConfig.pollIntervalSeconds(context),
+                pollIntervalSeconds = DeviceConfig.claimIntervalSeconds(context),
                 batteryPromptEnabled = DeviceConfig.batteryPromptEnabled(context),
                 batteryNoticeClosed = Notices.BATTERY_USAGE_ID in Notices.closedIds(context),
             )

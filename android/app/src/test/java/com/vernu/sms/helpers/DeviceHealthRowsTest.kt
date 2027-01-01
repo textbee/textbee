@@ -369,7 +369,8 @@ class DeviceHealthRowsTest {
         assertFalse(fast.countsAsIssue)
 
         val off = DeviceHealthRows.deliveryRow(polling(sticky = false))
-        assertEquals("$CHECKS 30 minutes.\n\nTurn on the sticky notification to check about every minute.", off.detail)
+        assertEquals("$CHECKS minute while the app is open, and about every 30 minutes when it is closed." +
+            "\n\nTurn on the sticky notification to check about every minute also when the app is closed.", off.detail)
         assertEquals(HealthAction.TOGGLE_STICKY, off.action)
 
         val stopped = DeviceHealthRows.deliveryRow(polling().copy(stickyRunning = false))
@@ -399,12 +400,22 @@ class DeviceHealthRowsTest {
     }
 
     @Test
-    fun aBuildWithoutTheServiceShowsTheTimer() {
-        val store = DeviceHealthRows.deliveryRow(polling(sticky = false, available = false))
-        assertEquals("$CHECKS 30 minutes.", store.detail)
+    fun aBuildWithoutTheServiceShowsBothIntervals() {
+        val phone = polling(sticky = false, available = false)
+        val store = DeviceHealthRows.deliveryRow(phone)
+        assertEquals("$CHECKS minute while the app is open, and about every 30 minutes when it is closed.", store.detail)
         assertEquals(HealthStatus.GREEN, store.status)
         assertFalse(store.countsAsIssue)
         assertEquals(HealthAction.NONE, store.action)
+        assertEquals("Connected. Checks about every minute while the app is open.", DeviceHealthRows.gatewayDetail(phone))
+        // The switch means nothing in a build without the service
+        val switchedOn = polling(sticky = true, available = false)
+        assertEquals(store.detail, DeviceHealthRows.deliveryRow(switchedOn).detail)
+        assertEquals(DeviceHealthRows.gatewayDetail(phone), DeviceHealthRows.gatewayDetail(switchedOn))
+        // Without an interval from the server only the timer is left
+        val slow = phone.copy(pollIntervalSeconds = 0)
+        assertEquals("$CHECKS 30 minutes.", DeviceHealthRows.deliveryRow(slow).detail)
+        assertEquals("Connected. Checks about every 30 minutes.", DeviceHealthRows.gatewayDetail(slow))
     }
 
     @Test
@@ -444,11 +455,16 @@ class DeviceHealthRowsTest {
         assertEquals("$start minute. Keep the textbee notification on.", DeviceHealthRows.setupNote(polling()))
         val noNotifications = polling().let { it.copy(snapshot = it.snapshot.copy(hasPostNotificationsPermission = false)) }
         assertEquals("$start minute.", DeviceHealthRows.setupNote(noNotifications))
-        assertEquals("$start 30 minutes.", DeviceHealthRows.setupNote(polling(sticky = false, available = false)))
-        assertEquals("$start 30 minutes. Turn on Sticky Notification in Settings to check about every minute.",
+        assertEquals("$start minute while the app is open, and about every 30 minutes when it is closed.",
+            DeviceHealthRows.setupNote(polling(sticky = false, available = false)))
+        assertEquals("$start 30 minutes.", DeviceHealthRows.setupNote(polling(sticky = false, available = false, seconds = 0)))
+        assertEquals("$start minute while the app is open, and about every 30 minutes when it is closed." +
+            " Turn on Sticky Notification in Settings to check about every minute also when the app is closed.",
             DeviceHealthRows.setupNote(polling(sticky = false)))
         assertEquals("This phone does not get Google push messages. textbee now asks the server how this phone can get messages to send.",
             DeviceHealthRows.setupNote(polling(Delivery.UNKNOWN)))
+        assertEquals("This phone does not get Google push messages. textbee checks for new messages again after you reconnect this device.",
+            DeviceHealthRows.setupNote(polling().copy(apiKeyRejectedAtMs = now)))
         // The server refused a check for now, so no interval is promised
         assertFalse(DeviceHealthRows.setupNote(polling().copy(pullEnabled = false))!!.contains("every"))
     }
