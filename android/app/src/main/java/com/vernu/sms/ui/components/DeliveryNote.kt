@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vernu.sms.AppConstants
+import com.vernu.sms.helpers.BatteryRecheck
 import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.HealthInputs
 import com.vernu.sms.helpers.SharedPreferenceHelper
@@ -66,18 +68,24 @@ fun rememberDeliveryInputs(): HealthInputs {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
+    LaunchedEffect(Unit) {
+        BatteryRecheck.lateChanges.collect { inputs = DeviceHealthViewModel.collect(context) }
+    }
     return inputs
 }
 
-/** How a phone without push gets its messages. Shows nothing on a phone with push. */
+/**
+ * How a phone without push gets its messages. Shows nothing on a phone with push.
+ * [askForBattery]: false when the battery step of setup asked already.
+ */
 @Composable
-fun DeliveryNote(inputs: HealthInputs) {
+fun DeliveryNote(inputs: HealthInputs, askForBattery: Boolean = true) {
     val note = DeviceHealthRows.setupNote(inputs) ?: return
     val context = LocalContext.current
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(modifier = Modifier.height(16.dp))
         NoteText(note)
-        if (DeviceHealthRows.asksForBattery(inputs)) {
+        if (askForBattery && DeviceHealthRows.asksForBattery(inputs)) {
             Spacer(modifier = Modifier.height(12.dp))
             NoteText("Android checks less often while the phone sleeps. Set battery usage to Unrestricted.")
             Spacer(modifier = Modifier.height(8.dp))
