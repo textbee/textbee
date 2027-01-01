@@ -339,7 +339,7 @@ function MoveNotices({
     lines.push({
       key: 'old-app-running',
       tone: 'info',
-      text: 'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove textbee.dev.',
+      text: 'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove the old app. It is the one named textbee.dev.',
     })
   }
   // The new app was connected as a new device; the old device ID can still be kept

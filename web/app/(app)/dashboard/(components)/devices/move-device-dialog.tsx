@@ -108,7 +108,8 @@ export function MoveDeviceDialog({ device, open, onOpenChange }: MoveDeviceDialo
             <p className='mt-1 text-muted-foreground'>
               If you receive SMS, first turn off Receive SMS in the old app. Then send an SMS
               to the phone and check that it shows in the dashboard. After that, go to
-              Settings &gt; Apps on the phone and remove textbee.dev. Keep textbee.
+              Settings &gt; Apps on the phone and remove the old app. It is the one named
+              textbee.dev. Keep the new one, named textbee.
             </p>
           </li>
         </ol>
