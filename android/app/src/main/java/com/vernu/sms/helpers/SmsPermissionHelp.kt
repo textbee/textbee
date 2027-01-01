@@ -54,8 +54,15 @@ object SmsPermissionHelp {
     }
 
     fun openBatterySettings(context: Context) {
+        val intent = when (BatterySettings.screen(Build.MANUFACTURER ?: "", Build.VERSION.SDK_INT)) {
+            // Not in the SDK, but in Android since 12
+            BatteryScreen.APP_BATTERY ->
+                Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", Uri.fromParts("package", context.packageName, null))
+            BatteryScreen.APP_DETAILS -> null
+            BatteryScreen.LIST -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        }
         // Some phones have no such screen
-        if (!start(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) openAppSettings(context)
+        if (intent == null || !start(context, intent)) openAppSettings(context)
     }
 
     /** The battery screen of the phone maker, where the steps of [DeviceHealthRows.oemTips] start. */
