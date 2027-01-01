@@ -46,6 +46,8 @@ data class OnboardingState(
     val registeredDeviceName: String? = null,
     // The sign-in suggested receiving SMS and the user has not answered yet, so the done screen asks
     val suggestReceiveSms: Boolean = false,
+    // The battery step asked, so the last screen does not ask again
+    val batteryStepShown: Boolean = false,
     // Only the key changes; the device and its settings stay
     val isAddingApiKey: Boolean = false
 )
@@ -65,7 +67,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             isReturningUser = saved[KEY_RETURNING] ?: false,
             useExistingDeviceId = saved[KEY_USE_EXISTING] ?: false,
             isAddingApiKey = saved[KEY_ADDING_API_KEY] ?: false,
-            suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false
+            suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false,
+            batteryStepShown = saved[KEY_BATTERY_STEP_SHOWN] ?: false
         )
     )
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
@@ -78,6 +81,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 saved[KEY_USE_EXISTING] = it.useExistingDeviceId
                 saved[KEY_ADDING_API_KEY] = it.isAddingApiKey
                 saved[KEY_SUGGEST_RECEIVE_SMS] = it.suggestReceiveSms
+                saved[KEY_BATTERY_STEP_SHOWN] = it.batteryStepShown
             }
         }
     }
@@ -88,6 +92,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_USE_EXISTING = "use_existing_device_id"
         private const val KEY_ADDING_API_KEY = "adding_api_key"
         private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
+        private const val KEY_BATTERY_STEP_SHOWN = "battery_step_shown"
     }
 
     private val pushToken = SetupPushToken(viewModelScope)
@@ -137,6 +142,10 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
     // Set when the sign-in suggests it, cleared once the user answers the question
     fun setSuggestReceiveSms(suggest: Boolean) {
         _state.update { it.copy(suggestReceiveSms = suggest) }
+    }
+
+    fun setBatteryStepShown() {
+        _state.update { it.copy(batteryStepShown = true) }
     }
 
     fun registerOrUpdateDevice(context: Context) {
