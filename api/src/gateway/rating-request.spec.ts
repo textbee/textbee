@@ -44,6 +44,7 @@ describe('deviceMayAsk', () => {
     ['an app someone built under another package', { appPackage: 'com.example.gateway' }],
     ['a device that is off', { enabled: false }],
     ['a device connected 6 days ago', { createdAt: daysAgo(6.9) }],
+    ['a device moved to this app 6 days ago', { replacedInstallAt: daysAgo(6) }],
     ['a device with no date', { createdAt: undefined }],
   ])('says no to %s', (_name, over) => {
     expect(deviceMayAsk(device(over), now)).toBe(false)
@@ -94,7 +95,23 @@ describe('RatingRequestService', () => {
     expect(sms.exists).toHaveBeenCalledWith({
       device: row._id,
       status: 'failed',
-      requestedAt: { $gte: daysAgo(1) },
+      requestedAt: { $gte: daysAgo(30) },
+      $or: [{ failedAt: { $gte: daysAgo(1) } }, { requestedAt: { $gte: daysAgo(1) } }],
+    })
+    expect(sms.countDocuments).toHaveBeenCalledWith(
+      { device: row._id, status: 'delivered' },
+      { limit: 20 },
+    )
+    // installSource and the other hidden fields are only read when they are named
+    expect(devices.findById).toHaveBeenCalledWith('507f1f77bcf86cd799439011', {
+      user: 1,
+      enabled: 1,
+      createdAt: 1,
+      configOverrides: 1,
+      appPackage: 1,
+      installSource: 1,
+      replacedInstallAt: 1,
+      replacingInstallId: 1,
     })
   })
 
@@ -103,10 +120,11 @@ describe('RatingRequestService', () => {
     ['a message that failed today', { failed: true }],
     ['a user asked lately', { askedLately: true }],
     ['a second phone that asks at the same moment', { lostClaim: true }],
-  ])('says no to %s, and records nothing on the device', async (_name, facts) => {
-    const { ask, devices } = setup(device(), facts)
+  ])('says no to %s, and records nothing', async (_name, facts) => {
+    const { ask, devices, users } = setup(device(), facts)
     await expect(ask()).resolves.toBe(false)
     expect(devices.updateOne).not.toHaveBeenCalled()
+    expect(users.updateOne).toHaveBeenCalledTimes('lostClaim' in facts ? 1 : 0)
   })
 
   it('reads no messages and no user for a device that cannot ask', async () => {
@@ -123,7 +141,7 @@ describe('RatingRequestService', () => {
   })
 
   it('says no to an install that another one replaced', async () => {
-    const moved = device({ replacedInstallAt: daysAgo(2), replacingInstallId: 'new-install' })
+    const moved = device({ replacedInstallAt: daysAgo(8), replacingInstallId: 'new-install' })
     await expect(setup(moved).ask(false, 'old-install')).resolves.toBe(false)
     await expect(setup(moved).ask()).resolves.toBe(true)
   })

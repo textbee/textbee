@@ -111,7 +111,8 @@ private fun MainScaffold(
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             delay(RatingRequest.OPEN_DELAY_MS)
             RatingRequest.askOnOpen(activity) {
-                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                // A dialog of the app takes the focus
+                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && activity.hasWindowFocus() &&
                     navController.currentDestination?.route == MainDestination.DASHBOARD.name
             }
         }

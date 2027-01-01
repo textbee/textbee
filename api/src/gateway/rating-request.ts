@@ -22,7 +22,9 @@ import { SMS } from './schemas/sms.schema'
 export const RATED_APP_PACKAGE = 'app.textbee'
 
 const DAY_MS = 86_400_000
-const RECENT_FAILURE_MS = DAY_MS
+// A message can wait before it is sent, so a failure today can belong to an
+// older request. The bound keeps the read on the index.
+const FAILED_REQUEST_DAYS = 30
 
 export type RatingDevice = ReplacedInstallDevice & {
   _id: Types.ObjectId
@@ -42,7 +44,12 @@ export function deviceMayAsk(device: RatingDevice, now: Date): boolean {
   if (device.appPackage !== RATED_APP_PACKAGE) return false
   if (device.installSource !== 'play_store') return false
   const days = resolveSetting('ratingMinConnectedDays', overrides) as number
-  return now.getTime() - device.createdAt.getTime() >= days * DAY_MS
+  // A move to a new install keeps the device, so the days start again there
+  const since = Math.max(
+    device.createdAt.getTime(),
+    device.replacedInstallAt?.getTime() ?? 0,
+  )
+  return now.getTime() - since >= days * DAY_MS
 }
 
 @Injectable()
@@ -90,10 +97,12 @@ export class RatingRequestService {
     }
     if (!(await this.userModel.exists(notAskedLately))) return false
 
+    const dayAgo = new Date(now.getTime() - DAY_MS)
     const failed = await this.smsModel.exists({
       device: device._id,
       status: 'failed',
-      requestedAt: { $gte: new Date(now.getTime() - RECENT_FAILURE_MS) },
+      requestedAt: { $gte: new Date(now.getTime() - FAILED_REQUEST_DAYS * DAY_MS) },
+      $or: [{ failedAt: { $gte: dayAgo } }, { requestedAt: { $gte: dayAgo } }],
     })
     if (failed) return false
     if (minimum > 0) {

@@ -436,7 +436,7 @@ describe('GatewayController rating request', () => {
     const reply = await controller.ratingRequest(deviceId, {
       user,
       apiKey,
-      headers: { 'x-app-package': 'app.textbee' },
+      headers: { 'x-app-package': 'app.textbee', 'x-install-id': 'install-new' },
     })
     return { reply, args: ratings.mayAsk.mock.calls[0] }
   }
@@ -445,6 +445,7 @@ describe('GatewayController rating request', () => {
     const { reply, args } = await ask({ source: 'device-link' })
     expect(reply).toEqual({ data: { ask: true } })
     expect(args[0]).toBe(deviceId)
+    expect(args[1]).toMatchObject({ appPackage: 'app.textbee', installId: 'install-new' })
     expect(args[2]).toBe(true)
   })
 

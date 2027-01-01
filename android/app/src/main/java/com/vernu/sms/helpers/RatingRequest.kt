@@ -33,11 +33,13 @@ object RatingRequest {
 
     /**
      * Asks the server if this is a good moment, and then opens the card. The server knows the messages and
-     * the last request. [inFront]: the home screen still shows, read again before each step.
+     * the last request. [inFront]: the home screen still shows with nothing over it, read again before each step.
      */
     suspend fun askOnOpen(activity: Activity, inFront: () -> Boolean) {
         val context = activity.applicationContext
         if (!DeviceConfig.ratingRequestEnabled(context) || !canRate(context) || !inFront()) return
+        // The home screen shows a red warning then
+        if (!DeviceHealth.evaluate(context).hasSendSmsPermission) return
         val deviceId = stored(context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY)
         val apiKey = stored(context, AppConstants.SHARED_PREFS_API_KEY_KEY)
         if (deviceId.isEmpty() || apiKey.isEmpty()) return
@@ -56,8 +58,9 @@ object RatingRequest {
             if (!inFront()) return
             val response = ApiManagerKt.getApiService().requestRating(deviceId, apiKey)
             val ask = response.isSuccessful && response.body()?.data?.ask == true
-            DeviceLog.log(context, "rating_request", if (ask) "asked" else "not now")
-            if (ask && inFront()) open(activity)
+            val opens = ask && inFront()
+            DeviceLog.log(context, "rating_request", if (opens) "asked" else if (ask) "left the screen" else "not now")
+            if (opens) open(activity)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
