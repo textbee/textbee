@@ -49,6 +49,8 @@ data class OnboardingState(
     val suggestReceiveSms: Boolean = false,
     // What the sign-in says about the old app, shown on the done screen
     val oldAppStep: OldApp.Step = OldApp.Step.NONE,
+    // The battery step asked, so the last screen does not ask again
+    val batteryStepShown: Boolean = false,
     // Only the key changes; the device and its settings stay
     val isAddingApiKey: Boolean = false
 )
@@ -69,7 +71,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             useExistingDeviceId = saved[KEY_USE_EXISTING] ?: false,
             isAddingApiKey = saved[KEY_ADDING_API_KEY] ?: false,
             suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false,
-            oldAppStep = saved[KEY_OLD_APP_STEP] ?: OldApp.Step.NONE
+            oldAppStep = saved[KEY_OLD_APP_STEP] ?: OldApp.Step.NONE,
+            batteryStepShown = saved[KEY_BATTERY_STEP_SHOWN] ?: false
         )
     )
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
@@ -83,6 +86,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 saved[KEY_ADDING_API_KEY] = it.isAddingApiKey
                 saved[KEY_SUGGEST_RECEIVE_SMS] = it.suggestReceiveSms
                 saved[KEY_OLD_APP_STEP] = it.oldAppStep
+                saved[KEY_BATTERY_STEP_SHOWN] = it.batteryStepShown
             }
         }
     }
@@ -94,6 +98,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_ADDING_API_KEY = "adding_api_key"
         private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
         private const val KEY_OLD_APP_STEP = "old_app_step"
+        private const val KEY_BATTERY_STEP_SHOWN = "battery_step_shown"
     }
 
     private val pushToken = SetupPushToken(viewModelScope)
@@ -147,6 +152,10 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
 
     fun setOldAppStep(step: OldApp.Step) {
         _state.update { it.copy(oldAppStep = step) }
+    }
+
+    fun setBatteryStepShown() {
+        _state.update { it.copy(batteryStepShown = true) }
     }
 
     fun registerOrUpdateDevice(context: Context) {

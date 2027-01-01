@@ -61,6 +61,10 @@ object Notices {
     // The server's notices for an install that does not own the device any more
     val OTHER_INSTALL_IDS = setOf("device-moved", "device-other-install")
 
+    // The server's battery notice for builds without their own banner. This build never shows it,
+    // but the id in the closed list also closes the banner.
+    const val BATTERY_USAGE_ID = "battery-usage"
+
     // Not an array means no notices; invalid elements and repeated ids are dropped
     fun parseList(value: JsonElement?): List<AppNotice> {
         val array = value?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
@@ -127,7 +131,7 @@ object Notices {
         if (savedBuild != installedBuild) emptyList() else fromJson(json)
 
     fun visibleOf(stored: List<AppNotice>, closedIds: Collection<String>, savedAt: Long, now: Long): List<AppNotice> =
-        stored.filter { !(it.dismissible && it.id in closedIds) && !isExpired(it, savedAt, now) }.take(MAX_SHOWN)
+        stored.filter { it.id != BATTERY_USAGE_ID && !(it.dismissible && it.id in closedIds) && !isExpired(it, savedAt, now) }.take(MAX_SHOWN)
 
     // The newest last, at most max
     fun idsAfter(ids: List<String>, id: String, max: Int): List<String> =

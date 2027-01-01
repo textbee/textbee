@@ -4,7 +4,9 @@ import {
   getSchemaPath,
   OmitType,
 } from '@nestjs/swagger'
+import { OWN_OFFLINE_AFTER_MINUTES } from '../device-alerts/rules/watch-rules'
 import { DELIVERY_MODES, DeliveryMode } from './delivery-mode'
+import { INSTALL_SOURCES, InstallSource } from './install-source'
 import { SMSType } from './sms-type.enum'
 import { SIM_SELECTIONS } from './sim-report'
 
@@ -1010,16 +1012,36 @@ export class DeviceOfflineAlertDTO {
 export class OfflineAlertsInputDTO {
   @ApiProperty({
     type: Boolean,
-    required: true,
+    required: false,
     description:
-      'True to get offline alerts for this device, false to stop them.',
+      'True to get offline alerts for this device, false to stop them. Leave it out to keep the current state.',
   })
-  enabled: boolean
+  enabled?: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    nullable: true,
+    minimum: OWN_OFFLINE_AFTER_MINUTES.min,
+    maximum: OWN_OFFLINE_AFTER_MINUTES.max,
+    description:
+      'Minutes without a heartbeat before the alert goes out, for this device only. Null goes back to the default. Leave it out to keep the current time.',
+    example: 60,
+  })
+  afterMinutes?: number | null
 }
 
 export class OfflineAlertsResultDTO {
   @ApiProperty({ type: Boolean, description: 'The switch as stored.' })
   offlineAlertsEnabled: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    nullable: true,
+    description:
+      'Your alert time for this device in minutes, or null when it uses the default.',
+  })
+  offlineAlertAfterMinutes: number | null
 }
 
 export class OfflineAlertsResponseDTO {
@@ -1223,6 +1245,24 @@ export class DeviceDTO {
   offlineAlertsEnabled?: boolean
 
   @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Your time for this device: minutes without a heartbeat before an offline alert goes out. Absent means the default. Change it with PATCH /gateway/devices/{id}/offline-alerts.',
+    example: 60,
+  })
+  offlineAlertAfterMinutes?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Minutes without a heartbeat before an offline alert goes out for a device without its own time. Returned by the device list only.',
+    example: 720,
+  })
+  offlineAlertDefaultMinutes?: number
+
+  @ApiProperty({
     type: () => DeviceOfflineAlertDTO,
     required: false,
     description:
@@ -1245,6 +1285,24 @@ export class DeviceDTO {
       'When the account turned this device off, in the dashboard or on the link page. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
   })
   disconnectedAt?: Date
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Package name of the textbee app on the device. Returned by the device list only.',
+    example: 'app.textbee',
+  })
+  appPackage?: string
+
+  @ApiProperty({
+    enum: INSTALL_SOURCES,
+    required: false,
+    description:
+      'Where the textbee app on the device was installed from: play_store is Google Play, apk is an APK file, other_store is another app store. unknown when the source is not reported, which includes every version up to 2.9.0, or not confirmed. Returned by the device list only.',
+    example: 'play_store',
+  })
+  installSource?: InstallSource
 
   @ApiProperty({
     type: BatteryInfoDTO,
@@ -2357,6 +2415,13 @@ export class DeviceConfigDTO {
   })
   partReportsEnabled: boolean
 
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Ask the user to set battery usage to Unrestricted while Android can pause the app. Read by builds that have their own battery banner and setup step.',
+  })
+  batteryPromptEnabled: boolean
+
   @ApiProperty({ type: Number, description: 'versionCode of the latest release' })
   latestVersionCode: number
 
@@ -2381,7 +2446,7 @@ export class DeviceConfigDTO {
   @ApiProperty({
     type: [DeviceConfigNoticeDTO],
     description:
-      'Banners for the home screen, in display order. The unsupported build banner comes first when it applies. Then come the notices for this device, or else the notices for all devices (up to 5, in priority order). When an update is available, its banner comes after the first two of those notices, so it is always among the first three. The update banner is left out when the unsupported banner is sent. An app that a store updates gets no update banner, and its unsupported banner has no button. No two banners share an id. Empty when none applies.',
+      'Banners for the home screen, in display order. The unsupported build banner comes first when it applies. Then come the notices for this device, or else the notices for all devices (up to 5, in priority order). When an update is available, its banner comes after the first two of those notices, so it is always among the first three. The update banner is left out when the unsupported banner is sent. An app that a store updates gets no update banner, and its unsupported banner has no button. A device that gets its messages by push and reports that Android can pause the app gets a battery banner last, with the id battery-usage. No two banners share an id. Empty when none applies.',
   })
   notices: DeviceConfigNoticeDTO[]
 }

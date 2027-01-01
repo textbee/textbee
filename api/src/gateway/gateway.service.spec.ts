@@ -148,6 +148,7 @@ describe('GatewayService', () => {
   }
   const mockDeviceAlerts = {
     episodeClosed: jest.fn(),
+    defaultOfflineAfterMinutes: jest.fn(),
   }
 
   beforeEach(async () => {
@@ -735,11 +736,30 @@ describe('GatewayService', () => {
       expect(result).toEqual(
         mockDevices.map((device) => ({
           ...device.toJSON(),
+          appPackage: 'com.vernu.sms',
+          installSource: 'unknown',
           apiKeyRevoked: false,
         })),
       )
       // Devices with no recorded key need no key lookup
       expect(mockAuthService.findActiveApiKeyIds).not.toHaveBeenCalled()
+    })
+
+    it('names the default alert time next to the own time of a device', async () => {
+      findDevices([
+        stored({ _id: new Types.ObjectId(), offlineAlertAfterMinutes: 60 }),
+        stored({ _id: new Types.ObjectId() }),
+      ])
+      mockDeviceAlerts.defaultOfflineAfterMinutes.mockResolvedValueOnce(720)
+
+      const [own, other] = await service.getDevicesForUser(mockUser)
+
+      expect(own).toMatchObject({
+        offlineAlertAfterMinutes: 60,
+        offlineAlertDefaultMinutes: 720,
+      })
+      expect(other.offlineAlertDefaultMinutes).toBe(720)
+      expect(other).not.toHaveProperty('offlineAlertAfterMinutes')
     })
 
     it('marks a device whose recorded API key is revoked, without returning the key', async () => {
@@ -804,10 +824,25 @@ describe('GatewayService', () => {
         heartbeatIntervalMinutes: 30,
         receiveSMSEnabled: false,
         smsSendDelaySeconds: 5,
+        appPackage: 'com.vernu.sms',
+        installSource: 'unknown',
         apiKeyRevoked: false,
         deliveryMode: 'none',
       })
       expect(device).not.toHaveProperty('apiKey')
+    })
+
+    it('names the app of each device and where it came from', async () => {
+      findDevices([
+        stored({ _id: new Types.ObjectId(), appPackage: 'app.textbee', installSource: 'play_store' }),
+        stored({ _id: new Types.ObjectId(), installSource: 'apk', installerPackage: 'com.miui.x' }),
+      ])
+      const result = await service.getDevicesForUser(mockUser)
+      expect(mockDeviceModel.find.mock.calls[0][1]).toContain('+appPackage +installSource')
+      expect(result[0]).toMatchObject({ appPackage: 'app.textbee', installSource: 'play_store' })
+      expect(result[1]).toMatchObject({ appPackage: 'com.vernu.sms', installSource: 'apk' })
+      // The raw installer name stays on the server
+      expect(result[1]).not.toHaveProperty('installerPackage')
     })
 
     it('says how often a device without push asks, and only for such a device', async () => {
@@ -6430,6 +6465,28 @@ describe('GatewayService', () => {
       expect(result.config).not.toHaveProperty('notice')
     })
 
+    it.each([
+      [true, []],
+      [false, [expect.objectContaining({ id: 'battery-usage' })]],
+    ])('chooses the battery notice from the state after the heartbeat: %s', async (now, notices) => {
+      const device = (isIgnoringBatteryOptimizations: boolean) => ({
+        _id: deviceId,
+        fcmToken: 'token',
+        appVersionInfo: { versionCode: 27, versionName: '2.12.0' },
+        configOverrides: { latestVersionCode: 27 },
+        powerInfo: { isIgnoringBatteryOptimizations },
+      })
+      mockDeviceModel.findById
+        .mockResolvedValueOnce(device(!now))
+        .mockResolvedValue(device(now))
+
+      const result = await service.heartbeat(deviceId, {
+        isIgnoringBatteryOptimizations: now,
+      } as any)
+
+      expect(result.config.notices).toEqual(notices)
+    })
+
     it('applies the device config overrides to the reply', async () => {
       mockDeviceModel.findById.mockResolvedValue({
         _id: deviceId,
@@ -6911,60 +6968,84 @@ describe('GatewayService', () => {
       })
     })
 
-    it('stores the switch of a device', async () => {
-      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+    describe('setOfflineAlerts', () => {
+      const answer = (device: unknown) => {
+        const q: any = { select: jest.fn(() => q), lean: jest.fn(async () => device) }
+        mockDeviceModel.findOneAndUpdate.mockReturnValue(q)
+      }
+      const written = () =>
+        mockDeviceModel.findOneAndUpdate.mock.calls[0][1][0].$set
 
-      await expect(service.setOfflineAlerts(deviceId, false)).resolves.toEqual({
-        offlineAlertsEnabled: false,
+      it('turns alerts off and closes the open alert', async () => {
+        answer({ offlineAlertsEnabled: false })
+
+        await expect(
+          service.setOfflineAlerts(deviceId, { enabled: false }),
+        ).resolves.toEqual({
+          offlineAlertsEnabled: false,
+          offlineAlertAfterMinutes: null,
+        })
+        expect(written()).toEqual({
+          offlineAlertsEnabled: false,
+          offlineAlert: '$$REMOVE',
+        })
       })
-      // Off closes the open alert, so the dashboard notice goes away
-      expect(mockDeviceModel.updateOne).toHaveBeenCalledWith(
-        { _id: deviceId },
-        { $set: { offlineAlertsEnabled: false }, $unset: { offlineAlert: 1 } },
-      )
-    })
 
-    it('on drops only an episode the switch kept silent', async () => {
-      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 1 })
+      it('stores a time without touching the switch', async () => {
+        answer({ offlineAlertAfterMinutes: 60 })
 
-      await service.setOfflineAlerts(deviceId, true)
-
-      expect(mockDeviceModel.updateOne).toHaveBeenCalledWith(
-        { _id: deviceId },
-        [
-          {
-            $set: {
-              offlineAlertsEnabled: true,
-              offlineAlert: {
-                $cond: [
-                  { $eq: ['$offlineAlert.skipped', 'switch-off'] },
-                  '$$REMOVE',
-                  '$offlineAlert',
-                ],
-              },
-            },
-          },
-        ],
-        { updatePipeline: true },
-      )
-    })
-
-    it('rejects a value that is not true or false', async () => {
-      await expect(
-        service.setOfflineAlerts(deviceId, 'no'),
-      ).rejects.toMatchObject({
-        status: HttpStatus.BAD_REQUEST,
+        await expect(
+          service.setOfflineAlerts(deviceId, { afterMinutes: 60 }),
+        ).resolves.toEqual({
+          offlineAlertsEnabled: true,
+          offlineAlertAfterMinutes: 60,
+        })
+        expect(written()).toMatchObject({ offlineAlertAfterMinutes: 60 })
+        expect(written()).not.toHaveProperty('offlineAlertsEnabled')
       })
-      expect(mockDeviceModel.updateOne).not.toHaveBeenCalled()
-    })
 
-    it('says when the device does not exist', async () => {
-      mockDeviceModel.updateOne.mockResolvedValue({ matchedCount: 0 })
+      it.each([
+        [{ enabled: true }, ['switch-off'], undefined],
+        [{ afterMinutes: 60 }, ['repeat'], 60],
+        [{ afterMinutes: null }, ['repeat'], '$$REMOVE'],
+        [{ enabled: true, afterMinutes: 60 }, ['switch-off', 'repeat'], 60],
+      ])('%j drops only a silent episode of %j', async (input, dropped, time) => {
+        answer({})
 
-      await expect(
-        service.setOfflineAlerts(deviceId, true),
-      ).rejects.toMatchObject({
-        status: HttpStatus.NOT_FOUND,
+        await service.setOfflineAlerts(deviceId, input)
+
+        expect(written().offlineAlert).toEqual({
+          $cond: [
+            { $in: ['$offlineAlert.skipped', dropped] },
+            '$$REMOVE',
+            '$offlineAlert',
+          ],
+        })
+        expect(written().offlineAlertAfterMinutes).toEqual(time)
+      })
+
+      it.each([
+        [{}],
+        [undefined],
+        [{ enabled: 'no' }],
+        [{ enabled: null }],
+        [{ afterMinutes: 59 }],
+        [{ afterMinutes: 2881 }],
+        [{ afterMinutes: 90.5 }],
+        [{ afterMinutes: '60' }],
+      ])('rejects %j', async (input) => {
+        await expect(
+          service.setOfflineAlerts(deviceId, input as any),
+        ).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST })
+        expect(mockDeviceModel.findOneAndUpdate).not.toHaveBeenCalled()
+      })
+
+      it('says when the device does not exist', async () => {
+        answer(null)
+
+        await expect(
+          service.setOfflineAlerts(deviceId, { enabled: true }),
+        ).rejects.toMatchObject({ status: HttpStatus.NOT_FOUND })
       })
     })
   })

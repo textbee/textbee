@@ -12,13 +12,14 @@ describe('BillingService - signed email links', () => {
     session = null as any,
     plan = null as any,
     promotion = null as any,
+    account = { isBanned: false } as any,
   } = {}) => {
     const subscriptionModel = { findOne: jest.fn().mockResolvedValue(subscription) }
     const checkoutSessionModel = { findOne: jest.fn().mockResolvedValue(session) }
     const service = new BillingService(
       { findOne: jest.fn().mockResolvedValue(plan) } as any,
       subscriptionModel as any,
-      {} as any,
+      { findById: jest.fn(() => ({ select: async () => account })) } as any,
       {} as any,
       {} as any,
       checkoutSessionModel as any,
@@ -76,6 +77,16 @@ describe('BillingService - signed email links', () => {
       expect(create).not.toHaveBeenCalled()
     })
 
+    it('sends a blocked account to the billing page', async () => {
+      const { service, create } = build({
+        subscription: { polarCustomerId: 'cus_1' },
+        account: { isBanned: true },
+      })
+
+      await expect(service.cardUpdateRedirect(token())).resolves.toBe(BILLING)
+      expect(create).not.toHaveBeenCalled()
+    })
+
     it('sends the reader to the billing page when the provider call fails', async () => {
       const { service, create } = build({ subscription: { polarCustomerId: 'cus_1' } })
       create.mockRejectedValue(new Error('down'))
@@ -102,6 +113,30 @@ describe('BillingService - signed email links', () => {
       isCompleted: false,
       isAbandoned: false,
     }
+
+    it.each([
+      ['open', open],
+      ['expired', { ...open, expiresAt: new Date(Date.now() - 1000) }],
+    ])('sends a blocked account to the billing page when the session is %s', async (_l, session) => {
+      const { service } = build({ session, account: { isBanned: true } })
+
+      await expect(service.checkoutResumeRedirect(token())).resolves.toBe(BILLING)
+    })
+
+    it('sends an account that no longer exists to the billing page', async () => {
+      const { service } = build({ session: open, account: null })
+
+      await expect(service.checkoutResumeRedirect(token())).resolves.toBe(BILLING)
+    })
+
+    it('sends the reader to the billing page when the account lookup fails', async () => {
+      const { service } = build({ session: open })
+      ;(service as any).userModel.findById = jest.fn(() => ({
+        select: jest.fn().mockRejectedValue(new Error('down')),
+      }))
+
+      await expect(service.checkoutResumeRedirect(token())).resolves.toBe(BILLING)
+    })
 
     it('returns to the open checkout', async () => {
       const { service, checkoutSessionModel } = build({ session: open })
@@ -254,8 +289,8 @@ describe('BillingService - signed email links', () => {
       'https://app.textbee.dev/checkout/pro?billingInterval=yearly&from=email&ref=yearly_switch'
     const BILLING_RETURN = `${BILLING}?from=email&ref=yearly_switch`
 
-    const buildYearly = (subscription: any) => {
-      const built = build()
+    const buildYearly = (subscription: any, account?: any) => {
+      const built = build({ account })
       const populate = jest.fn().mockResolvedValue(subscription)
       built.subscriptionModel.findOne = jest.fn(() => ({ populate })) as any
       return { ...built, populate }
@@ -303,6 +338,16 @@ describe('BillingService - signed email links', () => {
       await expect(service.yearlySwitchRedirect(token())).resolves.toBe(BILLING)
       expect(create).not.toHaveBeenCalled()
     })
+
+    it.each(['active', 'past_due'])(
+      'sends a blocked account with a %s subscription to the billing page',
+      async (status) => {
+        const { service, create } = buildYearly({ ...active, status }, { isBanned: true })
+
+        await expect(service.yearlySwitchRedirect(token())).resolves.toBe(BILLING)
+        expect(create).not.toHaveBeenCalled()
+      },
+    )
 
     it('opens the yearly confirm screen for the current plan', async () => {
       const { service, create } = buildYearly(active)

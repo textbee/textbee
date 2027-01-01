@@ -290,7 +290,7 @@ fun SetupCompleteScreen(
             )
         }
 
-        DeliveryNote(delivery)
+        DeliveryNote(delivery, askForBattery = !state.batteryStepShown)
         OldAppStep(state.oldAppStep, state.registeredDeviceName, canSend = ready)
 
         Spacer(modifier = Modifier.height(32.dp))

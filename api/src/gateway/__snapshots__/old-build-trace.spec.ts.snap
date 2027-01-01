@@ -259,6 +259,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat 1`] = `
   "body": {
     "config": {
       "analyticsEnabled": true,
+      "batteryPromptEnabled": true,
       "deviceLogMaxEntries": 10000,
       "directUploadEnabled": false,
       "latestVersionCode": 18,
@@ -751,6 +752,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat of a buil
   "body": {
     "config": {
       "analyticsEnabled": true,
+      "batteryPromptEnabled": true,
       "deliveryMode": "push",
       "deviceLogMaxEntries": 10000,
       "directUploadEnabled": false,
@@ -1244,6 +1246,7 @@ exports[`full trace of older app builds with a hand-made key heartbeat of an old
   "body": {
     "config": {
       "analyticsEnabled": true,
+      "batteryPromptEnabled": true,
       "deviceLogMaxEntries": 10000,
       "directUploadEnabled": false,
       "latestVersionCode": 18,
@@ -1730,6 +1733,7 @@ exports[`full trace of older app builds with a hand-made key messages claim 1`] 
   "body": {
     "config": {
       "analyticsEnabled": true,
+      "batteryPromptEnabled": true,
       "deliveryMode": "push",
       "deviceLogMaxEntries": 10000,
       "directUploadEnabled": false,

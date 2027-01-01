@@ -343,6 +343,18 @@ class NoticesTest {
         assertEquals(emptyList<AppNotice>(), Notices.visibleOf(emptyList(), emptyList(), 0L, 0L))
     }
 
+    // The app has its own banner for it
+    @Test
+    fun theBatteryNoticeIsNeverShownOrNotified() {
+        val battery = notice("battery-usage")
+        for (one in listOf(battery, battery.copy(dismissible = false), battery.copy(notify = true))) {
+            val visible = Notices.visibleOf(listOf(one, notice("a"), notice("b"), notice("c")), emptyList(), 0L, 0L)
+            // It takes no place of another notice
+            assertEquals(listOf("a", "b", "c"), ids(visible))
+            assertEquals(emptyList<AppNotice>(), NoticeNotifier.toNotify(visible, emptyList()))
+        }
+    }
+
     @Test
     fun maxAgeEdgeCases() {
         val hour = 3_600_000L

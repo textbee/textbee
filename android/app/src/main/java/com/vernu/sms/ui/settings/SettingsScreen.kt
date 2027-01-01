@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -24,10 +25,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vernu.sms.R
 import com.vernu.sms.helpers.ApiKeyMask
 import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.PreferredSim
+import com.vernu.sms.helpers.SMSFilterResult
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.helpers.UpdateNotifier
 import com.vernu.sms.services.KeepAlive
@@ -234,8 +237,15 @@ fun SettingsScreen(
 
             SettingsRow(
                 icon = Icons.Default.FilterList,
-                title = "Configure Filters",
-                subtitle = "Allow/block list for incoming SMS",
+                title = stringResource(R.string.sms_filters_title),
+                subtitle = smsFilterResultText(
+                    SMSFilterResult.of(
+                        config = state.filterConfig,
+                        receiveSmsEnabled = state.isReceiveSmsEnabled,
+                        smsPermissionGranted = receivePermission.granted,
+                        presentSlots = state.presentSimSlots
+                    )
+                ),
                 onClick = onNavigateToFilters,
                 trailing = {
                     Icon(Icons.Default.ChevronRight, contentDescription = null,

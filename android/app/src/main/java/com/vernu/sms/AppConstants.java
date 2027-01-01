@@ -78,6 +78,7 @@ public class AppConstants {
     public static final String SHARED_PREFS_CONFIG_PULL_KEY = "CONFIG_PULL_ENABLED";
     public static final String SHARED_PREFS_CONFIG_PART_REPORTS_KEY = "CONFIG_PART_REPORTS_ENABLED";
     public static final String SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY = "CONFIG_REFUSE_SEND_WITH_REJECTED_KEY";
+    public static final String SHARED_PREFS_CONFIG_BATTERY_PROMPT_KEY = "CONFIG_BATTERY_PROMPT_ENABLED";
     // Seconds between the claims of the sticky service, missing when the server wants none
     public static final String SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY = "CONFIG_POLL_INTERVAL_SECONDS";
     // push, poll or none. Empty when the server sent none, missing before the first reply.
