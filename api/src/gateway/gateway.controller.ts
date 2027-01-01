@@ -292,7 +292,7 @@ export class GatewayController {
   @ApiOperation({
     summary: 'Update a device',
     description:
-      'Changes device settings such as the name, whether it is enabled, or the phone number labels per SIM slot. Only writable device fields are applied.',
+      'Changes device settings such as the name, whether it is enabled, or the phone number labels per SIM. Only writable device fields are applied.',
   })
   @ApiParam(DEVICE_ID_PARAM)
   @ApiResponse({
@@ -303,7 +303,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'simNumbers is invalid: a slotIndex outside 0 to 7, the same slot twice, or a phone number that is not an optional + followed by 3 to 15 digits.',
+      'simNumbers is invalid: a sim outside 1 to 8, a slotIndex outside 0 to 7, sim and slotIndex that name different SIMs, the same SIM twice, or a phone number that is not an optional + followed by 3 to 15 digits.',
   })
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
@@ -479,7 +479,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({"message":"Send either message or templateId, not both"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes, strictVariables is sent with templateId and is not true or false, or strictVariables is true and a variable without a default has no value ({"message":"strictVariables is on and these template variables have no value: name"}).',
+      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, sim, simSlotIndex or simSubscriptionId is invalid, sim and simSlotIndex name different SIMs or the textbee app on the device cannot send from that SIM, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({"message":"Send either message or templateId, not both"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes, strictVariables is sent with templateId and is not true or false, or strictVariables is true and a variable without a default has no value ({"message":"strictVariables is on and these template variables have no value: name"}).',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
@@ -534,7 +534,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
+      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a sim, simSlotIndex or simSubscriptionId is invalid, sim and simSlotIndex name different SIMs or the textbee app on the device cannot send from that SIM, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)

@@ -652,6 +652,7 @@ class DeviceHealthRowsTest {
             polling(battery = false).copy(pullEnabled = false),
         )) assertNull(DeviceHealthRows.deliveryBanner(i, closed = false))
         assertEquals("This phone is connected and ready.", DeviceHealthRows.gatewayDetail(inputs()))
+        assertEquals("This phone is connected.", DeviceHealthRows.gatewayDetail(inputs(), simsCanSend = false))
         assertEquals("This phone is not handling messages.", DeviceHealthRows.gatewayDetail(polling().copy(gatewayEnabled = false)))
     }
 

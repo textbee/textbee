@@ -4,6 +4,7 @@ import { User } from '../../users/schemas/user.schema'
 import type { AppVersionHistoryEntry } from '../app-version-history'
 import { deliveryMode } from '../delivery-mode'
 import { INSTALL_SOURCES, InstallSource } from '../install-source'
+import { addSimToDevice } from '../sim'
 
 export type DeviceDocument = Device & Document
 
@@ -594,6 +595,7 @@ DeviceSchema.set('toJSON', {
       ret.deliveryMode = deliveryMode(ret)
     }
     for (const field of DEVICE_HIDDEN_FIELDS) delete ret[field]
+    addSimToDevice(ret)
     return ret
   },
 })

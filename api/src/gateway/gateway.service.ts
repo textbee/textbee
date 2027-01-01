@@ -70,6 +70,7 @@ import {
   appVersionHistoryChange,
   cleanAppInstallReport,
 } from './app-version-history'
+import { SIM_ON_BULK_REQUEST_ERROR, parseSim } from './sim'
 import { SimPayload, resolveSimRequest } from './sim-request'
 import { assertMessageFits } from './message-size'
 import { mergeSimNumbers } from './sim-numbers'
@@ -1545,7 +1546,7 @@ export class GatewayService {
   private resolveSimRequestOrThrow(device: any, smsData: SMSData, entry?: string) {
     const sim = resolveSimRequest(device, smsData)
     if (sim.ok === false) {
-      const namesField = /^sim(SlotIndex|SubscriptionId) /.test(sim.error)
+      const namesField = /^sim(SlotIndex|SubscriptionId)? /.test(sim.error)
       throw new HttpException(
         {
           success: false,
@@ -2192,6 +2193,14 @@ export class GatewayService {
           success: false,
           error: 'Invalid message list',
         },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+
+    // Ignoring it would send the whole batch from the default SIM
+    if (parseSim((body as { sim?: unknown }).sim) !== undefined) {
+      throw new HttpException(
+        { success: false, error: SIM_ON_BULK_REQUEST_ERROR },
         HttpStatus.BAD_REQUEST,
       )
     }

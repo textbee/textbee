@@ -133,7 +133,7 @@ Si textbee vous fait économiser de l’argent ou gagner du temps, [ajoutez une 
 
 ## Envoyer un SMS
 
-Une seule requête. Les messages partent depuis votre appareil par défaut, ou depuis l’appareil activé dont le dernier signal de présence est le plus récent. Passez `deviceId` pour choisir un téléphone, `simSubscriptionId` pour choisir une SIM, ou `scheduledAt` pour envoyer plus tard.
+Une seule requête. Les messages partent depuis votre appareil par défaut, ou depuis l’appareil activé dont le dernier signal de présence est le plus récent. Passez `deviceId` pour choisir un téléphone, `sim` pour choisir une SIM, ou `scheduledAt` pour envoyer plus tard.
 
 ```bash
 curl -X POST "https://api.textbee.dev/api/v1/gateway/send-sms" \
@@ -657,7 +657,7 @@ Le marketing par SMS est réglementé dans la plupart des pays. textbee est un o
 <details>
 <summary><b>Puis-je utiliser plusieurs téléphones ou SIM ?</b></summary>
 
-Oui. Associez autant d’appareils que votre offre le permet et passez `deviceId` pour choisir le téléphone. Sur les téléphones double SIM, passez `simSubscriptionId` pour choisir la SIM. Voir [choisir une SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
+Oui. Associez autant d’appareils que votre offre le permet et passez `deviceId` pour choisir le téléphone. Sur les téléphones double SIM, passez `sim` pour choisir la SIM. Voir [choisir une SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
 
 </details>
 
