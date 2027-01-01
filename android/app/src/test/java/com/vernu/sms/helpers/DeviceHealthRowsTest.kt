@@ -30,10 +30,13 @@ class DeviceHealthRowsTest {
         val works = inputs().copy(delivery = Delivery.PUSH, noPush = false)
         assertTrue(DeviceHealthRows.canReplaceOldApp(works))
         assertTrue(DeviceHealthRows.canReplaceOldApp(works.copy(delivery = Delivery.POLL, noPush = true)))
+        assertTrue(DeviceHealthRows.canReplaceOldApp(works.copy(receiveSmsEnabled = true)))
+        assertTrue(DeviceHealthRows.canReplaceOldApp(works.copy(snapshot = allGood.copy(hasReceiveSmsPermission = false))))
         listOf(
             works.copy(delivery = Delivery.UNKNOWN), works.copy(delivery = Delivery.NONE), works.copy(delivery = Delivery.OLD_SERVER),
             works.copy(noPush = true), works.copy(gatewayEnabled = false), works.copy(otherInstall = true),
             works.copy(apiKeyRejectedAtMs = 1L),
+            works.copy(receiveSmsEnabled = true, snapshot = allGood.copy(hasReceiveSmsPermission = false)),
             works.copy(snapshot = allGood.copy(hasSendSmsPermission = false)),
         ).forEach { assertFalse(it.toString(), DeviceHealthRows.canReplaceOldApp(it)) }
     }

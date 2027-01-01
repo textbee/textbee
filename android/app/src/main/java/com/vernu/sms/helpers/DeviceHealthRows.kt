@@ -289,10 +289,14 @@ object DeviceHealthRows {
     fun cannotSend(i: HealthInputs): Boolean =
         i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER || i.otherInstall
 
-    /** This phone gets its messages and may send them, so an older app for the same device is not needed. */
+    /**
+     * This phone gets its messages and may send them, and receives SMS if that is on, so an older app for the
+     * same device is not needed.
+     */
     fun canReplaceOldApp(i: HealthInputs): Boolean =
         i.snapshot.hasSendSmsPermission && i.gatewayEnabled && i.apiKeyRejectedAtMs <= 0L && !i.otherInstall &&
-            (hasPush(i) || i.delivery == Delivery.POLL)
+            (hasPush(i) || i.delivery == Delivery.POLL) &&
+            (!i.receiveSmsEnabled || i.snapshot.hasReceiveSmsPermission)
 
     private fun hasPush(i: HealthInputs): Boolean = i.delivery == Delivery.PUSH && !i.noPush && !i.otherInstall
 
