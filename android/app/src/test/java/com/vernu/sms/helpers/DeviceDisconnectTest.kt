@@ -87,6 +87,7 @@ class DeviceDisconnectTest {
             AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY,
             // A device added here by mistake is still known when it is picked again
             AppConstants.SHARED_PREFS_ADDED_DEVICE_IDS_KEY,
+            AppConstants.SHARED_PREFS_EARLIER_DEVICE_IDS_KEY,
             // The real gap before the radio still holds after a reconnect
             AppConstants.SHARED_PREFS_NEXT_SEND_EXEC_SLOT_MS_KEY,
             AppConstants.SHARED_PREFS_LAST_SEND_EXEC_RESERVED_AT_MS_KEY,

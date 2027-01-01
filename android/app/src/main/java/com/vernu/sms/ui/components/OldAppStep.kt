@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.vernu.sms.helpers.DeviceHealthRows
+import com.vernu.sms.helpers.HealthInputs
 import com.vernu.sms.helpers.OldApp
 
 /** True while the old app is on this phone. Read again on each return, so it ends once the old app is removed. */
@@ -40,14 +42,14 @@ fun rememberOldAppFound(): Boolean {
 
 /** What to do with the old app after a sign-in. Shows nothing when it is not on this phone. */
 @Composable
-fun OldAppStep(afterSignIn: OldApp.Step, deviceName: String?, canSend: Boolean) {
-    val step = OldApp.shownStep(afterSignIn, rememberOldAppFound(), canSend)
+fun OldAppStep(afterSignIn: OldApp.Step, deviceId: String?, inputs: HealthInputs) {
+    val step = OldApp.shownStep(afterSignIn, rememberOldAppFound(), DeviceHealthRows.canReplaceOldApp(inputs), deviceId)
     if (step == OldApp.Step.NONE) return
     val context = LocalContext.current
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = if (step == OldApp.Step.KEEP) OldApp.KEEP else OldApp.removeHint(deviceName),
+            text = if (step == OldApp.Step.KEEP) OldApp.KEEP else OldApp.removeHint(deviceId.orEmpty()),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

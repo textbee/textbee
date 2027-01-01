@@ -26,6 +26,18 @@ class DeviceHealthRowsTest {
     }
 
     @Test
+    fun theOldAppIsNotNeededOnlyWhileThisPhoneSendsAndGetsMessages() {
+        val works = inputs().copy(delivery = Delivery.PUSH, noPush = false)
+        assertTrue(DeviceHealthRows.canReplaceOldApp(works))
+        assertTrue(DeviceHealthRows.canReplaceOldApp(works.copy(delivery = Delivery.POLL, noPush = true)))
+        listOf(
+            works.copy(delivery = Delivery.UNKNOWN), works.copy(delivery = Delivery.NONE), works.copy(delivery = Delivery.OLD_SERVER),
+            works.copy(noPush = true), works.copy(gatewayEnabled = false), works.copy(otherInstall = true),
+            works.copy(snapshot = allGood.copy(hasSendSmsPermission = false)),
+        ).forEach { assertFalse(it.toString(), DeviceHealthRows.canReplaceOldApp(it)) }
+    }
+
+    @Test
     fun missingReceiveSmsIsRedOnlyWhileReceiveIsOn() {
         val noReceive = allGood.copy(hasReceiveSmsPermission = false)
         val on = DeviceHealthRows.build(inputs(noReceive).copy(receiveSmsEnabled = true)).first { it.id == "permission_receive_sms" }

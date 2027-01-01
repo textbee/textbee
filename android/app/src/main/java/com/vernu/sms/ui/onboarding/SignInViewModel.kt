@@ -231,7 +231,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
                         context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
                     )
                     val oldAppStep = OldApp.stepAfterSignIn(
-                        approved.reconnected, OldApp.wasAdded(context, approved.deviceId), previousDeviceId, approved.deviceId
+                        approved.reconnected, OldApp.wasAdded(context, approved.deviceId),
+                        OldApp.hadBefore(context, previousDeviceId, approved.deviceId), approved.deviceId
                     )
                     val name = saveConnection(approved, response?.body()?.data, push)
                     if (name == null) {
@@ -293,6 +294,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun settle(polled: DeviceLinkSession, result: DeviceLink.PollResult) {
+        // The device is in the account from here on, also when the user cancelled or the last step fails
+        result.approved?.takeIf { !it.reconnected }?.let { OldApp.saveAdded(context, it.deviceId) }
         // An answer for a sign-in the user cancelled must not touch the one that replaced it
         if (!DeviceLink.isSameAttempt(session?.pollToken, polled.pollToken)) return
         when (result.step) {
@@ -300,8 +303,6 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
             DeviceLink.PollStep.APPROVED -> {
                 val approved = result.approved ?: return
                 val current = session ?: return
-                // The device is in the account from here on, also when the last step fails
-                if (!approved.reconnected) OldApp.saveAdded(context, approved.deviceId)
                 val updated = current.copy(
                     apiKey = approved.apiKey,
                     deviceId = approved.deviceId,

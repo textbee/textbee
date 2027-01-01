@@ -15,75 +15,76 @@ class OldAppTest {
 
     @Test
     fun anyOtherPackageLooksForTheOldApp() {
-        assertTrue(OldApp.looksFor("app.textbee"))
+        assertTrue(OldApp.looksFor("com.example.app"))
         assertTrue(OldApp.looksFor("com.example.other"))
     }
 
     @Test
     fun aPickedDeviceOffersToRemoveTheOldApp() {
-        for (previous in listOf(null, "", "device2")) {
-            assertEquals(Step.REMOVE, OldApp.stepAfterSignIn(true, false, previous, "device1"))
-        }
+        assertEquals(Step.REMOVE, OldApp.stepAfterSignIn(true, addedHere = false, hadBefore = false, "device1"))
     }
 
     @Test
     fun aNewDeviceKeepsTheOldApp() {
-        for (previous in listOf(null, "", "device2")) {
-            assertEquals(Step.KEEP, OldApp.stepAfterSignIn(false, false, previous, "device1"))
-        }
+        assertEquals(Step.KEEP, OldApp.stepAfterSignIn(false, addedHere = false, hadBefore = false, "device1"))
     }
 
     // Added by mistake, disconnected, then picked again: the old app may still do the work of another device
     @Test
     fun aDeviceAddedHereBeforeStillKeepsTheOldApp() {
-        for (previous in listOf(null, "", "device1", "device2")) {
-            assertEquals(Step.KEEP, OldApp.stepAfterSignIn(true, true, previous, "device1"))
+        for (hadBefore in listOf(true, false)) {
+            assertEquals(Step.KEEP, OldApp.stepAfterSignIn(true, addedHere = true, hadBefore, "device1"))
         }
     }
 
     // A build before the list of added devices may have added it by mistake
     @Test
-    fun aSignInToTheDeviceThisAppHadSaysNothingAboutTheOldApp() {
-        assertEquals(Step.NONE, OldApp.stepAfterSignIn(true, false, "device1", "device1"))
+    fun aSignInToADeviceThisAppHadSaysNothingAboutTheOldApp() {
+        assertEquals(Step.NONE, OldApp.stepAfterSignIn(true, addedHere = false, hadBefore = true, "device1"))
     }
 
     @Test
     fun noStepShowsBeforeTheAppIsConnected() {
-        assertEquals(Step.NONE, OldApp.stepAfterSignIn(true, false, null, null))
-        assertEquals(Step.NONE, OldApp.stepAfterSignIn(false, false, null, ""))
+        assertEquals(Step.NONE, OldApp.stepAfterSignIn(true, addedHere = false, hadBefore = false, null))
+        assertEquals(Step.NONE, OldApp.stepAfterSignIn(false, addedHere = false, hadBefore = false, ""))
     }
 
     @Test
     fun withoutTheOldAppNoStepShows() {
         for (step in Step.values()) {
-            assertEquals(Step.NONE, OldApp.shownStep(step, found = false, canSend = true))
+            assertEquals(Step.NONE, OldApp.shownStep(step, found = false, canReplace = true, "device1"))
         }
     }
 
     @Test
-    fun theOldAppStaysUntilThisPhoneCanSend() {
-        assertEquals(Step.NONE, OldApp.shownStep(Step.REMOVE, found = true, canSend = false))
-        assertEquals(Step.REMOVE, OldApp.shownStep(Step.REMOVE, found = true, canSend = true))
-        for (canSend in listOf(true, false)) {
-            assertEquals(Step.KEEP, OldApp.shownStep(Step.KEEP, found = true, canSend = canSend))
+    fun theOldAppStaysUntilThisPhoneCanReplaceIt() {
+        assertEquals(Step.NONE, OldApp.shownStep(Step.REMOVE, found = true, canReplace = false, "device1"))
+        assertEquals(Step.REMOVE, OldApp.shownStep(Step.REMOVE, found = true, canReplace = true, "device1"))
+        for (canReplace in listOf(true, false)) {
+            assertEquals(Step.KEEP, OldApp.shownStep(Step.KEEP, found = true, canReplace, "device1"))
+        }
+    }
+
+    // The ID is the only thing that tells the user which device it is
+    @Test
+    fun removingIsNeverOfferedWithoutTheDeviceId() {
+        for (id in listOf(null, "")) {
+            assertEquals(Step.NONE, OldApp.shownStep(Step.REMOVE, found = true, canReplace = true, id))
         }
     }
 
     @Test
-    fun theRemoveHintNamesTheDeviceAndSaysWhatToDoFirst() {
+    fun theRemoveHintComparesTheDeviceIdAndSaysWhatToDoFirst() {
         assertEquals(
-            "If \"Pixel 7\" is the device you used in textbee.dev, you can remove that app. First turn on Receive SMS " +
-                "here if you need it, and wait until textbee.dev has sent its last messages. Then tap Uninstall on the next screen.",
-            OldApp.removeHint("Pixel 7")
+            "Open textbee.dev and check its Device ID. If it is also device1, you can remove that app. First wait " +
+                "until it has sent its last messages, and turn on Receive SMS here if you need it.",
+            OldApp.removeHint("device1")
         )
-        for (name in listOf(null, "", " ")) {
-            assertTrue(OldApp.removeHint(name).startsWith("If this is the device you used in textbee.dev,"))
-        }
     }
 
     @Test
     fun everyTextNamesTheOldAppAndNoStore() {
-        for (text in listOf(OldApp.FOUND, OldApp.KEEP, OldApp.REMOVE, OldApp.NO_APP_INFO, OldApp.removeHint("Pixel 7"))) {
+        for (text in listOf(OldApp.MOVE_STEPS.last(), OldApp.KEEP, OldApp.REMOVE, OldApp.NO_APP_INFO, OldApp.removeHint("device1"))) {
             assertTrue(text, text.contains("textbee.dev"))
             assertFalse(text, text.contains("store", ignoreCase = true))
         }

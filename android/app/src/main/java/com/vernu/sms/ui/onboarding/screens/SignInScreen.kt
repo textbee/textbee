@@ -48,7 +48,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.repeatOnLifecycle
 import com.vernu.sms.BuildConfig
 import com.vernu.sms.helpers.BrowserTab
-import com.vernu.sms.helpers.DeviceHealthRows
 import com.vernu.sms.helpers.DeviceLink
 import com.vernu.sms.ui.components.DeliveryNote
 import com.vernu.sms.ui.components.OldAppStep
@@ -445,10 +444,7 @@ private fun Done(state: SignInState, showNotes: Boolean, onContinue: () -> Unit)
         if (showNotes) {
             val delivery = rememberDeliveryInputs()
             DeliveryNote(delivery)
-            OldAppStep(
-                state.oldAppStep, state.deviceName,
-                canSend = delivery.snapshot.hasSendSmsPermission && !DeviceHealthRows.cannotSend(delivery)
-            )
+            OldAppStep(state.oldAppStep, state.deviceId, delivery)
         }
         Spacer(modifier = Modifier.height(32.dp))
         Button(

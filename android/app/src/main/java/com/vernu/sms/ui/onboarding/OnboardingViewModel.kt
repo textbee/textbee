@@ -71,6 +71,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             useExistingDeviceId = saved[KEY_USE_EXISTING] ?: false,
             isAddingApiKey = saved[KEY_ADDING_API_KEY] ?: false,
             suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false,
+            registeredDeviceId = saved[KEY_REGISTERED_ID],
+            registeredDeviceName = saved[KEY_REGISTERED_NAME],
             oldAppStep = saved[KEY_OLD_APP_STEP] ?: OldApp.Step.NONE,
             batteryStepShown = saved[KEY_BATTERY_STEP_SHOWN] ?: false
         )
@@ -85,6 +87,9 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 saved[KEY_USE_EXISTING] = it.useExistingDeviceId
                 saved[KEY_ADDING_API_KEY] = it.isAddingApiKey
                 saved[KEY_SUGGEST_RECEIVE_SMS] = it.suggestReceiveSms
+                // With the step, since its text names the device
+                saved[KEY_REGISTERED_ID] = it.registeredDeviceId
+                saved[KEY_REGISTERED_NAME] = it.registeredDeviceName
                 saved[KEY_OLD_APP_STEP] = it.oldAppStep
                 saved[KEY_BATTERY_STEP_SHOWN] = it.batteryStepShown
             }
@@ -97,6 +102,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_USE_EXISTING = "use_existing_device_id"
         private const val KEY_ADDING_API_KEY = "adding_api_key"
         private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
+        private const val KEY_REGISTERED_ID = "registered_device_id"
+        private const val KEY_REGISTERED_NAME = "registered_device_name"
         private const val KEY_OLD_APP_STEP = "old_app_step"
         private const val KEY_BATTERY_STEP_SHOWN = "battery_step_shown"
     }
@@ -272,7 +279,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                         it.copy(
                             isLoading = false,
                             registeredDeviceId = registeredId,
-                            registeredDeviceName = resolvedName
+                            registeredDeviceName = resolvedName,
+                            oldAppStep = if (shouldUpdate) OldApp.Step.NONE else OldApp.Step.KEEP
                         )
                     }
                     _registrationSuccess.send(Unit)

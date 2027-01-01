@@ -18,11 +18,15 @@ object OldApp {
     // Its name on the phone. Every text calls it this.
     const val NAME = "textbee.dev"
 
-    const val FOUND = "The old app, $NAME, is on this phone. To move your device here, tap Get Started, then " +
-        "Sign in with textbee, and pick the same device. Your device ID and API keys stay the same."
-    const val KEEP = "You added this device as a new one. Keep $NAME for now: it may still send and receive " +
-        "SMS as another device. To use that device here instead, open Settings in this app, tap Disconnect " +
-        "Device, then sign in again and pick that device, not this one."
+    const val MOVE_TITLE = "Moving from the old app?"
+    val MOVE_STEPS = listOf(
+        "Tap Get Started and sign in with textbee",
+        "Pick the same device",
+        "Remove the old app, $NAME, when setup is done",
+    )
+    const val MOVE_KEEPS = "Your device ID and API keys stay the same."
+    const val KEEP = "You added a new device. Keep $NAME: it may still send and receive SMS as your other device. " +
+        "To use that device here instead, tap Disconnect Device in the settings of this app, then sign in again and pick it."
     const val REMOVE = "Remove $NAME"
     const val NO_APP_INFO = "Open the phone settings, then Apps, and remove $NAME."
 
@@ -33,44 +37,48 @@ object OldApp {
 
     /**
      * What a finished sign-in says about the old app. This app cannot see which device the old app uses:
-     * a device added here, now or before, leaves the old app at work, and a sign-in to the device this app
+     * a device added here, now or before, leaves the old app at work, and a sign-in to a device this app
      * already had says nothing about it. Only another device picked from the account can be the old app's.
      */
-    fun stepAfterSignIn(
-        reconnected: Boolean, addedHere: Boolean, previousDeviceId: String?, deviceId: String?
-    ): Step = when {
+    fun stepAfterSignIn(reconnected: Boolean, addedHere: Boolean, hadBefore: Boolean, deviceId: String?): Step = when {
         deviceId.isNullOrEmpty() -> Step.NONE
         !reconnected || addedHere -> Step.KEEP
-        previousDeviceId == deviceId -> Step.NONE
+        hadBefore -> Step.NONE
         else -> Step.REMOVE
     }
 
-    /** What of [step] a screen shows. The old app stays until this phone can send. */
-    fun shownStep(step: Step, found: Boolean, canSend: Boolean): Step = when {
+    /** What of [step] a screen shows. The old app stays until this phone can do its work. */
+    fun shownStep(step: Step, found: Boolean, canReplace: Boolean, deviceId: String?): Step = when {
         !found -> Step.NONE
-        step == Step.REMOVE && !canSend -> Step.NONE
+        step == Step.REMOVE && (!canReplace || deviceId.isNullOrEmpty()) -> Step.NONE
         else -> step
     }
 
-    /** Names the device, so a user who picked the wrong one sees it before removing anything. */
-    fun removeHint(deviceName: String?): String {
-        val device = deviceName?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: "this"
-        return "If $device is the device you used in $NAME, you can remove that app. First turn on " +
-            "Receive SMS here if you need it, and wait until $NAME has sent its last messages. " +
-            "Then tap Uninstall on the next screen."
+    /** Two devices on one phone have the same name by default, so the user compares the ID. */
+    fun removeHint(deviceId: String): String =
+        "Open $NAME and check its Device ID. If it is also $deviceId, you can remove that app. " +
+            "First wait until it has sent its last messages, and turn on Receive SMS here if you need it."
+
+    /** This app was connected to the device already, now or before a disconnect. */
+    fun hadBefore(context: Context, currentDeviceId: String?, deviceId: String?): Boolean =
+        deviceId == currentDeviceId || deviceId in ids(context, AppConstants.SHARED_PREFS_EARLIER_DEVICE_IDS_KEY)
+
+    fun saveEarlier(context: Context, deviceId: String?) =
+        save(context, AppConstants.SHARED_PREFS_EARLIER_DEVICE_IDS_KEY, deviceId)
+
+    fun wasAdded(context: Context, deviceId: String?): Boolean =
+        deviceId in ids(context, AppConstants.SHARED_PREFS_ADDED_DEVICE_IDS_KEY)
+
+    fun saveAdded(context: Context, deviceId: String?) =
+        save(context, AppConstants.SHARED_PREFS_ADDED_DEVICE_IDS_KEY, deviceId)
+
+    private fun save(context: Context, key: String, deviceId: String?) {
+        if (deviceId.isNullOrEmpty()) return
+        SharedPreferenceHelper.preferences(context).edit().putStringSet(key, ids(context, key) + deviceId).apply()
     }
 
-    fun wasAdded(context: Context, deviceId: String?): Boolean = deviceId in addedDevices(context)
-
-    fun saveAdded(context: Context, deviceId: String) {
-        SharedPreferenceHelper.preferences(context).edit()
-            .putStringSet(AppConstants.SHARED_PREFS_ADDED_DEVICE_IDS_KEY, addedDevices(context) + deviceId)
-            .apply()
-    }
-
-    private fun addedDevices(context: Context): Set<String> =
-        SharedPreferenceHelper.preferences(context)
-            .getStringSet(AppConstants.SHARED_PREFS_ADDED_DEVICE_IDS_KEY, null).orEmpty()
+    private fun ids(context: Context, key: String): Set<String> =
+        SharedPreferenceHelper.preferences(context).getStringSet(key, null).orEmpty()
 
     fun isInstalled(context: Context): Boolean {
         if (!looksFor(context.packageName)) return false
