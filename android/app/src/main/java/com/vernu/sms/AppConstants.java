@@ -106,4 +106,7 @@ public class AppConstants {
     public static final String SHARED_PREFS_STICKY_BY_APP_KEY = "STICKY_BY_APP";
     // When this build first read the old dedupe store
     public static final String SHARED_PREFS_OLD_DEDUPE_READ_SINCE_MS_KEY = "OLD_DEDUPE_READ_SINCE_MS";
+    // The devices this install added as new. Kept after a disconnect, so picking one again does not offer to remove the old app
+    public static final String SHARED_PREFS_ADDED_DEVICE_IDS_KEY = "ADDED_DEVICE_IDS";
+    public static final String SHARED_PREFS_EARLIER_DEVICE_IDS_KEY = "EARLIER_DEVICE_IDS";
 }

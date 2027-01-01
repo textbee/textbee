@@ -116,6 +116,8 @@ object DeviceDisconnect {
     fun run(context: Context) {
         val app = context.applicationContext
         val prefs = SharedPreferenceHelper.preferences(app)
+        // The device can be picked again later, and that says nothing about the old app
+        safely("device history") { OldApp.saveEarlier(app, prefs.getString(AppConstants.SHARED_PREFS_DEVICE_ID_KEY, null)) }
         val registration = prefs.edit()
         REGISTRATION_KEYS.forEach { registration.remove(it) }
         registration.putBoolean(AppConstants.SHARED_PREFS_FCM_TOKEN_RESET_PENDING_KEY, true)
