@@ -52,6 +52,7 @@ import {
   ClaimMessagesInputDTO,
   HeartbeatInputDTO,
   HeartbeatResponseDTO,
+  RatingRequestResponseDTO,
   OfflineAlertsInputDTO,
   OfflineAlertsResponseDTO,
 } from './gateway.dto'
@@ -69,6 +70,7 @@ import {
   DeviceRouteThrottleGuard,
   deviceRouteIpLimit,
 } from './guards/device-route-throttle.guard'
+import { RatingRequestService } from './rating-request'
 import { parseMessageQuery } from './message-query'
 import { parseLinkHeaders } from '../device-links/device-link-input'
 import { DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
@@ -184,6 +186,7 @@ export class GatewayController {
   constructor(
     private readonly gatewayService: GatewayService,
     private readonly templates: MessageTemplatesService,
+    private readonly ratingRequestService: RatingRequestService,
   ) {}
 
   @UseGuards(AuthGuard)
@@ -364,6 +367,31 @@ export class GatewayController {
       replacedKeyOf(req),
     )
     return data
+  }
+
+  @ApiOperation({
+    summary: 'Ask if the app may request a rating',
+    description:
+      'Called by the textbee app from Google Play when it is opened. The reply says whether to open the Google Play rating card now. A yes is recorded, and the same user is not asked again for some time.',
+  })
+  @ApiParam(DEVICE_ID_PARAM)
+  @ApiResponse({ status: 200, description: 'The answer.', type: RatingRequestResponseDTO })
+  @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
+  @UseGuards(AuthGuard, CanModifyDevice)
+  @Post('/devices/:id/rating-request')
+  @HttpCode(HttpStatus.OK)
+  async ratingRequest(
+    @Param('id') deviceId: string,
+    @Request() req,
+  ): Promise<RatingRequestResponseDTO> {
+    const ask = await this.ratingRequestService.mayAsk(
+      deviceId,
+      parseLinkHeaders(req?.headers),
+      !!signInKeyOf(req),
+    )
+    return { data: { ask } }
   }
 
   @ApiOperation({

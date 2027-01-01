@@ -353,6 +353,7 @@ const APP_DEVICE_ROUTES = new Set([
   'PATCH /gateway/devices/:id/sms-status',
   'GET /gateway/devices/:id/messages/pending',
   'POST /gateway/devices/:id/messages/claim',
+  'POST /gateway/devices/:id/rating-request',
   'POST /gateway/devices/:id/disconnect',
 ])
 

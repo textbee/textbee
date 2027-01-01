@@ -37,6 +37,81 @@
         1
       ]
     },
+    "ratingRequestEnabled": {
+      "type": "boolean",
+      "env": "RATING_REQUEST_ENABLED",
+      "default": false,
+      "min": null,
+      "max": null,
+      "maxLength": null,
+      "target": "phone",
+      "deviceOverride": true,
+      "accept": [
+        true,
+        false
+      ],
+      "reject": [
+        "true",
+        1
+      ]
+    },
+    "ratingMinConnectedDays": {
+      "type": "integer",
+      "env": "RATING_MIN_CONNECTED_DAYS",
+      "default": 7,
+      "min": 0,
+      "max": 3650,
+      "maxLength": null,
+      "target": "server",
+      "deviceOverride": true,
+      "accept": [
+        0,
+        3650
+      ],
+      "reject": [
+        -1,
+        3651,
+        "7"
+      ]
+    },
+    "ratingMinDelivered": {
+      "type": "integer",
+      "env": "RATING_MIN_DELIVERED",
+      "default": 20,
+      "min": 0,
+      "max": 1000,
+      "maxLength": null,
+      "target": "server",
+      "deviceOverride": true,
+      "accept": [
+        0,
+        1000
+      ],
+      "reject": [
+        -1,
+        1001,
+        "20"
+      ]
+    },
+    "ratingRepeatDays": {
+      "type": "integer",
+      "env": "RATING_REPEAT_DAYS",
+      "default": 90,
+      "min": 0,
+      "max": 3650,
+      "maxLength": null,
+      "target": "server",
+      "deviceOverride": true,
+      "accept": [
+        0,
+        3650
+      ],
+      "reject": [
+        -1,
+        3651,
+        "90"
+      ]
+    },
     "directUploadEnabled": {
       "type": "boolean",
       "env": "DIRECT_UPLOAD_ENABLED",

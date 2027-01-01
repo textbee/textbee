@@ -1,5 +1,6 @@
 package com.vernu.sms.ui.main
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,11 +24,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.vernu.sms.helpers.DeviceConfig
 import com.vernu.sms.helpers.DeviceDisconnect
 import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PullClient
+import com.vernu.sms.helpers.RatingRequest
 import com.vernu.sms.helpers.RecoveryPoll
 import com.vernu.sms.helpers.VersionTracker
 import com.vernu.sms.ui.dashboard.DashboardScreen
@@ -37,6 +42,7 @@ import com.vernu.sms.ui.settings.DeviceHealthScreen
 import com.vernu.sms.ui.settings.SMSFilterScreen
 import com.vernu.sms.ui.settings.SettingsScreen
 import com.vernu.sms.ui.theme.TextbeeTheme
+import kotlinx.coroutines.delay
 
 enum class MainDestination(val label: String, val icon: ImageVector) {
     DASHBOARD("Dashboard", Icons.Default.Dashboard),
@@ -94,6 +100,21 @@ private fun MainScaffold(
         if (currentRoute != null && currentRoute != lastScreen) {
             lastScreen = currentRoute
             Diagnostics.screen(context, currentRoute.lowercase())
+        }
+    }
+
+    // Each time the app comes to the front on the home screen; leaving the app stops it
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        val lifecycle = lifecycleOwner.lifecycle
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            delay(RatingRequest.OPEN_DELAY_MS)
+            RatingRequest.askOnOpen(activity) {
+                // A dialog of the app takes the focus
+                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && activity.hasWindowFocus() &&
+                    navController.currentDestination?.route == MainDestination.DASHBOARD.name
+            }
         }
     }
 
