@@ -50,6 +50,12 @@ class OldAppTest {
     }
 
     @Test
+    fun aSavedStepIsReadBackByName() {
+        for (step in Step.values()) assertEquals(step, OldApp.stepNamed(step.name))
+        for (name in listOf(null, "", "OTHER")) assertEquals(Step.NONE, OldApp.stepNamed(name))
+    }
+
+    @Test
     fun withoutTheOldAppNoStepShows() {
         for (step in Step.values()) {
             assertEquals(Step.NONE, OldApp.shownStep(step, found = false, canReplace = true, "device1"))

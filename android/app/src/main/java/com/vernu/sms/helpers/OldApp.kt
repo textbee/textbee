@@ -26,12 +26,15 @@ object OldApp {
         "Keep the old app until setup says to remove it",
     )
     const val MOVE_KEEPS = "Your device ID and API keys stay the same."
-    const val KEEP = "You added a new device. Keep $NAME: it may still send and receive SMS as your other device. " +
+    const val KEEP = "Keep $NAME for now: it may still send and receive SMS as another device. " +
         "To use that device here instead, tap Disconnect Device in the settings of this app, then sign in again and pick it."
     const val REMOVE = "Remove $NAME"
     const val NO_APP_INFO = "Open the phone settings, then Apps, and remove $NAME."
 
     enum class Step { NONE, KEEP, REMOVE }
+
+    /** From saved state, where the name is kept as text. */
+    fun stepNamed(name: String?): Step = Step.values().firstOrNull { it.name == name } ?: Step.NONE
 
     /** Only a build under another package looks for the old app. */
     fun looksFor(ownPackage: String): Boolean = ownPackage != PACKAGE && ownPackage != DEV_PACKAGE

@@ -33,6 +33,7 @@ class DeviceHealthRowsTest {
         listOf(
             works.copy(delivery = Delivery.UNKNOWN), works.copy(delivery = Delivery.NONE), works.copy(delivery = Delivery.OLD_SERVER),
             works.copy(noPush = true), works.copy(gatewayEnabled = false), works.copy(otherInstall = true),
+            works.copy(apiKeyRejectedAtMs = 1L),
             works.copy(snapshot = allGood.copy(hasSendSmsPermission = false)),
         ).forEach { assertFalse(it.toString(), DeviceHealthRows.canReplaceOldApp(it)) }
     }

@@ -73,7 +73,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false,
             registeredDeviceId = saved[KEY_REGISTERED_ID],
             registeredDeviceName = saved[KEY_REGISTERED_NAME],
-            oldAppStep = saved[KEY_OLD_APP_STEP] ?: OldApp.Step.NONE,
+            oldAppStep = OldApp.stepNamed(saved[KEY_OLD_APP_STEP]),
             batteryStepShown = saved[KEY_BATTERY_STEP_SHOWN] ?: false
         )
     )
@@ -90,7 +90,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 // With the step, since its text names the device
                 saved[KEY_REGISTERED_ID] = it.registeredDeviceId
                 saved[KEY_REGISTERED_NAME] = it.registeredDeviceName
-                saved[KEY_OLD_APP_STEP] = it.oldAppStep
+                saved[KEY_OLD_APP_STEP] = it.oldAppStep.name
                 saved[KEY_BATTERY_STEP_SHOWN] = it.batteryStepShown
             }
         }
@@ -247,7 +247,13 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     val registeredId = data["_id"] as? String
                         ?: throw IllegalStateException("missing_id")
                     val name = data["name"] as? String ?: ""
+                    // A typed Device ID is a picked device too. Read before the stored ID changes.
+                    val oldAppStep = OldApp.stepAfterSignIn(
+                        reconnected = shouldUpdate, addedHere = OldApp.wasAdded(context, registeredId),
+                        hadBefore = OldApp.hadBefore(context, storedDeviceId, registeredId), registeredId
+                    )
                     if (!shouldUpdate) OldApp.saveAdded(context, registeredId)
+                    if (storedDeviceId != registeredId) OldApp.saveEarlier(context, storedDeviceId)
 
                     SharedPreferenceHelper.setSharedPreferenceString(
                         context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, registeredId
@@ -280,7 +286,7 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                             isLoading = false,
                             registeredDeviceId = registeredId,
                             registeredDeviceName = resolvedName,
-                            oldAppStep = if (shouldUpdate) OldApp.Step.NONE else OldApp.Step.KEEP
+                            oldAppStep = oldAppStep
                         )
                     }
                     _registrationSuccess.send(Unit)
