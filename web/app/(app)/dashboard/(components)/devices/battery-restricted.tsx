@@ -37,9 +37,16 @@ function steps(brand: string): ReactNode[] {
     <>
       Open <Strong>Settings &gt; Apps &gt; textbee</Strong>.
     </>,
-    <>
-      Tap <Strong>{/samsung/i.test(brand) ? 'Battery' : 'App battery usage'}</Strong>.
-    </>,
+    /samsung/i.test(brand) ? (
+      <>
+        Tap <Strong>Battery</Strong>.
+      </>
+    ) : (
+      <>
+        Tap <Strong>App battery usage</Strong>, then the text{' '}
+        <Strong>Allow background usage</Strong> if you see it.
+      </>
+    ),
     <>
       Choose <Strong>Unrestricted</Strong>.
     </>,
