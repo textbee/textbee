@@ -50,6 +50,20 @@ describe('deviceMayAsk', () => {
     expect(deviceMayAsk(device(over), now)).toBe(false)
   })
 
+  it('counts the days from the first report of this app, not of the old one', () => {
+    const moved = (days: number) =>
+      device({
+        createdAt: daysAgo(400),
+        appVersionHistory: [
+          { firstSeenAt: daysAgo(300) },
+          { appPackage: 'app.textbee', firstSeenAt: daysAgo(days) },
+          { appPackage: 'app.textbee', firstSeenAt: daysAgo(1) },
+        ],
+      })
+    expect(deviceMayAsk(moved(6), now)).toBe(false)
+    expect(deviceMayAsk(moved(8), now)).toBe(true)
+  })
+
   it('counts the days from the setting', () => {
     expect(deviceMayAsk(device({ createdAt: daysAgo(7) }), now)).toBe(true)
     const today = { createdAt: now, configOverrides: { ratingMinConnectedDays: 0 } }
@@ -110,6 +124,8 @@ describe('RatingRequestService', () => {
       configOverrides: 1,
       appPackage: 1,
       installSource: 1,
+      'appVersionHistory.appPackage': 1,
+      'appVersionHistory.firstSeenAt': 1,
       replacedInstallAt: 1,
       replacingInstallId: 1,
     })

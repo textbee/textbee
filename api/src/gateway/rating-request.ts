@@ -33,6 +33,7 @@ export type RatingDevice = ReplacedInstallDevice & {
   createdAt?: Date
   appPackage?: string | null
   installSource?: InstallSource | null
+  appVersionHistory?: { appPackage?: string | null; firstSeenAt?: Date | null }[] | null
   configOverrides?: Record<string, unknown>
 }
 
@@ -44,10 +45,14 @@ export function deviceMayAsk(device: RatingDevice, now: Date): boolean {
   if (device.appPackage !== RATED_APP_PACKAGE) return false
   if (device.installSource !== 'play_store') return false
   const days = resolveSetting('ratingMinConnectedDays', overrides) as number
-  // A move to a new install keeps the device, so the days start again there
+  // A move to this app or to a new install keeps the device, so the days start again there
+  const firstSeen = device.appVersionHistory?.find(
+    (entry) => entry.appPackage === RATED_APP_PACKAGE,
+  )?.firstSeenAt
   const since = Math.max(
     device.createdAt.getTime(),
     device.replacedInstallAt?.getTime() ?? 0,
+    firstSeen?.getTime() ?? 0,
   )
   return now.getTime() - since >= days * DAY_MS
 }
@@ -77,6 +82,8 @@ export class RatingRequestService {
         configOverrides: 1,
         appPackage: 1,
         installSource: 1,
+        'appVersionHistory.appPackage': 1,
+        'appVersionHistory.firstSeenAt': 1,
         replacedInstallAt: 1,
         replacingInstallId: 1,
       })
