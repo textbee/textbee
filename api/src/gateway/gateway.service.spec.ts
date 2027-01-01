@@ -6465,6 +6465,28 @@ describe('GatewayService', () => {
       expect(result.config).not.toHaveProperty('notice')
     })
 
+    it.each([
+      [true, []],
+      [false, [expect.objectContaining({ id: 'battery-usage' })]],
+    ])('chooses the battery notice from the state after the heartbeat: %s', async (now, notices) => {
+      const device = (isIgnoringBatteryOptimizations: boolean) => ({
+        _id: deviceId,
+        fcmToken: 'token',
+        appVersionInfo: { versionCode: 27, versionName: '2.12.0' },
+        configOverrides: { latestVersionCode: 27 },
+        powerInfo: { isIgnoringBatteryOptimizations },
+      })
+      mockDeviceModel.findById
+        .mockResolvedValueOnce(device(!now))
+        .mockResolvedValue(device(now))
+
+      const result = await service.heartbeat(deviceId, {
+        isIgnoringBatteryOptimizations: now,
+      } as any)
+
+      expect(result.config.notices).toEqual(notices)
+    })
+
     it('applies the device config overrides to the reply', async () => {
       mockDeviceModel.findById.mockResolvedValue({
         _id: deviceId,

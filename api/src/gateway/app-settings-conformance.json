@@ -19,6 +19,24 @@
         1
       ]
     },
+    "batteryPromptEnabled": {
+      "type": "boolean",
+      "env": "BATTERY_PROMPT_ENABLED",
+      "default": true,
+      "min": null,
+      "max": null,
+      "maxLength": null,
+      "target": "phone",
+      "deviceOverride": true,
+      "accept": [
+        true,
+        false
+      ],
+      "reject": [
+        "true",
+        1
+      ]
+    },
     "directUploadEnabled": {
       "type": "boolean",
       "env": "DIRECT_UPLOAD_ENABLED",

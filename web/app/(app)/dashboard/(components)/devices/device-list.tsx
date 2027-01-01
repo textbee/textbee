@@ -61,6 +61,7 @@ import { SimNumbersDialog } from './sim-numbers-dialog'
 import { SimTags } from './sim-tags'
 import { DeviceApp } from './device-app'
 import { isBatteryLow } from './device-battery'
+import { BatteryRestrictedTag, isBatteryRestricted } from './battery-restricted'
 import { DeviceGlyph, DeviceName } from './device-details'
 import {
   devicePresence,
@@ -162,7 +163,9 @@ function helpText(
   }
   if (device.apiKeyRevoked === true) return null
   const presence = devicePresence(device)
-  if (presence === 'offline') return 'Open the textbee app on this device to bring it back.'
+  if (presence === 'offline') {
+    return `Open the textbee app on this device to bring it back.${isBatteryRestricted(device) ? ' To prevent this, set its battery usage to Unrestricted.' : ''}`
+  }
   if (presence === 'disabled') {
     return limitReached
       ? 'You cannot turn on this device while your plan is at its device limit.'
@@ -189,6 +192,7 @@ function DeviceTags({ device }: { device: Device }) {
         </Badge>
       )}
       <NoPushTag device={device} />
+      <BatteryRestrictedTag device={device} />
       {isDeviceOutdated(device as DeviceVersionCandidate) && (
         <a
           href={Routes.downloadAndroidApp}

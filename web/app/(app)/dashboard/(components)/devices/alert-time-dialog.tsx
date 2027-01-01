@@ -29,9 +29,7 @@ import {
   alertTimeLabel,
   alertTimeOptions,
 } from './alert-time'
-
-const KEEP_ONLINE_GUIDE =
-  'https://textbee.dev/docs/troubleshooting/keep-the-phone-online#settings-for-each-phone-maker'
+import { KEEP_ONLINE_GUIDE } from './battery-restricted'
 
 type AlertTimeDialogProps = {
   device?: Device | null

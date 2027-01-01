@@ -2415,6 +2415,13 @@ export class DeviceConfigDTO {
   })
   partReportsEnabled: boolean
 
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Ask the user to set battery usage to Unrestricted while Android can pause the app. Read by builds that have their own battery banner and setup step.',
+  })
+  batteryPromptEnabled: boolean
+
   @ApiProperty({ type: Number, description: 'versionCode of the latest release' })
   latestVersionCode: number
 
@@ -2439,7 +2446,7 @@ export class DeviceConfigDTO {
   @ApiProperty({
     type: [DeviceConfigNoticeDTO],
     description:
-      'Banners for the home screen, in display order. The unsupported build banner comes first when it applies. Then come the notices for this device, or else the notices for all devices (up to 5, in priority order). When an update is available, its banner comes after the first two of those notices, so it is always among the first three. The update banner is left out when the unsupported banner is sent. An app that a store updates gets no update banner, and its unsupported banner has no button. No two banners share an id. Empty when none applies.',
+      'Banners for the home screen, in display order. The unsupported build banner comes first when it applies. Then come the notices for this device, or else the notices for all devices (up to 5, in priority order). When an update is available, its banner comes after the first two of those notices, so it is always among the first three. The update banner is left out when the unsupported banner is sent. An app that a store updates gets no update banner, and its unsupported banner has no button. A device that gets its messages by push and reports that Android can pause the app gets a battery banner last, with the id battery-usage. No two banners share an id. Empty when none applies.',
   })
   notices: DeviceConfigNoticeDTO[]
 }

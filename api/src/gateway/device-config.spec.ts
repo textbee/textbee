@@ -4,8 +4,10 @@ import {
   AppNotice,
   SETTING_KEYS,
   setPlatformValues,
+  validNotice,
 } from './app-settings'
 import {
+  BATTERY_NOTICE,
   DeviceFacts,
   NoticeSettings,
   CLOSED_NOTICE_IDS_MAX,
@@ -65,6 +67,7 @@ describe('device config', () => {
       directUploadEnabled: false,
       pullEnabled: false,
       partReportsEnabled: true,
+      batteryPromptEnabled: true,
       latestVersionCode: 18,
       latestVersionName: '2.8.0',
       periodicJobMinutes: 30,
@@ -97,6 +100,7 @@ describe('device config', () => {
       directUploadEnabled: true,
       pullEnabled: false,
       partReportsEnabled: true,
+      batteryPromptEnabled: true,
       latestVersionCode: 20,
       latestVersionName: '2.9.0',
       periodicJobMinutes: 60,
@@ -917,6 +921,61 @@ describe('device config', () => {
     })
   })
 
+  describe('battery notice', () => {
+    const restricted = (versionCode = 27, more: Record<string, unknown> = {}) => ({
+      ...phone(BUCKET_1, versionCode, '2.12.0'),
+      fcmToken: 'token',
+      powerInfo: { isIgnoringBatteryOptimizations: false },
+      ...more,
+    })
+    const noticesOf = (device: Parameters<typeof deviceConfigFor>[0]) =>
+      deviceConfigFor(device, NOW).notices
+
+    it('goes to a phone with push whose battery usage is restricted', () => {
+      expect(noticesOf(restricted())).toEqual([BATTERY_NOTICE])
+      expect(noticesOf(restricted(22))).toContainEqual(BATTERY_NOTICE)
+      expect(validNotice(BATTERY_NOTICE)).toEqual(BATTERY_NOTICE)
+    })
+
+    it.each([
+      ['unrestricted', restricted(27, { powerInfo: { isIgnoringBatteryOptimizations: true } })],
+      ['not reported', restricted(27, { powerInfo: {} })],
+      ['a build that shows no notices', restricted(21)],
+      ['a gateway that is off', restricted(27, { enabled: false })],
+      ['no push token', restricted(27, { fcmToken: undefined })],
+      ['a device that asks for its messages', restricted(27, {
+        fcmToken: undefined,
+        pullInfo: { pullCapable: true },
+        pushInfo: { checkedAt: NOW },
+        lastHeartbeat: NOW,
+      })],
+      ['switched off for the device', restricted(27, { configOverrides: { batteryPromptEnabled: false } })],
+    ])('is left out for %s', (_name, device) => {
+      expect(noticesOf(device)).not.toContainEqual(BATTERY_NOTICE)
+    })
+
+    it('is switched off for all with the setting', () => {
+      process.env.BATTERY_PROMPT_ENABLED = 'false'
+      expect(noticesOf(restricted())).toEqual([])
+      expect(deviceConfigFor(restricted()).batteryPromptEnabled).toBe(false)
+    })
+
+    it('comes after every other notice', () => {
+      process.env.LATEST_APP_VERSION_CODE = '28'
+      const admin = { id: 'p', level: 'info', text: 'Hello', dismissible: true }
+      setPlatformValues({ notice: admin })
+      expect(noticesOf(restricted()).map((notice) => notice.id)).toEqual([
+        'p',
+        expect.stringMatching(/^update-28-/),
+        'battery-usage',
+      ])
+    })
+
+    it('never shares its object between replies', () => {
+      expect(noticesOf(restricted())[0]).not.toBe(BATTERY_NOTICE)
+    })
+  })
+
   describe('closed notice ids', () => {
     it('keeps a valid list as a copy', () => {
       const ids = ['update-22-2026-46', 'maintenance-2026.11_a', 'a'.repeat(40)]
@@ -988,6 +1047,7 @@ describe('device config', () => {
         expect(Object.keys(reply).sort()).toEqual(
           [
             'analyticsEnabled',
+            'batteryPromptEnabled',
             'deviceLogMaxEntries',
             'directUploadEnabled',
             'latestVersionCode',
