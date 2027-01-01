@@ -12,7 +12,7 @@ const markOf = (el: HTMLElement) =>
   el.querySelector('[data-app-mark]')?.getAttribute('data-app-mark') ?? null
 
 describe('AppIcon', () => {
-  it.each(['Zapier', 'ChatGPT', 'Claude'])('shows the mark of %s', (name) => {
+  it.each(['Zapier', 'ChatGPT', 'Claude', 'Muse'])('shows the mark of %s', (name) => {
     expect(markOf(icon({ name }))).toBe(name)
   })
 
