@@ -31,4 +31,21 @@ class OpenAppChecksTest {
     fun aLastClaimInTheFutureIsAClockChange() {
         assertEquals(0L, delay(now + 60 * 60_000L))
     }
+
+    // A network error resets the last claim to 0
+    @Test
+    fun aFailedCheckWaitsAFullIntervalAlsoAfterTheAppIsOpenedAgain() {
+        fun after(sinceCheckMs: Long) =
+            OpenAppChecks.delayMs(now, lastClaimMs = 0L, intervalMs = 61_000L, serverWaitMs = 0L, sinceCheckMs = sinceCheckMs)
+        assertEquals(51_000L, after(10_000L))
+        assertEquals(0L, after(61_000L))
+        assertEquals(0L, after(10 * 60_000L))
+    }
+
+    @Test
+    fun theShortestGapAlsoHoldsForFastClaims() {
+        assertEquals(60, DeviceConfig.claimIntervalSeconds(60, 30))
+        assertEquals(300, DeviceConfig.claimIntervalSeconds(30, 300))
+        assertEquals("no interval from the server", 0, DeviceConfig.claimIntervalSeconds(0, 300))
+    }
 }

@@ -463,6 +463,8 @@ class DeviceHealthRowsTest {
             DeviceHealthRows.setupNote(polling(sticky = false)))
         assertEquals("This phone does not get Google push messages. textbee now asks the server how this phone can get messages to send.",
             DeviceHealthRows.setupNote(polling(Delivery.UNKNOWN)))
+        assertEquals("This phone does not get Google push messages. textbee checks for new messages again after you reconnect this device.",
+            DeviceHealthRows.setupNote(polling().copy(apiKeyRejectedAtMs = now)))
         // The server refused a check for now, so no interval is promised
         assertFalse(DeviceHealthRows.setupNote(polling().copy(pullEnabled = false))!!.contains("every"))
     }

@@ -272,6 +272,7 @@ object DeviceHealthRows {
         val fast = "about every ${intervalText(i.pollIntervalSeconds)}"
         val text = when {
             i.delivery == Delivery.OLD_SERVER -> cannotSendText(i)
+            i.apiKeyRejectedAtMs > 0L -> "textbee checks for new messages again after you reconnect this device."
             i.delivery == Delivery.UNKNOWN || !i.pullEnabled -> "textbee now asks the server how this phone can get messages to send."
             i.pollIntervalSeconds <= 0 -> slow
             !i.stickyAvailable -> openAppText(i)

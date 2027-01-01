@@ -236,6 +236,13 @@ object DeviceConfig {
             context, AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY, 0
         )
 
+    /** The pace of the fast claims, 0 for none. The shortest gap between two claims also holds for them. */
+    fun claimIntervalSeconds(context: Context): Int =
+        claimIntervalSeconds(pollIntervalSeconds(context), claimMinGapSeconds(context))
+
+    fun claimIntervalSeconds(pollSeconds: Int, minGapSeconds: Int): Int =
+        if (pollSeconds <= 0) 0 else maxOf(pollSeconds, minGapSeconds)
+
     fun directUploadEnabled(context: Context): Boolean =
         SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_DIRECT_UPLOAD_KEY, false

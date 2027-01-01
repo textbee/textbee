@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.vernu.sms.AppConstants
 import com.vernu.sms.services.KeepAlive
 
@@ -23,11 +24,19 @@ object OpenAppChecks : Application.ActivityLifecycleCallbacks {
     private var context: Context? = null
     private var visibleScreens = 0
 
-    /** Time until the next claim, counted from the last claim of any kind, so checks never add up. */
-    fun delayMs(nowMs: Long, lastClaimMs: Long, intervalMs: Long, serverWaitMs: Long): Long {
+    // Uptime clock of the last check from here. A network error forgets the last claim, so that the next
+    // event may claim at once; closing and opening the app must not be such an event.
+    private var lastCheckAt: Long? = null
+
+    /**
+     * Time until the next claim, counted from the last claim of any kind, so checks never add up.
+     * [sinceCheckMs]: since the last check from here, null for none.
+     */
+    fun delayMs(nowMs: Long, lastClaimMs: Long, intervalMs: Long, serverWaitMs: Long, sinceCheckMs: Long? = null): Long {
         // A last claim in the future can only come from a clock change
         val sinceLast = (nowMs - lastClaimMs).takeIf { it >= 0 } ?: intervalMs
-        return maxOf(intervalMs - sinceLast, serverWaitMs, 0L)
+        val afterCheck = if (sinceCheckMs == null) 0L else intervalMs - sinceCheckMs
+        return maxOf(intervalMs - sinceLast, afterCheck, maxOf(serverWaitMs, 0L))
     }
 
     /** The server config, the sticky switch or the state of the key changed. Any thread. */
@@ -53,8 +62,10 @@ object OpenAppChecks : Application.ActivityLifecycleCallbacks {
         handler.postDelayed(check, waitMs(app, interval))
     }
 
-    private fun waitMs(context: Context, interval: Long): Long =
-        delayMs(System.currentTimeMillis(), PullClient.lastClaimMs(context), interval, PullClient.nextClaimInMs(context))
+    private fun waitMs(context: Context, interval: Long): Long = delayMs(
+        System.currentTimeMillis(), PullClient.lastClaimMs(context), interval, PullClient.nextClaimInMs(context),
+        sinceCheckMs = lastCheckAt?.let { SystemClock.elapsedRealtime() - it }
+    )
 
     private fun claim() {
         val app = context ?: return
@@ -66,6 +77,7 @@ object OpenAppChecks : Application.ActivityLifecycleCallbacks {
             handler.postDelayed(check, wait)
             return
         }
+        lastCheckAt = SystemClock.elapsedRealtime()
         PullClient.claimNow(app, PullClient.POLL)
         // Not from the last claim: a failed one must not lead to the next one at once
         handler.postDelayed(check, interval)
@@ -74,9 +86,9 @@ object OpenAppChecks : Application.ActivityLifecycleCallbacks {
     // 0 means no checks. A refused key can only get a 401, and with the sticky notification on the
     // alarm already checks at this interval.
     private fun intervalMs(context: Context): Long {
-        val seconds = DeviceConfig.pollIntervalSeconds(context)
+        val seconds = DeviceConfig.claimIntervalSeconds(context)
         if (seconds == 0 || ApiKeyStatus.rejectedAt(context) > 0L || stickyChecks(context)) return 0L
-        return maxOf(seconds, DeviceConfig.claimMinGapSeconds(context)) * 1000L + MARGIN_MS
+        return seconds * 1000L + MARGIN_MS
     }
 
     private fun stickyChecks(context: Context): Boolean =
