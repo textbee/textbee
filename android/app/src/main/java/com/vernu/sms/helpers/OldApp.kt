@@ -15,10 +15,11 @@ object OldApp {
     const val PACKAGE = "com.vernu.sms"
     private const val DEV_PACKAGE = "com.vernu.sms.dev"
 
-    // Its name on the phone. Every text calls it this.
-    const val NAME = "textbee.dev"
+    // Its name on the phone. The new app is called almost the same, so the texts say "the old app" and
+    // name it only for the list of apps in the phone settings.
+    private const val NAME = "textbee.dev"
 
-    const val MOVE_TITLE = "Moving from the old app, $NAME?"
+    const val MOVE_TITLE = "Moving from the old textbee app?"
     val MOVE_STEPS = listOf(
         "Tap Get Started and sign in with textbee",
         "Pick the same device",
@@ -26,10 +27,10 @@ object OldApp {
         "Keep the old app until setup says to remove it",
     )
     const val MOVE_KEEPS = "Your device ID and API keys stay the same."
-    const val KEEP = "Keep $NAME for now: it may still send and receive SMS as another device. " +
+    const val KEEP = "Keep the old textbee app for now: it may still send and receive SMS as another device. " +
         "To use that device here instead, tap Disconnect Device in the settings of this app, then sign in again and pick it."
-    const val REMOVE = "Remove $NAME"
-    const val NO_APP_INFO = "Open the phone settings, then Apps, and remove $NAME."
+    const val REMOVE = "Remove the old app"
+    const val NO_APP_INFO = "In the phone settings, open Apps and remove the old app, named $NAME."
 
     enum class Step { NONE, KEEP, REMOVE }
 
@@ -60,7 +61,7 @@ object OldApp {
 
     /** Two devices on one phone have the same name by default, so the user compares the ID. */
     fun removeHint(deviceId: String): String =
-        "Open $NAME and check its Device ID. If it is also $deviceId, you can remove that app. " +
+        "Open the old textbee app and check its Device ID. If it is also $deviceId, you can remove the old app. " +
             "First wait until it has sent its last messages, and turn on Receive SMS here if you need it."
 
     /** This app was connected to the device already, now or before a disconnect. */

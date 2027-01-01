@@ -82,16 +82,18 @@ class OldAppTest {
     @Test
     fun theRemoveHintComparesTheDeviceIdAndSaysWhatToDoFirst() {
         assertEquals(
-            "Open textbee.dev and check its Device ID. If it is also device1, you can remove that app. First wait " +
-                "until it has sent its last messages, and turn on Receive SMS here if you need it.",
+            "Open the old textbee app and check its Device ID. If it is also device1, you can remove the old app. " +
+                "First wait until it has sent its last messages, and turn on Receive SMS here if you need it.",
             OldApp.removeHint("device1")
         )
     }
 
+    // The new app is called textbee, so "remove textbee.dev" can make a user remove the wrong one
     @Test
-    fun everyTextNamesTheOldAppAndNoStore() {
-        for (text in listOf(OldApp.MOVE_TITLE, OldApp.KEEP, OldApp.REMOVE, OldApp.NO_APP_INFO, OldApp.removeHint("device1"))) {
-            assertTrue(text, text.contains("textbee.dev"))
+    fun everyTextSaysTheOldAppAndNoStore() {
+        for (text in listOf(OldApp.MOVE_TITLE, OldApp.MOVE_STEPS.last(), OldApp.KEEP, OldApp.REMOVE, OldApp.NO_APP_INFO, OldApp.removeHint("device1"))) {
+            assertTrue(text, Regex("the old (textbee )?app").containsMatchIn(text))
+            assertFalse(text, text.contains("remove textbee", ignoreCase = true))
             assertFalse(text, text.contains("store", ignoreCase = true))
         }
     }
