@@ -30,6 +30,7 @@ import com.vernu.sms.helpers.ApiKeyMask
 import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.Links
 import com.vernu.sms.helpers.PreferredSim
+import com.vernu.sms.helpers.RatingRequest
 import com.vernu.sms.helpers.SMSFilterResult
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.helpers.UpdateNotifier
@@ -363,6 +364,19 @@ fun SettingsScreen(
                     )
                 }
             )
+
+            if (remember { RatingRequest.canRate(context) }) {
+                SettingsRow(
+                    icon = Icons.Default.Star,
+                    title = "Rate textbee",
+                    subtitle = "Leave a rating on Google Play",
+                    onClick = { RatingRequest.openPage(context) },
+                    trailing = {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                )
+            }
 
             SettingsSectionHeader("Legal")
 
