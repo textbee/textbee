@@ -133,7 +133,7 @@ Jeśli textbee oszczędza Ci pieniądze lub czas, [daj repozytorium gwiazdkę](h
 
 ## Wysyłanie SMS-ów
 
-Jedno żądanie. Wiadomości wychodzą przez Twoje urządzenie domyślne albo przez włączone urządzenie z najnowszym sygnałem heartbeat. Przekaż `deviceId`, aby wybrać telefon, `simSubscriptionId`, aby wybrać kartę SIM, albo `scheduledAt`, aby wysłać później.
+Jedno żądanie. Wiadomości wychodzą przez Twoje urządzenie domyślne albo przez włączone urządzenie z najnowszym sygnałem heartbeat. Przekaż `deviceId`, aby wybrać telefon, `sim`, aby wybrać kartę SIM, albo `scheduledAt`, aby wysłać później.
 
 ```bash
 curl -X POST "https://api.textbee.dev/api/v1/gateway/send-sms" \
@@ -657,7 +657,7 @@ Marketing SMS jest regulowany w większości krajów. textbee to narzędzie. Odp
 <details>
 <summary><b>Czy mogę używać więcej niż jednego telefonu lub karty SIM?</b></summary>
 
-Tak. Dodaj tyle urządzeń, na ile pozwala Twój plan, i przekaż `deviceId`, aby wybrać telefon. Na telefonach dual SIM przekaż `simSubscriptionId`, aby wybrać kartę SIM. Zobacz [wybór karty SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
+Tak. Dodaj tyle urządzeń, na ile pozwala Twój plan, i przekaż `deviceId`, aby wybrać telefon. Na telefonach dual SIM przekaż `sim`, aby wybrać kartę SIM. Zobacz [wybór karty SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
 
 </details>
 

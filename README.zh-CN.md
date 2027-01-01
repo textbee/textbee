@@ -132,7 +132,7 @@ textbee 是一个免费、开源的**短信网关**，它使用 Android 手机�
 
 ## 发送短信
 
-只需一个请求。消息通过你的默认设备发出，或通过心跳时间最近的已启用设备发出。传入 `deviceId` 可选择手机，传入 `simSubscriptionId` 可选择 SIM 卡，传入 `scheduledAt` 可稍后发送。
+只需一个请求。消息通过你的默认设备发出，或通过心跳时间最近的已启用设备发出。传入 `deviceId` 可选择手机，传入 `sim` 可选择 SIM 卡，传入 `scheduledAt` 可稍后发送。
 
 ```bash
 curl -X POST "https://api.textbee.dev/api/v1/gateway/send-sms" \
@@ -656,7 +656,7 @@ Web 仪表盘是一个 Next.js 应用，它和你的代码调用的是同一套 
 <details>
 <summary><b>可以使用多台手机或多张 SIM 卡吗？</b></summary>
 
-可以。在套餐允许的范围内注册任意数量的设备，并传入 `deviceId` 选择手机。在双卡手机上，传入 `simSubscriptionId` 选择 SIM 卡。详见[选择 SIM 卡](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme)。
+可以。在套餐允许的范围内注册任意数量的设备，并传入 `deviceId` 选择手机。在双卡手机上，传入 `sim` 选择 SIM 卡。详见[选择 SIM 卡](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme)。
 
 </details>
 
