@@ -63,7 +63,7 @@ fun SMSFilterScreen(
         config = config,
         receiveSmsEnabled = receiveSmsEnabled,
         smsPermissionGranted = smsPermission.granted,
-        presentSlots = simState.sims.map { it.slot }.takeIf { simState.loaded && simState.permissionGranted }
+        presentSlots = simState.sims.map { it.slot }.takeIf { simState.simsKnown }
     )
 
     // Picks up SIM changes, and settings changed outside this screen.
@@ -369,7 +369,7 @@ private fun SimFilterSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (simState.permissionGranted) {
-            SimList(savedSlots, simState.sims, !simState.refreshing, onToggle, onAllowAll)
+            SimList(savedSlots, simState.sims, simState.simsKnown, !simState.refreshing, onToggle, onAllowAll)
         } else {
             SimPermissionPrompt(savedSlots, onAllowAll, onPermissionResult)
         }
@@ -423,6 +423,7 @@ private fun SimPermissionPrompt(
 private fun SimList(
     savedSlots: List<Int>,
     sims: List<FilterSimOption>,
+    simsKnown: Boolean,
     enabled: Boolean,
     onToggle: (Int) -> Boolean,
     onAllowAll: () -> Unit
@@ -432,7 +433,7 @@ private fun SimList(
 
     (presentSlots + savedSlots).distinct().sorted().forEach { slot ->
         SimRow(
-            label = simLabel(slot, sims.firstOrNull { it.slot == slot }),
+            label = simLabel(slot, sims.firstOrNull { it.slot == slot }, simsKnown),
             checked = slot in tickedSlots,
             enabled = enabled,
             onToggle = { onToggle(slot) }
@@ -441,11 +442,13 @@ private fun SimList(
 
     // Also shown with no active SIM, where the last saved row cannot be unticked.
     if (savedSlots.isNotEmpty() && savedSlots.none { it in presentSlots }) {
-        Text(
-            stringResource(R.string.sms_filters_no_allowed_sim),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error
-        )
+        if (simsKnown) {
+            Text(
+                stringResource(R.string.sms_filters_no_allowed_sim),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
         TextButton(onClick = onAllowAll) { Text(stringResource(R.string.sms_filters_receive_all_sims)) }
     }
 }
@@ -474,9 +477,9 @@ private fun SimRow(label: String, checked: Boolean, enabled: Boolean, onToggle: 
 
 // "SIM 2 · Smart", "SIM 2", or "SIM 2 (not in this device)" for a saved slot.
 @Composable
-private fun simLabel(slot: Int, sim: FilterSimOption?): String = when {
-    sim == null -> stringResource(R.string.sms_filters_sim_not_in_device, slot + 1)
-    sim.carrier != null -> stringResource(R.string.sms_filters_sim_carrier, slot + 1, sim.carrier)
+private fun simLabel(slot: Int, sim: FilterSimOption?, simsKnown: Boolean): String = when {
+    sim == null && simsKnown -> stringResource(R.string.sms_filters_sim_not_in_device, slot + 1)
+    sim?.carrier != null -> stringResource(R.string.sms_filters_sim_carrier, slot + 1, sim.carrier)
     else -> stringResource(R.string.sms_filters_sim, slot + 1)
 }
 

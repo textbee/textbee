@@ -32,6 +32,8 @@ data class FilterSimState(
     // True while a read runs. Taps wait, so they never use a stale SIM list.
     val refreshing: Boolean = true,
     val permissionGranted: Boolean = false,
+    // True when Android returned the SIMs. An empty list then means no active SIM.
+    val simsKnown: Boolean = false,
     // SIM slots the phone hardware supports. Readable without permission.
     val modemCount: Int = 1,
     val sims: List<FilterSimOption> = emptyList()
@@ -76,26 +78,27 @@ class SMSFilterViewModel(app: Application) : AndroidViewModel(app) {
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
-        val sims = if (granted) {
-            runCatching { TextbeeUtils.collectSimInfo(context) }.getOrDefault(emptyList())
-                .mapNotNull { info ->
-                    val slot = info.simSlotIndex?.takeIf { it >= 0 } ?: return@mapNotNull null
-                    val carrier = (info.carrierName ?: info.displayName)?.trim()?.takeIf { it.isNotEmpty() }
-                    FilterSimOption(slot, carrier)
-                }
-                .distinctBy { it.slot }
-                .sortedBy { it.slot }
-        } else {
-            emptyList()
-        }
+        // Null when the SIMs cannot be read
+        val sims = if (granted) runCatching { readSims(context) }.getOrNull() else null
         return FilterSimState(
             loaded = true,
             refreshing = false,
             permissionGranted = granted,
+            simsKnown = sims != null,
             modemCount = modemCount(context),
-            sims = sims
+            sims = sims.orEmpty()
         )
     }
+
+    private fun readSims(context: Context): List<FilterSimOption> =
+        TextbeeUtils.getAvailableSimSlots(context)
+            .mapNotNull { info ->
+                val slot = info.simSlotIndex.takeIf { it >= 0 } ?: return@mapNotNull null
+                val carrier = (info.carrierName ?: info.displayName)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                FilterSimOption(slot, carrier)
+            }
+            .distinctBy { it.slot }
+            .sortedBy { it.slot }
 
     fun setEnabled(enabled: Boolean) = mutate { it.enabled = enabled }
 
