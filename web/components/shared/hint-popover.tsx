@@ -49,6 +49,8 @@ export function HintPopover({
   }
   const closeByMouse = () => {
     const close = () => {
+      // The keyboard is in the content, so the mouse must not close it
+      if (interactive && document.getElementById(hintId)?.contains(document.activeElement)) return
       closedByMouse.current = true
       setOpen(false)
     }

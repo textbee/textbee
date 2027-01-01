@@ -750,6 +750,11 @@ describe('DeviceList battery label', () => {
     const tag = show({ ...restricted, brand: 'samsung' })!
     fireEvent.click(tag, { detail: 0 })
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Battery usage' })).toHaveFocus())
+    // The mouse passing over the steps does not take them away from the keyboard
+    const steps = screen.getByRole('dialog', { name: 'Battery usage' })
+    fireEvent.pointerLeave(steps, { pointerType: 'mouse' })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(steps).toBeInTheDocument()
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     fireEvent.click(tag, { detail: 1 })
