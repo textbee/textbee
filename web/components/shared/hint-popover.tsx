@@ -17,6 +17,7 @@ export function HintPopover({
   className,
   contentClassName,
   hoverable = false,
+  interactive = false,
   children,
 }: {
   hint: ReactNode
@@ -29,12 +30,15 @@ export function HintPopover({
   contentClassName?: string
   // Stays open while the mouse is on the content, for text worth selecting
   hoverable?: boolean
+  // The content has a link or button, so the keyboard moves into it
+  interactive?: boolean
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const hintId = useId()
   const pointerType = useRef<string | null>(null)
   const closedByMouse = useRef(false)
+  const openedByKeyboard = useRef(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(closeTimer.current), [])
 
@@ -45,6 +49,8 @@ export function HintPopover({
   }
   const closeByMouse = () => {
     const close = () => {
+      // The keyboard is in the content, so the mouse must not close it
+      if (interactive && document.getElementById(hintId)?.contains(document.activeElement)) return
       closedByMouse.current = true
       setOpen(false)
     }
@@ -60,7 +66,7 @@ export function HintPopover({
           type='button'
           tabIndex={tabIndex}
           aria-label={triggerLabel}
-          aria-describedby={open ? hintId : undefined}
+          aria-describedby={open && !interactive ? hintId : undefined}
           className={cn(
             // The ::after widens the tap target on phones without moving the text.
             "relative inline-flex shrink-0 cursor-default items-center gap-1 rounded-sm font-medium after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']",
@@ -79,6 +85,7 @@ export function HintPopover({
             if (e.pointerType === 'mouse') closeByMouse()
           }}
           onClick={(e) => {
+            openedByKeyboard.current = e.detail === 0
             // Hover already opened it, so a mouse click must not toggle it
             // shut. Keyboard clicks have detail 0 and always toggle.
             if (e.detail > 0 && pointerType.current === 'mouse' && open) {
@@ -92,8 +99,9 @@ export function HintPopover({
       <PopoverContent
         side='bottom'
         align='start'
+        collisionPadding={8}
         id={hintId}
-        role='status'
+        role={interactive ? 'dialog' : 'status'}
         aria-label={contentLabel}
         className={cn(
           'w-auto max-w-[280px] rounded-md p-2.5 text-xs leading-relaxed',
@@ -105,7 +113,10 @@ export function HintPopover({
         onPointerLeave={(e) => {
           if (hoverable && e.pointerType === 'mouse') closeByMouse()
         }}
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        onOpenAutoFocus={(e) => {
+          if (!interactive || !openedByKeyboard.current) e.preventDefault()
+          openedByKeyboard.current = false
+        }}
         // Focus back on this trigger would close the popover the mouse went to
         onCloseAutoFocus={(e) => {
           if (closedByMouse.current) e.preventDefault()
