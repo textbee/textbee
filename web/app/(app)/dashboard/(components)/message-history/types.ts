@@ -35,7 +35,9 @@ export type SmsMessage = {
   // Batch id of the send this message came from.
   smsBatch?: string
   // SIM the caller requested, not necessarily the one used. A slot request
-  // sets simSlotIndex (zero-based); an older ID request sets simSubscriptionId.
+  // sets simSlotIndex (zero-based) and sim (the same SIM counted from 1); an
+  // older ID request sets simSubscriptionId. sim is absent from older APIs.
+  sim?: number
   simSlotIndex?: number
   simSubscriptionId?: number
   // SIM the phone reports it used. Absent from older app versions, and
@@ -59,6 +61,8 @@ export type ErrorHistoryEntry = {
 }
 
 export type SimUsed = {
+  // 1 is SIM 1. Absent from older APIs, so the code here reads slotIndex
+  sim?: number
   subscriptionId?: number
   slotIndex?: number
   carrierName?: string
