@@ -378,7 +378,9 @@ class DeviceHealthRowsTest {
         assertEquals(HealthStatus.AMBER, row.status)
         assertEquals(HealthAction.OPEN_BATTERY_SETTINGS, row.action)
         assertEquals(1, DeviceHealthRows.issueCount(DeviceHealthRows.build(limited)))
-        assertTrue(DeviceHealthRows.asksForBattery(limited))
+        // The battery step of setup asked already, unless the server turned that step off
+        assertFalse(DeviceHealthRows.asksForBattery(limited))
+        assertTrue(DeviceHealthRows.asksForBattery(limited.copy(batteryPromptEnabled = false)))
         assertFalse(DeviceHealthRows.asksForBattery(polling()))
     }
 
@@ -537,16 +539,62 @@ class DeviceHealthRowsTest {
     }
 
     @Test
-    fun aPhoneWithPushSeesNoneOfThis() {
+    fun aPhoneWithPushSeesOnlyTheBatteryBanner() {
         for (battery in listOf(true, false, null)) for (sticky in listOf(true, false)) for (brand in listOf("Google", "HUAWEI", "samsung")) {
             val push = inputs(allGood.copy(stickyNotificationEnabled = sticky), battery = battery)
                 .copy(manufacturer = brand, stickyRunning = false, pollIntervalSeconds = 60)
-            assertNull(DeviceHealthRows.deliveryBanner(push, closed = false))
+            assertEquals("Messages can arrive late".takeIf { battery == false }, DeviceHealthRows.deliveryBanner(push, closed = false)?.title)
             assertEquals("This phone is connected and ready.", DeviceHealthRows.gatewayDetail(push))
             assertEquals("Push", DeviceHealthRows.deliveryRow(push).detail)
             assertEquals(HealthStatus.GREEN, DeviceHealthRows.deliveryRow(push).status)
             assertNull(DeviceHealthRows.setupNote(push))
             assertFalse(DeviceHealthRows.asksForBattery(push))
+        }
+    }
+
+    @Test
+    fun aRestrictedPhoneWithPushGetsTheBatteryBanner() {
+        for (i in listOf(inputs(battery = false), inputs(battery = false).copy(noPush = true))) {
+            val banner = DeviceHealthRows.deliveryBanner(i, closed = false)!!
+            assertEquals("Messages can arrive late", banner.title)
+            assertEquals(listOf("Android can pause textbee while this phone sleeps. Set its battery usage to Unrestricted."), banner.lines)
+            assertEquals(HealthAction.OPEN_BATTERY_SETTINGS, banner.action)
+            assertEquals("Open battery settings", banner.actionLabel)
+            assertTrue(banner.closable)
+            assertEquals("battery-usage", banner.noticeId)
+        }
+    }
+
+    @Test
+    fun theBatteryBannerOfAPhoneWithPushStaysAway() {
+        val limited = inputs(battery = false)
+        for (i in listOf(
+            limited.copy(ignoringBatteryOptimizations = true), limited.copy(ignoringBatteryOptimizations = null),
+            limited.copy(batteryNoticeClosed = true), limited.copy(batteryPromptEnabled = false),
+            limited.copy(gatewayEnabled = false), limited.copy(apiKeyRejectedAtMs = now), limited.copy(otherInstall = true),
+        )) assertNull(i.toString(), DeviceHealthRows.deliveryBanner(i, closed = false))
+        // The closed mark of phones without push is cleared often, so it says nothing here
+        assertEquals("battery-usage", DeviceHealthRows.deliveryBanner(limited, closed = true)!!.noticeId)
+    }
+
+    @Test
+    fun theBannerWithoutPushIgnoresTheBatteryNoticeAndTheSwitch() {
+        val limited = polling(battery = false)
+        val banner = DeviceHealthRows.deliveryBanner(limited, closed = false)!!
+        assertNull(banner.noticeId)
+        assertEquals(banner, DeviceHealthRows.deliveryBanner(
+            limited.copy(batteryNoticeClosed = true, batteryPromptEnabled = false), closed = false))
+    }
+
+    @Test
+    fun setupHasABatteryStepOnlyWhileTheAppIsRestricted() {
+        for (i in listOf(inputs(battery = false), polling(battery = false), polling(Delivery.UNKNOWN, battery = false))) {
+            assertTrue(DeviceHealthRows.showsBatteryStep(i))
+            // A banner the user closed earlier does not skip the step
+            assertTrue(DeviceHealthRows.showsBatteryStep(i.copy(batteryNoticeClosed = true)))
+            assertFalse(DeviceHealthRows.showsBatteryStep(i.copy(batteryPromptEnabled = false)))
+            assertFalse(DeviceHealthRows.showsBatteryStep(i.copy(ignoringBatteryOptimizations = true)))
+            assertFalse(DeviceHealthRows.showsBatteryStep(i.copy(ignoringBatteryOptimizations = null)))
         }
     }
 
