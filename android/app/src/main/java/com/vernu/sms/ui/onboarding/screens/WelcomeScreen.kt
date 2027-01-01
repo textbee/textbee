@@ -88,7 +88,7 @@ fun WelcomeScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                    Steps(OldApp.MOVE_STEPS, MaterialTheme.colorScheme.onPrimaryContainer)
+                    Steps(OldApp.MOVE_STEPS, MaterialTheme.colorScheme.onPrimaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                     Text(
                         text = OldApp.MOVE_KEEPS,
                         style = MaterialTheme.typography.bodySmall,
@@ -163,7 +163,7 @@ fun WelcomeScreen(
 }
 
 @Composable
-private fun Steps(steps: List<String>, color: Color) {
+private fun Steps(steps: List<String>, color: Color, numberColor: Color = MaterialTheme.colorScheme.primary) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -176,9 +176,10 @@ private fun Steps(steps: List<String>, color: Color) {
                 Text(
                     text = "${i + 1}.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = numberColor,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(20.dp)
+                    // Grows with a large font
+                    modifier = Modifier.widthIn(min = 20.dp).padding(end = 4.dp)
                 )
                 Text(text = step, style = MaterialTheme.typography.bodySmall, color = color)
             }
