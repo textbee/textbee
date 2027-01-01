@@ -470,6 +470,10 @@ export class Device {
   @Prop({ type: [String], default: undefined, select: false })
   closedNoticeIds?: string[]
 
+  // Last time the app was told to ask for a rating on Google Play
+  @Prop({ type: Date, select: false })
+  ratingAskedAt?: Date
+
   // Server hash of the phone's own id, used to recognise the phone after a reinstall
   @Prop({ type: String, select: false })
   phoneId?: string
@@ -552,6 +556,7 @@ export const DEVICE_HIDDEN_FIELDS = [
   'appVersionLastSeenAt',
   'appVersionFlapCount',
   'closedNoticeIds',
+  'ratingAskedAt',
   'phoneId',
   'phoneSigner',
   'phoneIdSource',

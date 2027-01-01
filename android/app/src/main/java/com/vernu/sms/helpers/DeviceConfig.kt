@@ -37,6 +37,8 @@ data class ParsedConfig(
     val refuseSendWithRejectedKey: Boolean = DeviceConfig.REFUSE_SEND_WITH_REJECTED_KEY_DEFAULT,
     // Missing means on. Off hides the battery step of setup and the battery banner of phones with push.
     val batteryPromptEnabled: Boolean = DeviceConfig.BATTERY_PROMPT_DEFAULT,
+    // Missing means off. On: the app may ask the server if it should open the Google Play rating card.
+    val ratingRequestEnabled: Boolean = false,
     // Missing means no notices
     val notices: List<AppNotice> = emptyList(),
 )
@@ -98,6 +100,7 @@ object DeviceConfig {
             sendingMarkerYoungMinutes = clampedIntOf(tuning, "sendingMarkerYoungMinutes", SENDING_MARKER_YOUNG_MINUTES),
             refuseSendWithRejectedKey = boolOf(obj, "refuseSendWithRejectedKey") ?: REFUSE_SEND_WITH_REJECTED_KEY_DEFAULT,
             batteryPromptEnabled = boolOf(obj, "batteryPromptEnabled") ?: BATTERY_PROMPT_DEFAULT,
+            ratingRequestEnabled = boolOf(obj, "ratingRequestEnabled") ?: false,
             notices = Notices.parseList(obj.get("notices")),
         )
     }
@@ -169,6 +172,9 @@ object DeviceConfig {
         )
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_BATTERY_PROMPT_KEY, config.batteryPromptEnabled
+        )
+        SharedPreferenceHelper.setSharedPreferenceBoolean(
+            context, AppConstants.SHARED_PREFS_CONFIG_RATING_REQUEST_KEY, config.ratingRequestEnabled
         )
         config.directUploadEnabled?.let {
             SharedPreferenceHelper.setSharedPreferenceBoolean(
@@ -262,6 +268,11 @@ object DeviceConfig {
     fun batteryPromptEnabled(context: Context): Boolean =
         SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_BATTERY_PROMPT_KEY, BATTERY_PROMPT_DEFAULT
+        )
+
+    fun ratingRequestEnabled(context: Context): Boolean =
+        SharedPreferenceHelper.getSharedPreferenceBoolean(
+            context, AppConstants.SHARED_PREFS_CONFIG_RATING_REQUEST_KEY, false
         )
 
     fun updateNotificationsEnabled(context: Context): Boolean =

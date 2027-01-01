@@ -3,6 +3,7 @@ package com.vernu.sms.services
 import com.vernu.sms.dtos.DeviceLinkInputDTO
 import com.vernu.sms.dtos.GatewayStatsResponse
 import com.vernu.sms.dtos.MessagesResponse
+import com.vernu.sms.dtos.RatingRequestResponse
 import com.vernu.sms.dtos.RegisterDeviceInputDTO
 import com.vernu.sms.dtos.RegisterDeviceResponseDTO
 import com.vernu.sms.dtos.SubscriptionResponse
@@ -66,4 +67,10 @@ interface GatewayApiServiceKt {
         @Path("deviceId") deviceId: String,
         @Header("x-api-key") apiKey: String
     ): Response<ResponseBody>
+
+    @POST("gateway/devices/{deviceId}/rating-request")
+    suspend fun requestRating(
+        @Path("deviceId") deviceId: String,
+        @Header("x-api-key") apiKey: String
+    ): Response<RatingRequestResponse>
 }

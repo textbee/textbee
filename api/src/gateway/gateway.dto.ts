@@ -2513,6 +2513,13 @@ export class DeviceConfigDTO {
   })
   batteryPromptEnabled: boolean
 
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'The app may ask the server, when it is opened, if it should show the Google Play rating card. Read by builds from Google Play.',
+  })
+  ratingRequestEnabled: boolean
+
   @ApiProperty({ type: Number, description: 'versionCode of the latest release' })
   latestVersionCode: number
 
@@ -2952,4 +2959,17 @@ export class SMSBatchResponseDTO {
     description: 'The batch and the messages in it.',
   })
   data: SMSBatchResultDTO
+}
+
+class RatingRequestResultDTO {
+  @ApiProperty({
+    type: Boolean,
+    description: 'true: open the Google Play rating card now. The server has recorded the request.',
+  })
+  ask: boolean
+}
+
+export class RatingRequestResponseDTO {
+  @ApiProperty({ type: RatingRequestResultDTO })
+  data: RatingRequestResultDTO
 }
