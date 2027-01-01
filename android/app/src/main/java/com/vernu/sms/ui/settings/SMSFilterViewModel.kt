@@ -10,8 +10,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.lifecycle.viewModelScope
+import com.vernu.sms.AppConstants
 import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.helpers.SMSFilterHelper
+import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.models.SMSFilterRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,7 +45,19 @@ class SMSFilterViewModel(app: Application) : AndroidViewModel(app) {
     private val _simState = MutableStateFlow(FilterSimState())
     val simState: StateFlow<FilterSimState> = _simState.asStateFlow()
 
-    // The screen calls refreshSims on every resume, including the first.
+    private val _receiveSmsEnabled = MutableStateFlow(readReceiveSmsEnabled())
+    val receiveSmsEnabled: StateFlow<Boolean> = _receiveSmsEnabled.asStateFlow()
+
+    /** The screen calls this on every resume, including the first. */
+    fun refresh() {
+        _receiveSmsEnabled.value = readReceiveSmsEnabled()
+        refreshSims()
+    }
+
+    private fun readReceiveSmsEnabled(): Boolean = SharedPreferenceHelper.getSharedPreferenceBoolean(
+        getApplication(), AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY, false
+    )
+
     private val refreshGeneration = AtomicInteger()
 
     fun refreshSims() {
