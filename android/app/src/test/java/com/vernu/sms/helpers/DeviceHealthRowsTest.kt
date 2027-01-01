@@ -370,7 +370,7 @@ class DeviceHealthRowsTest {
 
         val off = DeviceHealthRows.deliveryRow(polling(sticky = false))
         assertEquals("$CHECKS minute while the app is open, and about every 30 minutes when it is closed." +
-            "\n\nTurn on the sticky notification to check about every minute when it is closed too.", off.detail)
+            "\n\nTurn on the sticky notification to check about every minute also when the app is closed.", off.detail)
         assertEquals(HealthAction.TOGGLE_STICKY, off.action)
 
         val stopped = DeviceHealthRows.deliveryRow(polling().copy(stickyRunning = false))
@@ -459,7 +459,7 @@ class DeviceHealthRowsTest {
             DeviceHealthRows.setupNote(polling(sticky = false, available = false)))
         assertEquals("$start 30 minutes.", DeviceHealthRows.setupNote(polling(sticky = false, available = false, seconds = 0)))
         assertEquals("$start minute while the app is open, and about every 30 minutes when it is closed." +
-            " Turn on Sticky Notification in Settings to check about every minute when it is closed too.",
+            " Turn on Sticky Notification in Settings to check about every minute also when the app is closed.",
             DeviceHealthRows.setupNote(polling(sticky = false)))
         assertEquals("This phone does not get Google push messages. textbee now asks the server how this phone can get messages to send.",
             DeviceHealthRows.setupNote(polling(Delivery.UNKNOWN)))

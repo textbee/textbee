@@ -176,7 +176,7 @@ object DeviceHealthRows {
             serviceStopped(i) -> Why(listOf(how, "The textbee notification is not running, so checks can take longer. Turn it on again."),
                 HealthAction.TOGGLE_STICKY, "Turn on")
             canBeFast && !i.snapshot.stickyNotificationEnabled ->
-                Why(listOf(how, "Turn on the sticky notification to check $fast when it is closed too."), HealthAction.TOGGLE_STICKY, "Turn on")
+                Why(listOf(how, "Turn on the sticky notification to check $fast also when the app is closed."), HealthAction.TOGGLE_STICKY, "Turn on")
             i.ignoringBatteryOptimizations == false ->
                 Why(listOf("$how Android can pause these checks while the phone sleeps.",
                     "Set battery usage to Unrestricted, so messages go out on time."),
@@ -277,7 +277,7 @@ object DeviceHealthRows {
             i.pollIntervalSeconds <= 0 -> slow
             !i.stickyAvailable -> openAppText(i)
             !i.snapshot.stickyNotificationEnabled ->
-                "${openAppText(i)} Turn on Sticky Notification in Settings to check $fast when it is closed too."
+                "${openAppText(i)} Turn on Sticky Notification in Settings to check $fast also when the app is closed."
             i.snapshot.hasPostNotificationsPermission ->
                 "textbee checks for new messages $fast. Keep the textbee notification on."
             else -> "textbee checks for new messages $fast."
