@@ -725,3 +725,51 @@ describe('DeviceList offline alerts', () => {
     expect(screen.queryByText('Alert time')).not.toBeInTheDocument()
   })
 })
+
+describe('DeviceList battery label', () => {
+  const restricted = { powerInfo: { isIgnoringBatteryOptimizations: false } }
+  const show = (over: Partial<Device>) => {
+    devices = [device({ lastHeartbeat: ago(5), ...over })]
+    render(<DeviceList />)
+    return screen.queryByRole('button', { name: 'Battery restricted' })
+  }
+
+  it.each([
+    ['samsung', 'Battery', /^Open Settings > Apps > textbee/],
+    ['google', 'App battery usage', /^Open Settings > Apps > textbee/],
+    ['Redmi', 'Open settings', /^Open the textbee app and go to/],
+  ])('opens the steps for a %s phone', async (brand, tap, first) => {
+    fireEvent.click(show({ ...restricted, brand })!)
+    const popover = await screen.findByRole('dialog', { name: 'Battery usage' })
+    expect(within(popover).getAllByRole('listitem')[0].textContent!.replace(/^1/, '')).toMatch(first)
+    expect(within(popover).getByText(tap)).toBeInTheDocument()
+    expect(within(popover).getByRole('link', { name: 'See the full guide' })).toBeInTheDocument()
+  })
+
+  it('moves the focus into the steps only when the keyboard opens them', async () => {
+    const tag = show({ ...restricted, brand: 'samsung' })!
+    fireEvent.click(tag, { detail: 0 })
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Battery usage' })).toHaveFocus())
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(tag, { detail: 1 })
+    expect(await screen.findByRole('dialog', { name: 'Battery usage' })).not.toHaveFocus()
+  })
+
+  it('adds the way to prevent it to the help of an offline device', () => {
+    expect(show({ ...restricted, lastHeartbeat: ago(300) })).toBeInTheDocument()
+    expect(
+      screen.getByText(/bring it back\. To prevent this, set its battery usage to Unrestricted\.$/)
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['an unrestricted device', { powerInfo: { isIgnoringBatteryOptimizations: true } }],
+    ['an older app build', {}],
+    ['a disabled device', { ...restricted, enabled: false }],
+    ['a revoked key', { ...restricted, apiKeyRevoked: true }],
+    ['a device that cannot send', { ...restricted, deliveryMode: 'none' }],
+  ] as [string, Partial<Device>][])('shows no label for %s', (_name, over) => {
+    expect(show(over)).not.toBeInTheDocument()
+  })
+})

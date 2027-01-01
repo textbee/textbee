@@ -46,6 +46,8 @@ export const APP_SETTINGS = {
   // Seconds between two claims of a device in poll mode; sent to no other device
   pollIntervalSeconds: { type: 'integer', env: 'POLL_INTERVAL_SECONDS', default: 60, min: 30, max: 900, target: 'phone', deviceOverride: true },
   partReportsEnabled: { type: 'boolean', env: 'PART_REPORTS_ENABLED', default: true, target: 'phone', deviceOverride: true },
+  // The battery notice below, and the battery banner and setup step of builds that have their own
+  batteryPromptEnabled: { type: 'boolean', env: 'BATTERY_PROMPT_ENABLED', default: true, target: 'phone', deviceOverride: true },
   latestVersionCode: { type: 'integer', env: 'LATEST_APP_VERSION_CODE', default: 18, min: 1, max: INT32_MAX, target: 'phone', deviceOverride: true },
   latestVersionName: { type: 'string', env: 'LATEST_APP_VERSION_NAME', default: '2.8.0', maxLength: 32, target: 'phone', deviceOverride: true },
   periodicJobMinutes: { type: 'integer', env: 'PERIODIC_JOB_MINUTES', default: 30, min: 15, max: 240, target: 'phone', deviceOverride: true },
@@ -110,7 +112,7 @@ const APP_LINKS = [
   'textbee://battery-settings',
 ]
 const MAX_AGE_HOURS_MAX = 8760
-// Most admin notices at one level. The server adds at most one of its own, under the app's read limit of 10
+// Most admin notices at one level. The server adds at most two of its own, under the app's read limit of 10
 export const NOTICE_LIST_MAX = 5
 
 // The trimmed text when it has 1 to maxLength safe characters, else undefined
