@@ -276,9 +276,8 @@ object DeviceHealthRows {
     /** Android can pause the app, and the server lets the app say so. Decides the battery step of setup. */
     fun showsBatteryStep(i: HealthInputs): Boolean = i.batteryPromptEnabled && i.ignoringBatteryOptimizations == false
 
-    // On the last setup screen, and only when the battery step did not ask already
     fun asksForBattery(i: HealthInputs): Boolean =
-        !i.batteryPromptEnabled && i.delivery == Delivery.POLL && !cannotSend(i) && i.ignoringBatteryOptimizations == false
+        i.delivery == Delivery.POLL && !cannotSend(i) && i.ignoringBatteryOptimizations == false
 
     /** The headline of the last setup screen. */
     fun setupHeadline(i: HealthInputs, canSendSms: Boolean): String = when {

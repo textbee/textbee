@@ -212,6 +212,7 @@ private fun OnboardingNavGraph(
             PermissionsScreen(
                 onContinue = {
                     val askForBattery = DeviceHealthRows.showsBatteryStep(DeviceHealthViewModel.collect(context))
+                    if (askForBattery) viewModel.setBatteryStepShown()
                     navController.navigate(if (askForBattery) "battery" else "setup_complete") { launchSingleTop = true }
                 },
                 // After sign-in this is the first screen, and there is nothing to go back to

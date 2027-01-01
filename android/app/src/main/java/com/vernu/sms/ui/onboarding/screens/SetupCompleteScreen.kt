@@ -289,7 +289,7 @@ fun SetupCompleteScreen(
             )
         }
 
-        DeliveryNote(delivery)
+        DeliveryNote(delivery, askForBattery = !state.batteryStepShown)
 
         Spacer(modifier = Modifier.height(32.dp))
 

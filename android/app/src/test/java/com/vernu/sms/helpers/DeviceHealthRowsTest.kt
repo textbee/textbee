@@ -378,9 +378,7 @@ class DeviceHealthRowsTest {
         assertEquals(HealthStatus.AMBER, row.status)
         assertEquals(HealthAction.OPEN_BATTERY_SETTINGS, row.action)
         assertEquals(1, DeviceHealthRows.issueCount(DeviceHealthRows.build(limited)))
-        // The battery step of setup asked already, unless the server turned that step off
-        assertFalse(DeviceHealthRows.asksForBattery(limited))
-        assertTrue(DeviceHealthRows.asksForBattery(limited.copy(batteryPromptEnabled = false)))
+        assertTrue(DeviceHealthRows.asksForBattery(limited))
         assertFalse(DeviceHealthRows.asksForBattery(polling()))
     }
 
