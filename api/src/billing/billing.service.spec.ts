@@ -58,6 +58,23 @@ describe('BillingService - checkout guards', () => {
     jest.clearAllMocks()
   })
 
+  it.each(['getCheckoutUrl', 'changePlan'] as const)(
+    '%s refuses a blocked account before anything else',
+    async (method) => {
+      await expect(
+        service[method]({
+          user: { ...user, isBanned: true },
+          payload: { planName: 'pro', billingInterval: 'monthly' },
+          req,
+        }),
+      ).rejects.toMatchObject({
+        status: 403,
+        response: { message: 'Sorry, we cannot process your request at the moment' },
+      })
+      expect(mockPlanModel.findOne).not.toHaveBeenCalled()
+    },
+  )
+
   it('names the real problem when the request carries no plan name', async () => {
     await expect(
       service.getCheckoutUrl({
