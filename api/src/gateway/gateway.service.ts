@@ -53,7 +53,7 @@ import { SmsQueueService, jobsKeptAfter } from './queue/sms-queue.service'
 import { PartiallySentError } from './partially-sent.error'
 import { escapeRegExp } from '../common/escape-regexp'
 import { normalizeOsFields } from './os-version'
-import { InstallSource, installSourceFor } from './install-source'
+import { InstallSource, installFacts, installSourceFor, updatedByStore } from './install-source'
 import { assertValidRecipients } from './recipients'
 import { encodeCursor } from './cursor'
 import {
@@ -88,6 +88,7 @@ import {
   registrationDropsToken,
   reportsNoPush,
 } from './delivery-mode'
+import { pushIsOff } from '../common/push-switch'
 import {
   HANDED_BY_PUSH,
   PULL_TRANSPORT,
@@ -207,6 +208,10 @@ import {
 import { makeDefaultDevice } from './default-device'
 import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
 import {
+  isOwnOfflineAfter,
+  OWN_OFFLINE_AFTER_MINUTES,
+} from '../device-alerts/rules/watch-rules'
+import {
   REPLACED_INSTALL_PROJECTION,
   callerInstallId,
   dropsReceivedSms,
@@ -290,6 +295,7 @@ const PUSH_OWNER_FIELDS = [
 
 // The heartbeat fields that say which build the device runs
 const APP_VERSION_FIELDS = [
+  'appPackage',
   'appVersionCode',
   'appVersionName',
   'appVersionInfo.versionCode',
@@ -652,7 +658,7 @@ export class GatewayService {
     // to compute deliveryMode
     const devices = await this.deviceModel.find(
       { user: user._id },
-      '-serial +apiKey',
+      '-serial +apiKey +appPackage +installSource',
     )
 
     const recordedKeyIds = devices
@@ -665,10 +671,17 @@ export class GatewayService {
         ])
       : [new Set<string>(), new Set<string>()]
 
+    // Lets the dashboard name the default alert time
+    const offlineAlertDefaultMinutes = devices.length
+      ? await this.deviceAlerts?.defaultOfflineAfterMinutes()
+      : undefined
+
     // toJSON keeps schema defaults and drops the key id. Only a device whose
     // key is a phone sign-in key carries apiKeySource.
     return devices.map((device) => ({
       ...device.toJSON(),
+      ...(offlineAlertDefaultMinutes && { offlineAlertDefaultMinutes }),
+      ...installFacts(device),
       apiKeyRevoked:
         device.apiKey != null && !activeKeyIds.has(String(device.apiKey)),
       ...(device.apiKey != null &&
@@ -770,53 +783,87 @@ export class GatewayService {
   }
 
   /**
-   * The owner's switch for offline alerts on one device. Off also closes the
-   * open alert, so its dashboard notice goes away. On drops an episode the
-   * switch kept silent, so the next check can alert; a sent alert stays.
+   * The owner's switch and time for offline alerts on one device. Off also
+   * closes the open alert, so its dashboard notice goes away. On drops an
+   * episode the switch kept silent, and a new time drops one that waits to
+   * repeat, so the next check decides again; a sent alert stays.
    */
   async setOfflineAlerts(
     deviceId: string,
-    enabled: unknown,
-  ): Promise<{ offlineAlertsEnabled: boolean }> {
-    if (typeof enabled !== 'boolean') {
+    input: { enabled?: unknown; afterMinutes?: unknown },
+  ): Promise<{
+    offlineAlertsEnabled: boolean
+    offlineAlertAfterMinutes: number | null
+  }> {
+    const enabled = input?.enabled
+    const afterMinutes = input?.afterMinutes
+    if (enabled === undefined && afterMinutes === undefined) {
+      throw new HttpException(
+        { error: 'Send enabled, afterMinutes or both' },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+    if (enabled !== undefined && typeof enabled !== 'boolean') {
       throw new HttpException(
         { error: 'enabled must be true or false' },
         HttpStatus.BAD_REQUEST,
       )
     }
-    const result = enabled
-      ? await this.deviceModel.updateOne(
-          { _id: deviceId },
-          [
-            {
-              $set: {
-                offlineAlertsEnabled: true,
-                offlineAlert: {
-                  $cond: [
-                    { $eq: ['$offlineAlert.skipped', 'switch-off'] },
-                    '$$REMOVE',
-                    '$offlineAlert',
-                  ],
-                },
-              },
-            },
-          ],
-          { updatePipeline: true },
-        )
-      : await this.deviceModel.updateOne(
-          { _id: deviceId },
+    if (
+      afterMinutes !== undefined &&
+      afterMinutes !== null &&
+      !isOwnOfflineAfter(afterMinutes)
+    ) {
+      const { min, max } = OWN_OFFLINE_AFTER_MINUTES
+      throw new HttpException(
+        {
+          error: `afterMinutes must be a whole number from ${min} to ${max}, or null for the default`,
+        },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+
+    const dropped = [
+      ...(enabled === true ? ['switch-off'] : []),
+      ...(afterMinutes !== undefined ? ['repeat'] : []),
+    ]
+    const device = await this.deviceModel
+      .findOneAndUpdate(
+        { _id: deviceId },
+        [
           {
-            $set: { offlineAlertsEnabled: false },
-            $unset: { offlineAlert: 1 },
+            $set: {
+              ...(enabled !== undefined && { offlineAlertsEnabled: enabled }),
+              ...(afterMinutes !== undefined && {
+                offlineAlertAfterMinutes: afterMinutes ?? '$$REMOVE',
+              }),
+              offlineAlert:
+                enabled === false
+                  ? '$$REMOVE'
+                  : {
+                      $cond: [
+                        { $in: ['$offlineAlert.skipped', dropped] },
+                        '$$REMOVE',
+                        '$offlineAlert',
+                      ],
+                    },
+            },
           },
-        )
-    if (!result.matchedCount) {
+        ],
+        { updatePipeline: true, returnDocument: 'after' },
+      )
+      .select('offlineAlertsEnabled offlineAlertAfterMinutes')
+      .lean()
+    if (!device) {
       throw new HttpException(
         { error: 'Device not found' },
         HttpStatus.NOT_FOUND,
       )
     }
-    return { offlineAlertsEnabled: enabled }
+    return {
+      offlineAlertsEnabled: device.offlineAlertsEnabled !== false,
+      offlineAlertAfterMinutes: device.offlineAlertAfterMinutes ?? null,
+    }
   }
 
   async setDefaultDevice(deviceId: string): Promise<any> {
@@ -974,19 +1021,30 @@ export class GatewayService {
     if (emptiesToken) {
       for (const field of Object.keys(PUSH_REPORT_UNSET)) delete updateData[field]
     }
-    if (typeof input.pullCapable === 'boolean') {
+    const saysPullCapable = typeof input.pullCapable === 'boolean'
+    if (saysPullCapable) {
       updateData['pullInfo.pullCapable'] = input.pullCapable
       updateData['pullInfo.lastUpdated'] = now
-      // The build the last heartbeat named may be older than the one that
-      // registers, and the first message can come before the next heartbeat
-      if (input.appVersionCode) {
-        updateData['appVersionInfo.versionCode'] = input.appVersionCode
-        if (input.appVersionName) {
-          updateData['appVersionInfo.versionName'] = input.appVersionName
-        }
-        updateData['appVersionInfo.lastUpdated'] = now
-      }
     }
+    // The build the last heartbeat named may be older than the one that
+    // registers, and the first message can come before the next heartbeat.
+    // On a server without push the build of a call with a token decides too. A
+    // call with a version alone may not come from the app that asks.
+    const buildDecides = pushIsOff() && !!input.fcmToken && !saysPullCapable
+    if (input.appVersionCode && (saysPullCapable || buildDecides)) {
+      updateData['appVersionInfo.versionCode'] = input.appVersionCode
+      if (input.appVersionName) {
+        updateData['appVersionInfo.versionName'] = input.appVersionName
+      }
+      updateData['appVersionInfo.lastUpdated'] = now
+    }
+    // The stored "cannot claim" is of the build before this one. Without push
+    // it would fail every message until the first heartbeat of the new build.
+    const forgetsPullCapable =
+      buildDecides &&
+      !!input.appVersionCode &&
+      device.pullInfo?.pullCapable === false &&
+      input.appVersionCode !== deviceVersionCode(device)
     // set-default is the only writer; there is no ValidationPipe to strip it
     delete updateData.isDefault
     // The heartbeat is the only writer
@@ -1080,6 +1138,9 @@ export class GatewayService {
     )
     if (emptiesToken) {
       update.$unset = { ...(update.$unset as object), ...PUSH_REPORT_UNSET }
+    }
+    if (forgetsPullCapable) {
+      update.$unset = { ...(update.$unset as object), 'pullInfo.pullCapable': 1 }
     }
     // The disconnect record ends when enabled is set any other way, and when
     // a phone connects by sign-in: the approval decided on or off
@@ -3547,7 +3608,11 @@ export class GatewayService {
       )
     }
     const claimId = cleanClaimId(input?.claimId)
-    const config = deviceConfigFor(device)
+    const config = deviceConfigFor(
+      device,
+      new Date(),
+      updatedByStore(phone.appPackage, undefined),
+    )
     const skipped = shouldSkipFcmSend(device.user, deviceId)
     // The last claim got no reply, so the app asks for the same messages again
     const repeats = !!claimId && claimId === device.lastClaimId
@@ -4260,10 +4325,14 @@ export class GatewayService {
       signIn && !!device.turnedOffKeyId && String(device.turnedOffKeyId) === String(apiKeyId)
     // The device lives without push and belongs to another install, so a token
     // of this one must not take the messages away. A reconnect still does.
-    const notOwner =
-      !device.fcmToken &&
-      !!device.ownerInstallId &&
-      device.ownerInstallId !== requestInstallId
+    // On a server without push that is every device, also one with a token. An
+    // app that names the stored token holds it: older builds connect without an
+    // install id, so only their next heartbeat tells which install it is.
+    const notOwner = device.fcmToken
+      ? pushIsOff() &&
+        input.fcmToken !== device.fcmToken &&
+        !ownsClaims(device, requestInstallId)
+      : !!device.ownerInstallId && device.ownerInstallId !== requestInstallId
     if (otherInstall || revokedKey || notOwner) dropPushOwner()
     // Its build is not the owner's: an old one would stop the owner's claims
     if (notOwner) {
@@ -4311,8 +4380,17 @@ export class GatewayService {
             ...(requestInstallId ? [{ turnedOffInstallId: requestInstallId }] : []),
           ],
         }
+    // Without push the token and the install ids say who may claim, so they
+    // must not mix with those another install stored after the read above
+    const readOwner = pushIsOff() &&
+      ('fcmToken' in updateData || 'pushInstallId' in updateData) && {
+        fcmToken: device.fcmToken ?? null,
+        pushInstallId: device.pushInstallId ?? null,
+        ownerInstallId: device.ownerInstallId ?? null,
+      }
     const guarded =
       dropToken ||
+      !!readOwner ||
       (!!ownerGuard &&
         // The pull fields come with every heartbeat of a claiming build. Alone
         // they give a disconnected device nothing, so they need no guard.
@@ -4324,14 +4402,24 @@ export class GatewayService {
           {
             _id: deviceId,
             ...ownerGuard,
+            ...readOwner,
             // Never a token that a registration stored meanwhile
             ...(dropToken && { fcmToken: device.fcmToken }),
           } as Record<string, unknown>,
           update(),
         )
       : await this.deviceModel.findByIdAndUpdate(deviceId, update())
+    let owner = device
     if (guarded && !written) {
       dropPushOwner()
+      // Without push, another install may own the device now. As for notOwner
+      // above, the build of this one is then not the owner's.
+      if (pushIsOff()) {
+        owner = await this.deviceModel.findById(deviceId, { '+ownerInstallId': 1 })
+        if (!ownsClaims(owner, requestInstallId)) {
+          for (const field of APP_VERSION_FIELDS) delete updateData[field]
+        }
+      }
       written = await this.deviceModel.findByIdAndUpdate(deviceId, update())
     }
 
@@ -4357,9 +4445,16 @@ export class GatewayService {
 
     // Fetch updated device to get current name
     const updatedDevice = await this.deviceModel.findById(deviceId)
-    const ownConfig = deviceConfigFor(updatedDevice, now)
+    const ownConfig = deviceConfigFor(
+      updatedDevice,
+      now,
+      updatedByStore(
+        phone.appPackage,
+        cleanAppInstallReport(input, now).installerPackage,
+      ),
+    )
     // Without push only the owner is told to ask often, and what waits for it
-    const owns = ownsClaims(device, installId)
+    const owns = ownsClaims(owner, installId)
     const notServed = !owns && deliveryMode(updatedDevice) === 'poll'
     const config = notServed ? refusedConfig(ownConfig) : ownConfig
     const skipped = shouldSkipFcmSend(device.user, deviceId)

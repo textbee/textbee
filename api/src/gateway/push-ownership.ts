@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { pushIsOff } from '../common/push-switch'
 import {
   DeliveryDevice,
   RECOVERY_MIN_VERSION_CODE,
@@ -139,7 +140,7 @@ export function leaveForClaim(
   }
 }
 
-// Nothing can bring a message to this device: it has no push token, and its app
+// Nothing can bring a message to this device: no push reaches it, and its app
 // does not ask in any way
 export function deviceIsUnreachable(
   device: OwnershipDevice | null | undefined,
@@ -148,8 +149,9 @@ export function deviceIsUnreachable(
   return (
     !!device &&
     deliveryMode(device) === 'none' &&
-    // Without push ownership a rejected push is not kept for the app to ask for
-    !(pushOwnershipEnabled() && deviceCanClaim(device, now))
+    // Without push ownership a rejected push is not kept for the app to ask for,
+    // and a server without push has no rejected push to keep
+    (pushIsOff() || !(pushOwnershipEnabled() && deviceCanClaim(device, now)))
   )
 }
 

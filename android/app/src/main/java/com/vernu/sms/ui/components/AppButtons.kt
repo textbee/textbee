@@ -8,8 +8,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -50,23 +48,6 @@ fun AppFilterChip(
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
             selected = selected,
-            borderColor = MaterialTheme.colorScheme.outline,
-        ),
-    )
-}
-
-@Composable
-fun AppSuggestionChip(
-    onClick: () -> Unit,
-    label: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SuggestionChip(
-        onClick = onClick,
-        label = label,
-        modifier = modifier,
-        border = SuggestionChipDefaults.suggestionChipBorder(
-            enabled = true,
             borderColor = MaterialTheme.colorScheme.outline,
         ),
     )

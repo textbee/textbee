@@ -68,6 +68,9 @@ data class HealthInputs(
     val pullEnabled: Boolean = true,
     // 0 when the server wants no fast claims
     val pollIntervalSeconds: Int = 0,
+    val batteryPromptEnabled: Boolean = true,
+    // The user closed the battery banner, or the server notice that an earlier build showed for it
+    val batteryNoticeClosed: Boolean = false,
     val timeText: (Long) -> String = DeviceHealthRows::timeText,
 )
 
@@ -80,6 +83,8 @@ data class DeliveryBanner(
     val actionLabel: String?,
     // False: nothing goes out from this phone, so the banner stays
     val closable: Boolean,
+    // Closing the banner closes this notice. Null for the banner about late messages without push.
+    val noticeId: String? = null,
 )
 
 // The checks behind the Device health screen. Pure, so each row is testable.
@@ -202,15 +207,17 @@ object DeviceHealthRows {
 
     /**
      * The home screen banner, or null when there is nothing the user can do or another banner says it.
+     * [closed]: the user closed the banner of a phone without push.
      * [noticeShown]: the server's notice about another install is on the screen.
      */
     fun deliveryBanner(i: HealthInputs, closed: Boolean, noticeShown: Boolean = false): DeliveryBanner? = when {
-        !i.gatewayEnabled || i.apiKeyRejectedAtMs > 0L || hasPush(i) -> null
+        !i.gatewayEnabled || i.apiKeyRejectedAtMs > 0L -> null
         // A moved install can still get its messages for a while, so only when the server sends none
         i.otherInstall && (noticeShown || i.delivery != Delivery.NONE) -> null
         cannotSend(i) -> stuck(i).let {
             DeliveryBanner(STUCK_TITLE, it.lines.map { line -> line.removePrefix("$STUCK_TITLE. ") }, it.action, it.label, closable = false)
         }
+        i.delivery == Delivery.PUSH -> batteryBanner(i)
         closed || !polls(i) -> null
         // Opening the app starts the service, so it does not run yet when the home screen first shows
         else -> when (late(i.copy(stickyRunning = true)).action) {
@@ -226,6 +233,12 @@ object DeviceHealthRows {
             }
         }
     }
+
+    private fun batteryBanner(i: HealthInputs): DeliveryBanner? =
+        if (!showsBatteryStep(i) || i.batteryNoticeClosed) null
+        else DeliveryBanner("Messages can arrive late",
+            listOf("Android can pause textbee while this phone sleeps. Set its battery usage to Unrestricted."),
+            HealthAction.OPEN_BATTERY_SETTINGS, "Open battery settings", closable = true, noticeId = Notices.BATTERY_USAGE_ID)
 
     /** The line under "Gateway enabled". */
     fun gatewayDetail(i: HealthInputs): String = when {
@@ -271,6 +284,9 @@ object DeviceHealthRows {
         return "$NO_PUSH_TEXT $text"
     }
 
+    /** Android can pause the app, and the server lets the app say so. Decides the battery step of setup. */
+    fun showsBatteryStep(i: HealthInputs): Boolean = i.batteryPromptEnabled && i.ignoringBatteryOptimizations == false
+
     fun asksForBattery(i: HealthInputs): Boolean =
         i.delivery == Delivery.POLL && !cannotSend(i) && i.ignoringBatteryOptimizations == false
 
@@ -283,6 +299,15 @@ object DeviceHealthRows {
 
     fun cannotSend(i: HealthInputs): Boolean =
         i.delivery == Delivery.NONE || i.delivery == Delivery.OLD_SERVER || i.otherInstall
+
+    /**
+     * This phone gets its messages and may send them, and receives SMS if that is on, so an older app for the
+     * same device is not needed.
+     */
+    fun canReplaceOldApp(i: HealthInputs): Boolean =
+        i.snapshot.hasSendSmsPermission && i.gatewayEnabled && i.apiKeyRejectedAtMs <= 0L && !i.otherInstall &&
+            (hasPush(i) || i.delivery == Delivery.POLL) &&
+            (!i.receiveSmsEnabled || i.snapshot.hasReceiveSmsPermission)
 
     private fun hasPush(i: HealthInputs): Boolean = i.delivery == Delivery.PUSH && !i.noPush && !i.otherInstall
 

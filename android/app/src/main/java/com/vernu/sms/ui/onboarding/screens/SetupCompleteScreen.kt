@@ -11,6 +11,7 @@ import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.helpers.SmsPermissionHelp
 import com.vernu.sms.ui.components.DeliveryNote
+import com.vernu.sms.ui.components.OldAppStep
 import com.vernu.sms.ui.components.ReceiveSmsPermissionState
 import com.vernu.sms.ui.components.RestrictedSettingsCard
 import com.vernu.sms.ui.components.rememberDeliveryInputs
@@ -289,7 +290,8 @@ fun SetupCompleteScreen(
             )
         }
 
-        DeliveryNote(delivery)
+        DeliveryNote(delivery, askForBattery = !state.batteryStepShown)
+        OldAppStep(state.oldAppStep, state.registeredDeviceId, delivery)
 
         Spacer(modifier = Modifier.height(32.dp))
 

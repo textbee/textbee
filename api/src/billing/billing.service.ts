@@ -145,6 +145,12 @@ export const toDate = (value?: string | null): Date | null | undefined =>
 const LIMIT_HIT_LOG_INTERVAL_MS = 60 * 60 * 1000
 const LIMIT_HIT_LOG_MAX_KEYS = 10_000
 
+const accountBlocked = () =>
+  new HttpException(
+    { message: 'Sorry, we cannot process your request at the moment' },
+    HttpStatus.FORBIDDEN,
+  )
+
 @Injectable()
 export class BillingService {
   private polarApi: Polar
@@ -371,6 +377,8 @@ export class BillingService {
     payload: any
     req: any
   }): Promise<CheckoutResponseDTO> {
+    this.assertAccountCanPurchase(user)
+
     const billingInterval =
       payload.billingInterval === 'yearly' ? 'yearly' : 'monthly'
 
@@ -588,6 +596,21 @@ export class BillingService {
     return undefined
   }
 
+  private assertAccountCanPurchase(user: any) {
+    if (user?.isBanned) throw accountBlocked()
+  }
+
+  /** For email links, which carry no signed in user. A failed lookup counts as blocked. */
+  private async isAccountBlocked(userId: unknown): Promise<boolean> {
+    try {
+      const user = await this.userModel.findById(userId).select('isBanned')
+      return !user || user.isBanned === true
+    } catch (error) {
+      console.error('failed to load the account of an email link', error?.message)
+      return true
+    }
+  }
+
   // Decides whether a checkout request is actually a plan change on an
   // existing paid Polar subscription. Throws for requests that are valid in
   // neither path (same plan+interval, custom plans, payment issues).
@@ -759,6 +782,8 @@ export class BillingService {
   }
 
   async changePlan({ user, payload }: { user: any; payload: any }) {
+    this.assertAccountCanPurchase(user)
+
     const billingInterval =
       payload.billingInterval === 'yearly' ? 'yearly' : 'monthly'
 
@@ -1836,12 +1861,7 @@ export class BillingService {
       }
 
       if (user.isBanned) {
-        throw new HttpException(
-          {
-            message: 'Sorry, we cannot process your request at the moment',
-          },
-          HttpStatus.FORBIDDEN,
-        )
+        throw accountBlocked()
       }
 
       if (!user.emailVerifiedAt && !user.emailVerificationWaivedAt) {
@@ -2171,6 +2191,7 @@ export class BillingService {
         polarCustomerId: { $nin: [null, ''] },
       })
       if (!subscription?.polarCustomerId) return fallback
+      if (await this.isAccountBlocked(subscription.user)) return fallback
       const session = await this.polarApi.customerSessions.create({
         customer_id: subscription.polarCustomerId,
         return_url: fallback,
@@ -2193,6 +2214,7 @@ export class BillingService {
     } catch (error) {
       console.error('failed to load a checkout from an email link', error?.message)
     }
+    if (session && (await this.isAccountBlocked(session.user))) return billingUrl()
     const isOpen = (row: CheckoutSessionDocument | null) =>
       !!row &&
       !row.isCompleted &&
@@ -2272,6 +2294,7 @@ export class BillingService {
       ((baseMonthly * 12 - yearly) / (baseMonthly * 12)) * 100,
     )
     if (savingPercent < 1) return billingUrl()
+    if (await this.isAccountBlocked(subscription.user)) return billingUrl()
     const planPath = encodeURIComponent(plan.name)
     const target = `${appPublicUrl()}/checkout/${planPath}?billingInterval=yearly&from=email&ref=yearly_switch`
     if (subscription.status !== 'past_due' || !subscription.polarCustomerId) {

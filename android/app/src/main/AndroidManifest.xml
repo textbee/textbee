@@ -25,6 +25,12 @@
     <uses-permission
         android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"
         tools:node="remove" />
+
+    <!-- Lets a build under another package see the old app, so it can offer the move -->
+    <queries>
+        <package android:name="com.vernu.sms" />
+    </queries>
+
     <application
         android:name=".SMSGatewayApplication"
         android:allowBackup="true"

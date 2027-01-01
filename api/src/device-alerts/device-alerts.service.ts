@@ -23,8 +23,8 @@ import {
   resolveDeviceAlertSettings,
 } from './rules/device-alert-settings'
 import {
-  offlineBefore,
   offlineDecision,
+  offlineReads,
   planNamesByUser,
   runRestarts,
   SkipReason,
@@ -43,7 +43,7 @@ import {
 // Devices handled per run and query; the rest wait for the next run five
 // minutes later
 export const OFFLINE_CHECK_BATCH = 1000
-// Pages of devices that all wait for their own job period that one run reads
+// Pages of devices that all wait for their own limit that one run reads
 // past, so they cannot hide devices that went offline after them
 export const OFFLINE_CHECK_PAGES = 5
 // A channel that failed gets one more try after this
@@ -53,11 +53,12 @@ const ACCOUNT_FIELDS =
   '_id email isBanned accountDeletionRequestedAt emailPreferences notificationPreferences'
 
 const DEVICE_FIELDS =
-  '_id user name brand model enabled offlineAlertsEnabled lastHeartbeat appVersionCode appVersionInfo.versionCode configOverrides offlineAlertNotifiedAt offlineAlert'
+  '_id user name brand model enabled offlineAlertsEnabled offlineAlertAfterMinutes lastHeartbeat appVersionCode appVersionInfo.versionCode configOverrides offlineAlertNotifiedAt offlineAlert'
 
 type CandidateDevice = AlertDevice & {
   enabled?: boolean
   offlineAlertsEnabled?: boolean
+  offlineAlertAfterMinutes?: number | null
   appVersionCode?: number
   appVersionInfo?: { versionCode?: number }
   configOverrides?: Record<string, unknown> | null
@@ -82,7 +83,7 @@ export interface OfflineCheckSummary {
   candidates: number
   alerted: number
   skipped: Partial<Record<SkipReason, number>>
-  /** Past the setting but not past the limit of the device's own job period. */
+  /** Read, but not past the device's own limit. */
   waiting: number
   /** A heartbeat came in between the read and the write. */
   raced: number
@@ -121,6 +122,18 @@ export class DeviceAlertsService {
       .findOne({ key: DEVICE_ALERT_SETTINGS_KEY })
       .lean()
     return resolveDeviceAlertSettings(doc, this.channelDefaults())
+  }
+
+  /** The time of a device without its own. Undefined when it cannot be read. */
+  async defaultOfflineAfterMinutes(): Promise<number | undefined> {
+    try {
+      return (await this.settings()).offlineAfterMinutes
+    } catch (error) {
+      this.logger.warn(
+        `Offline alert settings not read: ${error?.message ?? error}`,
+      )
+      return undefined
+    }
   }
 
   channelDefaults(): Record<string, ChannelSwitch> {
@@ -181,17 +194,31 @@ export class DeviceAlertsService {
       summary,
     )
 
-    // Devices within their own limit stay in the query. A full page of only
-    // those: read on past them.
+    for (const read of offlineReads(settings, now)) {
+      await this.checkSilent(read, settings, now, summary)
+    }
+    return summary
+  }
+
+  // Devices within their own limit stay in the query. A full page of only
+  // those: read on past them.
+  private async checkSilent(
+    { own, filter, before }: ReturnType<typeof offlineReads>[number],
+    settings: DeviceAlertSettings,
+    now: Date,
+    summary: OfflineCheckSummary,
+  ): Promise<void> {
     const seen = new Set<string>()
-    let after = watchWindowStart(settings, now)
+    let after = watchWindowStart(settings, now, own)
     for (let page = 1; page <= OFFLINE_CHECK_PAGES; page++) {
-      // Served by { 'offlineAlert.since': 1, lastHeartbeat: 1 }
+      // Served by { 'offlineAlert.since': 1, lastHeartbeat: 1 }, or its
+      // partial twin for devices with their own time
       const read = (await this.deviceModel
         .find({
           'offlineAlert.since': null,
-          lastHeartbeat: { $gte: after, $lt: offlineBefore(settings, now) },
+          lastHeartbeat: { $gte: after, $lt: before },
           user: { $ne: null },
+          ...filter,
         })
         .sort({ lastHeartbeat: 1 })
         .limit(OFFLINE_CHECK_BATCH)
@@ -211,14 +238,13 @@ export class DeviceAlertsService {
       if (read.length < OFFLINE_CHECK_BATCH || !allWaiting) break
       if (page === OFFLINE_CHECK_PAGES) {
         this.logger.warn(
-          `Offline check: ${OFFLINE_CHECK_PAGES} full pages of devices wait for their own job period; devices past them were not checked`,
+          `Offline check: ${OFFLINE_CHECK_PAGES} full pages of devices wait for their own limit; devices past them were not checked`,
         )
         break
       }
       for (const device of fresh) seen.add(String(device._id))
       after = fresh[fresh.length - 1].lastHeartbeat as Date
     }
-    return summary
   }
 
   private async checkDevices(
@@ -596,10 +622,11 @@ export class DeviceAlertsService {
           ? { 'offlineAlert.retryAt': episode.retryAt }
           : { 'offlineAlert.since': null }),
         lastHeartbeat: device.lastHeartbeat,
-        // Both switches as read, so a change after the read wins
+        // The switches and the time as read, so a change after the read wins
         enabled: device.enabled === true ? true : { $ne: true },
         offlineAlertsEnabled:
           device.offlineAlertsEnabled === false ? false : { $ne: false },
+        offlineAlertAfterMinutes: device.offlineAlertAfterMinutes ?? null,
       },
       {
         $set: {

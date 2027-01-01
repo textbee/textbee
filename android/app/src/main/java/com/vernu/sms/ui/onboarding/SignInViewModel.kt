@@ -21,6 +21,7 @@ import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
+import com.vernu.sms.helpers.OldApp
 import com.vernu.sms.helpers.PushFacts
 import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.PushToken
@@ -62,6 +63,8 @@ data class SignInState(
     val deviceId: String? = null,
     val deviceName: String? = null,
     val reconnected: Boolean = false,
+    // What to do with the old app, if it is on this phone
+    val oldAppStep: OldApp.Step = OldApp.Step.NONE,
     // Setup asks to receive SMS, as the approval suggested
     val suggestReceiveSms: Boolean = false,
     // Sign-in cannot be used: the API key tabs open with this text
@@ -224,14 +227,24 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
             val result = DeviceLink.finishResult(response?.code(), response?.takeIf { !it.isSuccessful }?.errorBody()?.string())
             when (result.step) {
                 DeviceLink.FinishStep.DONE -> {
+                    val previousDeviceId = SharedPreferenceHelper.getSharedPreferenceString(
+                        context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
+                    )
+                    val oldAppStep = OldApp.stepAfterSignIn(
+                        approved.reconnected, OldApp.wasAdded(context, approved.deviceId),
+                        OldApp.hadBefore(context, previousDeviceId, approved.deviceId), approved.deviceId
+                    )
                     val name = saveConnection(approved, response?.body()?.data, push)
                     if (name == null) {
                         // The approved sign-in stays, so "Try again" can save it
                         _state.update { it.copy(phase = SignInPhase.FINISH_FAILED, message = failureText(DeviceLink.CONNECTION_NOT_SAVED)) }
                         return@launch
                     }
+                    if (previousDeviceId != approved.deviceId) OldApp.saveEarlier(context, previousDeviceId)
                     endSession()
-                    _state.update { it.copy(phase = SignInPhase.DONE, deviceName = name, message = null) }
+                    _state.update {
+                        it.copy(phase = SignInPhase.DONE, deviceName = name, oldAppStep = oldAppStep, message = null)
+                    }
                 }
                 DeviceLink.FinishStep.RETRY ->
                     _state.update { it.copy(phase = SignInPhase.FINISH_FAILED, message = failureText(result.message)) }
@@ -282,6 +295,8 @@ class SignInViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun settle(polled: DeviceLinkSession, result: DeviceLink.PollResult) {
+        // The device is in the account from here on, also when the user cancelled or the last step fails
+        result.approved?.takeIf { !it.reconnected }?.let { OldApp.saveAdded(context, it.deviceId) }
         // An answer for a sign-in the user cancelled must not touch the one that replaced it
         if (!DeviceLink.isSameAttempt(session?.pollToken, polled.pollToken)) return
         when (result.step) {

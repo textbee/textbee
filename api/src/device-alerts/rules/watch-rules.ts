@@ -21,10 +21,19 @@ export const CHECK_EVERY_MINUTES = 5
  */
 export const RUN_GAP_MS = 15 * MINUTE_MS
 
+/**
+ * The range of an owner's own alert time for a device. The minimum is above
+ * the stale limit of the default job period, so a healthy device stays quiet.
+ */
+export const OWN_OFFLINE_AFTER_MINUTES = { min: 60, max: 2880 }
+/** Longer than the longest own time, so a short watch window cannot hide it. */
+const OWN_WATCH_WINDOW_DAYS = 3
+
 export interface WatchedDevice {
   _id?: unknown
   enabled?: boolean
   offlineAlertsEnabled?: boolean
+  offlineAlertAfterMinutes?: number | null
   lastHeartbeat?: Date | null
   appVersionCode?: number
   appVersionInfo?: { versionCode?: number } | null
@@ -66,16 +75,51 @@ export function staleLimitMs(
   return jobMinutes * MINUTE_MS + PERIODIC_JOB_GRACE_MS
 }
 
-/**
- * The newest last heartbeat the check reads. A device with a longer job
- * period can still be online here: offlineAfterMs decides per device.
- */
-export const offlineBefore = (settings: DeviceAlertSettings, now: Date): Date =>
-  new Date(now.getTime() - settings.offlineAfterMinutes * MINUTE_MS)
+export const isOwnOfflineAfter = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= OWN_OFFLINE_AFTER_MINUTES.min &&
+  value <= OWN_OFFLINE_AFTER_MINUTES.max
+
+/** The owner's time for this device, or the setting when there is none. */
+export const offlineAfterMinutes = (
+  device: Pick<WatchedDevice, 'offlineAlertAfterMinutes'>,
+  settings: Pick<DeviceAlertSettings, 'offlineAfterMinutes'>,
+): number =>
+  isOwnOfflineAfter(device.offlineAlertAfterMinutes)
+    ? device.offlineAlertAfterMinutes
+    : settings.offlineAfterMinutes
+
+const OWN_RANGE = {
+  $gte: OWN_OFFLINE_AFTER_MINUTES.min,
+  $lte: OWN_OFFLINE_AFTER_MINUTES.max,
+}
 
 /**
- * How long this device may stay silent: the setting, or the stale limit of
- * its own job period when that is longer.
+ * The devices the check reads, as two queries that share no device: those on
+ * the setting, and those with their own time, which can be shorter. `before`
+ * is the newest last heartbeat of each. A device can still be online there:
+ * offlineAfterMs decides per device.
+ */
+export const offlineReads = (
+  settings: DeviceAlertSettings,
+  now: Date,
+): Array<{ own: boolean; filter: Record<string, unknown>; before: Date }> => [
+  {
+    own: false,
+    filter: { offlineAlertAfterMinutes: { $not: OWN_RANGE } },
+    before: new Date(now.getTime() - settings.offlineAfterMinutes * MINUTE_MS),
+  },
+  {
+    own: true,
+    filter: { offlineAlertAfterMinutes: OWN_RANGE },
+    before: new Date(now.getTime() - OWN_OFFLINE_AFTER_MINUTES.min * MINUTE_MS),
+  },
+]
+
+/**
+ * How long this device may stay silent: its time, or the stale limit of its
+ * own job period when that is longer.
  */
 export const offlineAfterMs = (
   device: WatchedDevice,
@@ -83,7 +127,7 @@ export const offlineAfterMs = (
   jobMinutes: number,
 ): number =>
   Math.max(
-    settings.offlineAfterMinutes * MINUTE_MS,
+    offlineAfterMinutes(device, settings) * MINUTE_MS,
     staleLimitMs(device, jobMinutes),
   )
 
@@ -91,14 +135,18 @@ export const offlineAfterMs = (
  * The oldest last heartbeat that can get an alert: a device silent for
  * longer than the watch window is abandoned, not offline, and a device that
  * last reported before alertsSince was already offline when alerts started.
+ * `own` is for devices with their own alert time.
  */
 export const watchWindowStart = (
   settings: DeviceAlertSettings,
   now: Date,
+  own = false,
 ): Date =>
   new Date(
     Math.max(
-      now.getTime() - settings.watchWindowDays * DAY_MS,
+      now.getTime() -
+        Math.max(settings.watchWindowDays, own ? OWN_WATCH_WINDOW_DAYS : 0) *
+          DAY_MS,
       settings.alertsSince?.getTime() ?? -Infinity,
     ),
   )
@@ -132,7 +180,10 @@ export function watchSkipReason(
   if (now.getTime() - last <= offlineAfterMs(device, settings, jobMinutes)) {
     return 'not-offline'
   }
-  if (last < watchWindowStart(settings, now).getTime()) return 'silent-too-long'
+  const own = isOwnOfflineAfter(device.offlineAlertAfterMinutes)
+  if (last < watchWindowStart(settings, now, own).getTime()) {
+    return 'silent-too-long'
+  }
 
   if (device.offlineAlertsEnabled === false) return 'switch-off'
   if (!account || account.isBanned || account.accountDeletionRequestedAt) {
@@ -170,7 +221,7 @@ export function withinRepeatWindow(
 }
 
 export type OfflineDecision =
-  /** Past the setting but within its own job period: no episode yet. */
+  /** Read by the check but within its own limit: no episode yet. */
   | { action: 'wait' }
   | { action: 'skip'; reason: SkipReason; retryAt?: Date }
   | { action: 'alert' }

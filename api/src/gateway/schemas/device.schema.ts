@@ -315,6 +315,11 @@ export class Device {
   @Prop({ type: Boolean })
   offlineAlertsEnabled?: boolean
 
+  // Owner's minutes without a heartbeat before an alert; absent means the
+  // server setting
+  @Prop({ type: Number })
+  offlineAlertAfterMinutes?: number
+
   // The open offline episode: set by the offline check, cleared by the next
   // heartbeat. channels lists the channels that were sent; none when the
   // episode was not announced (repeat window, plan, switch off).
@@ -598,4 +603,10 @@ DeviceSchema.index({ user: 1 })
 // Serves the offline check: devices without an open episode whose last
 // heartbeat is in the watch range. Build on Atlas before deploying.
 DeviceSchema.index({ 'offlineAlert.since': 1, lastHeartbeat: 1 })
+// The same for the few devices with their own alert time, read on their own.
+// Build on Atlas before deploying.
+DeviceSchema.index(
+  { 'offlineAlert.since': 1, lastHeartbeat: 1, offlineAlertAfterMinutes: 1 },
+  { partialFilterExpression: { offlineAlertAfterMinutes: { $exists: true } } },
+)
 DeviceSchema.index({ 'offlineAlert.retryAt': 1 }, { sparse: true })

@@ -39,6 +39,11 @@ const UNAUTHORIZED_RESPONSE = {
   description: 'Missing, invalid, or revoked API key.',
 } as const
 
+const FORBIDDEN_RESPONSE = {
+  status: 403,
+  description: 'The account cannot make purchases.',
+} as const
+
 @ApiTags('billing')
 @Controller('billing')
 export class BillingController {
@@ -133,6 +138,7 @@ export class BillingController {
     status: 400,
     description: 'Unknown plan, or the plan cannot be subscribed to.',
   })
+  @ApiResponse(FORBIDDEN_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Post('checkout')
   @UseGuards(AuthGuard)
@@ -163,6 +169,7 @@ export class BillingController {
     status: 400,
     description: 'Unknown plan, or there is no subscription to change.',
   })
+  @ApiResponse(FORBIDDEN_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Post('change-plan')
   @UseGuards(AuthGuard)

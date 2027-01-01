@@ -307,7 +307,7 @@ describe('ApiKeys connected apps', () => {
     expect(
       within(group).getByText(`Connected ${shortDate(CONNECTED_AT)}`)
     ).toBeInTheDocument()
-    expect(within(group).getByText('Cline (unconfirmed)')).toBeInTheDocument()
+    expect(within(group).getByText('Cline')).toBeInTheDocument()
     expect(within(group).getByText(/Not used yet/)).toBeInTheDocument()
     expect(within(group).getAllByText('Verified')).toHaveLength(1)
     expect(
