@@ -204,7 +204,7 @@ fun SettingsScreen(
                 subtitle = if (receivePermissionMissing)
                     "Android has not allowed the SMS permission yet. Tap to fix."
                 else
-                    "Forward incoming SMS to backend",
+                    "Forward incoming SMS to your textbee account",
                 subtitleColor = if (receivePermissionMissing) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 checked = state.isReceiveSmsEnabled,
