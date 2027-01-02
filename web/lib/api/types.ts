@@ -130,6 +130,16 @@ export interface Device {
   offlineAlertAfterMinutes?: number
   // The default of the server. Absent from an API without the setting above
   offlineAlertDefaultMinutes?: number
+  // Which app the device runs; only while the server knows a newer app
+  appKind?: 'new' | 'old'
+  // It runs the old app without working push, so it moves with the new app's APK
+  moveNeedsApk?: boolean
+  // The old app still runs on the phone after the device moved to the new app
+  oldAppRunning?: boolean
+  // The old app runs, but the new app has gone quiet
+  newAppNotRunning?: boolean
+  // Enabled devices that seem to run the other app on the same phone
+  samePhoneAs?: string[]
   createdAt?: string
 }
 

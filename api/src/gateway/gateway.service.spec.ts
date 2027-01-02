@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing'
 import { SIM_NUMBERS_SLOT_ERROR } from './sim-numbers'
+import { setPlatformValues } from './app-settings'
 import { GatewayService } from './gateway.service'
 import { AuthModule } from '../auth/auth.module'
 import { getModelToken } from '@nestjs/mongoose'
@@ -744,6 +745,40 @@ describe('GatewayService', () => {
       )
       // Devices with no recorded key need no key lookup
       expect(mockAuthService.findActiveApiKeyIds).not.toHaveBeenCalled()
+    })
+
+    it('adds the move status once a newer app is set, without the facts behind it', async () => {
+      const phone = {
+        phoneId: 'phone-hash',
+        phoneSigner: 'signer',
+        brand: 'Google',
+        model: 'Pixel 6',
+        enabled: true,
+      }
+      const [oldId, newId] = [new Types.ObjectId(), new Types.ObjectId()]
+      const devices = [
+        stored({ _id: oldId, ...phone }),
+        stored({
+          _id: newId,
+          fcmToken: 'push-token',
+          appPackage: 'com.example.new',
+          lastHeartbeat: new Date(),
+          ...phone,
+        }),
+      ]
+      findDevices(devices)
+      const keys = ['appKind', 'moveNeedsApk', 'samePhoneAs']
+
+      const before = await service.getDevicesForUser(mockUser)
+      expect(before.flatMap(Object.keys).filter((key) => keys.includes(key))).toEqual([])
+
+      setPlatformValues({ newAppPackage: 'com.example.new' })
+      const result = await service.getDevicesForUser(mockUser).finally(() => setPlatformValues({}))
+      expect(result).toMatchObject([
+        { appKind: 'old', moveNeedsApk: true, samePhoneAs: [String(newId)] },
+        { appKind: 'new', samePhoneAs: [String(oldId)] },
+      ])
+      expect(JSON.stringify(result)).not.toMatch(/phone-hash|signer/)
     })
 
     it('names the default alert time next to the own time of a device', async () => {

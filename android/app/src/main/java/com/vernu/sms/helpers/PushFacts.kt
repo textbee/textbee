@@ -1,6 +1,5 @@
 package com.vernu.sms.helpers
 
-import com.google.android.gms.common.ConnectionResult
 import com.vernu.sms.dtos.HeartbeatInputDTO
 import com.vernu.sms.dtos.RegisterDeviceInputDTO
 
@@ -39,6 +38,10 @@ data class PushFacts(
         // The error name when no answer came within the time limit
         const val NO_ANSWER = "TimeoutException"
 
+        // The values of ConnectionResult in Google Play services
+        private const val SERVICE_MISSING = 1
+        private const val SERVICE_DISABLED = 3
+
         // Names such as SERVICE_NOT_AVAILABLE; a token never looks like this
         private val FIREBASE_ERROR = Regex("[A-Z][A-Z0-9_]{3,59}")
 
@@ -54,6 +57,6 @@ data class PushFacts(
         // Firebase still returns a saved token when Play services is missing or turned off, but no push
         // can arrive. Not for "not genuine": push can work with a replacement of Play services.
         fun blocksPush(playServicesStatus: Int?): Boolean =
-            playServicesStatus == ConnectionResult.SERVICE_MISSING || playServicesStatus == ConnectionResult.SERVICE_DISABLED
+            playServicesStatus == SERVICE_MISSING || playServicesStatus == SERVICE_DISABLED
     }
 }

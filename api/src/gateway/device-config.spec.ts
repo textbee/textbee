@@ -195,6 +195,9 @@ describe('device config', () => {
       'deviceLinksMinVersionCode',
       'deviceLinksAutoOpenBrowser',
       'replacedKeyServeDays',
+      'newAppPackage',
+      'moveNoticeEnabled',
+      'moveNoticeUrl',
     ])
     for (const key of serverKeys) {
       expect(config).not.toHaveProperty(key)

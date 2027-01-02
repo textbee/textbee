@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   devicePresence,
   needsNewerAppForPresence,
@@ -10,6 +10,8 @@ import { toExactLabel } from '@/components/shared/relative-time'
 const MINUTE_MS = 60 * 1000
 const now = new Date('2026-10-27T12:00:00Z').getTime()
 const ago = (minutes: number) => new Date(now - minutes * MINUTE_MS).toISOString()
+
+afterEach(() => vi.unstubAllEnvs())
 
 describe('devicePresence', () => {
   it('is online after a recent heartbeat', () => {
@@ -120,6 +122,22 @@ describe('presenceHint', () => {
     expect(presenceHint(hintDevice({}), now)).toMatch(
       /^This phone runs an old app version that sends no status updates/
     )
+  })
+
+  it('points a device on the old app to the new app only where the move is offered', () => {
+    const old = hintDevice({ appVersionCode: 14, appKind: 'old' })
+    const noAdvice = /cannot tell if this phone is online\.$/
+    vi.stubEnv('NEXT_PUBLIC_NEW_APP_LISTING_URL', '')
+    vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', '')
+    expect(presenceHint(old, now)).toMatch(noAdvice)
+    vi.stubEnv('NEXT_PUBLIC_NEW_APP_LISTING_URL', 'https://example.com/listing')
+    vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', 'https://')
+    expect(presenceHint(old, now)).toMatch(noAdvice)
+    vi.stubEnv('NEXT_PUBLIC_NEW_APP_APK_URL', 'https://example.com/app.apk')
+    expect(presenceHint(old, now)).toMatch(
+      /cannot tell if this phone is online\. Move it to the new textbee app\.$/
+    )
+    expect(presenceHint(old, now, false)).toMatch(noAdvice)
   })
 
   it('waits for the first status update on a build that sends them', () => {

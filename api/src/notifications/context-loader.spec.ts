@@ -2,6 +2,7 @@ import { readFileSync } from 'fs'
 import { Types } from 'mongoose'
 import { join } from 'path'
 import { BillingService } from '../billing/billing.service'
+import { setPlatformValues } from '../gateway/app-settings'
 import { DEFAULT_NOTICES } from './default-notices'
 import { evaluateWhen } from './rules/condition-evaluator'
 import { requiredFacts, selectNotifications } from './rules/notification-ranker'
@@ -689,6 +690,22 @@ describe('outdated devices are read live', () => {
       'Office (Google Pixel 8) and Shop',
     )
     expect(values['devices.outdatedVerb']).toBe('are')
+  })
+
+  it('leaves out a device on the original app while a newer app is set', async () => {
+    const devices = [
+      { name: 'Office', appVersionCode: 17 },
+      { name: 'Shop', appVersionCode: 17, appPackage: 'com.example.new' },
+    ]
+    setPlatformValues({ newAppPackage: 'com.example.new' })
+    try {
+      const { values } = await build({ devices }).loader.build(input())
+      expect(values['devices.outdatedNames']).toBe('Shop')
+    } finally {
+      setPlatformValues({})
+    }
+    const { values } = await build({ devices }).loader.build(input())
+    expect(values['devices.outdatedNames']).toBe('Office and Shop')
   })
 
   it('is false as soon as the phone is updated', async () => {

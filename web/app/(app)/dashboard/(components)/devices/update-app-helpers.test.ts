@@ -3,6 +3,7 @@ import {
   formatAppVersion,
   formatDeviceVersion,
   formatDeviceVersionShort,
+  getOutdatedDevices,
 } from './update-app-helpers'
 
 describe('formatAppVersion', () => {
@@ -15,6 +16,16 @@ describe('formatAppVersion', () => {
     expect(formatAppVersion(null, 17)).toBe('build 17')
     expect(formatAppVersion('  ', 17)).toBe('build 17')
     expect(formatAppVersion(null, null)).toBeNull()
+  })
+})
+
+describe('getOutdatedDevices', () => {
+  const device = { _id: 'device_1', brand: 'Google', model: 'Pixel 8', appVersionCode: 25 }
+
+  it('leaves out a device on the old app, which has no update', () => {
+    expect(getOutdatedDevices([{ ...device, appKind: 'old' }], 30)).toEqual([])
+    expect(getOutdatedDevices([{ ...device, appKind: 'new' }], 30)).toHaveLength(1)
+    expect(getOutdatedDevices([device], 30)).toHaveLength(1)
   })
 })
 
