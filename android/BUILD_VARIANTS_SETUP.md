@@ -56,6 +56,8 @@ A second flavor dimension, `channel`, sets what the build includes. Variant name
 
 Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. Each file has the same API in both folders, so `app/src/main/` compiles with either. Tests for direct-only code live in `app/src/testDirect/`.
 
+The code that uses Google libraries (push messages, crash reports, screen views) lives in `app/src/google/`. Both channels compile it. `app/src/main/` does not use these libraries directly.
+
 ## Building the App
 
 ### Using Android Studio:
