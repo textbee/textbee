@@ -38,6 +38,8 @@ export type DeviceConfig = {
   // Only for a device in poll mode; without it the app does not poll fast
   pollIntervalSeconds?: number
   partReportsEnabled: boolean
+  batteryPromptEnabled: boolean
+  ratingRequestEnabled: boolean
   latestVersionCode: number
   latestVersionName: string
   periodicJobMinutes: number
@@ -49,6 +51,8 @@ export type DeviceConfig = {
 
 type ConfigDevice = DeliveryDevice & {
   _id?: unknown
+  enabled?: boolean
+  powerInfo?: { isIgnoringBatteryOptimizations?: boolean } | null
   appVersionName?: string
   appVersionInfo?: { versionCode?: number; versionName?: string } | null
   // Package the app reported; absent for the original package
@@ -62,6 +66,8 @@ export type DeviceFacts = {
   versionName?: string
   // A store updates this app, so no notice may link to the website download
   updatedByStore?: boolean
+  // Android can pause the app, and the app itself does not say so
+  batteryRestricted?: boolean
   // The original app while a newer app is set: the website download would
   // install the newer app next to it, so no notice may offer an update
   oldApp?: boolean
@@ -84,6 +90,21 @@ export const UNSUPPORTED_NOTICE_TEXT =
 export const OLD_APP_UNSUPPORTED_TEXT = 'This version of textbee is no longer supported.'
 export const OLD_APP_UNSUPPORTED_MOVE_TEXT =
   'This version of textbee is no longer supported. Move to the new textbee app to get fixes and support.'
+
+// Builds that show their own battery banner know this id and skip the notice,
+// so the id must not change
+export const BATTERY_NOTICE: AppNotice = {
+  id: 'battery-usage',
+  level: 'warning',
+  title: 'Messages can arrive late',
+  text: 'Android can pause textbee while this phone sleeps. Set its battery usage to Unrestricted.',
+  actionLabel: 'Open battery settings',
+  actionUrl: 'textbee://battery-settings',
+  dismissible: true,
+}
+
+// First build that shows notices and can open the battery settings from one
+const NOTICE_MIN_VERSION_CODE = 22
 
 export const CLOSED_NOTICE_IDS_MAX = 50
 // A longer list is ignored, to bound the work per heartbeat
@@ -116,6 +137,19 @@ export function deviceFacts(device: ConfigDevice | null | undefined): DeviceFact
     versionCode,
     versionName,
   }
+}
+
+// A device without push shows its own battery banner, or has a bigger problem
+function batteryRestricted(
+  device: ConfigDevice | null | undefined,
+  versionCode: number,
+): boolean {
+  return (
+    device?.powerInfo?.isIgnoringBatteryOptimizations === false &&
+    device.enabled !== false &&
+    versionCode >= NOTICE_MIN_VERSION_CODE &&
+    deliveryMode(device) === 'push'
+  )
 }
 
 function validBuild(code: unknown): code is number {
@@ -169,6 +203,7 @@ export function isoWeek(now: Date): { year: number; week: number } {
 // no update notice, and the unsupported notice without a link. While a newer app is set,
 // the original app gets no update notice either, and its unsupported notice links to the
 // newer app. Without that link it can be closed, because nothing on the phone clears it.
+// The battery notice is last.
 export const ADMIN_NOTICES_BEFORE_UPDATE = 2
 
 export function chooseNotices(
@@ -223,18 +258,22 @@ export function chooseNotices(
   }
   // The app keeps the first of two notices with one id, so an admin notice with a
   // server id is left out. Copies, so a reply never shares the cached notices.
-  const serverIds = [...server, ...(update ? [update] : [])].map((notice) => notice.id)
+  const battery = facts.batteryRestricted ? [{ ...BATTERY_NOTICE }] : []
+  const serverIds = [...server, ...(update ? [update] : []), ...battery].map(
+    (notice) => notice.id,
+  )
   const own = (
     Array.isArray(settings.notice) ? settings.notice : settings.notice ? [settings.notice] : []
   )
     .filter((notice) => !serverIds.includes(notice.id))
     .map((notice) => ({ ...notice }))
-  if (!update) return [...server, ...own]
+  if (!update) return [...server, ...own, ...battery]
   return [
     ...server,
     ...own.slice(0, ADMIN_NOTICES_BEFORE_UPDATE),
     update,
     ...own.slice(ADMIN_NOTICES_BEFORE_UPDATE),
+    ...battery,
   ]
 }
 
@@ -269,9 +308,13 @@ export function deviceConfigFor(
   else delete config.pollIntervalSeconds
 
   const oldApp = appKind(callerPackage) === 'old'
+  const known = deviceFacts(device)
   const facts: DeviceFacts = {
-    ...deviceFacts(device),
+    ...known,
     updatedByStore,
+    batteryRestricted:
+      config.batteryPromptEnabled === true &&
+      batteryRestricted(device, known.versionCode),
     oldApp,
     moveUrl: oldApp ? moveUrlFor(device) : undefined,
   }

@@ -78,6 +78,10 @@ public class AppConstants {
     public static final String SHARED_PREFS_CONFIG_PULL_KEY = "CONFIG_PULL_ENABLED";
     public static final String SHARED_PREFS_CONFIG_PART_REPORTS_KEY = "CONFIG_PART_REPORTS_ENABLED";
     public static final String SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY = "CONFIG_REFUSE_SEND_WITH_REJECTED_KEY";
+    public static final String SHARED_PREFS_CONFIG_BATTERY_PROMPT_KEY = "CONFIG_BATTERY_PROMPT_ENABLED";
+    public static final String SHARED_PREFS_CONFIG_RATING_REQUEST_KEY = "CONFIG_RATING_REQUEST_ENABLED";
+    // When the app last asked the server if it may request a rating
+    public static final String SHARED_PREFS_LAST_RATING_CHECK_MS_KEY = "LAST_RATING_CHECK_MS";
     // Seconds between the claims of the sticky service, missing when the server wants none
     public static final String SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY = "CONFIG_POLL_INTERVAL_SECONDS";
     // push, poll or none. Empty when the server sent none, missing before the first reply.
@@ -105,4 +109,7 @@ public class AppConstants {
     public static final String SHARED_PREFS_STICKY_BY_APP_KEY = "STICKY_BY_APP";
     // When this build first read the old dedupe store
     public static final String SHARED_PREFS_OLD_DEDUPE_READ_SINCE_MS_KEY = "OLD_DEDUPE_READ_SINCE_MS";
+    // The devices this install added as new. Kept after a disconnect, so picking one again does not offer to remove the old app
+    public static final String SHARED_PREFS_ADDED_DEVICE_IDS_KEY = "ADDED_DEVICE_IDS";
+    public static final String SHARED_PREFS_EARLIER_DEVICE_IDS_KEY = "EARLIER_DEVICE_IDS";
 }

@@ -53,9 +53,17 @@ object SmsPermissionHelp {
         if (!start(context, details)) start(context, Intent(Settings.ACTION_SETTINGS))
     }
 
+    /** Opens the battery setting and says what to tap there. */
     fun openBatterySettings(context: Context) {
-        // Some phones have no such screen
-        if (!start(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) openAppSettings(context)
+        val manufacturer = Build.MANUFACTURER ?: ""
+        val opened = BatterySettings.screensToTry(manufacturer, Build.VERSION.SDK_INT).firstOrNull { screen ->
+            val target = BatterySettings.target(screen, context.packageName)
+            start(context, Intent(target.action, target.uri?.let { Uri.parse(it) }))
+        }
+        if (opened == null) start(context, Intent(Settings.ACTION_SETTINGS))
+        else Toast.makeText(
+            context.applicationContext, BatterySettings.hint(opened, manufacturer, Build.VERSION.SDK_INT), Toast.LENGTH_LONG
+        ).show()
     }
 
     /** The battery screen of the phone maker, where the steps of [DeviceHealthRows.oemTips] start. */

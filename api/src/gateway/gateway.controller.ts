@@ -52,6 +52,7 @@ import {
   ClaimMessagesInputDTO,
   HeartbeatInputDTO,
   HeartbeatResponseDTO,
+  RatingRequestResponseDTO,
   OfflineAlertsInputDTO,
   OfflineAlertsResponseDTO,
 } from './gateway.dto'
@@ -69,6 +70,7 @@ import {
   DeviceRouteThrottleGuard,
   deviceRouteIpLimit,
 } from './guards/device-route-throttle.guard'
+import { RatingRequestService } from './rating-request'
 import { parseMessageQuery } from './message-query'
 import { parseLinkHeaders } from '../device-links/device-link-input'
 import { DEVICE_LINK_KEY_SOURCE } from '../auth/schemas/api-key.schema'
@@ -184,6 +186,7 @@ export class GatewayController {
   constructor(
     private readonly gatewayService: GatewayService,
     private readonly templates: MessageTemplatesService,
+    private readonly ratingRequestService: RatingRequestService,
   ) {}
 
   @UseGuards(AuthGuard)
@@ -292,7 +295,7 @@ export class GatewayController {
   @ApiOperation({
     summary: 'Update a device',
     description:
-      'Changes device settings such as the name, whether it is enabled, or the phone number labels per SIM slot. Only writable device fields are applied.',
+      'Changes device settings such as the name, whether it is enabled, or the phone number labels per SIM. Only writable device fields are applied.',
   })
   @ApiParam(DEVICE_ID_PARAM)
   @ApiResponse({
@@ -303,7 +306,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'simNumbers is invalid: a slotIndex outside 0 to 7, the same slot twice, or a phone number that is not an optional + followed by 3 to 15 digits.',
+      'simNumbers is invalid: a sim outside 1 to 8, a slotIndex outside 0 to 7, sim and slotIndex that name different SIMs, the same SIM twice, or a phone number that is not an optional + followed by 3 to 15 digits.',
   })
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
@@ -367,6 +370,31 @@ export class GatewayController {
   }
 
   @ApiOperation({
+    summary: 'Ask if the app may request a rating',
+    description:
+      'Called by the textbee app from Google Play when it is opened. The reply says whether to open the Google Play rating card now. A yes is recorded, and the same user is not asked again for some time.',
+  })
+  @ApiParam(DEVICE_ID_PARAM)
+  @ApiResponse({ status: 200, description: 'The answer.', type: RatingRequestResponseDTO })
+  @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
+  @UseGuards(AuthGuard, CanModifyDevice)
+  @Post('/devices/:id/rating-request')
+  @HttpCode(HttpStatus.OK)
+  async ratingRequest(
+    @Param('id') deviceId: string,
+    @Request() req,
+  ): Promise<RatingRequestResponseDTO> {
+    const ask = await this.ratingRequestService.mayAsk(
+      deviceId,
+      parseLinkHeaders(req?.headers),
+      !!signInKeyOf(req),
+    )
+    return { data: { ask } }
+  }
+
+  @ApiOperation({
     summary: 'Disconnect a device',
     description:
       'Called by the textbee app when the user disconnects the device. The device is turned off, loses its push address, and its waiting messages fail. A call from an app install that no longer owns the device changes nothing on the device. A sign-in key is revoked.',
@@ -411,17 +439,21 @@ export class GatewayController {
   }
 
   @ApiOperation({
-    summary: 'Turn offline alerts for a device on or off',
+    summary: 'Change the offline alerts of a device',
     description:
-      'textbee tells you when this device stops reporting, by email, on the dashboard and through webhooks that subscribe to DEVICE_OFFLINE. Alerts are on for every device until you turn them off here. Turning them off also closes the alert that is open now.',
+      'textbee tells you when this device stops reporting, by email, on the dashboard and through webhooks that subscribe to DEVICE_OFFLINE. Alerts are on for every device until you turn them off here. Turning them off also closes the alert that is open now. Set afterMinutes to get the alert sooner or later than the default.',
   })
   @ApiParam(DEVICE_ID_PARAM)
   @ApiResponse({
     status: 200,
-    description: 'The switch is stored.',
+    description: 'The change is stored.',
     type: OfflineAlertsResponseDTO,
   })
-  @ApiResponse({ status: 400, description: 'enabled is not true or false.' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'enabled is not true or false, afterMinutes is not a whole number from 60 to 2880 or null, or the body has neither.',
+  })
   @ApiResponse(INVALID_DEVICE_ID_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(DEVICE_NOT_FOUND_RESPONSE)
@@ -433,7 +465,7 @@ export class GatewayController {
   ) {
     const data = await this.gatewayService.setOfflineAlerts(
       deviceId,
-      input?.enabled,
+      input ?? {},
     )
     return { data }
   }
@@ -475,7 +507,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({"message":"Send either message or templateId, not both"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes, strictVariables is sent with templateId and is not true or false, or strictVariables is true and a variable without a default has no value ({"message":"strictVariables is on and these template variables have no value: name"}).',
+      'No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, sim, simSlotIndex or simSubscriptionId is invalid, sim and simSlotIndex name different SIMs or the textbee app on the device cannot send from that SIM, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({"message":"Send either message or templateId, not both"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes, strictVariables is sent with templateId and is not true or false, or strictVariables is true and a variable without a default has no value ({"message":"strictVariables is on and these template variables have no value: name"}).',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)
@@ -530,7 +562,7 @@ export class GatewayController {
   @ApiResponse({
     status: 400,
     description:
-      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
+      'No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a sim, simSlotIndex or simSubscriptionId is invalid, sim and simSlotIndex name different SIMs or the textbee app on the device cannot send from that SIM, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiResponse(ACCOUNT_BLOCKED_RESPONSE)

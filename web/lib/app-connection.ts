@@ -206,12 +206,15 @@ export function needsWarning(view: Pick<AppConnectionView, 'kind' | 'nameConfirm
   return view.kind === 'web' && !view.nameConfirmed
 }
 
+const UNCONFIRMED_MARK = / \(unconfirmed\)$/
+
 /** The name of an app connection key on the API keys page. */
 export function connectedAppName(key: Pick<ApiKey, 'app' | 'name'>): string {
   const app = key.app
   // The key name carries "(unconfirmed)" for a name textbee cannot vouch for
   const name = app?.confirmed ? app.name : key.name?.trim() || app?.name || 'Connected app'
-  return capitalizeGeneric(name)
+  // A local address never confirms a name, so the mark would be on every such app
+  return capitalizeGeneric(app?.kind === 'local' ? name.replace(UNCONFIRMED_MARK, '') : name)
 }
 
 /** The app of a connection key inside a sentence: quoted when textbee cannot vouch for it. */

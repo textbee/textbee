@@ -53,6 +53,8 @@ class DeviceConfigReadTest {
           "deviceLogMaxEntries": 5000,
           "analyticsEnabled": false,
           "refuseSendWithRejectedKey": false,
+          "batteryPromptEnabled": false,
+          "ratingRequestEnabled": true,
           "pollIntervalSeconds": 120,
           "deliveryMode": "poll",
           "tuning": {
@@ -78,6 +80,8 @@ class DeviceConfigReadTest {
         directUploadRetryDelaySeconds = 60,
         sendingMarkerYoungMinutes = 10,
         refuseSendWithRejectedKey = false,
+        batteryPromptEnabled = false,
+        ratingRequestEnabled = true,
         pollIntervalSeconds = 120,
         deliveryMode = "poll",
     )
@@ -106,6 +110,10 @@ class DeviceConfigReadTest {
         Key("analyticsEnabled", Kind.BOOLEAN) { it.copy(analyticsEnabled = true) },
         // Missing means refuse
         Key("refuseSendWithRejectedKey", Kind.BOOLEAN) { it.copy(refuseSendWithRejectedKey = true) },
+        // Missing means on
+        Key("batteryPromptEnabled", Kind.BOOLEAN) { it.copy(batteryPromptEnabled = true) },
+        // Missing means off
+        Key("ratingRequestEnabled", Kind.BOOLEAN) { it.copy(ratingRequestEnabled = false) },
         Key("tuning.claimMinGapSeconds", Kind.INTEGER) { it.copy(claimMinGapSeconds = 30) },
         Key("tuning.directUploadRetryDelaySeconds", Kind.INTEGER) { it.copy(directUploadRetryDelaySeconds = 30) },
         Key("tuning.sendingMarkerYoungMinutes", Kind.INTEGER) { it.copy(sendingMarkerYoungMinutes = 5) },

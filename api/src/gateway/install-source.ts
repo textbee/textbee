@@ -51,6 +51,18 @@ export function updatedByStore(
   )
 }
 
+// What the owner of a device sees: the app it runs and where it came from.
+// The original app was never on Google Play, so there that claim proves nothing.
+export function installFacts(device: {
+  appPackage?: string | null
+  installSource?: InstallSource | null
+}): { appPackage: string; installSource: InstallSource } {
+  const appPackage = device.appPackage || ORIGINAL_APP_PACKAGE
+  const source = device.installSource ?? 'unknown'
+  const falseClaim = source === 'play_store' && appPackage === ORIGINAL_APP_PACKAGE
+  return { appPackage, installSource: falseClaim ? 'unknown' : source }
+}
+
 // undefined means the build does not report an installer; any other unlisted name is an APK install
 export function installSourceFor(installerPackage: string | undefined): InstallSource {
   if (installerPackage === undefined) return 'unknown'

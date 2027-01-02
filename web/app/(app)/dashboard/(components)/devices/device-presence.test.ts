@@ -92,8 +92,17 @@ describe('presenceHint', () => {
 
   it('says how long an offline device has been quiet and what to do', () => {
     expect(presenceHint(hintDevice({ lastHeartbeat: ago(300) }), now)).toBe(
-      'Not seen for 5 hours. The app sends a status update every 30 minutes. Open the textbee app on the phone and turn off battery optimization for textbee.'
+      'Not seen for 5 hours. The app sends a status update every 30 minutes. Open the textbee app on the phone and set its battery usage to Unrestricted.'
     )
+    expect(
+      presenceHint(
+        hintDevice({
+          lastHeartbeat: ago(300),
+          powerInfo: { isIgnoringBatteryOptimizations: true },
+        }),
+        now
+      )
+    ).toMatch(/Open the textbee app on the phone and check its internet connection\.$/)
   })
 
   it('explains a disabled device and keeps its last seen time', () => {

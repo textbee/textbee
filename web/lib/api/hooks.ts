@@ -217,10 +217,19 @@ export function useSetDefaultDevice() {
 export function useSetOfflineAlerts() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      httpBrowserClient.patch(ApiEndpoints.gateway.setOfflineAlerts(id), {
-        enabled,
-      }),
+    // A null afterMinutes goes back to the default
+    mutationFn: ({
+      id,
+      ...change
+    }: {
+      id: string
+      enabled?: boolean
+      afterMinutes?: number | null
+    }) =>
+      httpBrowserClient.patch(
+        ApiEndpoints.gateway.setOfflineAlerts(id),
+        change
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices })
       // Turning alerts off removes the offline notice of the device

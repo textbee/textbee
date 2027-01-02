@@ -15,11 +15,22 @@ export class CreateBulkJobInputDTO {
   @ApiProperty({
     type: 'integer',
     required: false,
+    minimum: 1,
+    maximum: 8,
+    description:
+      'SIM to send from: 1 is SIM 1, 2 is SIM 2. Same rules as sim on POST /gateway/send-sms. Omit it to use the preferred SIM set in the textbee app.',
+    example: 1,
+  })
+  sim?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    deprecated: true,
     minimum: 0,
     maximum: 7,
     description:
-      'SIM slot to send from, starting at 0: 0 is SIM 1, 1 is SIM 2. Same rules as simSlotIndex on POST /gateway/send-sms. Omit it to use the preferred SIM set in the textbee app.',
-    example: 0,
+      'Older way to choose the SIM, still supported: use sim instead. The same SIM counted from 0. Same rules as simSlotIndex on POST /gateway/send-sms.',
   })
   simSlotIndex?: number
 
@@ -28,7 +39,7 @@ export class CreateBulkJobInputDTO {
     required: false,
     deprecated: true,
     description:
-      'Older way to choose the SIM: use simSlotIndex instead. Same rules as simSubscriptionId on POST /gateway/send-sms. Ignored when simSlotIndex is sent.',
+      'Older way to choose the SIM: use sim instead. Same rules as simSubscriptionId on POST /gateway/send-sms. Ignored when sim or simSlotIndex is sent.',
   })
   simSubscriptionId?: number
 

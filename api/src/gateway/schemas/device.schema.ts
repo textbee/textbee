@@ -4,6 +4,7 @@ import { User } from '../../users/schemas/user.schema'
 import type { AppVersionHistoryEntry } from '../app-version-history'
 import { deliveryMode } from '../delivery-mode'
 import { INSTALL_SOURCES, InstallSource } from '../install-source'
+import { addSimToDevice } from '../sim'
 
 export type DeviceDocument = Device & Document
 
@@ -315,6 +316,11 @@ export class Device {
   @Prop({ type: Boolean })
   offlineAlertsEnabled?: boolean
 
+  // Owner's minutes without a heartbeat before an alert; absent means the
+  // server setting
+  @Prop({ type: Number })
+  offlineAlertAfterMinutes?: number
+
   // The open offline episode: set by the offline check, cleared by the next
   // heartbeat. channels lists the channels that were sent; none when the
   // episode was not announced (repeat window, plan, switch off).
@@ -464,6 +470,10 @@ export class Device {
   @Prop({ type: [String], default: undefined, select: false })
   closedNoticeIds?: string[]
 
+  // Last time the app was told to ask for a rating on Google Play
+  @Prop({ type: Date, select: false })
+  ratingAskedAt?: Date
+
   // Server hash of the phone's own id, used to recognise the phone after a reinstall
   @Prop({ type: String, select: false })
   phoneId?: string
@@ -551,6 +561,7 @@ export const DEVICE_HIDDEN_FIELDS = [
   'appVersionLastSeenAt',
   'appVersionFlapCount',
   'closedNoticeIds',
+  'ratingAskedAt',
   'phoneId',
   'phoneSigner',
   'phoneIdSource',
@@ -595,6 +606,7 @@ DeviceSchema.set('toJSON', {
       ret.deliveryMode = deliveryMode(ret)
     }
     for (const field of DEVICE_HIDDEN_FIELDS) delete ret[field]
+    addSimToDevice(ret)
     return ret
   },
 })
@@ -604,4 +616,10 @@ DeviceSchema.index({ user: 1 })
 // Serves the offline check: devices without an open episode whose last
 // heartbeat is in the watch range. Build on Atlas before deploying.
 DeviceSchema.index({ 'offlineAlert.since': 1, lastHeartbeat: 1 })
+// The same for the few devices with their own alert time, read on their own.
+// Build on Atlas before deploying.
+DeviceSchema.index(
+  { 'offlineAlert.since': 1, lastHeartbeat: 1, offlineAlertAfterMinutes: 1 },
+  { partialFilterExpression: { offlineAlertAfterMinutes: { $exists: true } } },
+)
 DeviceSchema.index({ 'offlineAlert.retryAt': 1 }, { sparse: true })

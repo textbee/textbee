@@ -873,6 +873,26 @@ describe('WebhookService', () => {
       })
     })
 
+    it('adds sim to the message of a delivery and leaves device events alone', async () => {
+      const { service, webhookNotificationModel } = setup()
+      webhookNotificationModel.aggregate.mockResolvedValue([
+        { _id: 'n1', smsData: { simSlotIndex: 0, simUsed: { slotIndex: 1 } } },
+        { _id: 'n2', event: 'DEVICE_OFFLINE' },
+      ])
+
+      const { data } = await service.findWebhookNotificationsForUser({
+        user: { _id: 'user_1' },
+      })
+
+      expect(data).toEqual([
+        {
+          _id: 'n1',
+          smsData: { sim: 1, simSlotIndex: 0, simUsed: { sim: 2, slotIndex: 1 } },
+        },
+        { _id: 'n2', event: 'DEVICE_OFFLINE' },
+      ])
+    })
+
     it('joins only the name, brand and model of the device', async () => {
       const { service, webhookNotificationModel } = setup()
 
@@ -1551,7 +1571,7 @@ describe('WebhookService message payload', () => {
       'MESSAGE_SENT',
     )
 
-    expect(payload.simUsed).toEqual({ subscriptionId: 19, slotIndex: 1 })
+    expect(payload.simUsed).toEqual({ sim: 2, subscriptionId: 19, slotIndex: 1 })
   })
 
   it('passes every stored SIM detail through', async () => {
@@ -1569,7 +1589,7 @@ describe('WebhookService message payload', () => {
       'MESSAGE_SENT',
     )
 
-    expect(payload.simUsed).toEqual(simUsed)
+    expect(payload.simUsed).toEqual({ sim: 2, ...simUsed })
   })
 
   it('adds it to received messages too', async () => {
@@ -1578,7 +1598,7 @@ describe('WebhookService message payload', () => {
       'MESSAGE_RECEIVED',
     )
 
-    expect(payload.simUsed).toEqual({ slotIndex: 0 })
+    expect(payload.simUsed).toEqual({ sim: 1, slotIndex: 0 })
   })
 
   it.each([

@@ -26,6 +26,7 @@ import { DeviceAlertsModule } from '../device-alerts/device-alerts.module'
 import { BillingModule } from '../billing/billing.module'
 import { BullModule } from '@nestjs/bull'
 import { ConfigModule, ConfigService } from '@nestjs/config'
+import { RatingRequestService } from './rating-request'
 import { SmsQueueService } from './queue/sms-queue.service'
 import { SmsQueueProcessor } from './queue/sms-queue.processor'
 import { SmsStatusUpdateTask } from './tasks/sms-status-update.task'
@@ -154,6 +155,7 @@ import { MessageTemplatesService } from './templates/message-templates.service'
     BulkJobsTask,
     BulkWaveControl,
     MessageTemplatesService,
+    RatingRequestService,
   ],
   exports: [
     MongooseModule,

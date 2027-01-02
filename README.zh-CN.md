@@ -26,6 +26,10 @@
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=app.textbee"><img src=".github/assets/google-play/zh-CN.png" alt="去商店下载 Google Play" height="50"></a>
+</p>
+
+<p align="center">
   <a href="README.md">English</a> · <b>简体中文</b> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pl.md">Polski</a>
 </p>
 <p align="center"><sub>本文是英文 README 的翻译。如两者内容不一致，以英文 README 为准。</sub></p>
@@ -46,7 +50,7 @@
 
 textbee 是一个免费、开源的**短信网关**，它使用 Android 手机和手机里的 SIM 卡收发短信。你的代码调用 REST API，API 把每条消息推送到手机，手机再通过运营商网络发出短信。收到的短信可以通过 API、Web 仪表盘或 Webhook 获取。
 
-它是即插即用的 **Twilio 替代方案**，适用于验证码、告警、提醒和双向短信，成本只是你的运营商套餐费用。已有超过 40,000 名开发者和企业在使用。完整的技术栈都在这个仓库里：NestJS API、Next.js 仪表盘和 Kotlin Android 应用。textbee 由小型软件工作室 [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme) 开发和维护。
+它是即插即用的 **Twilio 替代方案**，适用于验证码、告警、提醒和双向短信，成本只是你的运营商套餐费用。已有超过 50,000 名开发者和企业在使用。完整的技术栈都在这个仓库里：NestJS API、Next.js 仪表盘和 Kotlin Android 应用。textbee 由小型软件工作室 [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme) 开发和维护。
 
 ## 目录
 
@@ -111,16 +115,16 @@ textbee 是一个免费、开源的**短信网关**，它使用 Android 手机�
 
 ## 快速开始
 
-你需要一台 Android 手机（Android 7.0 或更高版本）和一张 SIM 卡。从应用 2.12.0 版本起，没有 Google 服务的手机也可以使用。应用是 APK 安装包，从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 下载。
+你需要一台 Android 手机（Android 7.0 或更高版本）和一张 SIM 卡。从应用 2.12.0 版本起，没有 Google 服务的手机也可以使用。应用已上架 [Google Play](https://play.google.com/store/apps/details?id=app.textbee)。没有 Google Play 的手机请使用 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 上的 APK 安装包。
 
 1. 在 [textbee.dev](https://textbee.dev?ref=gh-readme) 注册账号。
-2. 从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 安装 Android 应用。
+2. 从 [Google Play](https://play.google.com/store/apps/details?id=app.textbee) 安装 Android 应用，或从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 下载 APK 安装。
 3. 打开应用。在 **Connect this phone** 页面点击 **Sign in with textbee**。应用会显示一个简短的代码。
 4. 批准这个代码。在手机上点击 **Continue on this phone** 并登录。在电脑上，打开[仪表盘](https://textbee.dev/dashboard?ref=gh-readme)，点击 **Add device**，在 **Enter code** 标签页输入代码，然后点击 **Connect device**。
 5. 应用请求短信权限时，授予权限。
 6. 在仪表盘发送第一条消息。要从代码发送，在仪表盘点击 **Generate API Key**，然后按下面的示例使用这个密钥。
 
-如果应用是 2.10.0 或更早的版本，或者你在应用中点击了 **Use an API key instead**，请用 API 密钥连接：在仪表盘点击 **Add device**，打开 **QR code or API key** 标签页，然后用应用扫描二维码。这一步会创建 API 密钥并注册设备。
+如果应用是 2.10.0 或更早的版本，或者你在应用中点击了 **Use an API key instead**，请用 API 密钥连接：在仪表盘点击 **Add device**，打开 **QR code or API key** 标签页，然后用应用扫描二维码。这一步会创建 API 密钥并注册设备。Google Play 版应用没有扫码功能，请在应用中粘贴密钥。
 
 配置到此完成。[入门指南](https://textbee.dev/docs/getting-started?ref=gh-readme)用截图讲解了每一步。
 
@@ -128,7 +132,7 @@ textbee 是一个免费、开源的**短信网关**，它使用 Android 手机�
 
 ## 发送短信
 
-只需一个请求。消息通过你的默认设备发出，或通过心跳时间最近的已启用设备发出。传入 `deviceId` 可选择手机，传入 `simSubscriptionId` 可选择 SIM 卡，传入 `scheduledAt` 可稍后发送。
+只需一个请求。消息通过你的默认设备发出，或通过心跳时间最近的已启用设备发出。传入 `deviceId` 可选择手机，传入 `sim` 可选择 SIM 卡，传入 `scheduledAt` 可稍后发送。
 
 ```bash
 curl -X POST "https://api.textbee.dev/api/v1/gateway/send-sms" \
@@ -652,14 +656,18 @@ Web 仪表盘是一个 Next.js 应用，它和你的代码调用的是同一套 
 <details>
 <summary><b>可以使用多台手机或多张 SIM 卡吗？</b></summary>
 
-可以。在套餐允许的范围内注册任意数量的设备，并传入 `deviceId` 选择手机。在双卡手机上，传入 `simSubscriptionId` 选择 SIM 卡。详见[选择 SIM 卡](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme)。
+可以。在套餐允许的范围内注册任意数量的设备，并传入 `deviceId` 选择手机。在双卡手机上，传入 `sim` 选择 SIM 卡。详见[选择 SIM 卡](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme)。
 
 </details>
 
 <details>
 <summary><b>如何安装 Android 应用？</b></summary>
 
-从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 下载 APK，然后在手机上打开它。下载页面列出了每个安装步骤。如果 Android 把短信权限显示为灰色，请查看[短信权限指南](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme)。
+从 [Google Play](https://play.google.com/store/apps/details?id=app.textbee) 安装，之后应用会自动更新。
+
+如果手机没有 Google Play，请从 [textbee.dev/download](https://textbee.dev/download?ref=gh-readme) 下载 APK，然后在手机上打开它。下载页面列出了每个安装步骤。如果 Android 把短信权限显示为灰色，请查看[短信权限指南](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme)。
+
+这是两个独立的应用，不能互相覆盖安装。如果你在用 APK 版，它会继续正常工作。想换成 Google Play 版并保留原来的设备，请查看[切换步骤](https://textbee.dev/docs/getting-started/reconnecting-an-old-device?ref=gh-readme#switch-from-the-apk-to-google-play)。
 
 </details>
 
@@ -723,3 +731,5 @@ textbee 由 [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=gi
 ## 许可证
 
 textbee 基于 [GNU Affero General Public License v3.0](LICENSE) 开源。
+
+Google Play 和 Google Play 徽标是 Google LLC 的商标。

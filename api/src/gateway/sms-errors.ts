@@ -9,6 +9,7 @@ import {
   SEND_INTERRUPTED_MESSAGE,
   SEND_TIMEOUT_MESSAGE,
 } from './error-history'
+import { simFieldsOfSms } from './sim'
 import { currentFailureSource } from './status-report-decision'
 
 // One catalog for every failure code a message can carry. Stored data keeps
@@ -970,5 +971,5 @@ export function presentSms<T = any>(sms: T): T {
   if (!sms) return sms
   const plain =
     typeof (sms as any).toObject === 'function' ? (sms as any).toObject() : sms
-  return { ...plain, ...smsErrorFields(plain) }
+  return { ...plain, ...simFieldsOfSms(plain), ...smsErrorFields(plain) }
 }

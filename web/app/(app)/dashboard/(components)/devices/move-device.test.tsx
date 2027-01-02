@@ -75,11 +75,11 @@ describe('move to the new app', () => {
     expect(canMove(device({}), true)).toBe(false)
   })
 
-  it('shows which app each device runs', () => {
+  it('offers the move on the old app only; the app icon of the row says which app runs', () => {
     devices = [device({ appKind: 'new' }), device({ _id: 'device_2', name: 'Office', appKind: 'old' })]
     render(<DeviceList />)
-    expect(screen.getByText('New app')).toBeInTheDocument()
-    expect(screen.getByText('Old app')).toBeInTheDocument()
+    expect(screen.getAllByText('This device runs the old app.')).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Move to the new app' })).toHaveLength(1)
   })
 
   it('shows nothing new without the server facts', () => {

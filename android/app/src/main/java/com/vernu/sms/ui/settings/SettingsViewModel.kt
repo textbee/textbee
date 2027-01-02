@@ -1,8 +1,11 @@
 package com.vernu.sms.ui.settings
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SubscriptionManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vernu.sms.ApiManagerKt
@@ -14,6 +17,7 @@ import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.PreferredSim
 import com.vernu.sms.helpers.PushState
+import com.vernu.sms.helpers.SMSFilterHelper
 import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.helpers.SimReport
 import com.vernu.sms.services.KeepAlive
@@ -40,6 +44,9 @@ data class SettingsState(
     val smsSendDelaySeconds: Int = AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS,
     val preferredSimSlot: Int = PreferredSim.NONE,
     val availableSims: List<SimOption> = emptyList(),
+    val filterConfig: SMSFilterHelper.FilterConfig = SMSFilterHelper.FilterConfig(),
+    // Zero-based SIM slots in the device. Null when they cannot be read.
+    val presentSimSlots: List<Int>? = null,
     val appVersionName: String = BuildConfig.VERSION_NAME,
     val appVersionCode: Int = BuildConfig.VERSION_CODE,
     val isSavingDeviceName: Boolean = false,
@@ -87,6 +94,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         )
         val preferredSlot = PreferredSim.slot(context)
 
+        var simsRead = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
         val sims = try {
             TextbeeUtils.getAvailableSimSlots(context).mapNotNull { info ->
                 val slot = SimReport.usableSlotIndex(info.simSlotIndex) ?: return@mapNotNull null
@@ -96,6 +106,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctBy { it.slot }
                 .sortedBy { it.slot }
         } catch (e: Exception) {
+            simsRead = false
             emptyList()
         }
 
@@ -111,6 +122,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 smsSendDelaySeconds = smsDelay,
                 preferredSimSlot = preferredSlot,
                 availableSims = sims,
+                filterConfig = SMSFilterHelper.loadFilterConfig(context),
+                presentSimSlots = if (simsRead) sims.map { sim -> sim.slot } else null,
                 healthIssueCount = DeviceHealthViewModel.issueCount(context),
                 isApiKeyRejected = ApiKeyStatus.rejectedAt(context) > 0L
             )
