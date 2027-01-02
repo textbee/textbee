@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common'
 import { Response } from 'express'
 import { BillingService, PolarSubscriptionSync, toDate } from './billing.service'
+import { polarUserId } from './polar-subscription-sync'
 import { AuthGuard } from '../auth/guards/auth.guard'
 import {
   ApiTags,
@@ -37,6 +38,11 @@ import { BillingUsageService } from './billing-usage.service'
 const UNAUTHORIZED_RESPONSE = {
   status: 401,
   description: 'Missing, invalid, or revoked API key.',
+} as const
+
+const FORBIDDEN_RESPONSE = {
+  status: 403,
+  description: 'The account cannot make purchases.',
 } as const
 
 @ApiTags('billing')
@@ -133,6 +139,7 @@ export class BillingController {
     status: 400,
     description: 'Unknown plan, or the plan cannot be subscribed to.',
   })
+  @ApiResponse(FORBIDDEN_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Post('checkout')
   @UseGuards(AuthGuard)
@@ -163,6 +170,7 @@ export class BillingController {
     status: 400,
     description: 'Unknown plan, or there is no subscription to change.',
   })
+  @ApiResponse(FORBIDDEN_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Post('change-plan')
   @UseGuards(AuthGuard)
@@ -246,8 +254,7 @@ export class BillingController {
     // applied the same way; switchPlan decides whether it is still current.
     const sync = (extra: Partial<PolarSubscriptionSync> = {}) =>
       this.billingService.switchPlan({
-        userId: (event?.metadata?.userId ||
-          event?.customer?.external_id) as string,
+        userId: polarUserId(event) as string,
         newPlanPolarProductId: event?.product?.id ?? event?.product_id,
         currentPeriodStart: toDate(event?.current_period_start),
         currentPeriodEnd: toDate(event?.current_period_end),

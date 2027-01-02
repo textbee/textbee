@@ -48,6 +48,10 @@ export type SyncDecision =
    */
   | { action: 'activate'; keepPlan?: unknown }
 
+/** Our user id on a Polar object. Older customers have no external id. */
+export const polarUserId = (data: any): string | undefined =>
+  data?.metadata?.userId || data?.customer?.external_id || undefined
+
 const time = (value?: Date | null): number | undefined => {
   if (!value) return undefined
   const t = new Date(value).getTime()

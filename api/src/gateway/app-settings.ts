@@ -46,6 +46,14 @@ export const APP_SETTINGS = {
   // Seconds between two claims of a device in poll mode; sent to no other device
   pollIntervalSeconds: { type: 'integer', env: 'POLL_INTERVAL_SECONDS', default: 60, min: 30, max: 900, target: 'phone', deviceOverride: true },
   partReportsEnabled: { type: 'boolean', env: 'PART_REPORTS_ENABLED', default: true, target: 'phone', deviceOverride: true },
+  // The battery notice below, and the battery banner and setup step of builds that have their own
+  batteryPromptEnabled: { type: 'boolean', env: 'BATTERY_PROMPT_ENABLED', default: true, target: 'phone', deviceOverride: true },
+  // The app may ask for a rating on Google Play. Off by default, so a self-hosted server never asks.
+  ratingRequestEnabled: { type: 'boolean', env: 'RATING_REQUEST_ENABLED', default: false, target: 'phone', deviceOverride: true },
+  // When it asks: see rating-request.ts
+  ratingMinConnectedDays: { type: 'integer', env: 'RATING_MIN_CONNECTED_DAYS', default: 7, min: 0, max: 3650, target: 'server', deviceOverride: true },
+  ratingMinDelivered: { type: 'integer', env: 'RATING_MIN_DELIVERED', default: 20, min: 0, max: 1000, target: 'server', deviceOverride: true },
+  ratingRepeatDays: { type: 'integer', env: 'RATING_REPEAT_DAYS', default: 90, min: 0, max: 3650, target: 'server', deviceOverride: true },
   latestVersionCode: { type: 'integer', env: 'LATEST_APP_VERSION_CODE', default: 18, min: 1, max: INT32_MAX, target: 'phone', deviceOverride: true },
   latestVersionName: { type: 'string', env: 'LATEST_APP_VERSION_NAME', default: '2.8.0', maxLength: 32, target: 'phone', deviceOverride: true },
   periodicJobMinutes: { type: 'integer', env: 'PERIODIC_JOB_MINUTES', default: 30, min: 15, max: 240, target: 'phone', deviceOverride: true },
@@ -110,7 +118,7 @@ const APP_LINKS = [
   'textbee://battery-settings',
 ]
 const MAX_AGE_HOURS_MAX = 8760
-// Most admin notices at one level. The server adds at most one of its own, under the app's read limit of 10
+// Most admin notices at one level. The server adds at most two of its own, under the app's read limit of 10
 export const NOTICE_LIST_MAX = 5
 
 // The trimmed text when it has 1 to maxLength safe characters, else undefined

@@ -17,6 +17,7 @@ import com.vernu.sms.helpers.Diagnostics
 import com.vernu.sms.helpers.HeartbeatManager
 import com.vernu.sms.helpers.InstallId
 import com.vernu.sms.helpers.InstallSource
+import com.vernu.sms.helpers.OldApp
 import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.PushToken
 import com.vernu.sms.helpers.RegistrationChecks
@@ -46,6 +47,10 @@ data class OnboardingState(
     val registeredDeviceName: String? = null,
     // The sign-in suggested receiving SMS and the user has not answered yet, so the done screen asks
     val suggestReceiveSms: Boolean = false,
+    // What the sign-in says about the old app, shown on the done screen
+    val oldAppStep: OldApp.Step = OldApp.Step.NONE,
+    // The battery step asked, so the last screen does not ask again
+    val batteryStepShown: Boolean = false,
     // Only the key changes; the device and its settings stay
     val isAddingApiKey: Boolean = false
 )
@@ -65,7 +70,11 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
             isReturningUser = saved[KEY_RETURNING] ?: false,
             useExistingDeviceId = saved[KEY_USE_EXISTING] ?: false,
             isAddingApiKey = saved[KEY_ADDING_API_KEY] ?: false,
-            suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false
+            suggestReceiveSms = saved[KEY_SUGGEST_RECEIVE_SMS] ?: false,
+            registeredDeviceId = saved[KEY_REGISTERED_ID],
+            registeredDeviceName = saved[KEY_REGISTERED_NAME],
+            oldAppStep = OldApp.stepNamed(saved[KEY_OLD_APP_STEP]),
+            batteryStepShown = saved[KEY_BATTERY_STEP_SHOWN] ?: false
         )
     )
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
@@ -78,6 +87,11 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 saved[KEY_USE_EXISTING] = it.useExistingDeviceId
                 saved[KEY_ADDING_API_KEY] = it.isAddingApiKey
                 saved[KEY_SUGGEST_RECEIVE_SMS] = it.suggestReceiveSms
+                // With the step, since its text names the device
+                saved[KEY_REGISTERED_ID] = it.registeredDeviceId
+                saved[KEY_REGISTERED_NAME] = it.registeredDeviceName
+                saved[KEY_OLD_APP_STEP] = it.oldAppStep.name
+                saved[KEY_BATTERY_STEP_SHOWN] = it.batteryStepShown
             }
         }
     }
@@ -88,6 +102,10 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
         private const val KEY_USE_EXISTING = "use_existing_device_id"
         private const val KEY_ADDING_API_KEY = "adding_api_key"
         private const val KEY_SUGGEST_RECEIVE_SMS = "suggest_receive_sms"
+        private const val KEY_REGISTERED_ID = "registered_device_id"
+        private const val KEY_REGISTERED_NAME = "registered_device_name"
+        private const val KEY_OLD_APP_STEP = "old_app_step"
+        private const val KEY_BATTERY_STEP_SHOWN = "battery_step_shown"
     }
 
     private val pushToken = SetupPushToken(viewModelScope)
@@ -137,6 +155,14 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
     // Set when the sign-in suggests it, cleared once the user answers the question
     fun setSuggestReceiveSms(suggest: Boolean) {
         _state.update { it.copy(suggestReceiveSms = suggest) }
+    }
+
+    fun setOldAppStep(step: OldApp.Step) {
+        _state.update { it.copy(oldAppStep = step) }
+    }
+
+    fun setBatteryStepShown() {
+        _state.update { it.copy(batteryStepShown = true) }
     }
 
     fun registerOrUpdateDevice(context: Context) {
@@ -221,6 +247,13 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                     val registeredId = data["_id"] as? String
                         ?: throw IllegalStateException("missing_id")
                     val name = data["name"] as? String ?: ""
+                    // A typed Device ID is a picked device too. Read before the stored ID changes.
+                    val oldAppStep = OldApp.stepAfterSignIn(
+                        reconnected = shouldUpdate, addedHere = OldApp.wasAdded(context, registeredId),
+                        hadBefore = OldApp.hadBefore(context, storedDeviceId, registeredId), registeredId
+                    )
+                    if (!shouldUpdate) OldApp.saveAdded(context, registeredId)
+                    if (storedDeviceId != registeredId) OldApp.saveEarlier(context, storedDeviceId)
 
                     SharedPreferenceHelper.setSharedPreferenceString(
                         context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, registeredId
@@ -252,7 +285,8 @@ class OnboardingViewModel(private val saved: SavedStateHandle) : ViewModel() {
                         it.copy(
                             isLoading = false,
                             registeredDeviceId = registeredId,
-                            registeredDeviceName = resolvedName
+                            registeredDeviceName = resolvedName,
+                            oldAppStep = oldAppStep
                         )
                     }
                     _registrationSuccess.send(Unit)

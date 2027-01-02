@@ -68,7 +68,7 @@ describe('simMismatch', () => {
 describe('simDetails', () => {
   it('lists the slot and the subscription ID', () => {
     expect(simDetails(msg({ simUsed: { subscriptionId: 19, slotIndex: 1 } }))).toEqual([
-      'Slot: SIM 2 (slotIndex 1)',
+      'SIM: 2 (slotIndex 1)',
       'Subscription ID: 19',
     ])
   })
@@ -120,7 +120,7 @@ describe('simDetails with carrier data', () => {
         })
       )
     ).toEqual([
-      'Slot: SIM 2 (slotIndex 1)',
+      'SIM: 2 (slotIndex 1)',
       'Subscription ID: 19',
       'Carrier: Smart',
       'Name on phone: Work',

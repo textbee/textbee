@@ -114,6 +114,14 @@ describe('BulkJobsService', () => {
       )
     })
 
+    it('stores the slot of sim', async () => {
+      const created = await createJob({ sim: '1' })
+
+      expect(jobRow(created.id).simSlotIndex).toBe(0)
+      expect(jobRow(created.id)).not.toHaveProperty('sim')
+      await expect(createJob({ sim: 0 })).rejects.toMatchObject({ status: 400 })
+    })
+
     it.each([
       [{ messageTemplate: '' }, 'messageTemplate is required'],
       [{ messageTemplate: { length: 1e9 } }, 'messageTemplate is required'],

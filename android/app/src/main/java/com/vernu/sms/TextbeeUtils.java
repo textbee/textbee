@@ -276,7 +276,7 @@ public class TextbeeUtils {
         }
     }
 
-    private static String simStateName(int state) {
+    public static String simStateName(int state) {
         switch (state) {
             case TelephonyManager.SIM_STATE_READY:
                 return "READY";

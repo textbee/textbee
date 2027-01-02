@@ -53,7 +53,7 @@ import { SmsQueueService, jobsKeptAfter } from './queue/sms-queue.service'
 import { PartiallySentError } from './partially-sent.error'
 import { escapeRegExp } from '../common/escape-regexp'
 import { normalizeOsFields } from './os-version'
-import { InstallSource, installSourceFor, updatedByStore } from './install-source'
+import { InstallSource, installFacts, installSourceFor, updatedByStore } from './install-source'
 import { assertValidRecipients } from './recipients'
 import { encodeCursor } from './cursor'
 import {
@@ -70,6 +70,7 @@ import {
   appVersionHistoryChange,
   cleanAppInstallReport,
 } from './app-version-history'
+import { SIM_ON_BULK_REQUEST_ERROR, parseSim } from './sim'
 import { SimPayload, resolveSimRequest } from './sim-request'
 import { assertMessageFits } from './message-size'
 import { mergeSimNumbers } from './sim-numbers'
@@ -208,6 +209,10 @@ import {
 import { makeDefaultDevice } from './default-device'
 import { DeviceAlertsService } from '../device-alerts/device-alerts.service'
 import {
+  isOwnOfflineAfter,
+  OWN_OFFLINE_AFTER_MINUTES,
+} from '../device-alerts/rules/watch-rules'
+import {
   REPLACED_INSTALL_PROJECTION,
   callerInstallId,
   dropsReceivedSms,
@@ -228,7 +233,7 @@ const STATUS_EVENTS: Record<string, WebhookEvent> = {
   failed: WebhookEvent.MESSAGE_FAILED,
 }
 
-// Filter that misses when either trail already holds this report's failure,
+// Filter that misses when the trail already holds this report's failure,
 // so a report retried while the first copy is in flight is stored once
 function notRecordedYet(entries: ErrorHistoryEntry[], report: StatusReport) {
   const entry = entries[entries.length - 1]
@@ -236,7 +241,6 @@ function notRecordedYet(entries: ErrorHistoryEntry[], report: StatusReport) {
   const match = { $elemMatch: { source: 'device', code: entry.code, at: entry.at } }
   return {
     issueHistory: { $not: match },
-    'metadata.errorHistory': { $not: match },
   }
 }
 
@@ -348,6 +352,7 @@ const APP_DEVICE_ROUTES = new Set([
   'PATCH /gateway/devices/:id/sms-status',
   'GET /gateway/devices/:id/messages/pending',
   'POST /gateway/devices/:id/messages/claim',
+  'POST /gateway/devices/:id/rating-request',
   'POST /gateway/devices/:id/disconnect',
 ])
 
@@ -654,7 +659,7 @@ export class GatewayService {
     // to compute deliveryMode
     const devices = await this.deviceModel.find(
       { user: user._id },
-      '-serial +apiKey',
+      '-serial +apiKey +appPackage +installSource',
     )
 
     const recordedKeyIds = devices
@@ -667,10 +672,17 @@ export class GatewayService {
         ])
       : [new Set<string>(), new Set<string>()]
 
+    // Lets the dashboard name the default alert time
+    const offlineAlertDefaultMinutes = devices.length
+      ? await this.deviceAlerts?.defaultOfflineAfterMinutes()
+      : undefined
+
     // toJSON keeps schema defaults and drops the key id. Only a device whose
     // key is a phone sign-in key carries apiKeySource.
     return devices.map((device) => ({
       ...device.toJSON(),
+      ...(offlineAlertDefaultMinutes && { offlineAlertDefaultMinutes }),
+      ...installFacts(device),
       apiKeyRevoked:
         device.apiKey != null && !activeKeyIds.has(String(device.apiKey)),
       ...(device.apiKey != null &&
@@ -772,53 +784,87 @@ export class GatewayService {
   }
 
   /**
-   * The owner's switch for offline alerts on one device. Off also closes the
-   * open alert, so its dashboard notice goes away. On drops an episode the
-   * switch kept silent, so the next check can alert; a sent alert stays.
+   * The owner's switch and time for offline alerts on one device. Off also
+   * closes the open alert, so its dashboard notice goes away. On drops an
+   * episode the switch kept silent, and a new time drops one that waits to
+   * repeat, so the next check decides again; a sent alert stays.
    */
   async setOfflineAlerts(
     deviceId: string,
-    enabled: unknown,
-  ): Promise<{ offlineAlertsEnabled: boolean }> {
-    if (typeof enabled !== 'boolean') {
+    input: { enabled?: unknown; afterMinutes?: unknown },
+  ): Promise<{
+    offlineAlertsEnabled: boolean
+    offlineAlertAfterMinutes: number | null
+  }> {
+    const enabled = input?.enabled
+    const afterMinutes = input?.afterMinutes
+    if (enabled === undefined && afterMinutes === undefined) {
+      throw new HttpException(
+        { error: 'Send enabled, afterMinutes or both' },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+    if (enabled !== undefined && typeof enabled !== 'boolean') {
       throw new HttpException(
         { error: 'enabled must be true or false' },
         HttpStatus.BAD_REQUEST,
       )
     }
-    const result = enabled
-      ? await this.deviceModel.updateOne(
-          { _id: deviceId },
-          [
-            {
-              $set: {
-                offlineAlertsEnabled: true,
-                offlineAlert: {
-                  $cond: [
-                    { $eq: ['$offlineAlert.skipped', 'switch-off'] },
-                    '$$REMOVE',
-                    '$offlineAlert',
-                  ],
-                },
-              },
-            },
-          ],
-          { updatePipeline: true },
-        )
-      : await this.deviceModel.updateOne(
-          { _id: deviceId },
+    if (
+      afterMinutes !== undefined &&
+      afterMinutes !== null &&
+      !isOwnOfflineAfter(afterMinutes)
+    ) {
+      const { min, max } = OWN_OFFLINE_AFTER_MINUTES
+      throw new HttpException(
+        {
+          error: `afterMinutes must be a whole number from ${min} to ${max}, or null for the default`,
+        },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+
+    const dropped = [
+      ...(enabled === true ? ['switch-off'] : []),
+      ...(afterMinutes !== undefined ? ['repeat'] : []),
+    ]
+    const device = await this.deviceModel
+      .findOneAndUpdate(
+        { _id: deviceId },
+        [
           {
-            $set: { offlineAlertsEnabled: false },
-            $unset: { offlineAlert: 1 },
+            $set: {
+              ...(enabled !== undefined && { offlineAlertsEnabled: enabled }),
+              ...(afterMinutes !== undefined && {
+                offlineAlertAfterMinutes: afterMinutes ?? '$$REMOVE',
+              }),
+              offlineAlert:
+                enabled === false
+                  ? '$$REMOVE'
+                  : {
+                      $cond: [
+                        { $in: ['$offlineAlert.skipped', dropped] },
+                        '$$REMOVE',
+                        '$offlineAlert',
+                      ],
+                    },
+            },
           },
-        )
-    if (!result.matchedCount) {
+        ],
+        { updatePipeline: true, returnDocument: 'after' },
+      )
+      .select('offlineAlertsEnabled offlineAlertAfterMinutes')
+      .lean()
+    if (!device) {
       throw new HttpException(
         { error: 'Device not found' },
         HttpStatus.NOT_FOUND,
       )
     }
-    return { offlineAlertsEnabled: enabled }
+    return {
+      offlineAlertsEnabled: device.offlineAlertsEnabled !== false,
+      offlineAlertAfterMinutes: device.offlineAlertAfterMinutes ?? null,
+    }
   }
 
   async setDefaultDevice(deviceId: string): Promise<any> {
@@ -1500,7 +1546,7 @@ export class GatewayService {
   private resolveSimRequestOrThrow(device: any, smsData: SMSData, entry?: string) {
     const sim = resolveSimRequest(device, smsData)
     if (sim.ok === false) {
-      const namesField = /^sim(SlotIndex|SubscriptionId) /.test(sim.error)
+      const namesField = /^sim(SlotIndex|SubscriptionId)? /.test(sim.error)
       throw new HttpException(
         {
           success: false,
@@ -2147,6 +2193,14 @@ export class GatewayService {
           success: false,
           error: 'Invalid message list',
         },
+        HttpStatus.BAD_REQUEST,
+      )
+    }
+
+    // Ignoring it would send the whole batch from the default SIM
+    if (parseSim((body as { sim?: unknown }).sim) !== undefined) {
+      throw new HttpException(
+        { success: false, error: SIM_ON_BULK_REQUEST_ERROR },
         HttpStatus.BAD_REQUEST,
       )
     }
