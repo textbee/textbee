@@ -2155,6 +2155,7 @@ describe('BillingService - Polar SDK calls', () => {
       product_id: 'prod_starter_m',
       customer_id: 'cus_1',
       cancel_at_period_end: true,
+      metadata: { userId: userId.toString() },
     }
     const updated = {
       ...polarSubscription,
@@ -2690,6 +2691,32 @@ describe('BillingService - Polar SDK calls', () => {
           payload: { planName: 'pro', billingInterval: 'monthly' },
         }),
       ).rejects.toMatchObject({ response: { code: 'PAYMENT_ISSUE' } })
+      expect(subscriptionModel.updateOne).not.toHaveBeenCalled()
+    })
+
+    it('neither links nor changes the subscription of another account', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const { service, subscriptionModel } = build({
+        plan,
+        current: { ...current, polarSubscriptionId: undefined },
+      })
+      const update = jest.fn()
+      ;(service as any).polarApi = {
+        subscriptions: {
+          list: jest.fn().mockResolvedValue({
+            items: [{ ...polarSubscription, metadata: { userId: '507f1f77bcf86cd799439022' } }],
+          }),
+          update,
+        },
+      }
+
+      await expect(
+        service.changePlan({
+          user: { _id: userId },
+          payload: { planName: 'pro', billingInterval: 'monthly' },
+        }),
+      ).rejects.toMatchObject({ response: { code: 'CONTACT_BILLING' } })
+      expect(update).not.toHaveBeenCalled()
       expect(subscriptionModel.updateOne).not.toHaveBeenCalled()
     })
 

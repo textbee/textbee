@@ -186,6 +186,13 @@ const subscriptionCheckFailed = () =>
     code: 'SUBSCRIPTION_CHECK_FAILED',
   })
 
+const contactBillingToChange = () =>
+  new BadRequestException({
+    message:
+      'You already have a subscription, please contact billing@textbee.dev to change your plan',
+    code: 'CONTACT_BILLING',
+  })
+
 const accountBlocked = () =>
   new HttpException(
     { message: 'Sorry, we cannot process your request at the moment' },
@@ -656,7 +663,8 @@ export class BillingService {
    * The subscription Polar still bills for an account, or null. One without a
    * payment issue comes first, then the newest. Older customers have no
    * external id, but their checkouts carry the user id in the metadata. Throws
-   * when nothing is found and a lookup failed.
+   * when nothing is found and a lookup failed, or when all belong to another
+   * account.
    */
   private async findLivePolarSubscription(
     id: unknown,
@@ -684,14 +692,21 @@ export class BillingService {
         console.error('failed to list polar subscriptions', lookup.reason)
       }
     }
-    if (!found.length && failed) throw subscriptionCheckFailed()
+    const own = found.filter((subscription) => polarUserId(subscription) === userId)
+    if (!own.length && failed) throw subscriptionCheckFailed()
+    if (!own.length && found.length) {
+      console.error(
+        `Polar subscription ${found[0].id} belongs to another account than ${userId}`,
+      )
+      throw contactBillingToChange()
+    }
 
     const unpaid = (subscription: models.Subscription) =>
       Number(PAYMENT_ISSUE_STATUSES.includes(subscription.status))
     const started = (subscription: models.Subscription) =>
       toDate(subscription.started_at)?.getTime() ?? 0
-    found.sort((a, b) => unpaid(a) - unpaid(b) || started(b) - started(a))
-    return found[0] ?? null
+    own.sort((a, b) => unpaid(a) - unpaid(b) || started(b) - started(a))
+    return own[0] ?? null
   }
 
   /** Stores a live subscription that has no row yet. */
@@ -699,12 +714,6 @@ export class BillingService {
     id: unknown,
     subscription: models.Subscription,
   ) {
-    if (polarUserId(subscription) !== String(id)) {
-      console.error(
-        `Polar subscription ${subscription.id} belongs to another account than ${id}`,
-      )
-      return
-    }
     console.warn(`Restoring Polar subscription ${subscription.id} at checkout`)
     try {
       await this.switchPlan(subscriptionSync(String(id), subscription))
@@ -790,11 +799,7 @@ export class BillingService {
       await this.restorePolarSubscription(user._id, polarSubscription)
       currentSubscription = await readCurrent()
       if (!isPaid(currentSubscription)) {
-        throw new BadRequestException({
-          message:
-            'You already have a subscription, please contact billing@textbee.dev to change your plan',
-          code: 'CONTACT_BILLING',
-        })
+        throw contactBillingToChange()
       }
     }
 
@@ -840,7 +845,8 @@ export class BillingService {
       polarSubscription = null
       try {
         polarSubscription = await this.findLivePolarSubscription(user._id)
-      } catch {
+      } catch (error) {
+        if (error instanceof BadRequestException) throw error
         lookupFailed = true
       }
 
