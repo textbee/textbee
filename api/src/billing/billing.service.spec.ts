@@ -1990,6 +1990,7 @@ describe('BillingService - new checkout session', () => {
       {} as any,
     )
     ;(service as any).polarApi = {
+      subscriptions: { list: jest.fn().mockResolvedValue({ items: [] }) },
       checkouts: {
         create: jest.fn().mockResolvedValue({
           id: 'co_2',
@@ -2546,14 +2547,13 @@ describe('BillingService - Polar SDK calls', () => {
 
       expect(list).toHaveBeenCalledWith({
         external_customer_id: userId.toString(),
-        active: true,
+        status: ['active', 'trialing', 'past_due', 'unpaid'],
         limit: 1,
       })
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
         { _id: 'local_sub' },
         { polarSubscriptionId: 'sub_1', polarCustomerId: 'cus_1' },
       )
-      expect(list).toHaveBeenCalledTimes(1)
     })
 
     it.each([
@@ -2582,7 +2582,7 @@ describe('BillingService - Polar SDK calls', () => {
 
       expect(list).toHaveBeenLastCalledWith({
         metadata: { userId: userId.toString() },
-        active: true,
+        status: ['active', 'trialing', 'past_due', 'unpaid'],
         limit: 1,
       })
       expect(update.mock.calls[0][0]).toBe('sub_1')
@@ -2786,7 +2786,11 @@ describe('BillingService - checkout attempts', () => {
       url: 'https://pay.test/co_9',
       expires_at: '2026-11-01T00:00:00Z',
     })
-    ;(service as any).polarApi = { checkouts: { create }, discounts: { get: jest.fn() } }
+    ;(service as any).polarApi = {
+      subscriptions: { list: jest.fn().mockResolvedValue({ items: [] }) },
+      checkouts: { create },
+      discounts: { get: jest.fn() },
+    }
     return { service, checkoutAttemptModel, create }
   }
 
@@ -3341,7 +3345,11 @@ describe('BillingService - checkout promotion', () => {
       expires_at: '2030-03-02T00:00:00Z',
     })
     const getDiscount = jest.fn()
-    ;(service as any).polarApi = { checkouts: { create }, discounts: { get: getDiscount } }
+    ;(service as any).polarApi = {
+      subscriptions: { list: jest.fn().mockResolvedValue({ items: [] }) },
+      checkouts: { create },
+      discounts: { get: getDiscount },
+    }
     return { service, create, getDiscount, checkoutSessionModel, checkoutAttemptModel }
   }
 
