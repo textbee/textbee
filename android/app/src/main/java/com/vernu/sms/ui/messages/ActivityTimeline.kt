@@ -39,7 +39,8 @@ object ActivityTimeline {
         } else {
             add("Requested", message.requestedAt)
             add("Handed to phone", message.dispatchedAt)
-            add("Push received", message.pushReceivedAt)
+            // By push, or because the app asked the server
+            add("Received by the app", message.pushReceivedAt)
             add("Send attempted", message.sendAttemptedAt)
             add("Sent", message.sentAt)
             add("Delivered", message.deliveredAt)

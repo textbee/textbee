@@ -77,6 +77,12 @@ class SimDecisionTest {
     }
 
     @Test
+    fun simFieldCountsFromOne() {
+        assertEquals("\"sim\": 1", SimReport.simRequestField(0))
+        assertEquals("\"sim\": 2", SimReport.simRequestField(1))
+    }
+
+    @Test
     fun copyTextIsReadyToPasteIntoARequest() {
         assertEquals("\"simSlotIndex\": 0", SimReport.slotRequestField(0))
         assertEquals("\"simSlotIndex\": 1", SimReport.slotRequestField(1))

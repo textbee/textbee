@@ -10,8 +10,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.lifecycle.viewModelScope
+import com.vernu.sms.AppConstants
 import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.helpers.SMSFilterHelper
+import com.vernu.sms.helpers.SharedPreferenceHelper
 import com.vernu.sms.models.SMSFilterRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +32,8 @@ data class FilterSimState(
     // True while a read runs. Taps wait, so they never use a stale SIM list.
     val refreshing: Boolean = true,
     val permissionGranted: Boolean = false,
+    // True when Android returned the SIMs. An empty list then means no active SIM.
+    val simsKnown: Boolean = false,
     // SIM slots the phone hardware supports. Readable without permission.
     val modemCount: Int = 1,
     val sims: List<FilterSimOption> = emptyList()
@@ -43,7 +47,19 @@ class SMSFilterViewModel(app: Application) : AndroidViewModel(app) {
     private val _simState = MutableStateFlow(FilterSimState())
     val simState: StateFlow<FilterSimState> = _simState.asStateFlow()
 
-    // The screen calls refreshSims on every resume, including the first.
+    private val _receiveSmsEnabled = MutableStateFlow(readReceiveSmsEnabled())
+    val receiveSmsEnabled: StateFlow<Boolean> = _receiveSmsEnabled.asStateFlow()
+
+    /** The screen calls this on every resume, including the first. */
+    fun refresh() {
+        _receiveSmsEnabled.value = readReceiveSmsEnabled()
+        refreshSims()
+    }
+
+    private fun readReceiveSmsEnabled(): Boolean = SharedPreferenceHelper.getSharedPreferenceBoolean(
+        getApplication(), AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY, false
+    )
+
     private val refreshGeneration = AtomicInteger()
 
     fun refreshSims() {
@@ -62,26 +78,27 @@ class SMSFilterViewModel(app: Application) : AndroidViewModel(app) {
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
-        val sims = if (granted) {
-            runCatching { TextbeeUtils.collectSimInfo(context) }.getOrDefault(emptyList())
-                .mapNotNull { info ->
-                    val slot = info.simSlotIndex?.takeIf { it >= 0 } ?: return@mapNotNull null
-                    val carrier = (info.carrierName ?: info.displayName)?.trim()?.takeIf { it.isNotEmpty() }
-                    FilterSimOption(slot, carrier)
-                }
-                .distinctBy { it.slot }
-                .sortedBy { it.slot }
-        } else {
-            emptyList()
-        }
+        // Null when the SIMs cannot be read
+        val sims = if (granted) runCatching { readSims(context) }.getOrNull() else null
         return FilterSimState(
             loaded = true,
             refreshing = false,
             permissionGranted = granted,
+            simsKnown = sims != null,
             modemCount = modemCount(context),
-            sims = sims
+            sims = sims.orEmpty()
         )
     }
+
+    private fun readSims(context: Context): List<FilterSimOption> =
+        TextbeeUtils.getAvailableSimSlots(context)
+            .mapNotNull { info ->
+                val slot = info.simSlotIndex.takeIf { it >= 0 } ?: return@mapNotNull null
+                val carrier = (info.carrierName ?: info.displayName)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                FilterSimOption(slot, carrier)
+            }
+            .distinctBy { it.slot }
+            .sortedBy { it.slot }
 
     fun setEnabled(enabled: Boolean) = mutate { it.enabled = enabled }
 

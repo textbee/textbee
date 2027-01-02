@@ -2,9 +2,11 @@ import { Types } from 'mongoose'
 import { GatewayController } from './gateway.controller'
 import { GatewayService } from './gateway.service'
 import { InMemoryModel } from '../../test/in-memory-model'
+import { RatingRequestService } from './rating-request'
 import { MessageTemplatesService } from './templates/message-templates.service'
 
 const noTemplates = {} as MessageTemplatesService
+const noRatings = {} as RatingRequestService
 
 describe('GatewayController API key recording', () => {
   const deviceId = '507f1f77bcf86cd799439011'
@@ -32,6 +34,7 @@ describe('GatewayController API key recording', () => {
     controller = new GatewayController(
       gatewayService as unknown as GatewayService,
       noTemplates,
+      noRatings,
     )
   })
 
@@ -201,7 +204,7 @@ describe('GatewayController API key recording', () => {
 
     it('gets an empty message page without a read', async () => {
       const service = { getMessages: jest.fn() }
-      const routes = new GatewayController(service as unknown as GatewayService, noTemplates)
+      const routes = new GatewayController(service as unknown as GatewayService, noTemplates, noRatings)
 
       await expect(
         routes.getMessages(deviceId, { ...request(), query: { page: '2', limit: '20' } }),
@@ -217,7 +220,7 @@ describe('GatewayController API key recording', () => {
         updateSMSStatus: jest.fn().mockResolvedValue({}),
         disconnectDevice: jest.fn().mockResolvedValue({ disconnected: true }),
       }
-      const routes = new GatewayController(service as unknown as GatewayService, noTemplates)
+      const routes = new GatewayController(service as unknown as GatewayService, noTemplates, noRatings)
       const phone = { installId: 'install-new' }
 
       await routes.receiveSMS(deviceId, {} as any, request())
@@ -250,6 +253,7 @@ describe('GatewayController send request details', () => {
     const controller = new GatewayController(
       gatewayService as unknown as GatewayService,
       templates,
+      noRatings,
     )
     return { gatewayService, controller }
   }
@@ -331,6 +335,7 @@ describe('GatewayController send with a saved template', () => {
     const controller = new GatewayController(
       gatewayService as unknown as GatewayService,
       new MessageTemplatesService(model as any, {} as any),
+      noRatings,
     )
     return { model, template, gatewayService, controller }
   }
@@ -415,5 +420,36 @@ describe('GatewayController send with a saved template', () => {
       expect.anything(),
     )
     expect(model.rows[0].useCount).toBe(1)
+  })
+})
+
+describe('GatewayController rating request', () => {
+  const user = { _id: new Types.ObjectId() }
+  const deviceId = '507f1f77bcf86cd799439011'
+  const ask = async (apiKey: Record<string, unknown>) => {
+    const ratings = { mayAsk: jest.fn().mockResolvedValue(true) }
+    const controller = new GatewayController(
+      {} as GatewayService,
+      noTemplates,
+      ratings as unknown as RatingRequestService,
+    )
+    const reply = await controller.ratingRequest(deviceId, {
+      user,
+      apiKey,
+      headers: { 'x-app-package': 'app.textbee', 'x-install-id': 'install-new' },
+    })
+    return { reply, args: ratings.mayAsk.mock.calls[0] }
+  }
+
+  it('sends the answer of the service, for the calling install', async () => {
+    const { reply, args } = await ask({ source: 'device-link' })
+    expect(reply).toEqual({ data: { ask: true } })
+    expect(args[0]).toBe(deviceId)
+    expect(args[1]).toMatchObject({ appPackage: 'app.textbee', installId: 'install-new' })
+    expect(args[2]).toBe(true)
+  })
+
+  it('does not take a hand-made key for a sign-in key', async () => {
+    expect((await ask({})).args[2]).toBe(false)
   })
 })

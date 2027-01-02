@@ -4,16 +4,29 @@ import {
   getSchemaPath,
   OmitType,
 } from '@nestjs/swagger'
+import { OWN_OFFLINE_AFTER_MINUTES } from '../device-alerts/rules/watch-rules'
 import { DELIVERY_MODES, DeliveryMode } from './delivery-mode'
+import { INSTALL_SOURCES, InstallSource } from './install-source'
 import { SMSType } from './sms-type.enum'
 import { SIM_SELECTIONS } from './sim-report'
 
 export class SimInfoDTO {
   @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 1,
+    maximum: 8,
+    description:
+      'SIM number: 1 is SIM 1, 2 is SIM 2. Send it as sim to choose this SIM. Read only: textbee works it out from simSlotIndex.',
+    example: 1,
+  })
+  sim?: number
+
+  @ApiProperty({
     type: Number,
     required: true,
     description:
-      'Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped, so send with simSlotIndex to choose a SIM.',
+      'Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped, so send with sim to choose a SIM.',
     example: 1,
   })
   subscriptionId: number
@@ -50,7 +63,8 @@ export class SimInfoDTO {
   @ApiProperty({
     type: Number,
     required: false,
-    description: 'Physical SIM slot, starting at 0.',
+    description:
+      'Physical SIM slot, starting at 0. The same SIM as sim, which starts at 1.',
     example: 0,
   })
   simSlotIndex?: number
@@ -142,7 +156,49 @@ export class SimInfoCollectionDTO {
   sims: SimInfoDTO[]
 }
 
+export class SimNumberInputDTO {
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 1,
+    maximum: 8,
+    description:
+      'The SIM this number belongs to: 1 is SIM 1, 2 is SIM 2. Required unless slotIndex is sent.',
+    example: 1,
+  })
+  sim?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 0,
+    maximum: 7,
+    description:
+      'Older way to name the SIM, still supported: the zero-based slot, where 0 is SIM 1 and 1 is SIM 2. When both are sent, they must name the same SIM.',
+  })
+  slotIndex?: number
+
+  @ApiProperty({
+    type: String,
+    required: true,
+    description:
+      'Phone number of this SIM, typed by you. Only a label: textbee does not check it and never sends by it. Spaces, dashes, dots and brackets are removed, then the value must be an optional + followed by 3 to 15 digits. An empty string removes the number for this SIM.',
+    example: '+15555550123',
+  })
+  phoneNumber: string
+}
+
 export class SimNumberDTO {
+  @ApiProperty({
+    type: 'integer',
+    required: true,
+    minimum: 1,
+    maximum: 8,
+    description: 'SIM number: 1 is SIM 1, 2 is SIM 2.',
+    example: 1,
+  })
+  sim: number
+
   @ApiProperty({
     type: 'integer',
     required: true,
@@ -158,7 +214,7 @@ export class SimNumberDTO {
     type: String,
     required: true,
     description:
-      'Phone number of the SIM in this slot, typed by you. Only a label: textbee does not check it and never sends by it. On update, spaces, dashes, dots and brackets are removed, then the value must be an optional + followed by 3 to 15 digits. An empty string removes the number for this slot.',
+      'Phone number of this SIM, typed by you. Only a label: textbee does not check it and never sends by it.',
     example: '+15555550123',
   })
   phoneNumber: string
@@ -405,13 +461,13 @@ export function pickDeviceWritableFields(
 
 export class UpdateDeviceInputDTO extends RegisterDeviceInputDTO {
   @ApiProperty({
-    type: [SimNumberDTO],
+    type: [SimNumberInputDTO],
     required: false,
     description:
-      'Phone number labels per SIM slot, typed by you. Each entry sets or removes the number for one slot, and slots you leave out keep their number. Omit the field, or send null, to keep every number. The textbee app never sends it.',
-    example: [{ slotIndex: 0, phoneNumber: '+15555550123' }],
+      'Phone number labels per SIM, typed by you. Each entry sets or removes the number for one SIM, and SIMs you leave out keep their number. Omit the field, or send null, to keep every number. The textbee app never sends it.',
+    example: [{ sim: 1, phoneNumber: '+15555550123' }],
   })
-  simNumbers?: SimNumberDTO[]
+  simNumbers?: SimNumberInputDTO[]
 }
 
 // Registration takes the phone's fields only; simNumbers is set by the owner
@@ -445,11 +501,22 @@ export class SMSData {
   @ApiProperty({
     type: 'integer',
     required: false,
+    minimum: 1,
+    maximum: 8,
+    description:
+      'SIM to send from: 1 is SIM 1, 2 is SIM 2. The recommended way to choose a SIM. A number or a string of digits such as "2"; null or an empty string means no SIM is chosen. Works with or without deviceId. It names a place in the phone, not a specific SIM card: a different card in that place sends the message. When there is no active SIM there, the message fails with SIM_SLOT_EMPTY and is not sent from another SIM. That needs textbee app 2.10.0 or later: an older app can send from the default SIM when the SIM was removed or swapped after its last report. Omit it to use the preferred SIM set in the textbee app, or the device default SIM. When simSlotIndex is sent too, both must name the same SIM, or the request gets a 400. simSubscriptionId is ignored when sim is sent. Older textbee app versions get a 400 when the phone cannot choose a SIM or its last report does not show that SIM.',
+    example: 2,
+  })
+  sim?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    deprecated: true,
     minimum: 0,
     maximum: 7,
     description:
-      'SIM slot to send from, starting at 0: 0 is SIM 1, 1 is SIM 2. Same numbering as simInfo.sims[].simSlotIndex. Works with or without deviceId, because SIM 2 is the same slot on every phone. The slot is a place in the phone, not a specific SIM card: a different card in that slot sends the message. When the slot has no active SIM, the message fails with SIM_SLOT_EMPTY and is not sent from another SIM. Omit it to use the preferred SIM set in the textbee app, or the device default SIM. When both simSlotIndex and simSubscriptionId are sent, simSlotIndex is used and simSubscriptionId is ignored. Older textbee app versions get a 400 when the phone cannot choose a SIM or its last report shows no SIM in that slot.',
-    example: 1,
+      'Older way to choose the SIM, still supported: use sim instead. The same SIM counted from 0: simSlotIndex 0 is sim 1, simSlotIndex 1 is sim 2. Same numbering as simInfo.sims[].simSlotIndex. A number, not text. null means no SIM is chosen. Like sim, it names a place in the phone. simSubscriptionId is ignored when simSlotIndex is sent.',
   })
   simSlotIndex?: number
 
@@ -458,7 +525,7 @@ export class SMSData {
     required: false,
     deprecated: true,
     description:
-      'Older way to choose the SIM: use simSlotIndex instead. The subscriptionId from the device simInfo: a whole number from 0 to 2147483646, as a number or a string such as "4". A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. Fractions, text, true, false and larger numbers get a 400. Android can assign a new id when a SIM is removed and reinserted or swapped, and an id that matches no active SIM is sent from the preferred SIM set in the textbee app, or the device default SIM. Ignored when simSlotIndex is sent.',
+      'Older way to choose the SIM: use sim instead. The subscriptionId from the device simInfo: a whole number from 0 to 2147483646, as a number or a string such as "4". A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. Fractions, text, true, false and larger numbers get a 400. Android can assign a new id when a SIM is removed and reinserted or swapped, and an id that matches no active SIM is sent from the preferred SIM set in the textbee app, or the device default SIM. Ignored when sim or simSlotIndex is sent.',
     example: 1,
   })
   simSubscriptionId?: number
@@ -611,7 +678,7 @@ export class DeliveryReportDTO {
 
 // The SIM a device reports for one message. Every field is optional: the
 // device omits what Android does not expose, and older apps send nothing.
-export class SimUsedDTO {
+export class SimUsedReportDTO {
   @ApiProperty({
     type: Number,
     required: false,
@@ -670,6 +737,20 @@ export class SimUsedDTO {
   mnc?: string
 }
 
+// The phone reports the slot; replies and webhooks add the SIM number
+export class SimUsedDTO extends SimUsedReportDTO {
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    minimum: 1,
+    maximum: 8,
+    description:
+      'SIM number: 1 is SIM 1, 2 is SIM 2. Absent when the device reports no slot.',
+    example: 2,
+  })
+  sim?: number
+}
+
 export class ReceivedSMSDTO {
   @ApiProperty({
     type: String,
@@ -708,12 +789,12 @@ export class ReceivedSMSDTO {
   receivedAtInMillis?: number
 
   @ApiProperty({
-    type: SimUsedDTO,
+    type: SimUsedReportDTO,
     required: false,
     description:
       'The SIM that received the message. Omit it, or any field in it, when the device cannot tell.',
   })
-  simUsed?: SimUsedDTO
+  simUsed?: SimUsedReportDTO
 
   @ApiProperty({
     type: Number,
@@ -1010,16 +1091,36 @@ export class DeviceOfflineAlertDTO {
 export class OfflineAlertsInputDTO {
   @ApiProperty({
     type: Boolean,
-    required: true,
+    required: false,
     description:
-      'True to get offline alerts for this device, false to stop them.',
+      'True to get offline alerts for this device, false to stop them. Leave it out to keep the current state.',
   })
-  enabled: boolean
+  enabled?: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    nullable: true,
+    minimum: OWN_OFFLINE_AFTER_MINUTES.min,
+    maximum: OWN_OFFLINE_AFTER_MINUTES.max,
+    description:
+      'Minutes without a heartbeat before the alert goes out, for this device only. Null goes back to the default. Leave it out to keep the current time.',
+    example: 60,
+  })
+  afterMinutes?: number | null
 }
 
 export class OfflineAlertsResultDTO {
   @ApiProperty({ type: Boolean, description: 'The switch as stored.' })
   offlineAlertsEnabled: boolean
+
+  @ApiProperty({
+    type: 'integer',
+    nullable: true,
+    description:
+      'Your alert time for this device in minutes, or null when it uses the default.',
+  })
+  offlineAlertAfterMinutes: number | null
 }
 
 export class OfflineAlertsResponseDTO {
@@ -1223,6 +1324,24 @@ export class DeviceDTO {
   offlineAlertsEnabled?: boolean
 
   @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Your time for this device: minutes without a heartbeat before an offline alert goes out. Absent means the default. Change it with PATCH /gateway/devices/{id}/offline-alerts.',
+    example: 60,
+  })
+  offlineAlertAfterMinutes?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'Minutes without a heartbeat before an offline alert goes out for a device without its own time. Returned by the device list only.',
+    example: 720,
+  })
+  offlineAlertDefaultMinutes?: number
+
+  @ApiProperty({
     type: () => DeviceOfflineAlertDTO,
     required: false,
     description:
@@ -1245,6 +1364,24 @@ export class DeviceDTO {
       'When the account turned this device off, in the dashboard or on the link page. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only.',
   })
   disconnectedAt?: Date
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    description:
+      'Package name of the textbee app on the device. Returned by the device list only.',
+    example: 'app.textbee',
+  })
+  appPackage?: string
+
+  @ApiProperty({
+    enum: INSTALL_SOURCES,
+    required: false,
+    description:
+      'Where the textbee app on the device was installed from: play_store is Google Play, apk is an APK file, other_store is another app store. unknown when the source is not reported, which includes every version up to 2.9.0, or not confirmed. Returned by the device list only.',
+    example: 'play_store',
+  })
+  installSource?: InstallSource
 
   @ApiProperty({
     type: BatteryInfoDTO,
@@ -1314,7 +1451,7 @@ export class DeviceDTO {
     type: [SimNumberDTO],
     required: false,
     description:
-      'Phone number labels you set per SIM slot. Absent until you set one.',
+      'Phone number labels you set per SIM. Absent until you set one.',
   })
   simNumbers?: SimNumberDTO[]
 
@@ -1494,8 +1631,20 @@ export class RetrieveSMSDTO {
   @ApiProperty({
     type: 'integer',
     required: false,
+    minimum: 1,
+    maximum: 8,
     description:
-      'SIM slot requested for this send, starting at 0 (0 is SIM 1), as passed in the send request. Not necessarily the SIM used: read simUsed for that.',
+      'SIM requested for this send with sim or simSlotIndex: 1 is SIM 1, 2 is SIM 2. Absent when the request named no SIM or used simSubscriptionId. Not necessarily the SIM used: read simUsed for that.',
+    example: 2,
+  })
+  sim?: number
+
+  @ApiProperty({
+    type: 'integer',
+    required: false,
+    description:
+      'The same requested SIM as sim, counted from 0: 0 is SIM 1, 1 is SIM 2. Not necessarily the SIM used: read simUsed for that.',
+    example: 1,
   })
   simSlotIndex?: number
 
@@ -1853,12 +2002,12 @@ export class UpdateSMSStatusDTO {
   sendAttemptedAtInMillis?: number
 
   @ApiProperty({
-    type: SimUsedDTO,
+    type: SimUsedReportDTO,
     required: false,
     description:
       'The SIM the device used for this message. Can differ from the requested simSubscriptionId. Replaces the SIM stored for the message; an empty object clears it. Omit it to keep the stored SIM, and omit any field in it the device cannot tell.',
   })
-  simUsed?: SimUsedDTO
+  simUsed?: SimUsedReportDTO
 
   @ApiProperty({
     type: Number,
@@ -1883,7 +2032,7 @@ export class UpdateSMSStatusDTO {
     required: false,
     enum: SIM_SELECTIONS,
     description:
-      'Why the device used that SIM. requested means the requested simSubscriptionId matched an active SIM. requested_invalid_fallback means the requested simSubscriptionId matched no active SIM, so the device fell back to the preferred SIM set in the textbee app, or the device default SIM. requested_slot means the device sent from the SIM in the requested simSlotIndex. requested_slot_empty means the requested slot had no active SIM, so the device did not send the message and reported it failed with SIM_SLOT_EMPTY. app_preferred and system_default mean the request named no SIM.',
+      'Why the device used that SIM. requested means the requested simSubscriptionId matched an active SIM. requested_invalid_fallback means the requested simSubscriptionId matched no active SIM, so the device fell back to the preferred SIM set in the textbee app, or the device default SIM. requested_slot means the device sent from the SIM in the requested slot. requested_slot_empty means the requested slot had no active SIM, so the device did not send the message and reported it failed with SIM_SLOT_EMPTY. app_preferred and system_default mean the request named no SIM.',
     example: 'requested',
   })
   simSelection?: string
@@ -2357,6 +2506,20 @@ export class DeviceConfigDTO {
   })
   partReportsEnabled: boolean
 
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'Ask the user to set battery usage to Unrestricted while Android can pause the app. Read by builds that have their own battery banner and setup step.',
+  })
+  batteryPromptEnabled: boolean
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'The app may ask the server, when it is opened, if it should show the Google Play rating card. Read by builds from Google Play.',
+  })
+  ratingRequestEnabled: boolean
+
   @ApiProperty({ type: Number, description: 'versionCode of the latest release' })
   latestVersionCode: number
 
@@ -2381,7 +2544,7 @@ export class DeviceConfigDTO {
   @ApiProperty({
     type: [DeviceConfigNoticeDTO],
     description:
-      'Banners for the home screen, in display order. The unsupported build banner comes first when it applies. Then come the notices for this device, or else the notices for all devices (up to 5, in priority order). When an update is available, its banner comes after the first two of those notices, so it is always among the first three. The update banner is left out when the unsupported banner is sent. An app that a store updates gets no update banner, and its unsupported banner has no button. No two banners share an id. Empty when none applies.',
+      'Banners for the home screen, in display order. The unsupported build banner comes first when it applies. Then come the notices for this device, or else the notices for all devices (up to 5, in priority order). When an update is available, its banner comes after the first two of those notices, so it is always among the first three. The update banner is left out when the unsupported banner is sent. An app that a store updates gets no update banner, and its unsupported banner has no button. A device that gets its messages by push and reports that Android can pause the app gets a battery banner last, with the id battery-usage. No two banners share an id. Empty when none applies.',
   })
   notices: DeviceConfigNoticeDTO[]
 }
@@ -2796,4 +2959,17 @@ export class SMSBatchResponseDTO {
     description: 'The batch and the messages in it.',
   })
   data: SMSBatchResultDTO
+}
+
+class RatingRequestResultDTO {
+  @ApiProperty({
+    type: Boolean,
+    description: 'true: open the Google Play rating card now. The server has recorded the request.',
+  })
+  ask: boolean
+}
+
+export class RatingRequestResponseDTO {
+  @ApiProperty({ type: RatingRequestResultDTO })
+  data: RatingRequestResultDTO
 }

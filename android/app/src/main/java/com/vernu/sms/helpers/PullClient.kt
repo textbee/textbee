@@ -27,7 +27,7 @@ object PullClient {
     const val MIN_SEND_GAP_MS = 6_000L
     const val MAX_RETRY_AFTER_MS = 60 * 60 * 1000L
     const val DRAIN = "drain"
-    // The interval of the sticky service
+    // The interval of the sticky service, or of the open app
     const val POLL = "poll"
     private const val WAKELOCK_MS = 30_000L
     // Shorter than the wakelock, so the reply is handled while it is held
@@ -169,7 +169,7 @@ object PullClient {
         val now = System.currentTimeMillis()
         return plan(
             reason, now,
-            getLong(context, AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY),
+            lastClaimMs(context),
             nextClaimMs(context, now),
             SharedPreferenceHelper.getSharedPreferenceBoolean(
                 context, AppConstants.SHARED_PREFS_PULL_MORE_KEY, false
@@ -183,6 +183,9 @@ object PullClient {
         getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_MS_KEY),
         getLong(context, AppConstants.SHARED_PREFS_PULL_NEXT_CLAIM_SET_AT_MS_KEY), now
     )
+
+    fun lastClaimMs(context: Context): Long =
+        getLong(context, AppConstants.SHARED_PREFS_PULL_LAST_CLAIM_MS_KEY)
 
     /** How long the server asked to wait, from now. A longer time than allowed is a clock change. */
     fun nextClaimInMs(context: Context): Long {

@@ -70,7 +70,7 @@ export function simDetails(message: SmsMessage): string[] {
   const slot = sim?.slotIndex
   const id = sim?.subscriptionId
   const lines: string[] = []
-  if (isNumber(slot)) lines.push(`Slot: SIM ${slot + 1} (slotIndex ${slot})`)
+  if (isNumber(slot)) lines.push(`SIM: ${slot + 1} (slotIndex ${slot})`)
   if (isNumber(id)) lines.push(`Subscription ID: ${id}`)
   const carrier = text(sim?.carrierName)
   if (carrier) lines.push(`Carrier: ${carrier}`)

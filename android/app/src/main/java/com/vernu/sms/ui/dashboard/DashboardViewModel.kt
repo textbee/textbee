@@ -2,13 +2,13 @@ package com.vernu.sms.ui.dashboard
 
 import android.app.Application
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vernu.sms.ApiManagerKt
 import com.vernu.sms.AppConstants
 import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.dtos.RegisterDeviceInputDTO
-import com.vernu.sms.dtos.SimInfoDTO
 import com.vernu.sms.dtos.SubscriptionResponse
 import com.vernu.sms.dtos.UserProfile
 import com.vernu.sms.helpers.AccountLabel
@@ -19,14 +19,21 @@ import com.vernu.sms.helpers.NoticeNotifier
 import com.vernu.sms.helpers.Notices
 import com.vernu.sms.helpers.PushState
 import com.vernu.sms.helpers.SharedPreferenceHelper
+import com.vernu.sms.helpers.SimReader
+import com.vernu.sms.helpers.SimSection
+import com.vernu.sms.helpers.SimStatus
 import com.vernu.sms.helpers.serverErrorMessage
 import com.vernu.sms.helpers.ChannelLinks
 import com.vernu.sms.services.KeepAlive
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class DashboardState(
     val deviceName: String = "",
@@ -38,7 +45,7 @@ data class DashboardState(
     val isSubscriptionLoading: Boolean = true,
     val subscriptionUnavailable: Boolean = false,
     val userProfile: UserProfile? = null,
-    val availableSims: List<SimInfoDTO> = emptyList(),
+    val sims: SimSection = SimSection.Loading,
     val isReceiveSmsEnabled: Boolean = false,
     val notices: List<AppNotice> = emptyList(),
     val isApiKeyRejected: Boolean = false,
@@ -100,8 +107,19 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         PushState.closeLateBanner(context)
     }
 
+    private val simStatus = SimStatus()
+    private val simReads = Mutex()
+
+    /** The only writer of the SIM list. One read at a time, so an older one never lands last. */
+    suspend fun readSims() = simReads.withLock {
+        val reading = withContext(Dispatchers.IO) { SimReader.read(context) }
+        val section = simStatus.update(reading, SystemClock.elapsedRealtime())
+        _state.update { it.copy(sims = section) }
+    }
+
     fun refresh() {
         loadLocalState()
+        viewModelScope.launch { readSims() }
         fetchSubscription()
         fetchUserProfile()
     }
@@ -121,11 +139,6 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         )
         val lastHeartbeatMs = lastHeartbeatStr?.toLongOrNull()
 
-        val sims = try {
-            TextbeeUtils.collectSimInfo(context)
-        } catch (e: Exception) {
-            emptyList<SimInfoDTO>()
-        }
         val isReceiveSms = SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_RECEIVE_SMS_ENABLED_KEY, false
         )
@@ -136,7 +149,6 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                 deviceId = deviceId,
                 isGatewayEnabled = isEnabled,
                 lastHeartbeatMs = lastHeartbeatMs,
-                availableSims = sims,
                 isReceiveSmsEnabled = isReceiveSms
             )
         }

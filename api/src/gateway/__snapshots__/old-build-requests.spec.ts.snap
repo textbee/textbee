@@ -62,6 +62,7 @@ exports[`requests of app builds before phone sign-in, with a hand-made key heart
   "body": {
     "config": {
       "analyticsEnabled": true,
+      "batteryPromptEnabled": true,
       "deviceLogMaxEntries": 10000,
       "directUploadEnabled": false,
       "latestVersionCode": 18,
@@ -70,6 +71,7 @@ exports[`requests of app builds before phone sign-in, with a hand-made key heart
       "partReportsEnabled": true,
       "periodicJobMinutes": 30,
       "pullEnabled": false,
+      "ratingRequestEnabled": false,
       "recoveryPollEnabled": false,
       "refuseSendWithRejectedKey": true,
       "sendSchedulerV2Enabled": true,

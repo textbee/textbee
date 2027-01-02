@@ -1,9 +1,10 @@
 // The SIM the phone reports it actually used. It can differ from the
 // requested simSubscriptionId, which the phone ignores when no active SIM has it.
 
+import { MAX_SIM_SLOT_INDEX } from './sim'
+
 // Android uses Integer.MAX_VALUE for "default subscription", never a real SIM
 const MAX_SUBSCRIPTION_ID = 2147483646
-const MAX_SLOT_INDEX = 7
 const MAX_NAME_LENGTH = 64
 
 export const SIM_SELECTIONS = [
@@ -75,7 +76,7 @@ export function resolveSimUsed(
   if (id !== undefined && id >= 0 && id <= MAX_SUBSCRIPTION_ID) {
     simUsed.subscriptionId = id
   }
-  if (slot !== undefined && slot >= 0 && slot <= MAX_SLOT_INDEX) {
+  if (slot !== undefined && slot >= 0 && slot <= MAX_SIM_SLOT_INDEX) {
     simUsed.slotIndex = slot
   }
   return Object.keys(simUsed).length > 0 ? simUsed : undefined

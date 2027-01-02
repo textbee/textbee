@@ -491,7 +491,7 @@
       },
       "subject": "{{deviceName}} is offline",
       "preheader": "Messages wait until it reconnects.",
-      "body": "# {{deviceName}} is offline\n\nHi {{firstName}},\n\n{{deviceName}} last connected to textbee on {{lastSeenAt}}. Messages you send through it wait until it reconnects.\n\nTo get it back online:\n\n1. Open the textbee app on the device.\n2. Turn off battery optimization for textbee.\n3. Check the internet connection of the device.\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
+      "body": "# {{deviceName}} is offline\n\nHi {{firstName}},\n\n{{deviceName}} last connected to textbee on {{lastSeenAt}}. Messages you send through it wait until it reconnects.\n\nTo get it back online:\n\n1. Open the textbee app on the device.\n2. Set battery usage to Unrestricted for textbee. [See the steps for your phone](https://textbee.dev/docs/troubleshooting/keep-the-phone-online).\n3. Check the internet connection of the device.\n\n**[Show devices]({{devicesUrl}})**\n\nTo stop these emails, turn off Offline alerts in the device menu on the dashboard, or turn off the email under Account, Notifications."
     },
     {
       "key": "O2",

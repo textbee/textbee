@@ -11,7 +11,7 @@ export function readPipelineUpdate(update: any) {
     for (const [key, value] of Object.entries<any>(stage.$set)) {
       if (key === 'issueHistory') {
         history = value.$let.vars.all.$sortArray.input.$concatArrays[1].$literal
-      } else if (key !== 'metadata.errorHistory') {
+      } else {
         set[key] = value && typeof value === 'object' && '$literal' in value ? value.$literal : value
       }
     }

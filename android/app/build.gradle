@@ -26,6 +26,9 @@ def expandHome = { String path ->
     (path == '~' || path.startsWith('~/')) ? System.getProperty('user.home') + path.substring(1) : path
 }
 
+def directHasOwnPackage =
+        (project.findProperty('textbeeDirectApplicationId') ?: 'com.vernu.sms').toString().trim() != 'com.vernu.sms'
+
 android {
     compileSdk = 37
 
@@ -141,6 +144,16 @@ android {
         }
     }
 
+    // With its own package name, the direct build can sit next to an app with the default one,
+    // so it gets the icon of the store build
+    if (directHasOwnPackage) {
+        sourceSets {
+            prodDirect {
+                res.directories.add('src/store/res')
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -197,8 +210,8 @@ androidComponents {
             }
             variant.applicationId.set(releaseId)
         }
-        // The store and foss builds show a plain launcher name
-        if (flavors.channel in ['store', 'foss']) {
+        // The store and foss builds show a plain launcher name, and so does a direct build with its own package name
+        if (flavors.channel in ['store', 'foss'] || (flavors.environment == 'prod' && directHasOwnPackage)) {
             def name = flavors.environment == 'prod' ? 'textbee' : 'textbee (Dev)'
             variant.resValues.put(variant.makeResValueKey('string', 'app_name'), new ResValue(name, null))
         }
@@ -250,6 +263,8 @@ dependencies {
     if (fossBuild) {
         fossImplementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     }
+    // Google's rating card, only in the build for Google Play
+    storeImplementation 'com.google.android.play:review:2.0.2'
     // Opens the sign-in page in a browser tab over the app
     implementation 'androidx.browser:browser:1.10.0'
 

@@ -28,6 +28,7 @@ import * as crypto from 'crypto'
 import mongoose from 'mongoose'
 import { SMS } from '../gateway/schemas/sms.schema'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
+import { presentSimUsed, simFieldsOfSms } from '../gateway/sim'
 import { resolveSimUsedReport } from '../gateway/sim-report'
 import { smsErrorFields } from '../gateway/sms-errors'
 import { WebhookQueueService } from './queue/webhook-queue.service'
@@ -498,7 +499,14 @@ export class WebhookService {
     const totalPages = Math.ceil(total / limitNum)
 
     return {
-      data,
+      data: data.map((item) =>
+        item.smsData
+          ? {
+              ...item,
+              smsData: { ...item.smsData, ...simFieldsOfSms(item.smsData) },
+            }
+          : item,
+      ),
       meta: {
         page: pageNum,
         limit: limitNum,
@@ -1117,7 +1125,7 @@ export class WebhookService {
     // Absent until the phone reports it, so older apps keep the old payload
     const simUsed = resolveSimUsedReport({ simUsed: sms.simUsed })
     if (simUsed) {
-      payload.simUsed = simUsed
+      payload.simUsed = presentSimUsed(simUsed)
     }
 
     await this.storeAndEnqueue({

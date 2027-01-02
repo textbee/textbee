@@ -52,7 +52,7 @@ A second flavor dimension, `channel`, sets what the build includes. Variant name
 | Channel | What it includes |
 |---------|------------------|
 | `direct` (default) | Update check, website links, sticky notification service, QR scanner |
-| `store` | None of these. Settings has an email support link. Limit errors show fixed texts. |
+| `store` | None of these. Settings has an email support link. Limit errors show fixed texts. Adds the Google Play rating card and a Rate textbee row in Settings, both only for the package `app.textbee` installed by Google Play. |
 | `foss` | Website links, sticky notification service, QR scanner. No Google or Firebase code, no crash reports, no update check. |
 
 The `foss` channel exists only when you pass `-PtextbeeFoss`. See [Build the foss channel](#build-the-foss-channel).

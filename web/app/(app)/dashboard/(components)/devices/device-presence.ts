@@ -34,7 +34,7 @@ export const PRESENCE_CHIP: Record<DevicePresence, string> = {
 
 type PresenceInput = Pick<
   Device,
-  'enabled' | 'lastHeartbeat' | 'heartbeatIntervalMinutes'
+  'enabled' | 'lastHeartbeat' | 'heartbeatIntervalMinutes' | 'powerInfo'
 >
 
 // Online when a heartbeat arrived within two intervals, so one late heartbeat does not flip it.
@@ -98,7 +98,11 @@ export function presenceHint(
   }
   if (presence === 'offline' && last) {
     const gap = formatDistanceStrict(last, nowDate)
-    return `Not seen for ${gap}. ${every} Open the textbee app on the phone and turn off battery optimization for textbee.`
+    const fix =
+      device.powerInfo?.isIgnoringBatteryOptimizations === true
+        ? 'check its internet connection'
+        : 'set its battery usage to Unrestricted'
+    return `Not seen for ${gap}. ${every} Open the textbee app on the phone and ${fix}.`
   }
   if (presence === 'disabled') {
     const seen =
