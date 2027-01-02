@@ -67,6 +67,7 @@ import { planLabel, usageEmailKey } from './usage-emails'
 import {
   decideSync,
   ENDED_STATUSES,
+  polarUserId,
   REPLACED_STATUS,
 } from './polar-subscription-sync'
 import { formatDateTime, pluralize, verifyLink } from '../mail/email-render'
@@ -704,16 +705,26 @@ export class BillingService {
       }
     }
 
-    // Older subscriptions predate storing polarSubscriptionId; checkouts have
-    // always set externalCustomerId to the user id, so recover it from there
+    // Older subscriptions predate storing polarSubscriptionId, and older
+    // customers have no external id; their checkouts still carry the user id
+    // in the metadata
     if (!polarSubscription || polarSubscription.status === 'canceled') {
-      try {
-        const page = await this.polarApi.subscriptions.list({
-          external_customer_id: user._id.toString(),
-          active: true,
-          limit: 1,
-        })
-        polarSubscription = page?.items?.[0] ?? null
+      const userId = user._id.toString()
+      for (const filter of [
+        { external_customer_id: userId },
+        { metadata: { userId } },
+      ]) {
+        try {
+          const page = await this.polarApi.subscriptions.list({
+            ...filter,
+            active: true,
+            limit: 1,
+          })
+          polarSubscription = page?.items?.[0] ?? null
+        } catch (error) {
+          console.error('failed to list polar subscriptions', error)
+          continue
+        }
 
         if (polarSubscription) {
           this.subscriptionModel
@@ -727,9 +738,8 @@ export class BillingService {
             .catch((error) => {
               console.error(error)
             })
+          break
         }
-      } catch (error) {
-        console.error('failed to list polar subscriptions', error)
       }
     }
 
@@ -2156,7 +2166,7 @@ export class BillingService {
   }
 
   async storePolarWebhookPayload(payload: any) {
-    const userId = payload.data?.metadata?.userId || payload.data?.user_id
+    const userId = polarUserId(payload.data)
     const eventType = payload.type
     const name = payload.data?.customer?.name || payload.data?.customer_name
     const email = payload.data?.customer?.email || payload.data?.customer_email

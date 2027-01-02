@@ -2070,6 +2070,20 @@ describe('BillingService - Polar SDK calls', () => {
     jest.restoreAllMocks()
   })
 
+  it.each([
+    ['the metadata', { metadata: { userId: 'u1' }, customer: { external_id: 'u2' } }, 'u1'],
+    ['the customer', { metadata: {}, customer: { external_id: 'u2' } }, 'u2'],
+    ['neither', { metadata: {}, customer: { external_id: null }, user_id: 'polar-id' }, undefined],
+  ])('stores a webhook payload under the user of %s', async (_label, data, expected) => {
+    const create = jest.fn().mockResolvedValue({})
+    const { service } = build()
+    ;(service as any).polarWebhookPayloadModel = { create }
+
+    await service.storePolarWebhookPayload({ type: 'subscription.updated', data })
+
+    expect(create.mock.calls[0][0].userId).toBe(expected)
+  })
+
   describe('webhook validation', () => {
     const secret = 'whsec_test_secret'
 
@@ -2535,6 +2549,46 @@ describe('BillingService - Polar SDK calls', () => {
         active: true,
         limit: 1,
       })
+      expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
+        { _id: 'local_sub' },
+        { polarSubscriptionId: 'sub_1', polarCustomerId: 'cus_1' },
+      )
+      expect(list).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['finds nothing', () => Promise.resolve({ items: [], pagination: {} })],
+      ['fails', () => Promise.reject(new Error('unavailable'))],
+    ])('finds the subscription by metadata when the external id %s', async (_label, first) => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const { service, subscriptionModel } = build({
+        plan,
+        current: { ...current, polarSubscriptionId: undefined },
+      })
+      const list = jest
+        .fn()
+        .mockImplementationOnce(first)
+        .mockResolvedValueOnce({ items: [polarSubscription], pagination: {} })
+      const update = jest.fn().mockResolvedValue(updated)
+      const create = jest.fn()
+      ;(service as any).polarApi = {
+        subscriptions: { get: jest.fn(), list, update },
+        checkouts: { create },
+      }
+      jest.spyOn(service, 'switchPlan').mockResolvedValue({} as any)
+
+      await service.changePlan({
+        user: { _id: userId },
+        payload: { planName: 'pro', billingInterval: 'monthly' },
+      })
+
+      expect(list).toHaveBeenLastCalledWith({
+        metadata: { userId: userId.toString() },
+        active: true,
+        limit: 1,
+      })
+      expect(update.mock.calls[0][0]).toBe('sub_1')
+      expect(create).not.toHaveBeenCalled()
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
         { _id: 'local_sub' },
         { polarSubscriptionId: 'sub_1', polarCustomerId: 'cus_1' },
