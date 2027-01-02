@@ -2649,6 +2649,7 @@ describe('BillingService - Polar SDK calls', () => {
         ['the metadata lookup', null, [none, down], false],
         ['the lookup of a stored id', down, [none, none], true],
         ['a lookup after a canceled one', canceled, [down, none], true],
+        ['every lookup after a canceled one', canceled, [down, down], true],
       ])('opens no checkout when %s fails', async (_label, get, lists, stored) => {
         const { result, create } = await request(get, lists, stored)
 
