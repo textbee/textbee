@@ -2695,7 +2695,7 @@ describe('BillingService - Polar SDK calls', () => {
     })
 
     it('neither links nor changes the subscription of another account', async () => {
-      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined)
       const { service, subscriptionModel } = build({
         plan,
         current: { ...current, polarSubscriptionId: undefined },
@@ -2715,7 +2715,7 @@ describe('BillingService - Polar SDK calls', () => {
           user: { _id: userId },
           payload: { planName: 'pro', billingInterval: 'monthly' },
         }),
-      ).rejects.toMatchObject({ response: { code: 'CONTACT_BILLING' } })
+      ).rejects.toMatchObject({ response: { code: 'NO_ACTIVE_SUBSCRIPTION' } })
       expect(update).not.toHaveBeenCalled()
       expect(subscriptionModel.updateOne).not.toHaveBeenCalled()
     })

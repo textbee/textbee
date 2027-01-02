@@ -759,13 +759,13 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
       expect(activeRows().map((row) => row.polarSubscriptionId)).toEqual([id])
     })
 
-    it('leaves the subscription of another account where it is', async () => {
+    it('opens a checkout when the live subscription is of another account', async () => {
       const other = '507f1f77bcf86cd799439022'
       await service.switchPlan(event({ userId: other }))
       const { result, create } = await request([{ ...live, metadata: { userId: other } }, null])
 
-      expect(create).not.toHaveBeenCalled()
-      expect(result.code).toBe('CONTACT_BILLING')
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(result.redirectUrl).toBe('https://pay.test/co_1')
       expect(activeRows()).toHaveLength(0)
       expect(subs.active(other)).toHaveLength(1)
     })
