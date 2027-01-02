@@ -1990,6 +1990,7 @@ describe('BillingService - new checkout session', () => {
       {} as any,
     )
     ;(service as any).polarApi = {
+      subscriptions: { list: jest.fn().mockResolvedValue({ items: [] }) },
       checkouts: {
         create: jest.fn().mockResolvedValue({
           id: 'co_2',
@@ -2154,6 +2155,7 @@ describe('BillingService - Polar SDK calls', () => {
       product_id: 'prod_starter_m',
       customer_id: 'cus_1',
       cancel_at_period_end: true,
+      metadata: { userId: userId.toString() },
     }
     const updated = {
       ...polarSubscription,
@@ -2546,14 +2548,13 @@ describe('BillingService - Polar SDK calls', () => {
 
       expect(list).toHaveBeenCalledWith({
         external_customer_id: userId.toString(),
-        active: true,
-        limit: 1,
+        status: ['active', 'trialing', 'past_due', 'unpaid'],
+        limit: 100,
       })
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
         { _id: 'local_sub' },
         { polarSubscriptionId: 'sub_1', polarCustomerId: 'cus_1' },
       )
-      expect(list).toHaveBeenCalledTimes(1)
     })
 
     it.each([
@@ -2582,8 +2583,8 @@ describe('BillingService - Polar SDK calls', () => {
 
       expect(list).toHaveBeenLastCalledWith({
         metadata: { userId: userId.toString() },
-        active: true,
-        limit: 1,
+        status: ['active', 'trialing', 'past_due', 'unpaid'],
+        limit: 100,
       })
       expect(update.mock.calls[0][0]).toBe('sub_1')
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
@@ -2669,6 +2670,54 @@ describe('BillingService - Polar SDK calls', () => {
         expect(create).not.toHaveBeenCalled()
         expect(result.planChange).toMatchObject({ currentPlan: 'starter', newPlan: 'pro' })
       })
+    })
+
+    it('reports a payment issue without linking the unpaid subscription', async () => {
+      const { service, subscriptionModel } = build({
+        plan,
+        current: { ...current, polarSubscriptionId: undefined },
+      })
+      ;(service as any).polarApi = {
+        subscriptions: {
+          list: jest.fn().mockResolvedValue({
+            items: [{ ...polarSubscription, status: 'past_due' }],
+          }),
+        },
+      }
+
+      await expect(
+        service.changePlan({
+          user: { _id: userId },
+          payload: { planName: 'pro', billingInterval: 'monthly' },
+        }),
+      ).rejects.toMatchObject({ response: { code: 'PAYMENT_ISSUE' } })
+      expect(subscriptionModel.updateOne).not.toHaveBeenCalled()
+    })
+
+    it('neither links nor changes the subscription of another account', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const { service, subscriptionModel } = build({
+        plan,
+        current: { ...current, polarSubscriptionId: undefined },
+      })
+      const update = jest.fn()
+      ;(service as any).polarApi = {
+        subscriptions: {
+          list: jest.fn().mockResolvedValue({
+            items: [{ ...polarSubscription, metadata: { userId: '507f1f77bcf86cd799439022' } }],
+          }),
+          update,
+        },
+      }
+
+      await expect(
+        service.changePlan({
+          user: { _id: userId },
+          payload: { planName: 'pro', billingInterval: 'monthly' },
+        }),
+      ).rejects.toMatchObject({ response: { code: 'NO_ACTIVE_SUBSCRIPTION' } })
+      expect(update).not.toHaveBeenCalled()
+      expect(subscriptionModel.updateOne).not.toHaveBeenCalled()
     })
 
     describe('same plan', () => {
@@ -2786,7 +2835,11 @@ describe('BillingService - checkout attempts', () => {
       url: 'https://pay.test/co_9',
       expires_at: '2026-11-01T00:00:00Z',
     })
-    ;(service as any).polarApi = { checkouts: { create }, discounts: { get: jest.fn() } }
+    ;(service as any).polarApi = {
+      subscriptions: { list: jest.fn().mockResolvedValue({ items: [] }) },
+      checkouts: { create },
+      discounts: { get: jest.fn() },
+    }
     return { service, checkoutAttemptModel, create }
   }
 
@@ -3341,7 +3394,11 @@ describe('BillingService - checkout promotion', () => {
       expires_at: '2030-03-02T00:00:00Z',
     })
     const getDiscount = jest.fn()
-    ;(service as any).polarApi = { checkouts: { create }, discounts: { get: getDiscount } }
+    ;(service as any).polarApi = {
+      subscriptions: { list: jest.fn().mockResolvedValue({ items: [] }) },
+      checkouts: { create },
+      discounts: { get: getDiscount },
+    }
     return { service, create, getDiscount, checkoutSessionModel, checkoutAttemptModel }
   }
 
