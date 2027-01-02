@@ -156,8 +156,8 @@ export function sameEntry(
 }
 
 /**
- * Both trails of a stored message, merged: older entries live only under
- * metadata, newer ones in both places. Oldest first, capped like the trail.
+ * The trail of a stored message, merged with the copy that older messages can
+ * still hold under metadata. Oldest first, capped like the trail.
  */
 export function storedErrorHistory(doc: {
   issueHistory?: unknown
