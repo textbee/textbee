@@ -70,15 +70,15 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
     status,
     dateRange,
     openCal,
-    handleOpenCalChange,
-    dateQuery,
-    setDateQuery,
+    setOpenCal,
+    openCustomRange,
+    draftRange,
+    setDraftRange,
     handleDeviceChange,
     handleWebhookChange,
     handleEventTypeChange,
     handleStatusChange,
     handleDateRangeChange,
-    cancelCustomRange,
     applyCustomRange,
   } = filters
   const dateRangeRef = useRef<HTMLButtonElement>(null)
@@ -209,14 +209,16 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
           <Select
             value={dateRange}
             onValueChange={handleDateRangeChange}
-            onOpenChange={(open) =>
-              handleOpenCalChange(!open && customChosen.current)
-            }
+            onOpenChange={(open) => {
+              if (!open && customChosen.current) openCustomRange()
+            }}
           >
             <SelectTrigger ref={dateRangeRef} className='w-full h-9 text-sm'>
               <SelectValue placeholder='Date Range' />
             </SelectTrigger>
             <SelectContent
+              // A mouse move over the closing list would take the focus back
+              className='data-[state=closed]:pointer-events-none!'
               onCloseAutoFocus={(e) => {
                 // Focus going back to the select would close the popover
                 if (document.activeElement !== document.body) e.preventDefault()
@@ -236,7 +238,7 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
         </FilterField>
       </div>
 
-      <Popover open={openCal} onOpenChange={handleOpenCalChange}>
+      <Popover open={openCal} onOpenChange={setOpenCal}>
         <PopoverAnchor virtualRef={dateRangeRef} />
         <PopoverContent
           className='p-4 w-64'
@@ -256,10 +258,10 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
                 id='start-date'
                 type='date'
                 className='w-full border rounded px-2 py-1 text-sm'
-                value={dateQuery.start ? dateQuery.start.split('T')[0] : ''}
+                value={draftRange.start ? draftRange.start.split('T')[0] : ''}
                 onChange={(e) =>
-                  setDateQuery({
-                    ...dateQuery,
+                  setDraftRange({
+                    ...draftRange,
                     start: e.target.value
                       ? new Date(e.target.value).toISOString()
                       : '',
@@ -275,10 +277,10 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
                 id='end-date'
                 type='date'
                 className='w-full border rounded px-2 py-1 text-sm'
-                value={dateQuery.end ? dateQuery.end.split('T')[0] : ''}
+                value={draftRange.end ? draftRange.end.split('T')[0] : ''}
                 onChange={(e) =>
-                  setDateQuery({
-                    ...dateQuery,
+                  setDraftRange({
+                    ...draftRange,
                     end: e.target.value
                       ? new Date(e.target.value + 'T23:59:59.999Z').toISOString()
                       : '',
@@ -287,13 +289,13 @@ export default function Filters({ filters, devices, webhooks }: FiltersProps) {
               />
             </div>
             <div className='flex gap-2'>
-              <Button size='sm' variant='outline' onClick={cancelCustomRange}>
+              <Button size='sm' variant='outline' onClick={() => setOpenCal(false)}>
                 Cancel
               </Button>
               <Button
                 size='sm'
                 onClick={applyCustomRange}
-                disabled={!dateQuery.start || !dateQuery.end}
+                disabled={!draftRange.start || !draftRange.end}
               >
                 Apply
               </Button>

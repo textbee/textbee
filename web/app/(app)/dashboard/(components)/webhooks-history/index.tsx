@@ -22,7 +22,7 @@ export default function WebhooksHistory() {
     status,
     dateQuery,
     page,
-    handlePageChange,
+    setPage,
     limit,
   } = filters
 
@@ -78,7 +78,7 @@ export default function WebhooksHistory() {
           <NumberedPagination
             page={page}
             totalPages={totalPages}
-            onPageChange={handlePageChange}
+            onPageChange={setPage}
           />
         </div>
       </div>

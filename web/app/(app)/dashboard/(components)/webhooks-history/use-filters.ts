@@ -61,8 +61,8 @@ export function useWebhookHistoryFilters() {
     start: '',
     end: '',
   })
-  // What a dismissed custom range popover goes back to, empty until Apply
-  const [appliedRange, setAppliedRange] = useState(dateQuery)
+  // Dates being edited in the custom range popover, live only after Apply
+  const [draftRange, setDraftRange] = useState(dateQuery)
   const [page, setPage] = useState(1)
   const [limit] = useState(10)
 
@@ -88,13 +88,14 @@ export function useWebhookHistoryFilters() {
     resetPage()
   }
 
+  const openCustomRange = () => {
+    setDraftRange(dateRange === 'custom' ? dateQuery : { start: '', end: '' })
+    setOpenCal(true)
+  }
+
   const handleDateRangeChange = (range: string) => {
     if (range === 'custom') {
-      const empty = { start: '', end: '' }
-      setDateQuery(empty)
-      setAppliedRange(empty)
-      setDateRange('custom')
-      setOpenCal(true)
+      openCustomRange()
       return
     }
     setDateQuery(presetToRange(range))
@@ -102,34 +103,9 @@ export function useWebhookHistoryFilters() {
     resetPage()
   }
 
-  const edited =
-    openCal &&
-    (dateQuery.start !== appliedRange.start ||
-      dateQuery.end !== appliedRange.end)
-
-  // Closing without Apply or Cancel drops the edited dates
-  const handleOpenCalChange = (open: boolean) => {
-    if (!open && edited) {
-      setDateQuery(appliedRange)
-      resetPage()
-    }
-    setOpenCal(open)
-  }
-
-  // Pages of the edited dates may not exist in the applied ones. A screen
-  // reader can press a page button before the popover has closed.
-  const handlePageChange = (next: number) => {
-    if (edited) handleOpenCalChange(false)
-    else setPage(next)
-  }
-
-  const cancelCustomRange = () => {
-    setOpenCal(false)
-    handleDateRangeChange('90')
-  }
-
   const applyCustomRange = () => {
-    setAppliedRange(dateQuery)
+    setDateQuery(draftRange)
+    setDateRange('custom')
     resetPage()
     setOpenCal(false)
   }
@@ -141,18 +117,19 @@ export function useWebhookHistoryFilters() {
     status,
     dateRange,
     openCal,
-    handleOpenCalChange,
+    setOpenCal,
+    openCustomRange,
     dateQuery,
-    setDateQuery,
+    draftRange,
+    setDraftRange,
     page,
-    handlePageChange,
+    setPage,
     limit,
     handleDeviceChange,
     handleWebhookChange,
     handleEventTypeChange,
     handleStatusChange,
     handleDateRangeChange,
-    cancelCustomRange,
     applyCustomRange,
   }
 }
