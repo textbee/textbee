@@ -96,10 +96,9 @@ function cappedTrail(input: unknown) {
 }
 
 /**
- * The pipeline stage that appends entries to both trails and caps them, or
- * null when there is nothing to record. A plain $push can only keep one end,
- * so every history write is a pipeline update. The metadata copy stays until
- * every reader uses the field.
+ * The pipeline stage that appends entries to the trail and caps it, or null
+ * when there is nothing to record. A plain $push can only keep one end, so
+ * every history write is a pipeline update.
  */
 export function errorHistoryAppendStage(
   entries: ErrorHistoryEntry[],
@@ -113,7 +112,6 @@ export function errorHistoryAppendStage(
   return {
     $set: {
       issueHistory: append('$issueHistory'),
-      'metadata.errorHistory': append('$metadata.errorHistory'),
     },
   }
 }
@@ -158,8 +156,8 @@ export function sameEntry(
 }
 
 /**
- * Both trails of a stored message, merged: older entries live only under
- * metadata, newer ones in both places. Oldest first, capped like the trail.
+ * The trail of a stored message, merged with the copy that older messages can
+ * still hold under metadata. Oldest first, capped like the trail.
  */
 export function storedErrorHistory(doc: {
   issueHistory?: unknown
