@@ -22,6 +22,7 @@ import {
   DeviceAlertSetting,
   DeviceAlertSettingDocument,
 } from '../device-alerts/schemas/device-alert-settings.schema'
+import { appKind } from '../gateway/device-move'
 import { Device, DeviceDocument } from '../gateway/schemas/device.schema'
 import { SMS, SMSDocument } from '../gateway/schemas/sms.schema'
 import { loadSmsPermissionStatus } from '../gateway/sms-permission-status'
@@ -233,7 +234,11 @@ export class NotificationContextLoader {
     }
     if (waived !== undefined) context['user.verificationWaived'] = waived
     const outdated = devices
-      ? outdatedDevices(devices, settings.latestAppVersionCode)
+      ? outdatedDevices(
+          // While a newer app is set, the original app has nothing to update to
+          devices.filter((device) => appKind(device.appPackage) !== 'old'),
+          settings.latestAppVersionCode,
+        )
       : undefined
     const offline =
       devices && offlineShown !== undefined
@@ -412,7 +417,7 @@ export class NotificationContextLoader {
     return this.deviceModel
       .find({ user: userId })
       .select(
-        'name brand model enabled appVersionCode appVersionInfo.versionCode offlineAlert',
+        'name brand model enabled appPackage appVersionCode appVersionInfo.versionCode offlineAlert',
       )
       .lean()
   }

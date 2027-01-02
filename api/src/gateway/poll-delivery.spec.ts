@@ -7,7 +7,8 @@ import { GatewayService } from './gateway.service'
 import { BulkWaveControl } from './bulk-jobs/bulk-wave-control'
 import { SmsQueueProcessor } from './queue/sms-queue.processor'
 import { decideStatusReport } from './status-report-decision'
-import { validNotice } from './app-settings'
+import { setPlatformValues, validNotice } from './app-settings'
+import { MOVE_NOTICE_ID } from './device-move'
 import { MOVED_NOTICE, REFUSED_NOTICE } from './replaced-install'
 import { SmsStatusUpdateTask } from './tasks/sms-status-update.task'
 
@@ -2178,6 +2179,74 @@ describe('devices without push', () => {
       const unnamed = { installId: INSTALL }
       expect(links(await beat(unnamed, installer))).toBe(0)
       expect(links(await claimAs(unnamed))).toBe(0)
+    })
+  })
+
+  describe('the move notice, from the stored and the calling app', () => {
+    const NEW_APP = 'com.example.new'
+    const oldApp = { installId: INSTALL }
+    const newApp = { installId: 'install-b', appPackage: NEW_APP }
+    const version = { appVersionCode: 27, appVersionName: '2.12.0' }
+    const beat = (phone: Row) =>
+      gateway.heartbeat(
+        String(device._id),
+        { ...version, installId: phone.installId, pullCapable: true, fcmToken: 'token' } as any,
+        undefined,
+        phone,
+      )
+    const claimAs = (phone: Row) =>
+      gateway.claimMessages(String(device._id), { installId: phone.installId } as any, phone)
+    const ids = ({ config }: { config?: any }) => config.notices.map((notice: Row) => notice.id)
+
+    beforeEach(() => {
+      setPlatformValues({
+        newAppPackage: NEW_APP,
+        moveNoticeEnabled: true,
+        moveNoticeUrl: 'https://example.com/app',
+      })
+      device.fcmToken = 'token'
+      device.configOverrides = { pullEnabled: true }
+      // As in the schema, the package is read only when a query asks for it
+      const findById = devices.findById
+      devices.findById = ((id: unknown, projection?: unknown) =>
+        findById(id).then((row: Row | null) => {
+          if (row && !JSON.stringify(projection ?? '').includes('+appPackage')) delete row.appPackage
+          return row
+        })) as any
+    })
+
+    afterEach(() => setPlatformValues({}))
+
+    it('goes to an old build with a heartbeat and with a claim', async () => {
+      expect(ids(await beat(oldApp))).toEqual([MOVE_NOTICE_ID])
+      expect(ids(await claimAs(oldApp))).toEqual([MOVE_NOTICE_ID])
+    })
+
+    it('does not go to the new app', async () => {
+      Object.assign(device, { appPackage: NEW_APP, ownerInstallId: newApp.installId })
+      expect(ids(await beat(newApp))).toEqual([])
+      expect(ids(await claimAs(newApp))).toEqual([])
+    })
+
+    it('does not go to an old app that asks for a device stored with the new one', async () => {
+      Object.assign(device, { appPackage: NEW_APP })
+      expect(ids(await claimAs(oldApp))).toEqual([])
+    })
+
+    it('does not go to the new app that asks for a device stored with the old one', async () => {
+      Object.assign(device, { ownerInstallId: newApp.installId })
+      expect(ids(await claimAs(newApp))).toEqual([])
+    })
+
+    it('leaves a replaced old app with the moved notice alone', async () => {
+      Object.assign(device, {
+        appPackage: NEW_APP,
+        replacedInstallAt: new Date(),
+        replacingInstallId: newApp.installId,
+      })
+      expect((await beat(oldApp)).config.notices).toEqual([MOVED_NOTICE])
+      expect((await claimAs(oldApp)).config.notices).toEqual([MOVED_NOTICE])
+      expect(device.appPackage).toBe(NEW_APP)
     })
   })
 })

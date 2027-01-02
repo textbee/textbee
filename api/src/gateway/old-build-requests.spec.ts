@@ -341,7 +341,12 @@ describe('requests of app builds before phone sign-in, with a hand-made key', ()
           'devices',
           'updateOne',
           { _id: DEVICE_ID },
-          { $set: { replacedInstallLastSeenAt: NOW.toISOString() } },
+          {
+            $set: {
+              replacedInstallLastSeenAt: NOW.toISOString(),
+              replacedInstallPackage: null,
+            },
+          },
           { timestamps: false },
         ],
       ])

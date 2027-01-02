@@ -13,6 +13,7 @@ export type DeviceVersionCandidate = {
     versionCode?: number | null
     versionName?: string | null
   } | null
+  appKind?: 'new' | 'old'
 }
 
 export const DEFAULT_LATEST_APP_VERSION_CODE = 17
@@ -90,13 +91,14 @@ export function getDeviceVersionCode(device: DeviceVersionFields) {
   return typeof device.appVersionCode === 'number' ? device.appVersionCode : null
 }
 
+// Never for the old app: the download is the new app, which installs next to it
 export function isDeviceOutdated(
   device: DeviceVersionCandidate,
   latestVersionCode = latestAppVersionCode
 ) {
   const deviceVersionCode = getDeviceVersionCode(device)
 
-  if (deviceVersionCode === null) {
+  if (deviceVersionCode === null || device.appKind === 'old') {
     return false
   }
 

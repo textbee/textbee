@@ -1,6 +1,7 @@
 import { formatDistanceStrict } from 'date-fns'
 import type { Device } from '@/lib/api'
 import { toExactLabel } from '@/components/shared/relative-time'
+import { canMove } from './move-app-helpers'
 import {
   type DeviceVersionFields,
   formatDeviceVersionShort,
@@ -75,7 +76,8 @@ export function needsNewerAppForPresence(
 
 export function presenceHint(
   device: HintInput,
-  now: number = Date.now()
+  now: number = Date.now(),
+  signInOn = true
 ): string {
   const presence = devicePresence(device, now)
   const interval =
@@ -113,9 +115,15 @@ export function presenceHint(
   }
   if (needsNewerAppForPresence(device, now)) {
     const version = formatDeviceVersionShort(device)
+    // The old app has no update, and a move is named only where the row offers it
+    const fix = canMove(device, signInOn)
+      ? ' Move it to the new textbee app.'
+      : device.appKind === 'old'
+        ? ''
+        : ` Update the app to ${latestAppVersionShortLabel}.`
     return version
-      ? `App ${version} sends no status updates, so the dashboard cannot tell if this phone is online. Update the app to ${latestAppVersionShortLabel}.`
-      : `This phone runs an old app version that sends no status updates, so the dashboard cannot tell if it is online. Update the app to ${latestAppVersionShortLabel}.`
+      ? `App ${version} sends no status updates, so the dashboard cannot tell if this phone is online.${fix}`
+      : `This phone runs an old app version that sends no status updates, so the dashboard cannot tell if it is online.${fix}`
   }
   return 'Not seen yet. Open the textbee app on the phone.'
 }

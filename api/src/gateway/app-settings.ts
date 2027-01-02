@@ -77,6 +77,12 @@ export const APP_SETTINGS = {
   deviceLinksAutoOpenBrowser: { type: 'boolean', env: 'DEVICE_LINKS_AUTO_OPEN_BROWSER', default: false, target: 'server', deviceOverride: false },
   // Days a sign-in key revoked by a takeover still serves its device as a replaced install; 0 turns it off
   replacedKeyServeDays: { type: 'integer', env: 'REPLACED_KEY_SERVE_DAYS', default: 90, min: 0, max: 3650, target: 'server', deviceOverride: true },
+  // Package of the newer app that devices of the original app move to; empty turns the whole move off
+  newAppPackage: { type: 'string', env: 'NEW_APP_PACKAGE', default: '', maxLength: 255, allowEmpty: true, target: 'server', deviceOverride: false },
+  // Every prompt to move in the original app: the move notice and the link of its unsupported notice; needs newAppPackage and moveNoticeUrl
+  moveNoticeEnabled: { type: 'boolean', env: 'MOVE_NOTICE_ENABLED', default: false, target: 'server', deviceOverride: true },
+  // https link of the move notice button, where the newer app is installed
+  moveNoticeUrl: { type: 'string', env: 'MOVE_NOTICE_URL', default: '', maxLength: 500, allowEmpty: true, target: 'server', deviceOverride: false },
 } satisfies Record<string, SettingSpec>
 
 export type SettingKey = keyof typeof APP_SETTINGS
@@ -136,7 +142,7 @@ function noticeText(value: unknown, maxLength: number): string | null | undefine
   return safeText(value, maxLength) ?? null
 }
 
-function noticeUrl(value: unknown): string | null | undefined {
+export function noticeUrl(value: unknown): string | null | undefined {
   if (value === undefined || value === null || value === '') return undefined
   if (typeof value !== 'string') return null
   if (APP_LINKS.includes(value)) return value
