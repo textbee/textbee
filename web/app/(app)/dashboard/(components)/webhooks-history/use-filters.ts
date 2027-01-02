@@ -61,6 +61,8 @@ export function useWebhookHistoryFilters() {
     start: '',
     end: '',
   })
+  // Dates being edited in the custom range popover, live only after Apply
+  const [draftRange, setDraftRange] = useState(dateQuery)
   const [page, setPage] = useState(1)
   const [limit] = useState(10)
 
@@ -86,11 +88,14 @@ export function useWebhookHistoryFilters() {
     resetPage()
   }
 
+  const openCustomRange = () => {
+    setDraftRange(dateRange === 'custom' ? dateQuery : { start: '', end: '' })
+    setOpenCal(true)
+  }
+
   const handleDateRangeChange = (range: string) => {
     if (range === 'custom') {
-      setDateQuery({ start: '', end: '' })
-      setDateRange('custom')
-      setOpenCal(true)
+      openCustomRange()
       return
     }
     setDateQuery(presetToRange(range))
@@ -98,13 +103,9 @@ export function useWebhookHistoryFilters() {
     resetPage()
   }
 
-  const cancelCustomRange = () => {
-    setOpenCal(false)
-    setDateRange('90')
-    setDateQuery(presetToRange('90'))
-  }
-
   const applyCustomRange = () => {
+    setDateQuery(draftRange)
+    setDateRange('custom')
     resetPage()
     setOpenCal(false)
   }
@@ -117,8 +118,10 @@ export function useWebhookHistoryFilters() {
     dateRange,
     openCal,
     setOpenCal,
+    openCustomRange,
     dateQuery,
-    setDateQuery,
+    draftRange,
+    setDraftRange,
     page,
     setPage,
     limit,
@@ -127,7 +130,6 @@ export function useWebhookHistoryFilters() {
     handleEventTypeChange,
     handleStatusChange,
     handleDateRangeChange,
-    cancelCustomRange,
     applyCustomRange,
   }
 }

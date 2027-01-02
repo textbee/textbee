@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest'
+import { act, render, screen, userEvent, waitFor } from '@/test/render'
+import Filters from './filters'
+import { useWebhookHistoryFilters } from './use-filters'
+
+// Radix checks pointer-events before dispatching, which jsdom does not compute.
+const user = userEvent.setup({ pointerEventsCheck: 0 })
+
+function Harness() {
+  const filters = useWebhookHistoryFilters()
+  const { start, end } = filters.dateQuery
+  return (
+    <>
+      <Filters filters={filters} devices={[]} webhooks={[]} />
+      <button onClick={() => filters.setPage(3)}>Page 3</button>
+      <output>
+        {`${start.split('T')[0]}..${end.split('T')[0]} page ${filters.page}`}
+      </output>
+    </>
+  )
+}
+
+const dateRangeSelect = () => screen.getAllByRole('combobox').at(-1)!
+const query = () => screen.getByRole('status')
+
+// Radix hands focus back in a zero timeout after closing, let it run first
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+
+const pick = async (name: string) => {
+  await user.click(dateRangeSelect())
+  await user.click(screen.getByRole('option', { name }))
+  await waitFor(() =>
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  )
+  await settle()
+}
+
+const typeDates = async (start: string, end: string) => {
+  await user.clear(screen.getByLabelText('Start Date'))
+  await user.type(screen.getByLabelText('Start Date'), start)
+  await user.clear(screen.getByLabelText('End Date'))
+  await user.type(screen.getByLabelText('End Date'), end)
+}
+
+const apply = async () => {
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
+  await settle()
+}
+
+describe('webhook history date range', () => {
+  it('keeps the custom range popover open and attached to the select', async () => {
+    render(<Harness />)
+    await pick('Custom')
+
+    const start = screen.getByLabelText('Start Date')
+    expect(start).toHaveFocus()
+    const wrapper = start.closest<HTMLElement>(
+      '[data-radix-popper-content-wrapper]'
+    )
+    // Radix parks a popover without an anchor at translate(0, -200%)
+    await waitFor(() => expect(wrapper?.style.transform).not.toContain('-200%'))
+  })
+
+  it('returns focus to the select when the popover closes', async () => {
+    render(<Harness />)
+    await pick('Custom')
+    await user.keyboard('{Escape}')
+    await settle()
+
+    expect(screen.queryByLabelText('Start Date')).not.toBeInTheDocument()
+    expect(dateRangeSelect()).toHaveFocus()
+  })
+
+  it('changes the query, label and page only on Apply', async () => {
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Page 3' }))
+    const before = query().textContent
+    await pick('Custom')
+    await typeDates('2026-12-01', '2026-12-05')
+    expect(query().textContent).toBe(before)
+    expect(dateRangeSelect()).toHaveTextContent('Last 90 Days')
+
+    await apply()
+    expect(query()).toHaveTextContent('2026-12-01..2026-12-05 page 1')
+    expect(dateRangeSelect()).toHaveTextContent('Custom')
+  })
+
+  it('reopens with the applied dates when Custom is chosen again', async () => {
+    render(<Harness />)
+    await pick('Custom')
+    await typeDates('2026-12-01', '2026-12-05')
+    await apply()
+
+    await pick('Custom')
+    expect(screen.getByLabelText('Start Date')).toHaveValue('2026-12-01')
+    expect(screen.getByLabelText('End Date')).toHaveValue('2026-12-05')
+    await user.keyboard('{Escape}')
+    await settle()
+
+    // With the keyboard the list opens on Custom
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'Custom' })).toHaveFocus()
+    )
+    await user.keyboard('{Enter}')
+    await settle()
+    expect(screen.getByLabelText('Start Date')).toHaveValue('2026-12-01')
+    await user.keyboard('{Escape}')
+    await settle()
+
+    // Coming from a preset still starts empty
+    await pick('Last 7 Days')
+    await pick('Custom')
+    expect(screen.getByLabelText('Start Date')).toHaveValue('')
+  })
+
+  it.each([
+    ['Escape', () => user.keyboard('{Escape}')],
+    ['Cancel', () => user.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['a click outside', () => user.click(document.body)],
+    [
+      'opening the list',
+      async () => {
+        await user.click(dateRangeSelect())
+        await user.keyboard('{Escape}')
+      },
+    ],
+  ])('drops dates that were not applied on %s', async (_, dismiss) => {
+    render(<Harness />)
+    await pick('Custom')
+    await typeDates('2026-12-01', '2026-12-05')
+    await apply()
+    await user.click(screen.getByRole('button', { name: 'Page 3' }))
+
+    await pick('Custom')
+    await typeDates('2026-11-10', '2026-11-20')
+    await dismiss()
+    await settle()
+    expect(screen.queryByLabelText('Start Date')).not.toBeInTheDocument()
+    expect(query()).toHaveTextContent('2026-12-01..2026-12-05 page 3')
+
+    await pick('Custom')
+    expect(screen.getByLabelText('Start Date')).toHaveValue('2026-12-01')
+    expect(screen.getByLabelText('End Date')).toHaveValue('2026-12-05')
+  })
+
+  it('stays closed when the list is dismissed on Custom', async () => {
+    render(<Harness />)
+    await user.click(dateRangeSelect())
+    // Space right after typing is part of the search, it doesn't choose
+    await user.keyboard('c')
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'Custom' })).toHaveFocus()
+    )
+    await user.keyboard(' ')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await settle()
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Start Date')).not.toBeInTheDocument()
+  })
+})
