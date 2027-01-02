@@ -2548,7 +2548,7 @@ describe('BillingService - Polar SDK calls', () => {
       expect(list).toHaveBeenCalledWith({
         external_customer_id: userId.toString(),
         status: ['active', 'trialing', 'past_due', 'unpaid'],
-        limit: 1,
+        limit: 10,
       })
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
         { _id: 'local_sub' },
@@ -2583,7 +2583,7 @@ describe('BillingService - Polar SDK calls', () => {
       expect(list).toHaveBeenLastCalledWith({
         metadata: { userId: userId.toString() },
         status: ['active', 'trialing', 'past_due', 'unpaid'],
-        limit: 1,
+        limit: 10,
       })
       expect(update.mock.calls[0][0]).toBe('sub_1')
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
@@ -2669,6 +2669,28 @@ describe('BillingService - Polar SDK calls', () => {
         expect(create).not.toHaveBeenCalled()
         expect(result.planChange).toMatchObject({ currentPlan: 'starter', newPlan: 'pro' })
       })
+    })
+
+    it('reports a payment issue without linking the unpaid subscription', async () => {
+      const { service, subscriptionModel } = build({
+        plan,
+        current: { ...current, polarSubscriptionId: undefined },
+      })
+      ;(service as any).polarApi = {
+        subscriptions: {
+          list: jest.fn().mockResolvedValue({
+            items: [{ ...polarSubscription, status: 'past_due' }],
+          }),
+        },
+      }
+
+      await expect(
+        service.changePlan({
+          user: { _id: userId },
+          payload: { planName: 'pro', billingInterval: 'monthly' },
+        }),
+      ).rejects.toMatchObject({ response: { code: 'PAYMENT_ISSUE' } })
+      expect(subscriptionModel.updateOne).not.toHaveBeenCalled()
     })
 
     describe('same plan', () => {

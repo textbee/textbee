@@ -653,9 +653,10 @@ export class BillingService {
   }
 
   /**
-   * The newest subscription Polar still bills for an account, or null. Older
-   * customers have no external id, but their checkouts carry the user id in
-   * the metadata. Throws when nothing is found and a lookup failed.
+   * The subscription Polar still bills for an account, or null. One without a
+   * payment issue comes first, then the newest. Older customers have no
+   * external id, but their checkouts carry the user id in the metadata. Throws
+   * when nothing is found and a lookup failed.
    */
   private async findLivePolarSubscription(
     id: unknown,
@@ -667,23 +668,30 @@ export class BillingService {
           const page = await this.polarApi.subscriptions.list({
             ...filter,
             status: LIVE_STATUSES,
-            limit: 1,
+            limit: 10,
           })
-          return page?.items?.[0] ?? null
+          return page?.items ?? []
         },
       ),
     )
+    const found: models.Subscription[] = []
     let failed = false
     for (const lookup of lookups) {
       if (lookup.status === 'fulfilled') {
-        if (lookup.value) return lookup.value
+        found.push(...lookup.value)
       } else {
         failed = true
         console.error('failed to list polar subscriptions', lookup.reason)
       }
     }
-    if (failed) throw subscriptionCheckFailed()
-    return null
+    if (!found.length && failed) throw subscriptionCheckFailed()
+
+    const unpaid = (subscription: models.Subscription) =>
+      Number(PAYMENT_ISSUE_STATUSES.includes(subscription.status))
+    const started = (subscription: models.Subscription) =>
+      toDate(subscription.started_at)?.getTime() ?? 0
+    found.sort((a, b) => unpaid(a) - unpaid(b) || started(b) - started(a))
+    return found[0] ?? null
   }
 
   /** Stores a live subscription that has no row yet. */
@@ -691,6 +699,12 @@ export class BillingService {
     id: unknown,
     subscription: models.Subscription,
   ) {
+    if (polarUserId(subscription) !== String(id)) {
+      console.error(
+        `Polar subscription ${subscription.id} belongs to another account than ${id}`,
+      )
+      return
+    }
     console.warn(`Restoring Polar subscription ${subscription.id} at checkout`)
     try {
       await this.switchPlan(subscriptionSync(String(id), subscription))
@@ -830,7 +844,11 @@ export class BillingService {
         lookupFailed = true
       }
 
-      if (polarSubscription) {
+      // The end of an unpaid subscription must not end a plan set by hand
+      if (
+        polarSubscription &&
+        !PAYMENT_ISSUE_STATUSES.includes(polarSubscription.status)
+      ) {
         this.subscriptionModel
           .updateOne(
             { _id: currentSubscription._id },

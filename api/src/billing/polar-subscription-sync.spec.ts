@@ -199,6 +199,7 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
     { _id: new Types.ObjectId(), name: 'pro', polarMonthlyProductId: 'prod_pro_m', polarYearlyProductId: 'prod_pro_y' },
     { _id: new Types.ObjectId(), name: 'scale', polarMonthlyProductId: 'prod_scale_m', polarYearlyProductId: 'prod_scale_y' },
     { _id: new Types.ObjectId(), name: 'custom0' },
+    { _id: new Types.ObjectId(), name: 'free' },
   ]
   const plan = (name: string) => plans.find((p) => p.name === name)!
   const planModel = {
@@ -673,6 +674,8 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
       currency: 'usd',
       recurring_interval: 'month',
       cancel_at_period_end: false,
+      metadata: { userId },
+      customer: { external_id: userId },
       started_at: '2031-08-13T04:12:41Z',
       current_period_start: '2031-09-13T04:12:41Z',
       current_period_end: '2031-10-13T04:12:41Z',
@@ -684,7 +687,7 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
       const list = jest.fn()
       for (const found of lookups) {
         if (found instanceof Error) list.mockRejectedValueOnce(found)
-        else list.mockResolvedValueOnce({ items: found ? [found] : [] })
+        else list.mockResolvedValueOnce({ items: [found ?? []].flat() })
       }
       const create = jest.fn().mockResolvedValue({
         id: 'co_1',
@@ -732,6 +735,39 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
         plan: plan('pro')._id,
         currentPeriodEnd: t('2031-10-13T04:12:41Z'),
       })
+    })
+
+    it('replaces a stored free plan with the live subscription', async () => {
+      subs.seed({ user: new Types.ObjectId(userId), plan: plan('free')._id, isActive: true })
+      const { result } = await request([live, null])
+
+      expect(result.planChange).toMatchObject({ currentPlan: 'pro', newPlan: 'scale' })
+      expect(activeRows()).toHaveLength(1)
+      expect(activeRows()[0].plan).toBe(plan('pro')._id)
+    })
+
+    const pastDue = { ...live, id: 'sub_B', status: 'past_due', started_at: '2031-09-01T00:00:00Z' }
+    const newer = { ...live, id: 'sub_C', started_at: '2031-09-02T00:00:00Z' }
+
+    it.each([
+      ['an active one over a newer past due one', [[pastDue, live], null], 'sub_A'],
+      ['an active one over a past due one of the first lookup', [pastDue, live], 'sub_A'],
+      ['the newest active one of both lookups', [live, newer], 'sub_C'],
+    ])('picks %s', async (_label, lookups, id) => {
+      await request(lookups)
+
+      expect(activeRows().map((row) => row.polarSubscriptionId)).toEqual([id])
+    })
+
+    it('leaves the subscription of another account where it is', async () => {
+      const other = '507f1f77bcf86cd799439022'
+      await service.switchPlan(event({ userId: other }))
+      const { result, create } = await request([{ ...live, metadata: { userId: other } }, null])
+
+      expect(create).not.toHaveBeenCalled()
+      expect(result.code).toBe('CONTACT_BILLING')
+      expect(activeRows()).toHaveLength(0)
+      expect(subs.active(other)).toHaveLength(1)
     })
 
     it('reports the plan the account already pays for', async () => {
