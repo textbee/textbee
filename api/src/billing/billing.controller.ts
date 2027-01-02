@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common'
 import { Response } from 'express'
 import { BillingService, PolarSubscriptionSync, toDate } from './billing.service'
+import { polarUserId } from './polar-subscription-sync'
 import { AuthGuard } from '../auth/guards/auth.guard'
 import {
   ApiTags,
@@ -253,8 +254,7 @@ export class BillingController {
     // applied the same way; switchPlan decides whether it is still current.
     const sync = (extra: Partial<PolarSubscriptionSync> = {}) =>
       this.billingService.switchPlan({
-        userId: (event?.metadata?.userId ||
-          event?.customer?.external_id) as string,
+        userId: polarUserId(event) as string,
         newPlanPolarProductId: event?.product?.id ?? event?.product_id,
         currentPeriodStart: toDate(event?.current_period_start),
         currentPeriodEnd: toDate(event?.current_period_end),
