@@ -35,13 +35,18 @@ data class ParsedConfig(
     val sendingMarkerYoungMinutes: Int = DeviceConfig.SENDING_MARKER_YOUNG_MINUTES.default,
     // Missing means on: the server turns it off by sending false
     val refuseSendWithRejectedKey: Boolean = DeviceConfig.REFUSE_SEND_WITH_REJECTED_KEY_DEFAULT,
+    // Missing means on. Off hides the battery step of setup and the battery banner of phones with push.
+    val batteryPromptEnabled: Boolean = DeviceConfig.BATTERY_PROMPT_DEFAULT,
+    // Missing means off. On: the app may ask the server if it should open the Google Play rating card.
+    val ratingRequestEnabled: Boolean = false,
     // Missing means no notices
     val notices: List<AppNotice> = emptyList(),
 )
 
 // Settings the server sends on every heartbeat and claim reply. Until the first reply arrives
-// every switch reads as off, so a fresh install behaves like the old app. The one exception is
-// refuseSendWithRejectedKey, which is on, since a phone with a refused key cannot report its sends.
+// every switch reads as off, so a fresh install behaves like the old app. The exceptions are
+// refuseSendWithRejectedKey, since a phone with a refused key cannot report its sends, and
+// batteryPromptEnabled, since setup can end before the first reply.
 object DeviceConfig {
     val PERIODIC_JOB_MINUTES = IntSetting(30, 15, 240)
     val DEVICE_LOG_MAX_ENTRIES = IntSetting(10_000, 500, 20_000)
@@ -52,6 +57,7 @@ object DeviceConfig {
     const val ANALYTICS_DEFAULT = true
     const val PART_REPORTS_DEFAULT = false
     const val REFUSE_SEND_WITH_REJECTED_KEY_DEFAULT = true
+    const val BATTERY_PROMPT_DEFAULT = true
     const val MAX_NUMBER_CHARS = 32
 
     // Last value given to Firebase in this process, guarded by analyticsLock
@@ -93,6 +99,8 @@ object DeviceConfig {
             directUploadRetryDelaySeconds = clampedIntOf(tuning, "directUploadRetryDelaySeconds", DIRECT_UPLOAD_RETRY_DELAY_SECONDS),
             sendingMarkerYoungMinutes = clampedIntOf(tuning, "sendingMarkerYoungMinutes", SENDING_MARKER_YOUNG_MINUTES),
             refuseSendWithRejectedKey = boolOf(obj, "refuseSendWithRejectedKey") ?: REFUSE_SEND_WITH_REJECTED_KEY_DEFAULT,
+            batteryPromptEnabled = boolOf(obj, "batteryPromptEnabled") ?: BATTERY_PROMPT_DEFAULT,
+            ratingRequestEnabled = boolOf(obj, "ratingRequestEnabled") ?: false,
             notices = Notices.parseList(obj.get("notices")),
         )
     }
@@ -162,6 +170,12 @@ object DeviceConfig {
         SharedPreferenceHelper.setSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY, config.refuseSendWithRejectedKey
         )
+        SharedPreferenceHelper.setSharedPreferenceBoolean(
+            context, AppConstants.SHARED_PREFS_CONFIG_BATTERY_PROMPT_KEY, config.batteryPromptEnabled
+        )
+        SharedPreferenceHelper.setSharedPreferenceBoolean(
+            context, AppConstants.SHARED_PREFS_CONFIG_RATING_REQUEST_KEY, config.ratingRequestEnabled
+        )
         config.directUploadEnabled?.let {
             SharedPreferenceHelper.setSharedPreferenceBoolean(
                 context, AppConstants.SHARED_PREFS_CONFIG_DIRECT_UPLOAD_KEY, it
@@ -228,6 +242,13 @@ object DeviceConfig {
             context, AppConstants.SHARED_PREFS_CONFIG_POLL_INTERVAL_SECONDS_KEY, 0
         )
 
+    /** The pace of the fast claims, 0 for none. The shortest gap between two claims also holds for them. */
+    fun claimIntervalSeconds(context: Context): Int =
+        claimIntervalSeconds(pollIntervalSeconds(context), claimMinGapSeconds(context))
+
+    fun claimIntervalSeconds(pollSeconds: Int, minGapSeconds: Int): Int =
+        if (pollSeconds <= 0) 0 else maxOf(pollSeconds, minGapSeconds)
+
     fun directUploadEnabled(context: Context): Boolean =
         SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_DIRECT_UPLOAD_KEY, false
@@ -242,6 +263,16 @@ object DeviceConfig {
     fun refuseSendWithRejectedKey(context: Context): Boolean =
         SharedPreferenceHelper.getSharedPreferenceBoolean(
             context, AppConstants.SHARED_PREFS_CONFIG_REFUSE_SEND_WITH_REJECTED_KEY_KEY, REFUSE_SEND_WITH_REJECTED_KEY_DEFAULT
+        )
+
+    fun batteryPromptEnabled(context: Context): Boolean =
+        SharedPreferenceHelper.getSharedPreferenceBoolean(
+            context, AppConstants.SHARED_PREFS_CONFIG_BATTERY_PROMPT_KEY, BATTERY_PROMPT_DEFAULT
+        )
+
+    fun ratingRequestEnabled(context: Context): Boolean =
+        SharedPreferenceHelper.getSharedPreferenceBoolean(
+            context, AppConstants.SHARED_PREFS_CONFIG_RATING_REQUEST_KEY, false
         )
 
     fun updateNotificationsEnabled(context: Context): Boolean =

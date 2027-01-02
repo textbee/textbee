@@ -3,7 +3,7 @@ import { DeviceSchema } from './schemas/device.schema'
 import { mergeSimNumbers } from './sim-numbers'
 
 const SLOT_ERROR =
-  'simNumbers needs one entry per SIM slot, with slotIndex from 0 to 7.'
+  'simNumbers needs one entry per SIM, with sim from 1 to 8 (or slotIndex from 0 to 7). When an entry has both, they must name the same SIM.'
 const PHONE_ERROR =
   'Enter the phone number with digits only, for example +15555550123.'
 

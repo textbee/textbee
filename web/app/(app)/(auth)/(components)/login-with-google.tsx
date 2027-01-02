@@ -18,13 +18,28 @@ import { isSignInReturnPath, loadPage } from '@/lib/device-link'
 import { saveLastLoginMethod, useLastLoginMethod } from '@/lib/last-login-method'
 import LastUsedLabel from './last-used-label'
 
+// The email inside a Google ID token. Not verified here: the API does that.
+function emailOf(credential?: string): string | undefined {
+  try {
+    const payload = credential!.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const email = JSON.parse(atob(payload)).email
+    return typeof email === 'string' ? email : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // The provider lives here rather than in the app-wide tree so the Google
 // Identity SDK is only loaded on the two pages that render this button
 // (login and register) instead of on every dashboard page.
 export default function LoginWithGoogle({
   showLastUsed = false,
+  accountEmail,
 }: {
   showLastUsed?: boolean
+  // The account already signed in on this page. Only its own Google account is
+  // accepted, One Tap stays off, and a full page load drops the old session's data.
+  accountEmail?: string
 }) {
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID
   // Without a client id there is no Google sign-in to offer, and rendering the
@@ -34,12 +49,18 @@ export default function LoginWithGoogle({
 
   return (
     <GoogleOAuthProvider clientId={clientId} locale='en'>
-      <GoogleLoginButton showLastUsed={showLastUsed} />
+      <GoogleLoginButton showLastUsed={showLastUsed} accountEmail={accountEmail} />
     </GoogleOAuthProvider>
   )
 }
 
-function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
+function GoogleLoginButton({
+  showLastUsed,
+  accountEmail,
+}: {
+  showLastUsed: boolean
+  accountEmail?: string
+}) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const redirect = searchParams.get('redirect')
@@ -68,6 +89,20 @@ function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
   const onGoogleLoginSuccess = async (
     credentialResponse: CredentialResponse
   ) => {
+    if (accountEmail) {
+      const googleEmail = emailOf(credentialResponse.credential)
+      if (googleEmail?.toLowerCase() !== accountEmail.toLowerCase()) {
+        toast({
+          title: 'Different email',
+          description: googleEmail
+            ? `That Google account uses ${googleEmail}. Your textbee account uses ${accountEmail}.`
+            : 'Could not read the email of that Google account.',
+          variant: 'destructive',
+        })
+        return
+      }
+    }
+
     // This button also serves /login, so attribution is sent every time and the
     // API applies it only when it creates the account.
     const attribution = readAttribution()
@@ -106,7 +141,7 @@ function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
     if (session?.user?.isNewUser) track('sign_up', { method: 'google' })
 
     // A sign-in return page arrives as its own document, with its own headers
-    if (isSignInReturnPath(destination)) loadPage(destination)
+    if (accountEmail || isSignInReturnPath(destination)) loadPage(destination)
     else router.push(destination)
   }
 
@@ -128,7 +163,8 @@ function GoogleLoginButton({ showLastUsed }: { showLastUsed: boolean }) {
         <GoogleLogin
           onSuccess={onGoogleLoginSuccess}
           onError={onGoogleLoginError}
-          useOneTap={true}
+          useOneTap={!accountEmail}
+          login_hint={accountEmail}
           width={buttonWidth}
           size='large'
           shape='rectangular'

@@ -285,6 +285,10 @@ export class User {
   @Prop({ type: String, select: false })
   emailVerificationWaivedReason?: string
 
+  // Last time an app of this user was told to ask for a rating on Google Play
+  @Prop({ type: Date, select: false })
+  ratingAskedAt?: Date
+
   @Prop({ type: Boolean, default: false })
   isBanned: boolean
 

@@ -63,6 +63,7 @@ export const MAX_LIST_PAGE = 10_000
 
 export type CreateBulkJobInput = {
   deviceId?: string
+  sim?: number | string
   simSlotIndex?: number
   simSubscriptionId?: number | string
   messageTemplate?: string
@@ -239,11 +240,7 @@ export class BulkJobsService {
     const job = await this.bulkJobModel.create({
       user: user._id,
       device: device._id,
-      ...(input.simSlotIndex != null
-        ? { simSlotIndex: input.simSlotIndex }
-        : sim.stored.simSubscriptionId != null && {
-            simSubscriptionId: sim.stored.simSubscriptionId,
-          }),
+      ...sim.stored,
       messageTemplate: template,
       // A variable with a default is never unknown
       unknownVariables: requiredVariables(template),

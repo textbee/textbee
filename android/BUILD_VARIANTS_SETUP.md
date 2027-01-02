@@ -52,7 +52,7 @@ A second flavor dimension, `channel`, sets what the build includes. Variant name
 | Channel | What it includes |
 |---------|------------------|
 | `direct` (default) | Update check, website links, sticky notification service, QR scanner |
-| `store` | None of these. Settings has an email support link. Limit errors show fixed texts. |
+| `store` | None of these. Settings has an email support link. Limit errors show fixed texts. Adds the Google Play rating card and a Rate textbee row in Settings, both only for the package `app.textbee` installed by Google Play. |
 
 Code that differs per channel lives in `app/src/direct/` and `app/src/store/`. Each file has the same API in both folders, so `app/src/main/` compiles with either. Tests for direct-only code live in `app/src/testDirect/`.
 

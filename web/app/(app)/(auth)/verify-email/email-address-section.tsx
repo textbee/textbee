@@ -33,7 +33,7 @@ import PasswordInput from '../(components)/password-input'
 import EmailTypoHint from '../(components)/email-typo-hint'
 import { authButtonClass, authFieldClass } from '../(components)/auth-styles'
 
-const textButtonClass =
+export const textButtonClass =
   'font-medium text-primary underline-offset-4 hover:underline'
 
 const correctEmailSchema = z.object({
@@ -181,10 +181,14 @@ function CorrectEmailForm({
   )
 }
 
-function ContactSupport() {
+export function ContactSupport({
+  question = 'Wrong email?',
+}: {
+  question?: string
+}) {
   return (
     <p className='text-sm text-muted-foreground'>
-      Wrong email?{' '}
+      {question}{' '}
       {isSupportChatEnabled() ? (
         <button type='button' className={textButtonClass} onClick={openSupportChat}>
           Contact support

@@ -26,6 +26,10 @@
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=app.textbee"><img src=".github/assets/google-play/pl.png" alt="Pobierz z Google Play" height="50"></a>
+</p>
+
+<p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <b>Polski</b>
 </p>
 
@@ -47,7 +51,7 @@
 
 textbee to **bramka SMS** open source, dostępna za darmo. Wysyła i odbiera SMS-y przez telefon z Androidem i jego kartę SIM. Twój kod łączy się z REST API, API przekazuje każdą wiadomość do telefonu, a telefon wysyła ją przez sieć operatora. Wiadomości przychodzące wracają do Ciebie przez API, panel webowy lub webhooki.
 
-To gotowa **alternatywa dla Twilio** do kodów OTP, alertów, przypomnień i dwukierunkowych SMS-ów, w cenie Twojej taryfy u operatora. Korzysta z niej ponad 40 000 programistów i firm, a cały stos jest w tym repozytorium: API w NestJS, panel w Next.js i aplikacja na Androida w Kotlinie. textbee tworzy i utrzymuje [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme), małe studio oprogramowania.
+To gotowa **alternatywa dla Twilio** do kodów OTP, alertów, przypomnień i dwukierunkowych SMS-ów, w cenie Twojej taryfy u operatora. Korzysta z niej ponad 50 000 programistów i firm, a cały stos jest w tym repozytorium: API w NestJS, panel w Next.js i aplikacja na Androida w Kotlinie. textbee tworzy i utrzymuje [Nuver Labs](https://nuverlabs.com/?utm_source=textbee&utm_medium=github&utm_campaign=readme), małe studio oprogramowania.
 
 ## Spis treści
 
@@ -112,16 +116,16 @@ To gotowa **alternatywa dla Twilio** do kodów OTP, alertów, przypomnień i dwu
 
 ## Szybki start
 
-Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy), na którym działają usługi Google Play, i karty SIM. Aplikacja to plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
+Potrzebujesz telefonu z Androidem (Android 7.0 lub nowszy) i karty SIM. Od wersji 2.12.0 aplikacja działa też na telefonach bez usług Google. Aplikacja jest dostępna w [Google Play](https://play.google.com/store/apps/details?id=app.textbee). Na telefonie bez Google Play użyj pliku APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
 
 1. Załóż konto na [textbee.dev](https://textbee.dev/pl?ref=gh-readme).
-2. Zainstaluj aplikację na Androida ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
+2. Zainstaluj aplikację na Androida z [Google Play](https://play.google.com/store/apps/details?id=app.textbee) albo z pliku APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme).
 3. Otwórz aplikację. Na ekranie **Connect this phone** kliknij **Sign in with textbee**. Aplikacja pokaże krótki kod.
 4. Zatwierdź kod. Na telefonie kliknij **Continue on this phone** i zaloguj się. Na komputerze kliknij **Add device** w [panelu](https://textbee.dev/dashboard?ref=gh-readme) i wpisz kod na karcie **Enter code**. Potem kliknij **Connect device**.
 5. Przyznaj uprawnienia SMS, gdy aplikacja o nie poprosi.
 6. Wyślij pierwszą wiadomość z panelu. Aby wysyłać ze swojego kodu, kliknij **Generate API Key** w panelu i użyj klucza tak, jak pokazano niżej.
 
-Jeśli masz aplikację w wersji 2.10.0 lub starszej albo klikniesz w niej **Use an API key instead**, połącz telefon przez klucz API: w panelu kliknij **Add device**, otwórz kartę **QR code or API key** i zeskanuj kod QR w aplikacji. Tak powstaje klucz API, a urządzenie zostaje dodane do konta.
+Jeśli masz aplikację w wersji 2.10.0 lub starszej albo klikniesz w niej **Use an API key instead**, połącz telefon przez klucz API: w panelu kliknij **Add device**, otwórz kartę **QR code or API key** i zeskanuj kod QR w aplikacji. Tak powstaje klucz API, a urządzenie zostaje dodane do konta. Aplikacja z Google Play nie ma skanera QR, więc wklej w niej klucz.
 
 To cała konfiguracja. [Przewodnik „Pierwsze kroki”](https://textbee.dev/docs/getting-started?ref=gh-readme) opisuje każdy krok ze zrzutami ekranu.
 
@@ -129,7 +133,7 @@ Jeśli textbee oszczędza Ci pieniądze lub czas, [daj repozytorium gwiazdkę](h
 
 ## Wysyłanie SMS-ów
 
-Jedno żądanie. Wiadomości wychodzą przez Twoje urządzenie domyślne albo przez włączone urządzenie z najnowszym sygnałem heartbeat. Przekaż `deviceId`, aby wybrać telefon, `simSubscriptionId`, aby wybrać kartę SIM, albo `scheduledAt`, aby wysłać później.
+Jedno żądanie. Wiadomości wychodzą przez Twoje urządzenie domyślne albo przez włączone urządzenie z najnowszym sygnałem heartbeat. Przekaż `deviceId`, aby wybrać telefon, `sim`, aby wybrać kartę SIM, albo `scheduledAt`, aby wysłać później.
 
 ```bash
 curl -X POST "https://api.textbee.dev/api/v1/gateway/send-sms" \
@@ -492,7 +496,7 @@ Pełny przewodnik, z opisem każdej zmiennej środowiskowej, jest na stronie [te
 
 - Serwer z Dockerem albo z Node.js 24.15 lub nowszym, `pnpm`, `pm2`, MongoDB i Redis
 - Domena z HTTPS. Telefon i Twój kod łączą się z API przez internet
-- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: klucz konta usługi dla API i plik `google-services.json` dla aplikacji na Androida
+- Projekt [Firebase](https://firebase.google.com) z włączonym Cloud Messaging: plik `google-services.json` do zbudowania aplikacji na Androida i klucz konta usługi dla API. Klucz jest opcjonalny. Bez niego każde urządzenie pyta API o swoje wiadomości i wymaga aplikacji w wersji 2.12.0 lub nowszej. Wersja `direct` z kroków poniżej pyta mniej więcej co minutę, gdy jej Sticky Notification jest włączone. Bez Sticky Notification urządzenie pyta mniej więcej co 30 minut
 - Konto SMTP do e-maili weryfikacyjnych i powiadomień
 - Android Studio lub Android SDK do zbudowania aplikacji
 
@@ -517,7 +521,7 @@ Uzupełnij trzy pliki `.env`. Najważniejsze zmienne na początek:
 | `api/.env` | `APP_PUBLIC_URL` | Publiczny adres URL Twojego panelu. Używany w e-mailach i przekierowaniach. `FRONTEND_URL` to starsza nazwa i nadal działa, gdy `APP_PUBLIC_URL` nie jest ustawiony |
 | `api/.env` | `API_PUBLIC_URL` | Publiczny adres URL Twojego API. Używany w linkach w e-mailach i do wykrywania webhooków, które wskazują z powrotem na Twoje API. Ustaw go zawsze, gdy ustawiony jest `EMAIL_LINK_SECRET`, inaczej linki do wypisania się prowadzą do hostowanego API |
 | `api/.env` | `EMAIL_LINK_SECRET` | Długi losowy ciąg znaków, który podpisuje linki do wypisania się i linki do płatności w e-mailach |
-| `api/.env` | `FIREBASE_*` | Pola z pliku JSON konta usługi Firebase |
+| `api/.env` | `FIREBASE_*` | Pola z pliku JSON konta usługi Firebase. Zostaw wszystkie puste, aby działać bez push |
 | `api/.env` | `MAIL_*`, `ADMIN_EMAIL` | Twój serwer SMTP |
 | `api/.env` | `USE_SMS_QUEUE` | `true`, aby wysyłki szły przez kolejkę Redis. Wymagają tego zaplanowane wiadomości |
 | `web/.env` | `NEXT_PUBLIC_API_BASE_URL` | Adres URL Twojego API z `/api/v1` |
@@ -613,7 +617,7 @@ textbee ma trzy części: API, aplikację na Androida i panel webowy. Twój kod 
 Droga wiadomości:
 
 1. **Twoja aplikacja wysyła żądanie** do REST API, przez SDK dla JavaScriptu lub Pythona albo od agenta AI przez MCP. API sprawdza klucz API i limity planu, zapisuje wiadomość jako `pending` i wybiera urządzenie.
-2. **API dodaje wysyłkę do kolejki i przekazuje ją do telefonu** przez Firebase Cloud Messaging. Kolejka działa na Redis i Bull. Masowe i zaplanowane wysyłki czekają w niej i wychodzą falami w ustalonym tempie.
+2. **API dodaje wysyłkę do kolejki i przekazuje ją do telefonu** przez Firebase Cloud Messaging. Kolejka działa na Redis i Bull. Masowe i zaplanowane wysyłki czekają w niej i wychodzą falami w ustalonym tempie. Telefon, który nie obsługuje wiadomości push od Google, sam pyta API o nowe wiadomości, mniej więcej co minutę.
 3. **Aplikacja na Androida wysyła SMS** przez sieć operatora z wybranej karty SIM i zgłasza każdą zmianę stanu: `dispatched`, `sent`, `delivered` lub `failed`.
 4. **Przychodzące SMS-y idą w drugą stronę.** Telefon odbiera wiadomość, aplikacja przesyła ją do API, a wiadomość pojawia się w Twojej historii wiadomości.
 5. **Webhooki powiadamiają Twój serwer.** API przekazuje odebrane SMS-y i zmiany statusu SMS-ów do Twojego endpointu webhooka. Każde żądanie webhooka jest podpisane HMAC-SHA256, więc możesz sprawdzić, czy pochodzi od textbee.
@@ -653,14 +657,18 @@ Marketing SMS jest regulowany w większości krajów. textbee to narzędzie. Odp
 <details>
 <summary><b>Czy mogę używać więcej niż jednego telefonu lub karty SIM?</b></summary>
 
-Tak. Dodaj tyle urządzeń, na ile pozwala Twój plan, i przekaż `deviceId`, aby wybrać telefon. Na telefonach dual SIM przekaż `simSubscriptionId`, aby wybrać kartę SIM. Zobacz [wybór karty SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
+Tak. Dodaj tyle urządzeń, na ile pozwala Twój plan, i przekaż `deviceId`, aby wybrać telefon. Na telefonach dual SIM przekaż `sim`, aby wybrać kartę SIM. Zobacz [wybór karty SIM](https://textbee.dev/docs/sending-sms/choosing-a-sim?ref=gh-readme).
 
 </details>
 
 <details>
 <summary><b>Jak zainstalować aplikację na Androida?</b></summary>
 
-Pobierz plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme) i otwórz go na telefonie. Strona pokazuje każdy krok instalacji. Jeśli uprawnienie SMS jest na Androidzie wyszarzone, zobacz [przewodnik po uprawnieniu SMS](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+Zainstaluj ją z [Google Play](https://play.google.com/store/apps/details?id=app.textbee). Aktualizacje instalują się automatycznie.
+
+Na telefonie bez Google Play pobierz plik APK ze strony [textbee.dev/download](https://textbee.dev/pl/download?ref=gh-readme) i otwórz go na telefonie. Strona pokazuje każdy krok instalacji. Jeśli uprawnienie SMS jest na Androidzie wyszarzone, zobacz [przewodnik po uprawnieniu SMS](https://textbee.dev/blog/android-15-send-sms-permission-guide?ref=gh-readme).
+
+To dwie osobne aplikacje, więc jedna nie zastąpi drugiej przy instalacji. Jeśli używasz wersji z pliku APK, będzie działać dalej. Jak przejść na aplikację z Google Play i zachować urządzenie, opisuje [przewodnik po zmianie aplikacji](https://textbee.dev/docs/getting-started/reconnecting-an-old-device?ref=gh-readme#switch-from-the-apk-to-google-play).
 
 </details>
 
@@ -724,3 +732,5 @@ Nie opisuj podatności w publicznym zgłoszeniu. [Zgłoś ją prywatnie na GitHu
 ## Licencja
 
 textbee to oprogramowanie open source na licencji [GNU Affero General Public License v3.0](LICENSE).
+
+Google Play i logo Google Play są znakami towarowymi firmy Google LLC.

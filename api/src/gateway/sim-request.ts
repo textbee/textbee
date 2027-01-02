@@ -1,22 +1,21 @@
 // The SIM part of a send: what the caller asked for, what is stored on the
 // message, and what the phone receives in the push and the recovery poll.
 
+import { resolveRequestedSlot } from './sim'
+
 /** First app build that reads simSlotIndex and resolves the slot itself. */
 export const SIM_SLOT_MIN_APP_VERSION_CODE = 22
 /** First released app build (2.7.0) that sends from a requested simSubscriptionId. */
 export const SIM_SUBSCRIPTION_MIN_APP_VERSION_CODE = 16
-export const MAX_SIM_SLOT_INDEX = 7
 // The phone reads the id as a 32-bit int; Integer.MAX_VALUE means no SIM there
 export const MAX_SIM_SUBSCRIPTION_ID = 2147483646
 
-export const SIM_SLOT_INDEX_INVALID_ERROR =
-  'simSlotIndex must be a whole number from 0 to 7. 0 is SIM 1, 1 is SIM 2.'
 export const SIM_SUBSCRIPTION_ID_INVALID_ERROR =
-  'simSubscriptionId must be a whole number from 0 to 2147483646, as a number or a string. A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. To choose a SIM, send simSlotIndex.'
+  'simSubscriptionId must be a whole number from 0 to 2147483646, as a number or a string. A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. To choose a SIM, send sim.'
 export const SIM_SLOT_UNSUPPORTED_ERROR =
-  "This device's textbee app cannot choose a SIM. Update the app, or send without simSlotIndex."
+  "This device's textbee app cannot choose a SIM. Update the app, or send without sim and simSlotIndex."
 export const simSlotNotReportedError = (slot: number) =>
-  `The phone's last report shows no SIM ${slot + 1} (simSlotIndex ${slot}). Open the textbee app to refresh, or update the app.`
+  `The phone's last report shows no SIM ${slot + 1} (sim ${slot + 1}, simSlotIndex ${slot}). Open the textbee app to refresh, or update the app.`
 
 export type SimRequestDevice = {
   appVersionCode?: number
@@ -27,6 +26,7 @@ export type SimRequestDevice = {
 }
 
 export type SimRequestInput = {
+  sim?: unknown
   simSlotIndex?: unknown
   simSubscriptionId?: unknown
 }
@@ -55,12 +55,6 @@ export type SimRequest =
   | { ok: false; error: string }
 
 const isPresent = (value: unknown) => value !== undefined && value !== null
-
-export const isValidSimSlotIndex = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= 0 &&
-  value <= MAX_SIM_SLOT_INDEX
 
 export const isValidSimSubscriptionId = (value: unknown): value is number =>
   typeof value === 'number' &&
@@ -132,16 +126,21 @@ export function simPayloadFor(sms: StoredSimRequest): SimPayload {
 }
 
 /**
- * Resolves the requested SIM against the device's last SIM report. A slot wins
- * over a subscription id. Builds that do not read the slot get the mapped
- * subscription id, and a slot they cannot be sent to is refused, so a slot
- * request never goes out from another SIM.
+ * Resolves the requested SIM against the device's last SIM report. sim and
+ * simSlotIndex name a slot, which wins over a subscription id. Builds from 22
+ * read the slot and never send a slot request from another SIM. Older builds
+ * get the mapped subscription id, and a slot they cannot be sent to is refused.
+ * They can still use their default SIM when the id went stale after the report.
  */
 export function resolveSimRequest(
   device: SimRequestDevice | null | undefined,
   input: SimRequestInput,
 ): SimRequest {
-  if (!isPresent(input.simSlotIndex)) {
+  const requested = resolveRequestedSlot(input.sim, input.simSlotIndex)
+  if (requested.ok === false) return requested
+  const slot = requested.slot
+
+  if (slot === undefined) {
     const subscriptionId = parseSimSubscriptionId(input.simSubscriptionId)
     if (subscriptionId === null) {
       return { ok: false, error: SIM_SUBSCRIPTION_ID_INVALID_ERROR }
@@ -149,11 +148,6 @@ export function resolveSimRequest(
     const stored =
       subscriptionId !== undefined ? { simSubscriptionId: subscriptionId } : {}
     return { ok: true, stored, metadata: {}, payload: simPayloadFor(stored) }
-  }
-
-  const slot = input.simSlotIndex
-  if (!isValidSimSlotIndex(slot)) {
-    return { ok: false, error: SIM_SLOT_INDEX_INVALID_ERROR }
   }
 
   const sims = Array.isArray(device?.simInfo?.sims) ? device.simInfo.sims : []

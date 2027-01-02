@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.vernu.sms.AppConstants
 import com.vernu.sms.TextbeeUtils
 import com.vernu.sms.helpers.ApiKeyStatus
+import com.vernu.sms.helpers.BatteryRecheck
 import com.vernu.sms.helpers.DeviceConfig
 import com.vernu.sms.helpers.DeviceHealth
 import com.vernu.sms.helpers.DeviceHealthRows
@@ -54,6 +55,7 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
     init {
         refresh()
         SharedPreferenceHelper.preferences(context).registerOnSharedPreferenceChangeListener(deliveryListener)
+        viewModelScope.launch { BatteryRecheck.lateChanges.collect { refresh() } }
     }
 
     override fun onCleared() {
@@ -124,14 +126,9 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         fun collect(context: Context): HealthInputs {
             val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val ignoring = try {
-                power?.isIgnoringBatteryOptimizations(context.packageName)
-            } catch (e: Exception) {
-                null
-            }
             return HealthInputs(
                 snapshot = DeviceHealth.evaluate(context),
-                ignoringBatteryOptimizations = ignoring,
+                ignoringBatteryOptimizations = BatteryRecheck.ignoringOptimizations(context),
                 powerSaveMode = power?.isPowerSaveMode ?: false,
                 deviceIdleMode = power?.isDeviceIdleMode ?: false,
                 sendDelaySeconds = SharedPreferenceHelper.getSharedPreferenceInt(
@@ -162,7 +159,9 @@ class DeviceHealthViewModel(app: Application) : AndroidViewModel(app) {
                 // A notice from before the last connect says nothing about this connection
                 otherInstall = DeviceConfig.deliveryMode(context) != null && Notices.saysOtherInstall(context),
                 pullEnabled = DeviceConfig.pullEnabled(context),
-                pollIntervalSeconds = DeviceConfig.pollIntervalSeconds(context),
+                pollIntervalSeconds = DeviceConfig.claimIntervalSeconds(context),
+                batteryPromptEnabled = DeviceConfig.batteryPromptEnabled(context),
+                batteryNoticeClosed = Notices.BATTERY_USAGE_ID in Notices.closedIds(context),
             )
         }
 

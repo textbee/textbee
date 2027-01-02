@@ -262,10 +262,12 @@ export function WebhookDocs() {
                   Any event can also include <code>simUsed</code>, the SIM
                   that sent or received the message, for example{' '}
                   <code>
-                    {'"simUsed": { "subscriptionId": 19, "slotIndex": 1, "carrierName": "Example Mobile", "displayName": "Work", "countryIso": "us", "mcc": "310", "mnc": "260" }'}
+                    {'"simUsed": { "sim": 2, "subscriptionId": 19, "slotIndex": 1, "carrierName": "Example Mobile", "displayName": "Work", "countryIso": "us", "mcc": "310", "mnc": "260" }'}
                   </code>
                   . It is present only when the textbee app on the phone
-                  reports the SIM, and each field inside it is optional.
+                  reports the SIM, and each field inside it is optional.{' '}
+                  <code>sim</code> is 1 for SIM 1 and 2 for SIM 2.{' '}
+                  <code>slotIndex</code> is the same SIM counted from 0.
                 </p>
               </div>
             </TabsContent>

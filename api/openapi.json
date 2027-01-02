@@ -158,7 +158,7 @@
             }
           },
           "400": {
-            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes, strictVariables is sent with templateId and is not true or false, or strictVariables is true and a variable without a default has no value ({\"message\":\"strictVariables is on and these template variables have no value: name\"})."
+            "description": "No enabled device to send from, the device is disabled, your email is not verified, the message is longer than 9000 bytes, sim, simSlotIndex or simSubscriptionId is invalid, sim and simSlotIndex name different SIMs or the textbee app on the device cannot send from that SIM, the message could not be pushed to the phone, the Idempotency-Key header is not valid, both message and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), or variables is not an object of text values, holds more than 100 values, holds a value over 9000 characters, or fills the template past 9000 bytes, strictVariables is sent with templateId and is not true or false, or strictVariables is true and a variable without a default has no value ({\"message\":\"strictVariables is on and these template variables have no value: name\"})."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -241,7 +241,7 @@
             }
           },
           "400": {
-            "description": "No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a simSlotIndex or simSubscriptionId is invalid or the textbee app on the device cannot send from that slot, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long."
+            "description": "No enabled device to send from, the device is disabled, your email is not verified, a message is longer than 9000 bytes, a sim, simSlotIndex or simSubscriptionId is invalid, sim and simSlotIndex name different SIMs or the textbee app on the device cannot send from that SIM, the batch could not be pushed to the phone, or the Idempotency-Key header is not valid. Nothing in the batch is sent when one entry is refused, and the error names that entry when its message is too long."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -598,7 +598,7 @@
             }
           },
           "400": {
-            "description": "messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, both messageTemplate and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), scheduledAt is not a future ISO 8601 time, strictVariables is not true or false, no enabled device to send from, or simSlotIndex or simSubscriptionId is invalid for the device."
+            "description": "messageTemplate is missing, longer than 9,000 bytes or has more than 100 variables, both messageTemplate and templateId were sent ({\"message\":\"Send either message or templateId, not both\"}), scheduledAt is not a future ISO 8601 time, strictVariables is not true or false, no enabled device to send from, or sim, simSlotIndex or simSubscriptionId is invalid for the device."
           },
           "401": {
             "description": "Missing, invalid, or revoked API key."
@@ -1843,9 +1843,16 @@
       "SimInfoDTO": {
         "type": "object",
         "properties": {
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM number: 1 is SIM 1, 2 is SIM 2. Send it as sim to choose this SIM. Read only: textbee works it out from simSlotIndex.",
+            "example": 1
+          },
           "subscriptionId": {
             "type": "number",
-            "description": "Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped, so send with simSlotIndex to choose a SIM.",
+            "description": "Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped, so send with sim to choose a SIM.",
             "example": 1
           },
           "iccId": {
@@ -1867,7 +1874,7 @@
           },
           "simSlotIndex": {
             "type": "number",
-            "description": "Physical SIM slot, starting at 0.",
+            "description": "Physical SIM slot, starting at 0. The same SIM as sim, which starts at 1.",
             "example": 0
           },
           "mcc": {
@@ -2141,6 +2148,13 @@
       "SimNumberDTO": {
         "type": "object",
         "properties": {
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM number: 1 is SIM 1, 2 is SIM 2.",
+            "example": 1
+          },
           "slotIndex": {
             "type": "integer",
             "minimum": 0,
@@ -2150,11 +2164,12 @@
           },
           "phoneNumber": {
             "type": "string",
-            "description": "Phone number of the SIM in this slot, typed by you. Only a label: textbee does not check it and never sends by it. On update, spaces, dashes, dots and brackets are removed, then the value must be an optional + followed by 3 to 15 digits. An empty string removes the number for this slot.",
+            "description": "Phone number of this SIM, typed by you. Only a label: textbee does not check it and never sends by it.",
             "example": "+15555550123"
           }
         },
         "required": [
+          "sim",
           "slotIndex",
           "phoneNumber"
         ]
@@ -2299,6 +2314,16 @@
             "type": "boolean",
             "description": "Your switch for offline alerts on this device. Absent means on. Change it with PATCH /gateway/devices/{id}/offline-alerts."
           },
+          "offlineAlertAfterMinutes": {
+            "type": "integer",
+            "description": "Your time for this device: minutes without a heartbeat before an offline alert goes out. Absent means the default. Change it with PATCH /gateway/devices/{id}/offline-alerts.",
+            "example": 60
+          },
+          "offlineAlertDefaultMinutes": {
+            "type": "integer",
+            "description": "Minutes without a heartbeat before an offline alert goes out for a device without its own time. Returned by the device list only.",
+            "example": 720
+          },
           "offlineAlert": {
             "description": "Set while the device is offline and textbee has noticed it. Removed by the next heartbeat.",
             "allOf": [
@@ -2315,6 +2340,22 @@
             "format": "date-time",
             "type": "string",
             "description": "When the account turned this device off, in the dashboard or on the link page. Present only while the device is off for that reason. Reconnect it from the textbee app; turning it on in the dashboard does not give it a push address. Returned by the device list only."
+          },
+          "appPackage": {
+            "type": "string",
+            "description": "Package name of the textbee app on the device. Returned by the device list only.",
+            "example": "app.textbee"
+          },
+          "installSource": {
+            "type": "string",
+            "enum": [
+              "apk",
+              "play_store",
+              "other_store",
+              "unknown"
+            ],
+            "description": "Where the textbee app on the device was installed from: play_store is Google Play, apk is an APK file, other_store is another app store. unknown when the source is not reported, which includes every version up to 2.9.0, or not confirmed. Returned by the device list only.",
+            "example": "play_store"
           },
           "batteryInfo": {
             "description": "Battery level at the last heartbeat.",
@@ -2389,7 +2430,7 @@
             ]
           },
           "simNumbers": {
-            "description": "Phone number labels you set per SIM slot. Absent until you set one.",
+            "description": "Phone number labels you set per SIM. Absent until you set one.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SimNumberDTO"
@@ -2472,17 +2513,24 @@
               "type": "string"
             }
           },
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM to send from: 1 is SIM 1, 2 is SIM 2. The recommended way to choose a SIM. A number or a string of digits such as \"2\"; null or an empty string means no SIM is chosen. Works with or without deviceId. It names a place in the phone, not a specific SIM card: a different card in that place sends the message. When there is no active SIM there, the message fails with SIM_SLOT_EMPTY and is not sent from another SIM. That needs textbee app 2.10.0 or later: an older app can send from the default SIM when the SIM was removed or swapped after its last report. Omit it to use the preferred SIM set in the textbee app, or the device default SIM. When simSlotIndex is sent too, both must name the same SIM, or the request gets a 400. simSubscriptionId is ignored when sim is sent. Older textbee app versions get a 400 when the phone cannot choose a SIM or its last report does not show that SIM.",
+            "example": 2
+          },
           "simSlotIndex": {
             "type": "integer",
+            "deprecated": true,
             "minimum": 0,
             "maximum": 7,
-            "description": "SIM slot to send from, starting at 0: 0 is SIM 1, 1 is SIM 2. Same numbering as simInfo.sims[].simSlotIndex. Works with or without deviceId, because SIM 2 is the same slot on every phone. The slot is a place in the phone, not a specific SIM card: a different card in that slot sends the message. When the slot has no active SIM, the message fails with SIM_SLOT_EMPTY and is not sent from another SIM. Omit it to use the preferred SIM set in the textbee app, or the device default SIM. When both simSlotIndex and simSubscriptionId are sent, simSlotIndex is used and simSubscriptionId is ignored. Older textbee app versions get a 400 when the phone cannot choose a SIM or its last report shows no SIM in that slot.",
-            "example": 1
+            "description": "Older way to choose the SIM, still supported: use sim instead. The same SIM counted from 0: simSlotIndex 0 is sim 1, simSlotIndex 1 is sim 2. Same numbering as simInfo.sims[].simSlotIndex. A number, not text. null means no SIM is chosen. Like sim, it names a place in the phone. simSubscriptionId is ignored when simSlotIndex is sent."
           },
           "simSubscriptionId": {
             "type": "number",
             "deprecated": true,
-            "description": "Older way to choose the SIM: use simSlotIndex instead. The subscriptionId from the device simInfo: a whole number from 0 to 2147483646, as a number or a string such as \"4\". A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. Fractions, text, true, false and larger numbers get a 400. Android can assign a new id when a SIM is removed and reinserted or swapped, and an id that matches no active SIM is sent from the preferred SIM set in the textbee app, or the device default SIM. Ignored when simSlotIndex is sent.",
+            "description": "Older way to choose the SIM: use sim instead. The subscriptionId from the device simInfo: a whole number from 0 to 2147483646, as a number or a string such as \"4\". A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. Fractions, text, true, false and larger numbers get a 400. Android can assign a new id when a SIM is removed and reinserted or swapped, and an id that matches no active SIM is sent from the preferred SIM set in the textbee app, or the device default SIM. Ignored when sim or simSlotIndex is sent.",
             "example": 1
           },
           "scheduledAt": {
@@ -2652,17 +2700,24 @@
               "type": "string"
             }
           },
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM to send from: 1 is SIM 1, 2 is SIM 2. The recommended way to choose a SIM. A number or a string of digits such as \"2\"; null or an empty string means no SIM is chosen. Works with or without deviceId. It names a place in the phone, not a specific SIM card: a different card in that place sends the message. When there is no active SIM there, the message fails with SIM_SLOT_EMPTY and is not sent from another SIM. That needs textbee app 2.10.0 or later: an older app can send from the default SIM when the SIM was removed or swapped after its last report. Omit it to use the preferred SIM set in the textbee app, or the device default SIM. When simSlotIndex is sent too, both must name the same SIM, or the request gets a 400. simSubscriptionId is ignored when sim is sent. Older textbee app versions get a 400 when the phone cannot choose a SIM or its last report does not show that SIM.",
+            "example": 2
+          },
           "simSlotIndex": {
             "type": "integer",
+            "deprecated": true,
             "minimum": 0,
             "maximum": 7,
-            "description": "SIM slot to send from, starting at 0: 0 is SIM 1, 1 is SIM 2. Same numbering as simInfo.sims[].simSlotIndex. Works with or without deviceId, because SIM 2 is the same slot on every phone. The slot is a place in the phone, not a specific SIM card: a different card in that slot sends the message. When the slot has no active SIM, the message fails with SIM_SLOT_EMPTY and is not sent from another SIM. Omit it to use the preferred SIM set in the textbee app, or the device default SIM. When both simSlotIndex and simSubscriptionId are sent, simSlotIndex is used and simSubscriptionId is ignored. Older textbee app versions get a 400 when the phone cannot choose a SIM or its last report shows no SIM in that slot.",
-            "example": 1
+            "description": "Older way to choose the SIM, still supported: use sim instead. The same SIM counted from 0: simSlotIndex 0 is sim 1, simSlotIndex 1 is sim 2. Same numbering as simInfo.sims[].simSlotIndex. A number, not text. null means no SIM is chosen. Like sim, it names a place in the phone. simSubscriptionId is ignored when simSlotIndex is sent."
           },
           "simSubscriptionId": {
             "type": "number",
             "deprecated": true,
-            "description": "Older way to choose the SIM: use simSlotIndex instead. The subscriptionId from the device simInfo: a whole number from 0 to 2147483646, as a number or a string such as \"4\". A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. Fractions, text, true, false and larger numbers get a 400. Android can assign a new id when a SIM is removed and reinserted or swapped, and an id that matches no active SIM is sent from the preferred SIM set in the textbee app, or the device default SIM. Ignored when simSlotIndex is sent.",
+            "description": "Older way to choose the SIM: use sim instead. The subscriptionId from the device simInfo: a whole number from 0 to 2147483646, as a number or a string such as \"4\". A whole number from -2147483648 to -1, 2147483647, null or an empty string means no SIM is chosen. Fractions, text, true, false and larger numbers get a 400. Android can assign a new id when a SIM is removed and reinserted or swapped, and an id that matches no active SIM is sent from the preferred SIM set in the textbee app, or the device default SIM. Ignored when sim or simSlotIndex is sent.",
             "example": 1
           },
           "scheduledAt": {
@@ -2715,46 +2770,6 @@
         "required": [
           "messages"
         ]
-      },
-      "SimUsedDTO": {
-        "type": "object",
-        "properties": {
-          "subscriptionId": {
-            "type": "number",
-            "description": "Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped.",
-            "example": 19
-          },
-          "slotIndex": {
-            "type": "number",
-            "description": "Zero-based slot of the SIM: 0 is SIM 1, 1 is SIM 2.",
-            "example": 1
-          },
-          "carrierName": {
-            "type": "string",
-            "description": "Mobile network operator, as reported by Android.",
-            "example": "Example Mobile"
-          },
-          "displayName": {
-            "type": "string",
-            "description": "Label the user gave this SIM on the device.",
-            "example": "Work"
-          },
-          "countryIso": {
-            "type": "string",
-            "description": "Two letter country code of the SIM, lowercase.",
-            "example": "us"
-          },
-          "mcc": {
-            "type": "string",
-            "description": "Mobile country code.",
-            "example": "310"
-          },
-          "mnc": {
-            "type": "string",
-            "description": "Mobile network code.",
-            "example": "260"
-          }
-        }
       },
       "MessagePageMetaDTO": {
         "type": "object",
@@ -2855,6 +2870,53 @@
           "model",
           "buildId"
         ]
+      },
+      "SimUsedDTO": {
+        "type": "object",
+        "properties": {
+          "subscriptionId": {
+            "type": "number",
+            "description": "Android subscription id of the SIM. It can change when the SIM is removed and reinserted or swapped.",
+            "example": 19
+          },
+          "slotIndex": {
+            "type": "number",
+            "description": "Zero-based slot of the SIM: 0 is SIM 1, 1 is SIM 2.",
+            "example": 1
+          },
+          "carrierName": {
+            "type": "string",
+            "description": "Mobile network operator, as reported by Android.",
+            "example": "Example Mobile"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Label the user gave this SIM on the device.",
+            "example": "Work"
+          },
+          "countryIso": {
+            "type": "string",
+            "description": "Two letter country code of the SIM, lowercase.",
+            "example": "us"
+          },
+          "mcc": {
+            "type": "string",
+            "description": "Mobile country code.",
+            "example": "310"
+          },
+          "mnc": {
+            "type": "string",
+            "description": "Mobile network code.",
+            "example": "260"
+          },
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM number: 1 is SIM 1, 2 is SIM 2. Absent when the device reports no slot.",
+            "example": 2
+          }
+        }
       },
       "IssueHistoryEntryDTO": {
         "type": "object",
@@ -2980,9 +3042,17 @@
             "type": "number",
             "description": "SIM requested for this send, as passed in the send request. Not necessarily the SIM used: read simUsed for that."
           },
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM requested for this send with sim or simSlotIndex: 1 is SIM 1, 2 is SIM 2. Absent when the request named no SIM or used simSubscriptionId. Not necessarily the SIM used: read simUsed for that.",
+            "example": 2
+          },
           "simSlotIndex": {
             "type": "integer",
-            "description": "SIM slot requested for this send, starting at 0 (0 is SIM 1), as passed in the send request. Not necessarily the SIM used: read simUsed for that."
+            "description": "The same requested SIM as sim, counted from 0: 0 is SIM 1, 1 is SIM 2. Not necessarily the SIM used: read simUsed for that.",
+            "example": 1
           },
           "simUsed": {
             "description": "SIM the device reports it used: the SIM that sent an outgoing message, or the SIM that received an incoming one. Absent when the device app does not report it.",
@@ -3211,9 +3281,17 @@
             "type": "number",
             "description": "SIM requested for this send, as passed in the send request. Not necessarily the SIM used: read simUsed for that."
           },
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM requested for this send with sim or simSlotIndex: 1 is SIM 1, 2 is SIM 2. Absent when the request named no SIM or used simSubscriptionId. Not necessarily the SIM used: read simUsed for that.",
+            "example": 2
+          },
           "simSlotIndex": {
             "type": "integer",
-            "description": "SIM slot requested for this send, starting at 0 (0 is SIM 1), as passed in the send request. Not necessarily the SIM used: read simUsed for that."
+            "description": "The same requested SIM as sim, counted from 0: 0 is SIM 1, 1 is SIM 2. Not necessarily the SIM used: read simUsed for that.",
+            "example": 1
           },
           "simUsed": {
             "description": "SIM the device reports it used: the SIM that sent an outgoing message, or the SIM that received an incoming one. Absent when the device app does not report it.",
@@ -3541,17 +3619,24 @@
             "type": "string",
             "description": "Device to send from. When omitted, uses your default device, or the enabled device with the most recent heartbeat."
           },
+          "sim": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "SIM to send from: 1 is SIM 1, 2 is SIM 2. Same rules as sim on POST /gateway/send-sms. Omit it to use the preferred SIM set in the textbee app.",
+            "example": 1
+          },
           "simSlotIndex": {
             "type": "integer",
+            "deprecated": true,
             "minimum": 0,
             "maximum": 7,
-            "description": "SIM slot to send from, starting at 0: 0 is SIM 1, 1 is SIM 2. Same rules as simSlotIndex on POST /gateway/send-sms. Omit it to use the preferred SIM set in the textbee app.",
-            "example": 0
+            "description": "Older way to choose the SIM, still supported: use sim instead. The same SIM counted from 0. Same rules as simSlotIndex on POST /gateway/send-sms."
           },
           "simSubscriptionId": {
             "type": "number",
             "deprecated": true,
-            "description": "Older way to choose the SIM: use simSlotIndex instead. Same rules as simSubscriptionId on POST /gateway/send-sms. Ignored when simSlotIndex is sent."
+            "description": "Older way to choose the SIM: use sim instead. Same rules as simSubscriptionId on POST /gateway/send-sms. Ignored when sim or simSlotIndex is sent."
           },
           "messageTemplate": {
             "type": "string",

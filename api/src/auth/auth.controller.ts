@@ -28,6 +28,7 @@ import {
   AuthSessionResponseDTO,
   ChangePasswordInputDTO,
   CorrectEmailEligibilityDTO,
+  VerificationResendStatusDTO,
   CorrectEmailInputDTO,
   CorrectEmailResponseDTO,
   GoogleLoginInputDTO,
@@ -477,16 +478,43 @@ export class AuthController {
     return await this.authService.resetPassword(input)
   }
 
+  @ApiOperation({
+    summary: 'Check when a verification email can be sent',
+    description:
+      'Returns how many verification emails went to the current address in the last 24 hours, and how long to wait before the next one, and the address they come from.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The current resend status.',
+    type: VerificationResendStatusDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiBearerAuth()
+  @ApiSecurity('x-api-key')
+  @UseGuards(AuthGuard)
+  @Get('/send-email-verification-email')
+  async verificationEmailStatus(@Request() req) {
+    return await this.authService.verificationEmailStatus(req.user)
+  }
+
   // send email verification code
   @ApiOperation({
-    summary: 'Send an email verification code',
+    summary: 'Send a verification email',
     description:
-      'Emails a code to the current account. Sending messages is blocked until the email is verified.',
+      'Emails a verification link to the current account. The link works for 24 hours. The wait between emails grows with each one: 1, 3, 5, 30, then 60 minutes. An account can request 10 emails in 24 hours. Sending messages is blocked until the email is verified.',
   })
   @ApiResponse({
     status: 200,
     description: 'The email was sent.',
     type: MessageResponseDTO,
+  })
+  @ApiResponse({
+    status: 422,
+    description: 'The email could not be sent, for example after a bounce.',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too early for another email. The error says how long to wait.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @HttpCode(HttpStatus.OK)

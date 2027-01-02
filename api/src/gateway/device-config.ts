@@ -36,6 +36,8 @@ export type DeviceConfig = {
   // Only for a device in poll mode; without it the app does not poll fast
   pollIntervalSeconds?: number
   partReportsEnabled: boolean
+  batteryPromptEnabled: boolean
+  ratingRequestEnabled: boolean
   latestVersionCode: number
   latestVersionName: string
   periodicJobMinutes: number
@@ -47,6 +49,8 @@ export type DeviceConfig = {
 
 type ConfigDevice = DeliveryDevice & {
   _id?: unknown
+  enabled?: boolean
+  powerInfo?: { isIgnoringBatteryOptimizations?: boolean } | null
   appVersionName?: string
   appVersionInfo?: { versionCode?: number; versionName?: string } | null
 }
@@ -56,6 +60,10 @@ export type DeviceFacts = {
   deviceId?: string
   versionCode: number
   versionName?: string
+  // A store updates this app, so no notice may link to the website download
+  updatedByStore?: boolean
+  // Android can pause the app, and the app itself does not say so
+  batteryRestricted?: boolean
 }
 
 export type NoticeSettings = {
@@ -70,6 +78,21 @@ export { RECOVERY_MIN_VERSION_CODE }
 
 export const UNSUPPORTED_NOTICE_TEXT =
   'This version of textbee is no longer supported. Update to get fixes and support.'
+
+// Builds that show their own battery banner know this id and skip the notice,
+// so the id must not change
+export const BATTERY_NOTICE: AppNotice = {
+  id: 'battery-usage',
+  level: 'warning',
+  title: 'Messages can arrive late',
+  text: 'Android can pause textbee while this phone sleeps. Set its battery usage to Unrestricted.',
+  actionLabel: 'Open battery settings',
+  actionUrl: 'textbee://battery-settings',
+  dismissible: true,
+}
+
+// First build that shows notices and can open the battery settings from one
+const NOTICE_MIN_VERSION_CODE = 22
 
 export const CLOSED_NOTICE_IDS_MAX = 50
 // A longer list is ignored, to bound the work per heartbeat
@@ -102,6 +125,19 @@ export function deviceFacts(device: ConfigDevice | null | undefined): DeviceFact
     versionCode,
     versionName,
   }
+}
+
+// A device without push shows its own battery banner, or has a bigger problem
+function batteryRestricted(
+  device: ConfigDevice | null | undefined,
+  versionCode: number,
+): boolean {
+  return (
+    device?.powerInfo?.isIgnoringBatteryOptimizations === false &&
+    device.enabled !== false &&
+    versionCode >= NOTICE_MIN_VERSION_CODE &&
+    deliveryMode(device) === 'push'
+  )
 }
 
 function validBuild(code: unknown): code is number {
@@ -151,7 +187,8 @@ export function isoWeek(now: Date): { year: number; week: number } {
 // the unsupported notice first when it applies, then at most two admin notices (device
 // list, else platform, else env), then the update notice when it applies, then the
 // remaining admin notices in their order. With no update notice the admin order stays.
-// The unsupported and update notices never both apply.
+// The unsupported and update notices never both apply. An app that a store updates gets
+// no update notice, and the unsupported notice without a link. The battery notice is last.
 export const ADMIN_NOTICES_BEFORE_UPDATE = 2
 
 export function chooseNotices(
@@ -167,14 +204,21 @@ export function chooseNotices(
       id: `unsupported-${settings.minSupportedVersionCode}`,
       level: 'warning',
       text: UNSUPPORTED_NOTICE_TEXT,
-      actionLabel: 'Update',
-      actionUrl: downloadUrl(facts),
+      ...(!facts.updatedByStore && {
+        actionLabel: 'Update',
+        actionUrl: downloadUrl(facts),
+      }),
       dismissible: false,
     })
   }
   // The latest version as sent to this device, after the update group rule
   let update: AppNotice | undefined
-  if (!unsupported && build > 0 && build < settings.latestVersionCode) {
+  if (
+    !unsupported &&
+    !facts.updatedByStore &&
+    build > 0 &&
+    build < settings.latestVersionCode
+  ) {
     const { year, week } = isoWeek(now)
     const name = safeText(settings.latestVersionName, VERSION_NAME_MAX)
     update = {
@@ -190,18 +234,22 @@ export function chooseNotices(
   }
   // The app keeps the first of two notices with one id, so an admin notice with a
   // server id is left out. Copies, so a reply never shares the cached notices.
-  const serverIds = [...server, ...(update ? [update] : [])].map((notice) => notice.id)
+  const battery = facts.batteryRestricted ? [{ ...BATTERY_NOTICE }] : []
+  const serverIds = [...server, ...(update ? [update] : []), ...battery].map(
+    (notice) => notice.id,
+  )
   const own = (
     Array.isArray(settings.notice) ? settings.notice : settings.notice ? [settings.notice] : []
   )
     .filter((notice) => !serverIds.includes(notice.id))
     .map((notice) => ({ ...notice }))
-  if (!update) return [...server, ...own]
+  if (!update) return [...server, ...own, ...battery]
   return [
     ...server,
     ...own.slice(0, ADMIN_NOTICES_BEFORE_UPDATE),
     update,
     ...own.slice(ADMIN_NOTICES_BEFORE_UPDATE),
+    ...battery,
   ]
 }
 
@@ -213,9 +261,12 @@ export function cleanClosedNoticeIds(value: unknown): string[] | undefined {
     .slice(-CLOSED_NOTICE_IDS_MAX)
 }
 
+// updatedByStore is about the app that gets the reply. The device cannot tell:
+// a second textbee app on the phone can use the same device.
 export function deviceConfigFor(
   device: ConfigDevice | null | undefined,
   now: Date = new Date(),
+  updatedByStore = false,
 ): DeviceConfig {
   const overrides = device?.configOverrides
   const config: Record<string, unknown> = {}
@@ -231,7 +282,14 @@ export function deviceConfigFor(
   if (mode === 'poll') config.pullEnabled = true
   else delete config.pollIntervalSeconds
 
-  const facts = deviceFacts(device)
+  const known = deviceFacts(device)
+  const facts = {
+    ...known,
+    updatedByStore,
+    batteryRestricted:
+      config.batteryPromptEnabled === true &&
+      batteryRestricted(device, known.versionCode),
+  }
   const latestVersionCode = config.latestVersionCode as number
   // Outside the update group a device is told its own build, so released builds show no prompt
   if (

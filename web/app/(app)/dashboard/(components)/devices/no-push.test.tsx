@@ -33,7 +33,7 @@ const serve = (deliveryMode?: string, over: object = {}) =>
       })
     )
   )
-const hint = /checks for messages often, about every minute|cannot get messages to send/
+const hint = /can take a few minutes to send|cannot get messages to send/
 
 const composer = (
   <SmsComposerDialog
@@ -63,6 +63,12 @@ describe.each([
 
   it('warns when no message can reach the device', async () => {
     serve('none')
+    render(screenUnderTest, { wrapper: TestProviders })
+    expect(await screen.findByText(/cannot get messages to send/)).toHaveClass('text-warning')
+  })
+
+  it('also warns when that device is offline', async () => {
+    serve('none', { lastHeartbeat: new Date(Date.now() - 5 * 3600 * 1000).toISOString() })
     render(screenUnderTest, { wrapper: TestProviders })
     expect(await screen.findByText(/cannot get messages to send/)).toHaveClass('text-warning')
   })

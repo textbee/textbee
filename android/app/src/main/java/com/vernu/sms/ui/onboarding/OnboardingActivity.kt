@@ -130,6 +130,7 @@ private fun OnboardingNavGraph(
     // Moved to the saved setup state as soon as the sign-in is done, since the sign-in state is not saved.
     // Taken once, so a recreated screen does not bring back a question the user already answered.
     LaunchedEffect(signInState.phase) {
+        if (signInState.phase == SignInPhase.DONE) viewModel.setOldAppStep(signInState.oldAppStep)
         if (signInState.phase == SignInPhase.DONE && signInViewModel.takeSuggestReceiveSms()) viewModel.setSuggestReceiveSms(true)
     }
     // Back to the connect step, unless the sign-in screen was already left
@@ -210,11 +211,26 @@ private fun OnboardingNavGraph(
         }
         composable("permissions") {
             PermissionsScreen(
-                onContinue = { navController.navigate("setup_complete") },
+                onContinue = {
+                    val askForBattery = DeviceHealthRows.showsBatteryStep(DeviceHealthViewModel.collect(context))
+                    if (askForBattery) viewModel.setBatteryStepShown()
+                    navController.navigate(if (askForBattery) "battery" else "setup_complete") { launchSingleTop = true }
+                },
                 // After sign-in this is the first screen, and there is nothing to go back to
                 onBack = if (navController.previousBackStackEntry != null) {
                     { navController.popBackStack() }
                 } else null
+            )
+        }
+        composable("battery") {
+            BatteryStepScreen(
+                // Leaves the back stack, so back from the last screen goes to the permissions as it always did
+                onContinue = {
+                    navController.navigate("setup_complete") {
+                        popUpTo("battery") { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
             )
         }
         composable("setup_complete") {
