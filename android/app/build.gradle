@@ -146,7 +146,7 @@ android {
 
     // With its own package name, the direct build can sit next to an app with the default one,
     // so it gets the icon of the store build
-    if (directHasOwnPackage) {
+    if (directHasOwnPackage && !fossBuild) {
         sourceSets {
             prodDirect {
                 res.directories.add('src/store/res')
