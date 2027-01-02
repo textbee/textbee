@@ -1,5 +1,9 @@
 import { HttpException, HttpStatus } from '@nestjs/common'
-import { APP_CONNECTION_KEY_SOURCE, DEVICE_LINK_KEY_SOURCE } from './schemas/api-key.schema'
+import {
+  APP_CONNECTION_KEY_SOURCE,
+  DEVICE_LINK_KEY_SOURCE,
+  SHEETS_APP_SCOPE,
+} from './schemas/api-key.schema'
 
 export const KEY_SCOPE_ERROR = {
   error: 'This key works only for its own phone.',
@@ -13,6 +17,11 @@ export const REPLACED_KEY_SEND_ERROR = {
 
 export const APP_CONNECTION_SCOPE_ERROR = {
   error: 'This key works only for SMS, messages, conversations, bulk send control, devices, account totals, templates, plan usage and webhooks.',
+  code: 'KEY_SCOPE',
+} as const
+
+export const SHEETS_SCOPE_ERROR = {
+  error: 'This key works only for bulk sends, messages, devices, templates and plan usage.',
   code: 'KEY_SCOPE',
 } as const
 
@@ -51,6 +60,22 @@ export const APP_CONNECTION_ROUTES: ReadonlySet<string> = new Set([
   'POST /auth/app-connections/revoke-older',
 ])
 
+// Routes the key of textbee for Google Sheets may call, in place of the list above
+export const SHEETS_ROUTES: ReadonlySet<string> = new Set([
+  'POST /gateway/bulk-jobs',
+  'POST /gateway/bulk-jobs/:id/rows',
+  'POST /gateway/bulk-jobs/:id/start',
+  'GET /gateway/bulk-jobs',
+  'GET /gateway/bulk-jobs/:id',
+  'POST /gateway/bulk-jobs/:id/pause',
+  'POST /gateway/bulk-jobs/:id/resume',
+  'POST /gateway/bulk-jobs/:id/cancel',
+  'GET /gateway/messages',
+  'GET /gateway/devices',
+  'GET /gateway/templates',
+  'GET /billing/usage',
+])
+
 // Routes a phone sign-in key may call, besides the routes of its own device
 const ACCOUNT_ROUTES = new Set([
   'GET /auth/who-am-i',
@@ -82,7 +107,12 @@ const REPLACED_KEY_DEVICE_ROUTES = new Set([
   ...REPLACED_KEY_SEND_ROUTES,
 ])
 
-type ScopedKey = { source?: string; linkedDevice?: unknown; revokedAt?: unknown }
+type ScopedKey = {
+  source?: string
+  linkedDevice?: unknown
+  revokedAt?: unknown
+  appScope?: string
+}
 
 type RoutedRequest = {
   method?: string
@@ -131,13 +161,18 @@ export function replacedSignInKeyAllows(request: RoutedRequest, linkedDevice: un
   return ownDevice && REPLACED_KEY_DEVICE_ROUTES.has(route)
 }
 
-/** Whether an app connection key may call the route the request matched. */
-export function appConnectionKeyAllows(request: RoutedRequest): boolean {
+/**
+ * Whether an app connection key may call the route the request matched. A key
+ * with a scope this server does not know may call nothing.
+ */
+export function appConnectionKeyAllows(request: RoutedRequest, appScope?: string): boolean {
   const pattern = request?.route?.path
   const method = String(request?.method ?? '').toUpperCase()
   if (typeof pattern !== 'string' || !method) return false
   const path = pattern.replace(VERSION_PREFIX, '')
-  return APP_CONNECTION_ROUTES.has(`${method} ${path}`)
+  const route = `${method} ${path}`
+  if (!appScope) return APP_CONNECTION_ROUTES.has(route)
+  return appScope === SHEETS_APP_SCOPE && SHEETS_ROUTES.has(route)
 }
 
 /**
@@ -155,7 +190,13 @@ export function assertKeyScope(request: RoutedRequest, apiKey: ScopedKey): void 
     }
     return
   }
-  if (apiKey?.source === APP_CONNECTION_KEY_SOURCE && !appConnectionKeyAllows(request)) {
-    throw new HttpException(APP_CONNECTION_SCOPE_ERROR, HttpStatus.FORBIDDEN)
+  if (
+    apiKey?.source === APP_CONNECTION_KEY_SOURCE &&
+    !appConnectionKeyAllows(request, apiKey.appScope)
+  ) {
+    throw new HttpException(
+      apiKey.appScope ? SHEETS_SCOPE_ERROR : APP_CONNECTION_SCOPE_ERROR,
+      HttpStatus.FORBIDDEN,
+    )
   }
 }

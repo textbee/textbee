@@ -35,6 +35,7 @@ const view = (over: Partial<AppConnectionView> = {}): AppConnectionView => ({
   kind: 'known',
   identityHost: null,
   returnHost: 'claude.ai',
+  appScope: null,
   expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
   account: { email: 'sam@example.com', emailVerified: true, deviceCount: 1 },
   ...over,
@@ -167,6 +168,37 @@ describe('connect page, pending', () => {
     // The page never decides on load
     expect(calls.approvals).toEqual([])
     expect(calls.denials).toBe(0)
+  })
+
+  it('shows textbee for Google Sheets with its own abilities and no self-hosted link', async () => {
+    mockApi({
+      get: () =>
+        HttpResponse.json(
+          view({ appName: 'Google Sheets', returnHost: 'script.google.com', appScope: 'sheets' })
+        ),
+    })
+    renderWithProviders(
+      <ConnectAppPanel
+        id={ID}
+        sessionEmail='sam@example.com'
+        selfHostedUrl={`https://mcp.example.com/oauth/self-hosted?id=${ID}`}
+      />
+    )
+
+    await screen.findByText('Google Sheets will be able to:')
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Send bulk SMS from your devices',
+      'See, pause, resume and cancel bulk sends',
+      'Read your sent and received messages',
+      'See your devices',
+      'See your message templates',
+      'See your plan and usage',
+    ])
+    expect(
+      screen.getByText('It cannot change your webhooks, templates, account, billing or API keys.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/cannot start bulk sends/)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Use a self-hosted server' })).toBeNull()
   })
 
   it('quotes a name the app gave itself and says textbee cannot confirm it', async () => {

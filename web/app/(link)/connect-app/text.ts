@@ -29,6 +29,16 @@ export const TEXT = {
     'Add and change webhooks, and delete the ones it added',
   ],
   cannotDo: 'It cannot start bulk sends or change your account, billing or API keys.',
+  // The same for textbee for Google Sheets, whose key has its own routes
+  sheetsAbilities: [
+    'Send bulk SMS from your devices',
+    'See, pause, resume and cancel bulk sends',
+    'Read your sent and received messages',
+    'See your devices',
+    'See your message templates',
+    'See your plan and usage',
+  ],
+  sheetsCannotDo: 'It cannot change your webhooks, templates, account, billing or API keys.',
   warning: (host: string) =>
     `textbee does not know this app. Only allow it if you trust ${host}.`,
   noDevice: (view: Named) =>

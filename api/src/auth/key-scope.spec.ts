@@ -31,6 +31,8 @@ import {
   APP_CONNECTION_SCOPE_ERROR,
   KEY_SCOPE_ERROR,
   REPLACED_KEY_SEND_ERROR,
+  SHEETS_ROUTES,
+  SHEETS_SCOPE_ERROR,
   appConnectionKeyAllows,
   assertKeyScope,
   signInKeyAllows,
@@ -199,6 +201,52 @@ describe('appConnectionKeyAllows', () => {
     })
   })
 
+  it('holds the route list of textbee for Google Sheets', () => {
+    expect([...SHEETS_ROUTES].sort()).toEqual(
+      [
+        'POST /gateway/bulk-jobs',
+        'POST /gateway/bulk-jobs/:id/rows',
+        'POST /gateway/bulk-jobs/:id/start',
+        'GET /gateway/bulk-jobs',
+        'GET /gateway/bulk-jobs/:id',
+        'POST /gateway/bulk-jobs/:id/pause',
+        'POST /gateway/bulk-jobs/:id/resume',
+        'POST /gateway/bulk-jobs/:id/cancel',
+        'GET /gateway/messages',
+        'GET /gateway/devices',
+        'GET /gateway/templates',
+        'GET /billing/usage',
+      ].sort(),
+    )
+  })
+
+  it('gives a sheets key its own list in place of the usual one', () => {
+    const sheets = (method: string, path: string) => appConnectionKeyAllows(req(method, path), 'sheets')
+    expect(sheets('POST', '/gateway/bulk-jobs/:id/start')).toBe(true)
+    expect(sheets('GET', '/gateway/messages')).toBe(true)
+    expect(sheets('POST', '/gateway/send-sms')).toBe(false)
+    expect(sheets('POST', '/gateway/templates')).toBe(false)
+    expect(sheets('GET', '/webhooks')).toBe(false)
+    expect(sheets('GET', '/gateway/conversations')).toBe(false)
+  })
+
+  it('lets a key with an unknown scope call nothing', () => {
+    for (const appScope of ['other', 'Sheets', 'constructor']) {
+      for (const route of [...APP_CONNECTION_ROUTES, ...SHEETS_ROUTES]) {
+        const [method, path] = route.split(' ')
+        expect(appConnectionKeyAllows(req(method, path), appScope)).toBe(false)
+        expect(() => assertKeyScope(req(method, path), { ...appKey, appScope })).toThrow()
+      }
+    }
+  })
+
+  it('says what a sheets key is for', () => {
+    expect(SHEETS_SCOPE_ERROR).toEqual({
+      error: 'This key works only for bulk sends, messages, devices, templates and plan usage.',
+      code: 'KEY_SCOPE',
+    })
+  })
+
   it('keeps a phone key on its own list', () => {
     expect(() =>
       assertKeyScope(req('POST', '/gateway/send-sms'), { source: 'device-link', linkedDevice: LINKED }),
@@ -248,6 +296,18 @@ describe('sign-in key scope on every route', () => {
       revokedFor: 'replaced-install',
     },
     'txb_app': { _id: new Types.ObjectId(), user: userId, source: 'app-connection' },
+    'txb_sheets': {
+      _id: new Types.ObjectId(),
+      user: userId,
+      source: 'app-connection',
+      appScope: 'sheets',
+    },
+    'txb_unknown_scope': {
+      _id: new Types.ObjectId(),
+      user: userId,
+      source: 'app-connection',
+      appScope: 'other',
+    },
   }
   // Any service call answers with an empty object, so a handler runs past the guards
   const anyService = () =>
@@ -422,29 +482,33 @@ describe('sign-in key scope on every route', () => {
     }
   })
 
-  it('lets an app connection key through its list only', async () => {
+  it.each([
+    ['an app connection key', 'txb_app', APP_CONNECTION_ROUTES, APP_CONNECTION_SCOPE_ERROR],
+    ['a sheets key', 'txb_sheets', SHEETS_ROUTES, SHEETS_SCOPE_ERROR],
+    ['a key with an unknown scope', 'txb_unknown_scope', new Set<string>(), SHEETS_SCOPE_ERROR],
+  ])('lets %s through its list only', async (_name, key, list, scopeError) => {
     const results: string[] = []
     let passed = 0
     for (const route of routes) {
-      const res = await call(route.method, fill(route.path, LINKED), 'txb_app')
+      const res = await call(route.method, fill(route.path, LINKED), key)
       const scoped = res.status === 403 && res.body?.code === 'KEY_SCOPE'
       const outcome =
         res.status === 401 ? 'session' : scoped ? 'scope' : res.status >= 500 ? 'error' : 'pass'
       const expected = route.session
         ? 'session'
-        : APP_CONNECTION_ROUTES.has(`${route.method} ${route.path}`)
+        : list.has(`${route.method} ${route.path}`)
           ? 'pass'
           : 'scope'
       if (outcome !== expected) results.push(`${route.method} ${route.path}: ${res.status}`)
-      if (scoped) expect(res.body).toEqual(APP_CONNECTION_SCOPE_ERROR)
+      if (scoped) expect(res.body).toEqual(scopeError)
       if (outcome === 'pass') passed++
     }
     expect(results).toEqual([])
     // Every route of the list exists and answered
-    const existing = [...APP_CONNECTION_ROUTES].filter((key) =>
+    const existing = [...list].filter((key) =>
       routes.some((route) => `${route.method} ${route.path}` === key),
     )
-    expect(existing).toEqual([...APP_CONNECTION_ROUTES])
+    expect(existing).toEqual([...list])
     expect(passed).toBe(existing.length)
   })
 

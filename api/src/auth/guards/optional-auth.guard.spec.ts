@@ -56,6 +56,29 @@ describe('OptionalAuthGuard', () => {
     expect(request.user).toBeUndefined()
   })
 
+  it.each([
+    ['/api/v1/webhooks', 'refuses'],
+    ['/api/v1/gateway/bulk-jobs', 'allows'],
+  ])('reads the scope of a sheets key: GET %s, %s', async (path, result) => {
+    authService.verifyApiKey.mockResolvedValue({
+      user: 'user_1',
+      source: 'app-connection',
+      appScope: 'sheets',
+    })
+    usersService.findOne.mockResolvedValue(user)
+    const request: any = {
+      method: 'GET',
+      route: { path },
+      params: {},
+      headers: { 'x-api-key': 'raw-key' },
+      query: {},
+    }
+
+    const answer = guard.canActivate(contextFor(request))
+    if (result === 'allows') await expect(answer).resolves.toBe(true)
+    else await expect(answer).rejects.toMatchObject({ status: 403 })
+  })
+
   it('allows the request through anonymously when the key does not verify', async () => {
     authService.verifyApiKey.mockResolvedValue(null)
     const request: any = { headers: { 'x-api-key': 'bad-key' }, query: {} }

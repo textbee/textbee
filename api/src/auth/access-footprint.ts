@@ -20,12 +20,15 @@ const CLIENT_FAMILIES: { label: string; match: RegExp }[] = [
   { label: 'textbee-mcp', match: /^textbee-mcp\// },
   { label: 'textbee-n8n', match: /^textbee-n8n\// },
   { label: 'textbee-zapier', match: /^textbee-zapier\// },
+  { label: 'textbee-sheets', match: /^textbee-sheets\// },
   { label: 'textbee-js', match: /^textbee-js\b/ },
   { label: 'textbee-python', match: /^textbee-python\b/ },
   { label: 'textbee-android', match: /^textbee-android\b/ },
 ]
 
 const USER_AGENT_FAMILIES: { label: string; match: RegExp }[] = [
+  // Before the browsers: its agent also starts with mozilla/
+  { label: 'google-apps-script', match: /google-apps-script/ },
   { label: 'browser', match: /mozilla\/|chrome\/|safari\/|firefox\/|edg\// },
   // Named tools before the generic libraries: some also carry a library token.
   { label: 'apprise', match: /^apprise\b/ },
@@ -93,7 +96,7 @@ export function classifyClient({
   const agent = userAgent?.trim().toLowerCase()
   if (!agent) return 'unknown'
 
-  // Browsers first: several of them also carry tokens that look like a library.
+  // Browsers before the libraries: several of them also carry tokens that look like a library.
   const family = USER_AGENT_FAMILIES.find((entry) => entry.match.test(agent))
   return family ? family.label : 'other'
 }

@@ -11,6 +11,7 @@ export const BATCH_SOURCES = [
   'n8n',
   'crm',
   'zapier',
+  'sheets',
 ] as const
 export type BatchSource = (typeof BATCH_SOURCES)[number]
 
@@ -27,6 +28,7 @@ const NAMED_CLIENTS: Record<string, BatchSource> = {
   'textbee-n8n': 'n8n',
   'textbee-crm': 'crm',
   'textbee-zapier': 'zapier',
+  'textbee-sheets': 'sheets',
   'textbee-js': 'sdk-js',
   'textbee-python': 'sdk-python',
 }

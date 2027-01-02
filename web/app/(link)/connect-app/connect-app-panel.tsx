@@ -342,7 +342,11 @@ export default function ConnectAppPanel({
           busy={busy}
           switching={switching}
           actionError={actionError}
-          selfHostedUrl={isZapierConnection(view.data) ? undefined : selfHostedUrl}
+          selfHostedUrl={
+            isZapierConnection(view.data) || view.data.appScope === 'sheets'
+              ? undefined
+              : selfHostedUrl
+          }
           head={head}
           onDecide={(decision) => void decide(decision, view.data)}
           onSwitch={() => void switchAccount()}
@@ -375,6 +379,7 @@ function Pending({
 }) {
   const line = nameLine(data)
   const { account } = data
+  const sheets = data.appScope === 'sheets'
   return (
     <>
       {head(
@@ -396,14 +401,14 @@ function Pending({
           {TEXT.canDo(data)}
         </p>
         <ul className='space-y-1.5'>
-          {TEXT.abilities.map((ability) => (
+          {(sheets ? TEXT.sheetsAbilities : TEXT.abilities).map((ability) => (
             <li key={ability} className='flex items-start gap-2 text-sm'>
               <Check aria-hidden className='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground' />
               {ability}
             </li>
           ))}
         </ul>
-        <p className='text-sm text-muted-foreground'>{TEXT.cannotDo}</p>
+        <p className='text-sm text-muted-foreground'>{sheets ? TEXT.sheetsCannotDo : TEXT.cannotDo}</p>
       </div>
 
       <p className='break-words text-center text-sm text-muted-foreground [overflow-wrap:anywhere]'>
