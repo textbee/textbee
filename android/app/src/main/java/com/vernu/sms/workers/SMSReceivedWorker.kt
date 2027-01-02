@@ -3,11 +3,17 @@ package com.vernu.sms.workers
 import android.content.Context
 import android.util.Log
 import androidx.work.*
-import com.google.gson.Gson
 import com.vernu.sms.ApiManager
+import com.vernu.sms.AppConstants
 import com.vernu.sms.dtos.SMSDTO
+import com.vernu.sms.helpers.ApiKeyStatus
 import com.vernu.sms.helpers.DeviceLog
+import com.vernu.sms.helpers.DirectUploader
+import com.vernu.sms.helpers.JobNetwork
+import com.vernu.sms.helpers.RegistrationChecks
+import com.vernu.sms.helpers.SharedPreferenceHelper
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Worker(context, workerParams) {
@@ -18,37 +24,47 @@ class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Work
         const val KEY_API_KEY = "api_key"
         const val KEY_SMS_DTO = "sms_dto"
 
-        fun enqueueWork(context: Context, deviceId: String, apiKey: String, smsDTO: SMSDTO) {
-            val inputData = Data.Builder()
-                .putString(KEY_DEVICE_ID, deviceId)
-                .putString(KEY_API_KEY, apiKey)
-                .putString(KEY_SMS_DTO, Gson().toJson(smsDTO))
-                .build()
-
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-            val workRequest = OneTimeWorkRequest.Builder(SMSReceivedWorker::class.java)
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
-                .setInputData(inputData)
-                .addTag("sms_received")
-                .build()
-
+        fun workName(smsDTO: SMSDTO): String {
             val fp = smsDTO.fingerprint
-            val uniqueWorkName = if (!fp.isNullOrEmpty()) {
+            return if (!fp.isNullOrEmpty()) {
                 "sms_received_$fp"
             } else {
                 Log.w(TAG, "Fingerprint not available, using timestamp for work name")
                 "sms_received_${System.currentTimeMillis()}"
             }
+        }
+
+        fun enqueueWork(
+            context: Context,
+            deviceId: String,
+            apiKey: String,
+            smsDTO: SMSDTO,
+            uniqueWorkName: String = workName(smsDTO),
+            startDelayMs: Long = 0,
+            directTried: Boolean = false,
+        ): UUID {
+            val inputBuilder = Data.Builder()
+                .putString(KEY_DEVICE_ID, deviceId)
+                .putString(KEY_API_KEY, apiKey)
+                .putString(KEY_SMS_DTO, JobJson.toJson(smsDTO))
+            if (directTried) inputBuilder.putBoolean(DirectUploader.KEY_DIRECT_TRIED, true)
+            if (JobNetwork.runsWithoutNetwork(context)) inputBuilder.putBoolean(JobNetwork.KEY_NO_NETWORK_WAIT, true)
+            val inputData = inputBuilder.build()
+
+            val requestBuilder = OneTimeWorkRequest.Builder(SMSReceivedWorker::class.java)
+                .setConstraints(JobNetwork.constraints(context))
+                .setBackoffCriteria(JobNetwork.uploadBackoff(context), 10, TimeUnit.SECONDS)
+                .setInputData(inputData)
+                .addTag("sms_received")
+            if (startDelayMs > 0) requestBuilder.setInitialDelay(startDelayMs, TimeUnit.MILLISECONDS)
+            val workRequest = requestBuilder.build()
 
             WorkManager.getInstance(context)
                 .beginUniqueWork(uniqueWorkName, ExistingWorkPolicy.KEEP, workRequest)
                 .enqueue()
 
             Log.d(TAG, "Work enqueued for received SMS from: ${smsDTO.sender} with fingerprint: $uniqueWorkName")
+            return workRequest.id
         }
     }
 
@@ -61,11 +77,20 @@ class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Work
             Log.e(TAG, "Missing required parameters")
             return Result.failure()
         }
+        // Queued for a connection that has ended
+        val storedDeviceId = SharedPreferenceHelper.getSharedPreferenceString(
+            applicationContext, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
+        )
+        if (!RegistrationChecks.isCurrentDevice(deviceId, storedDeviceId)) {
+            DeviceLog.log(applicationContext, "sms_forward_skipped", "other connection", null)
+            return Result.success()
+        }
 
-        val smsDTO = Gson().fromJson(smsDtoJson, SMSDTO::class.java)
+        val smsDTO = JobJson.fromJson(smsDtoJson)
 
         return try {
             val response = ApiManager.getApiService().sendReceivedSMS(deviceId, apiKey, smsDTO).execute()
+            ApiKeyStatus.record(applicationContext, response.code(), apiKey)
             if (response.isSuccessful) {
                 Log.d(TAG, "Received SMS sent to server successfully")
                 DeviceLog.log(applicationContext, "sms_forwarded", "from ${smsDTO.sender}")
@@ -82,7 +107,12 @@ class SMSReceivedWorker(context: Context, workerParams: WorkerParameters) : Work
     }
 
     private fun retryOrFail(responseCode: Int?): Result {
-        if (WorkerRetryPolicy.shouldRetry(responseCode, runAttemptCount)) return Result.retry()
+        val retry = WorkerRetryPolicy.shouldRetry(
+            responseCode, runAttemptCount,
+            noNetworkWait = inputData.getBoolean(JobNetwork.KEY_NO_NETWORK_WAIT, false),
+            offline = JobNetwork.isOffline(applicationContext),
+        )
+        if (retry) return Result.retry()
         Log.e(TAG, "Giving up on received SMS after ${runAttemptCount + 1} attempts")
         return Result.failure()
     }

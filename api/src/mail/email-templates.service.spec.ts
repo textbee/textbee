@@ -124,7 +124,7 @@ describe('EmailTemplatesService', () => {
     expect(r.document).toBeUndefined()
   })
 
-  it.each(['T1', 'T2', 'T3'])('keeps %s on when a row disables it, with a warning', async (key) => {
+  it.each(['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'])('keeps %s on when a row disables it, with a warning', async (key) => {
     const { service, warn } = build([{ key, enabled: false, version: 2 }])
     const vars = {
       ...T3_VARS,
@@ -132,6 +132,19 @@ describe('EmailTemplatesService', () => {
       verificationUrl: 'https://app.test/v',
       resetUrl: 'https://app.test/r',
       otp: '123456',
+      deviceName: 'Pixel 8',
+      deviceModel: 'Google Pixel 8',
+      customName: 'Pixel 8',
+      connectedAt: '26 Nov 2026, 12:10 UTC',
+      requestedFrom: 'Unknown place',
+      action: 'added as a new device',
+      keyName: 'Device sign-in: Pixel 8',
+      apiKeysUrl: 'https://app.test/dashboard',
+      changePasswordUrl: 'https://app.test/dashboard/account/change-password',
+      appName: 'Claude',
+      deliveryUrl: 'https://example.com/hook',
+      events: 'MESSAGE_RECEIVED',
+      webhooksUrl: 'https://app.test/dashboard/webhooks',
     }
 
     const r = await service.render(key, vars)
@@ -139,6 +152,48 @@ describe('EmailTemplatesService', () => {
     expect(r.enabled).toBe(true)
     expect(r.document.subject).toBeTruthy()
     expect(warn).toHaveBeenCalledWith(`email_template_disable_ignored key=${key}`)
+  })
+
+  it.each([
+    ['T6', 'A webhook was added to your textbee account', 'Claude added a webhook to your textbee account.'],
+    ['T7', 'A webhook address was changed in your textbee account', 'Claude changed the address of a webhook'],
+  ])('renders the %s webhook notice with the app, address and events', async (key, subject, line) => {
+    const { service } = build([])
+    const r = await service.render(key, {
+      ...T3_VARS,
+      appName: 'Claude',
+      deliveryUrl: 'https://example.com/hook',
+      events: 'MESSAGE_RECEIVED, SMS_STATUS_UPDATED',
+      webhooksUrl: 'https://app.test/dashboard/webhooks',
+    })
+
+    expect(r.document.subject).toBe(subject)
+    expect(r.document.text).toContain(line)
+    expect(r.document.text).toContain('https://example.com/hook')
+    expect(r.document.text).toContain('Events: MESSAGE_RECEIVED, SMS_STATUS_UPDATED')
+    expect(r.document.text).toContain('https://app.test/dashboard/webhooks')
+  })
+
+  it('leaves the Where line out of T4 when the place is unknown', async () => {
+    const { service } = build([])
+    const vars = {
+      ...T3_VARS,
+      deviceName: 'Pixel 8',
+      deviceModel: 'Google Pixel 8',
+      customName: 'Pixel 8',
+      connectedAt: '26 Nov 2026, 12:10 UTC',
+      action: 'added as a new device',
+      keyName: 'Device sign-in: Pixel 8',
+      apiKeysUrl: 'https://app.test/dashboard',
+      changePasswordUrl: 'https://app.test/dashboard/account/change-password',
+    }
+
+    const unknown = (await service.render('T4', { ...vars, requestedFrom: '' })).document.text
+    expect(unknown).not.toContain('Where')
+    expect(unknown).toMatch(/When: [^\n]+\n\nAction: /)
+    expect((await service.render('T4', { ...vars, requestedFrom: 'Canada (approximate)' })).document.text).toContain(
+      'Where: Canada (approximate)',
+    )
   })
 
   it('applies a footer override and ignores one with a foreign placeholder', async () => {
@@ -309,5 +364,49 @@ describe('U5 versions', () => {
 
     expect(r.document.text).toContain('allows up to 50 per batch')
     expect(r.document.text).not.toContain('left today')
+  })
+})
+
+describe('app host in template copy', () => {
+  const env = { ...process.env }
+  afterEach(() => {
+    process.env = { ...env }
+  })
+
+  const u1Vars = () => {
+    const t = EMAIL_DEFAULTS.templates.find((x) => x.key === 'U1')
+    return { ...t.variables, upgradeUrl: 'https://x.test/up', year: '2026', unsubscribeUrl: 'https://x.test/u' }
+  }
+
+  it('shows the configured app host as link text', async () => {
+    process.env.APP_PUBLIC_URL = 'https://sms.example.test/'
+    const { service } = build()
+
+    const r = await service.render('U1', u1Vars())
+
+    expect(r.document.text).toContain('sms.example.test')
+    expect(r.document.text).not.toContain('app.textbee.dev')
+  })
+
+  it('falls back to FRONTEND_URL, then the hosted app', async () => {
+    delete process.env.APP_PUBLIC_URL
+    process.env.FRONTEND_URL = 'http://localhost:3000'
+    const { service } = build()
+    expect((await service.render('U1', u1Vars())).document.text).toContain('localhost:3000')
+
+    delete process.env.FRONTEND_URL
+    expect((await service.render('U1', u1Vars())).document.text).toContain('app.textbee.dev')
+  })
+
+  it('keeps a stored copy with the literal host working', async () => {
+    const t = EMAIL_DEFAULTS.templates.find((x) => x.key === 'U1')
+    const body = t.body.replace(/{{appHost}}/g, 'app.textbee.dev')
+    process.env.APP_PUBLIC_URL = 'https://sms.example.test'
+    const { service } = build([{ key: 'U1', body, version: 3 }])
+
+    const r = await service.render('U1', u1Vars())
+
+    expect(r.version).toBe(3)
+    expect(r.document.text).toContain('app.textbee.dev')
   })
 })

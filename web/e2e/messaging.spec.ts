@@ -73,6 +73,7 @@ test.describe('messaging (mocked API, no real backend)', () => {
     for (const path of [
       '/dashboard/messaging',
       '/dashboard/messaging/bulk',
+      '/dashboard/messaging/conversations',
       '/dashboard/messaging/history',
       '/dashboard/messaging/api-guide',
     ]) {

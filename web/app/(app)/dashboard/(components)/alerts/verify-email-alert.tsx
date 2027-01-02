@@ -56,8 +56,8 @@ export default function VerifyEmailAlert() {
     return null
   }
 
-  // If email is already verified, don't show the alert
-  if (userData.emailVerifiedAt) {
+  // If email is already verified or does not need it, don't show the alert
+  if (userData.emailVerifiedAt || userData.emailVerificationWaived) {
     return null
   }
 

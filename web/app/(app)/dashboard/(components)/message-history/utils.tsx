@@ -1,5 +1,7 @@
 import { Check, Timer, X } from 'lucide-react'
 import type { ReactNode } from 'react'
+import type { Device } from '@/lib/api'
+import type { SmsMessage } from './types'
 
 // Shared helpers for the message-history screen.
 
@@ -47,6 +49,12 @@ export function getStatusBadge(status: string | undefined): StatusBadge {
         icon: <X className='h-3 w-3' />,
         label: 'Failed',
       }
+    case 'cancelled':
+      return {
+        color: 'border bg-muted/70 text-muted-foreground',
+        icon: <X className='h-3 w-3' />,
+        label: 'Cancelled',
+      }
     default:
       return {
         color: 'border bg-muted/70 text-muted-foreground',
@@ -54,4 +62,13 @@ export function getStatusBadge(status: string | undefined): StatusBadge {
         label: normalizedStatus,
       }
   }
+}
+
+// Only devices on app version >= 14 report per-message status, and only for
+// messages created after the rollout date.
+export function reportsStatus(message: SmsMessage, device?: Device): boolean {
+  return (
+    (device?.appVersionCode ?? 0) >= 14 &&
+    new Date(message?.createdAt ?? 0) > new Date('2025-06-05')
+  )
 }

@@ -1,7 +1,10 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
+import { useSession } from 'next-auth/react'
+import { useQueryClient } from '@tanstack/react-query'
+import type { AxiosError } from 'axios'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,11 +17,25 @@ import {
 } from '@/components/ui/card'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Loader2, CheckCircle, XCircle, Mail, ArrowRight } from 'lucide-react'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import httpBrowserClient from '@/lib/httpBrowserClient'
-import { ApiEndpoints } from '@/config/api'
-import { queryKeys } from '@/lib/api/query-keys'
+import {
+  useCurrentUser,
+  useSendEmailVerification,
+  useVerificationEmailStatus,
+  useVerifyEmail,
+  queryKeys,
+  type CorrectEmailResult,
+  type VerificationEmailStatus,
+} from '@/lib/api'
 import { Routes } from '@/config/routes'
+import { formatWait, useCountdown } from '@/hooks/use-countdown'
+import { apiErrorText } from '@/lib/utils/errorHandler'
+import EmailAddressSection from './email-address-section'
+import MissingEmailHelp from './missing-email-help'
+
+// The signup email and two resends
+const EMAILS_BEFORE_HELP = 3
+// Longer than this means the daily maximum is reached
+const LONGEST_WAIT_SECONDS = 3600
 
 // Reusable components
 const ErrorAlert = ({ message }: { message: string }) => (
@@ -78,69 +95,107 @@ export default function VerifyEmailPage() {
   const userId = searchParams.get('userId')
   const verificationCode = searchParams.get('verificationCode')
   const verificationEmailSent = searchParams.get('verificationEmailSent')
+  const changeRequested = searchParams.get('change') === '1'
   
   const [successMessage, setSuccessMessage] = useState<string>('')
   const [errorMessage, setErrorMessage] = useState<string>('')
+  // Set when an email change succeeded but no link went to the new address.
+  const [changeNotice, setChangeNotice] = useState<string>('')
 
-  // Check user authentication and email verification status
-  // Unwrapped to the user here rather than cached as the raw axios response.
-  // Every consumer of this endpoint now shares one key, so they must also
-  // share one cached shape.
+  // Without a session, who-am-i answers 401 and the client would send the visitor to logout.
+  const { status: sessionStatus } = useSession()
+  const hasSession = sessionStatus === 'authenticated'
   const {
-    data: user,
-    isPending: isCheckingAuth,
+    data: cachedUser,
+    isPending: isUserPending,
     isError: isAuthError
-  } = useQuery({
-    queryKey: queryKeys.currentUser,
-    queryFn: () =>
-      httpBrowserClient
-        .get(ApiEndpoints.auth.whoAmI())
-        .then((res) => res.data?.data),
-    retry: 1,
-  })
+  } = useCurrentUser({ enabled: hasSession })
+  // A disabled query still returns cached data, which may belong to a signed-out account.
+  const user = hasSession ? cachedUser : undefined
+  const isCheckingAuth =
+    sessionStatus === 'loading' || (hasSession && isUserPending)
 
   const isEmailVerified = !!user?.emailVerifiedAt
   const isLoggedIn = !isAuthError && !!user
+  const showAddress = isLoggedIn && !isEmailVerified && !!user?.email
+  const linkSent = !!verificationEmailSent && !changeNotice
 
-  // Verify email mutation
-  const { 
-    mutate: verifyEmail, 
-    isPending: isVerifying 
-  } = useMutation({
-    mutationFn: () => httpBrowserClient.post('/auth/verify-email', {
-      userId,
-      verificationCode,
-    }),
-    onSuccess: () => {
-      setSuccessMessage('Your email has been successfully verified')
-      setErrorMessage('')
-    },
-    onError: (error: any) => {
-      setErrorMessage(error.message || 'Failed to verify email')
-    },
+  const queryClient = useQueryClient()
+  const { data: emailStatus, dataUpdatedAt } = useVerificationEmailStatus({
+    enabled: showAddress,
   })
+  const secondsLeft = useCountdown(
+    emailStatus?.retryAfterSeconds ?? 0,
+    dataUpdatedAt
+  )
+  const showHelp =
+    showAddress &&
+    !!emailStatus &&
+    (emailStatus.sentCount >= EMAILS_BEFORE_HELP ||
+      secondsLeft > LONGEST_WAIT_SECONDS)
+  const waitIsOver =
+    showAddress && !!emailStatus?.retryAfterSeconds && secondsLeft === 0
 
-  // Send verification email mutation
-  const { 
-    mutate: sendVerificationEmail, 
-    isPending: isSending 
-  } = useMutation({
-    mutationFn: () => httpBrowserClient.post(
-      ApiEndpoints.auth.sendEmailVerificationEmail(),
-      {}
-    ),
-    onSuccess: () => {
-      if (!verificationEmailSent) {
-        router.push('/verify-email?verificationEmailSent=true')
-      } else {
-        setSuccessMessage('Verification email has been sent to your inbox')
-        setErrorMessage('')
+  const { mutate: verifyEmailMutation, isPending: isVerifying } =
+    useVerifyEmail()
+  const { mutate: sendVerificationEmailMutation, isPending: isSending } =
+    useSendEmailVerification()
+
+  const verifyEmail = useCallback(() => {
+    if (!userId || !verificationCode) return
+    verifyEmailMutation(
+      { userId, verificationCode },
+      {
+        onSuccess: () => {
+          setSuccessMessage('Your email has been successfully verified')
+          setErrorMessage('')
+        },
+        onError: (error) => {
+          setErrorMessage(apiErrorText(error, 'Failed to verify email'))
+        },
       }
-    },
-    onError: (error: any) => {
-      setErrorMessage(error.message || 'Failed to send verification email')
-    },
-  })
+    )
+  }, [userId, verificationCode, verifyEmailMutation])
+
+  const sendVerificationEmail = () =>
+    sendVerificationEmailMutation(undefined, {
+      onSuccess: () => {
+        setChangeNotice('')
+        setErrorMessage('')
+        if (!verificationEmailSent) {
+          router.push('/verify-email?verificationEmailSent=true')
+        } else {
+          setSuccessMessage('Verification email has been sent to your inbox')
+        }
+      },
+      onError: (error) => {
+        setSuccessMessage('')
+        // The countdown, read again by now, already shows how long to wait.
+        const status = queryClient.getQueryState<VerificationEmailStatus>(
+          queryKeys.verificationEmailStatus
+        )
+        const waitEndsAt = status?.data
+          ? status.dataUpdatedAt + status.data.retryAfterSeconds * 1000
+          : 0
+        const mustWait =
+          (error as AxiosError)?.response?.status === 429 &&
+          waitEndsAt > Date.now()
+        setErrorMessage(
+          mustWait
+            ? ''
+            : apiErrorText(error, 'Failed to send verification email')
+        )
+      },
+    })
+
+  const handleEmailChanged = ({ sent, message }: CorrectEmailResult) => {
+    setSuccessMessage('')
+    setErrorMessage('')
+    setChangeNotice(sent ? '' : message)
+    if (sent && (!verificationEmailSent || changeRequested)) {
+      router.replace('/verify-email?verificationEmailSent=true')
+    }
+  }
 
   // Handle verification when code is provided
   useEffect(() => {
@@ -202,17 +257,34 @@ export default function VerifyEmailPage() {
         <>
           <CardHeader>
             <CardTitle className='text-2xl font-semibold'>Check Your Email</CardTitle>
-            <CardDescription>
-              We've sent you a verification email. Please check your inbox and click
-              the link to verify your account.
-            </CardDescription>
+            {!showAddress && (
+              <CardDescription>
+                We've sent you a verification email. Please check your inbox and click
+                the link to verify your account.
+              </CardDescription>
+            )}
           </CardHeader>
           <CardContent className='space-y-4'>
+            {showAddress && (
+              <EmailAddressSection
+                email={user?.email ?? ''}
+                linkSent={linkSent}
+                notice={changeNotice}
+                startOpen={changeRequested}
+                onChanged={handleEmailChanged}
+              />
+            )}
             {successMessage && (
               <InfoAlert title="Email Sent" message={successMessage} />
             )}
             {errorMessage && (
               <ErrorAlert message={errorMessage} />
+            )}
+            {showHelp && (
+              <MissingEmailHelp
+                email={user?.email ?? ''}
+                sender={emailStatus?.sender}
+              />
             )}
             {isEmailVerified && (
               <SuccessAlert 
@@ -232,14 +304,16 @@ export default function VerifyEmailPage() {
                 <Button
                   variant='link'
                   onClick={() => sendVerificationEmail()}
-                  disabled={isSending}
-                  className='text-sm p-0 h-auto font-semibold'
+                  disabled={isSending || secondsLeft > 0}
+                  className='text-sm p-0 h-auto font-semibold tabular-nums'
                 >
                   {isSending ? (
                     <>
                       <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                       Sending...
                     </>
+                  ) : secondsLeft > 0 ? (
+                    `Resend in ${formatWait(secondsLeft)}`
                   ) : (
                     'Click to resend'
                   )}
@@ -266,11 +340,26 @@ export default function VerifyEmailPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className='space-y-4'>
+          {showAddress && (
+            <EmailAddressSection
+              email={user?.email ?? ''}
+              linkSent={linkSent}
+              notice={changeNotice}
+              startOpen={changeRequested}
+              onChanged={handleEmailChanged}
+            />
+          )}
           {successMessage && (
             <InfoAlert title="Email Sent" message={successMessage} />
           )}
           {errorMessage && (
             <ErrorAlert message={errorMessage} />
+          )}
+          {showHelp && (
+            <MissingEmailHelp
+              email={user?.email ?? ''}
+              sender={emailStatus?.sender}
+            />
           )}
           {isEmailVerified && (
             <SuccessAlert 
@@ -297,16 +386,18 @@ export default function VerifyEmailPage() {
               <DashboardButton />
             ) : (
               <Button
-                className='w-full py-5'
+                className='w-full py-5 tabular-nums'
                 onClick={() => sendVerificationEmail()}
-                disabled={isSending}
+                disabled={isSending || secondsLeft > 0}
               >
                 {isSending ? (
                   <Loader2 className='mr-2 h-5 w-5 animate-spin' />
                 ) : (
                   <Mail className='mr-2 h-5 w-5' />
                 )}
-                Send Verification Email
+                {secondsLeft > 0
+                  ? `Resend in ${formatWait(secondsLeft)}`
+                  : 'Send Verification Email'}
               </Button>
             )
           ) : (
@@ -321,6 +412,9 @@ export default function VerifyEmailPage() {
     <div className='flex min-h-screen items-center justify-center bg-background p-4'>
       <Card className='w-full max-w-md'>
         {renderContent()}
+        <span role='status' className='sr-only'>
+          {waitIsOver && 'You can resend the email now.'}
+        </span>
       </Card>
     </div>
   )

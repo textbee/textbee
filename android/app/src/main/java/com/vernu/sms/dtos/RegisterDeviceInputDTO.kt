@@ -2,6 +2,11 @@ package com.vernu.sms.dtos
 
 class RegisterDeviceInputDTO {
     var fcmToken: String? = null
+    // Set only when the token request gave no token
+    var pushUnavailable: Boolean? = null
+    var playServicesStatus: Int? = null
+    var pushTokenError: String? = null
+    var pullCapable: Boolean? = null
     @get:JvmName("isEnabled") var enabled: Boolean? = null
     var brand: String? = null
     var manufacturer: String? = null
@@ -16,4 +21,8 @@ class RegisterDeviceInputDTO {
     var appVersionName: String? = null
     var appVersionCode: Int? = null
     var simInfo: SimInfoCollectionDTO? = null
+    var installId: String? = null
+    var installerPackage: String? = null
+    var initiatingPackage: String? = null
+    var appLastUpdateTime: Long? = null
 }

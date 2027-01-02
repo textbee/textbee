@@ -4,12 +4,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import {
   Smartphone,
   Copy,
   Plus,
@@ -18,21 +12,26 @@ import {
   MoreVertical,
   TriangleAlert,
   ArrowUpCircle,
+  KeyRound,
+  RefreshCw,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useToast } from '@/hooks/use-toast'
 import { Routes } from '@/config/routes'
+import { deriveBillingState } from '@/lib/billing'
 import {
   useDeleteDevice,
+  useDeviceLinkSettings,
   useDevices,
   useSetDefaultDevice,
+  useSetOfflineAlerts,
   useSubscription,
   type Device,
 } from '@/lib/api'
 import EmptyState from '@/components/shared/empty-state'
 import ErrorState from '@/components/shared/error-state'
-import RelativeTime from '@/components/shared/relative-time'
 import { useRef, useState } from 'react'
+import { formatDistanceStrict } from 'date-fns'
 import {
   Dialog,
   DialogContent,
@@ -44,17 +43,37 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { cn, formatDeviceName } from '@/lib/utils'
+import { formatDeviceName } from '@/lib/utils'
+import { SIGN_IN_KEY_SOURCE } from '@/lib/api/types'
 import AddDeviceDialog, { type AddDeviceHandle } from './add-device-dialog'
-import { devicePresence, type DevicePresence } from './device-presence'
+import GenerateApiKey, {
+  type GenerateApiKeyHandle,
+} from '../api-keys/generate-api-key'
+import { alertMinutes, alertTimeLabel } from './alert-time'
+import { AlertTimeDialog } from './alert-time-dialog'
+import { NoPushTag } from './no-push'
+import { SimNumbersDialog } from './sim-numbers-dialog'
+import { SimTags } from './sim-tags'
+import { DeviceApp } from './device-app'
+import { isBatteryLow } from './device-battery'
+import { BatteryRestrictedTag, isBatteryRestricted } from './battery-restricted'
+import { DeviceGlyph, DeviceName } from './device-details'
+import {
+  devicePresence,
+  needsNewerAppForPresence,
+  PRESENCE,
+  presenceHint,
+  STATUS_UPDATE_MIN_VERSION_LABEL,
+} from './device-presence'
+import { HintPopover } from '@/components/shared/hint-popover'
+import { shortDate, signInOffered } from '@/lib/device-link'
 import {
   DeviceVersionCandidate,
-  formatDeviceVersion,
-  formatDeviceVersionShort,
   isDeviceOutdated,
   latestAppVersionLabel,
 } from './update-app-helpers'
@@ -75,37 +94,172 @@ const reportsSmsPermissionOff = (device: Device) =>
   Date.now() - new Date(device.appStateInfo.lastUpdated).getTime() <
     REPORT_WINDOW_MS
 
-const PRESENCE: Record<DevicePresence, { label: string; className: string }> = {
-  online: { label: 'Online', className: 'text-success' },
-  offline: { label: 'Offline', className: 'text-warning' },
-  disabled: { label: 'Disabled', className: 'text-muted-foreground' },
-  // No heartbeat yet, so only the enabled flag is known.
-  unknown: { label: 'Enabled', className: 'text-success' },
-}
+// A disabled phone keeps "Disabled" as its status; the help line shows either way.
+const showsApiKeyRevoked = (device: Device) =>
+  device.apiKeyRevoked === true && device.enabled !== false
 
+// Off since the dashboard's Disconnect device; only the app can reconnect it
+const disconnectedInDashboard = (device: Device) =>
+  typeof device.disconnectedAt === 'string' && device.disconnectedAt !== ''
+
+// The phone connected by phone sign-in, so its key belongs to the phone only
+const connectedBySignIn = (device: Device) =>
+  device.apiKeySource === SIGN_IN_KEY_SOURCE
+
+// Colour and text come from the same field. The explanation opens on hover with
+// a mouse and on tap or Enter otherwise.
 function PresenceStatus({ device }: { device: Device }) {
   const presence = devicePresence(device)
+  const label =
+    presence === 'offline' && device.lastHeartbeat
+      ? `Offline for ${formatDistanceStrict(new Date(device.lastHeartbeat), new Date())}`
+      : PRESENCE[presence].label
+  return (
+    <HintPopover
+      hint={presenceHint(device)}
+      contentLabel='Status details'
+      className={PRESENCE[presence].className}
+    >
+      <StatusDot />
+      {label}
+    </HintPopover>
+  )
+}
+
+const StatusDot = () => (
+  <span aria-hidden className='h-1.5 w-1.5 shrink-0 rounded-full bg-current' />
+)
+
+function DeviceStatus({ device }: { device: Device }) {
+  if (disconnectedInDashboard(device)) {
+    const date = shortDate(device.disconnectedAt)
+    return (
+      <span className='inline-flex items-center gap-1 font-medium text-warning'>
+        <StatusDot />
+        {date ? `Disconnected on ${date}` : 'Disconnected'}
+      </span>
+    )
+  }
+  if (showsApiKeyRevoked(device)) {
+    return (
+      <span className='inline-flex items-center gap-1 font-medium text-destructive'>
+        <StatusDot />
+        {connectedBySignIn(device) ? 'Disconnected' : 'API key revoked'}
+      </span>
+    )
+  }
+  return <PresenceStatus device={device} />
+}
+
+// The next step for a device that is not working, or null. A revoked key has
+// its own notice.
+// signInOn: the row has a Reconnect button; without it the text says where to reconnect
+function helpText(
+  device: Device,
+  { signInOn, limitReached }: { signInOn: boolean; limitReached: boolean }
+): string | null {
+  if (disconnectedInDashboard(device)) {
+    return `This device cannot send or receive messages until you reconnect it.${signInOn ? '' : ' Reconnect it from the textbee app.'}`
+  }
+  if (device.apiKeyRevoked === true) return null
+  const presence = devicePresence(device)
+  if (presence === 'offline') {
+    return `Open the textbee app on this device to bring it back.${isBatteryRestricted(device) ? ' To prevent this, set its battery usage to Unrestricted.' : ''}`
+  }
+  if (presence === 'disabled') {
+    return limitReached
+      ? 'You cannot turn on this device while your plan is at its device limit.'
+      : 'Turn on the gateway in the textbee app on this device.'
+  }
+  // Builds older than 2.7.0 never send status updates.
+  if (needsNewerAppForPresence(device)) {
+    return `Online status needs app ${STATUS_UPDATE_MIN_VERSION_LABEL}+`
+  }
+  return null
+}
+
+// What needs attention, next to the status
+function DeviceTags({ device }: { device: Device }) {
   return (
     <>
-      {/* Colour and text come from the same field. */}
-      <span
-        className={cn(
-          'inline-flex items-center gap-1 font-medium',
-          PRESENCE[presence].className
-        )}
-      >
-        <span aria-hidden className='h-1.5 w-1.5 rounded-full bg-current' />
-        {PRESENCE[presence].label}
-      </span>
-      {/* Desktop shows "Last seen" separately; phones get the short form here. */}
-      {presence === 'offline' && device.lastHeartbeat && (
-        <span className='shrink-0 md:hidden'>
-          <RelativeTime value={device.lastHeartbeat} compact />
-        </span>
+      {isBatteryLow(device) && <span className='font-medium text-warning'>Battery low</span>}
+      {reportsSmsPermissionOff(device) && (
+        <Badge
+          variant='outline'
+          className='shrink-0 border-destructive/30 bg-destructive/10 px-2 py-0 text-[11px] text-destructive'
+        >
+          SMS permission off
+        </Badge>
+      )}
+      <NoPushTag device={device} />
+      <BatteryRestrictedTag device={device} />
+      {isDeviceOutdated(device as DeviceVersionCandidate) && (
+        <a
+          href={Routes.downloadAndroidApp}
+          target='_blank'
+          rel='noreferrer'
+          aria-label={`Update app (${latestAppVersionLabel} available)`}
+          className="relative shrink-0 rounded-full border border-warning/30 bg-warning/10 px-2 py-0 text-[11px] font-semibold leading-[18px] text-warning after:absolute after:-inset-x-2 after:-inset-y-1 after:content-[''] md:hidden"
+        >
+          Update
+        </a>
       )}
     </>
   )
 }
+
+// What to do about a revoked key, just above Reconnect
+function RevokedKeyNotice({
+  device,
+  onCreateKey,
+}: {
+  device: Device
+  onCreateKey: () => void
+}) {
+  if (disconnectedInDashboard(device) || device.apiKeyRevoked !== true) return null
+  if (connectedBySignIn(device)) {
+    return (
+      <div className='mt-2 rounded-md border border-destructive/30 bg-destructive/[0.07] px-2.5 py-1.5'>
+        <p className='flex min-w-0 items-start gap-1.5 text-xs text-destructive'>
+          <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
+          <span>Disconnected. Open the app on the phone and tap Reconnect.</span>
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className='mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-destructive/30 bg-destructive/[0.07] px-2.5 py-1.5'>
+      <p className='flex min-w-0 items-start gap-1.5 text-xs text-destructive'>
+        <KeyRound aria-hidden className='mt-px h-3.5 w-3.5 shrink-0' />
+        <span>
+          Create a new API key. Then open the textbee app on this phone, enter or
+          scan the new key and save it. If you no longer use this phone, delete
+          it.
+        </span>
+      </p>
+      <button
+        type='button'
+        onClick={onCreateKey}
+        className="relative shrink-0 rounded-sm text-xs font-medium text-primary underline-offset-2 after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Create API key
+      </button>
+    </div>
+  )
+}
+
+// formatDeviceName in two parts: the row shows the name, the details add the model
+function nameParts(device: Device): { name: string; model: string | null } {
+  const model = `${device.brand ?? ''} ${device.model ?? ''}`.trim()
+  const custom = device.name?.trim()
+  return custom && custom !== model
+    ? { name: custom, model: model || null }
+    : { name: model, model: null }
+}
+
+// "6a0811…9046"; the button copies the full ID
+const shortId = (id: string) =>
+  id.length > 12 ? `${id.slice(0, 6)}…${id.slice(-4)}` : id
 
 const errorMessage = (err: unknown) =>
   err &&
@@ -117,8 +271,11 @@ const errorMessage = (err: unknown) =>
 
 export default function DeviceList() {
   const addDeviceRef = useRef<AddDeviceHandle>(null)
+  const generateApiKeyRef = useRef<GenerateApiKeyHandle>(null)
   const [devicePendingDelete, setDevicePendingDelete] =
     useState<DeviceRow | null>(null)
+  const [simNumbersDeviceId, setSimNumbersDeviceId] = useState<string | null>(null)
+  const [alertTimeDeviceId, setAlertTimeDeviceId] = useState<string | null>(null)
   const { toast } = useToast()
   // Polled so online status and last seen stay current while the page is open.
   const { isPending, error, data: devices, refetch } = useDevices({
@@ -126,6 +283,13 @@ export default function DeviceList() {
   })
 
   const { data: currentSubscription } = useSubscription()
+  const { hasPaymentIssue } = deriveBillingState(currentSubscription)
+  // Reconnect uses the code from the app, so it shows while sign-in is on
+  const signInOn = signInOffered(useDeviceLinkSettings().data)
+  const reconnect = (device: Device) =>
+    addDeviceRef.current?.open({ id: device._id, name: formatDeviceName(device) })
+  const simNumbersDevice = devices?.find((d) => d._id === simNumbersDeviceId)
+  const alertTimeDevice = devices?.find((d) => d._id === alertTimeDeviceId)
 
   // -1 (or missing) means unlimited; only enabled devices count toward the limit
   const deviceLimit = currentSubscription?.usage?.deviceLimit ?? -1
@@ -169,6 +333,31 @@ export default function DeviceList() {
       },
     })
 
+  const { mutate: setOfflineAlerts, isPending: isSettingOfflineAlerts } =
+    useSetOfflineAlerts()
+
+  const handleOfflineAlerts = (id: string, enabled: boolean) =>
+    setOfflineAlerts(
+      { id, enabled },
+      {
+        onSuccess: () => {
+          toast({
+            title: enabled ? 'Offline alerts on' : 'Offline alerts off',
+            description: enabled
+              ? 'We tell you when this device goes offline.'
+              : 'We no longer tell you when this device goes offline.',
+          })
+        },
+        onError: (err: unknown) => {
+          toast({
+            variant: 'destructive',
+            title: 'Could not change offline alerts',
+            description: errorMessage(err),
+          })
+        },
+      }
+    )
+
   const handleCopyId = (id: string) => {
     navigator.clipboard.writeText(id)
     toast({
@@ -179,6 +368,7 @@ export default function DeviceList() {
   return (
     <>
       <AddDeviceDialog ref={addDeviceRef} />
+      <GenerateApiKey ref={generateApiKeyRef} showTrigger={false} purpose='device' />
       {/* Below md the shell is dropped: a compact header row sits above one
           bordered list surface. */}
       <Card className='min-w-0 max-w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0'>
@@ -243,39 +433,32 @@ export default function DeviceList() {
                 </p>
               </div>
               {/* The dashboard has no /pricing route: this used to 404. */}
-              <Button variant='outline' size='sm' asChild className='shrink-0'>
-                <Link
-                  href={`${Routes.landingPage}/pricing`}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                >
-                  Upgrade plan
-                </Link>
-              </Button>
+              {!hasPaymentIssue && (
+                <Button variant='outline' size='sm' asChild className='shrink-0'>
+                  <Link
+                    href={`${Routes.landingPage}/pricing`}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                  >
+                    Upgrade plan
+                  </Link>
+                </Button>
+              )}
             </div>
           )}
           <div className='-my-2 max-md:my-0'>
             {isPending && (
               <>
                 {[1, 2, 3].map((i) => (
-                  <Card key={i} className='rounded-none border-x-0 border-b-0 border-t bg-transparent p-0 shadow-none first:border-t-0'>
-                    <CardContent className='flex items-center rounded-none border-0 bg-transparent px-0 py-3 shadow-none max-md:px-3.5'>
-                      <Skeleton className='h-6 w-6 rounded-full mr-3 shrink-0' />
-                      <div className='min-w-0 flex-1'>
-                        <div className='flex items-center justify-between'>
-                          <Skeleton className='h-4 w-[120px]' />
-                          <Skeleton className='h-4 w-[60px]' />
-                        </div>
-                        <div className='flex items-center space-x-2 mt-1'>
-                          <Skeleton className='h-4 w-[180px]' />
-                        </div>
-                        <div className='flex items-center mt-1 space-x-3'>
-                          <Skeleton className='h-3 w-[200px]' />
-                        </div>
-                      </div>
-                      <Skeleton className='h-6 w-6 shrink-0' />
-                    </CardContent>
-                  </Card>
+                  <div key={i} className='flex gap-4 border-t py-4 first:border-t-0 max-md:px-3.5'>
+                    <Skeleton className='h-14 w-8 shrink-0 rounded-lg' />
+                    <div className='min-w-0 flex-1 space-y-2'>
+                      <Skeleton className='h-4 w-[120px]' />
+                      <Skeleton className='h-3.5 w-[90px]' />
+                      <Skeleton className='h-5 w-[100px]' />
+                    </div>
+                    <Skeleton className='h-4 w-[90px] shrink-0' />
+                  </div>
                 ))}
               </>
             )}
@@ -301,157 +484,147 @@ export default function DeviceList() {
               </div>
             )}
 
-            {devices?.map((device) => (
-              <Card key={device._id} className='rounded-none border-x-0 border-b-0 border-t bg-transparent p-0 shadow-none first:border-t-0'>
-                <CardContent className='flex items-start gap-3 rounded-none border-0 bg-transparent px-0 py-3 shadow-none max-md:min-h-16 max-md:items-center max-md:py-2.5 max-md:pl-3.5 max-md:pr-1'>
-                  <span className='mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/60 text-muted-foreground max-md:mt-0'>
-                    <Smartphone className='h-4 w-4' />
-                  </span>
+            {devices?.map((device) => {
+              const parts = nameParts(device)
+              const help = helpText(device, { signInOn, limitReached: isDeviceLimitReached })
+              const alertAfter = alertMinutes(device)
+              const needsReconnect =
+                disconnectedInDashboard(device) || device.apiKeyRevoked === true
+              return (
+                <div
+                  key={device._id}
+                  // The target of "View device" on the API keys list
+                  {...(connectedBySignIn(device) && { id: `device-${device._id}` })}
+                  className='flex items-start gap-4 border-t py-4 first:border-t-0 max-md:gap-3 max-md:px-3.5'
+                >
+                  <DeviceGlyph
+                    device={device}
+                    {...parts}
+                    cutOff={disconnectedInDashboard(device) || showsApiKeyRevoked(device)}
+                  />
+                  {/* The name shares its line with the ID and the menu; everything
+                      below has the full width. */}
                   <div className='min-w-0 flex-1'>
-                    <div className='flex min-w-0 items-center gap-2'>
-                      <h3
-                        className='truncate text-sm font-medium'
-                        title={formatDeviceName(device)}
-                      >
-                        {formatDeviceName(device)}
+                    <div className='flex min-w-0 items-start gap-2'>
+                      <h3 className='flex min-w-0 text-[15px] font-medium leading-5'>
+                        <DeviceName device={device} {...parts} />
                       </h3>
                       {device.isDefault && (
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Badge
-                                tabIndex={0}
-                                variant='outline'
-                                className='shrink-0 cursor-default border-primary/30 bg-primary/10 px-2 py-0 text-[11px] text-primary'
-                              >
-                                Default
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              <p className='max-w-[220px]'>
-                                Sends that do not specify a deviceId go out
-                                from this device.
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )}
-                      {reportsSmsPermissionOff(device) && (
-                        <Badge
-                          variant='outline'
-                          className='shrink-0 border-destructive/30 bg-destructive/10 px-2 py-0 text-[11px] text-destructive'
+                        <HintPopover
+                          hint='Messages go out from this device when you do not choose one.'
+                          contentLabel='Default device'
+                          className='text-xs leading-5 text-primary'
                         >
-                          SMS permission off
-                        </Badge>
+                          Default
+                        </HintPopover>
                       )}
-                      {isDeviceOutdated(device as DeviceVersionCandidate) && (
-                        <a
-                          href={Routes.downloadAndroidApp}
-                          target='_blank'
-                          rel='noreferrer'
-                          aria-label={`Update app (${latestAppVersionLabel} available)`}
-                          className="relative ml-auto shrink-0 rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning after:absolute after:-inset-3 after:content-[''] md:hidden"
-                        >
-                          Update
-                        </a>
-                      )}
-                    </div>
-                    {/* No battery or signal indicators: the app does not
-                        report either, so they only ever rendered "unknown"
-                        and "-" next to a meaningful-looking icon. */}
-                    <p className='mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-md:mt-0.5 max-md:flex-nowrap max-md:whitespace-nowrap'>
-                      <PresenceStatus device={device} />
-                      <span aria-hidden>·</span>
-                      <span className='hidden md:inline'>
-                        App{' '}
-                        {formatDeviceVersion(device as DeviceVersionCandidate) ??
-                          'version unknown'}
-                      </span>
-                      {/* "version unknown" does not fit beside the short ID at phone width. */}
-                      <span className='truncate md:hidden'>
-                        {formatDeviceVersionShort(
-                          device as DeviceVersionCandidate
-                        ) ?? (
-                          <>
-                            <span className='sr-only'>version </span>unknown
-                          </>
-                        )}
-                      </span>
-                      <span aria-hidden className='hidden md:inline'>
-                        ·
-                      </span>
-                      {device.lastHeartbeat && (
-                        <>
-                          <span className='hidden md:inline'>
-                            Last seen{' '}
-                            <RelativeTime value={device.lastHeartbeat} />
-                          </span>
-                          <span aria-hidden className='hidden md:inline'>
-                            ·
-                          </span>
-                        </>
-                      )}
-                      {/* Builds without heartbeats cannot report online status. */}
-                      {devicePresence(device) === 'unknown' &&
-                        isDeviceOutdated(device as DeviceVersionCandidate) && (
-                          <>
-                            <span className='hidden md:inline'>
-                              Update the app to see online status
-                            </span>
-                            <span aria-hidden className='hidden md:inline'>
-                              ·
-                            </span>
-                          </>
-                        )}
-                      <span className='hidden md:inline'>
-                        Registered <RelativeTime value={device.createdAt} />
-                      </span>
-                      {/* Short ID on mobile; the copy button still copies the full ID. */}
-                      <span className='ml-auto flex shrink-0 items-center gap-0.5 pl-1 md:hidden'>
-                        <span className='font-mono text-xs' title={device._id}>
-                          <span className='sr-only'>Device ID ending in </span>
-                          <span aria-hidden>…</span>
-                          {device._id.slice(-6)}
-                        </span>
+                      <div className='-my-1.5 -mr-2 ml-auto flex shrink-0 items-center'>
                         <Button
                           variant='ghost'
-                          size='icon'
-                          className="relative h-7 w-7 after:absolute after:-inset-2 after:content-['']"
-                          aria-label='Copy device ID'
-                          title='Copy device ID'
+                          size='sm'
+                          className="relative h-8 shrink-0 gap-1.5 px-2 font-mono text-xs font-normal text-muted-foreground after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] [&_svg]:size-3"
+                          aria-label={`Copy device ID ${device._id}`}
+                          title={`Copy ${device._id}`}
                           onClick={() => handleCopyId(device._id)}
                         >
-                          <Copy className='h-3.5 w-3.5' />
+                          {shortId(device._id)}
+                          <Copy />
                         </Button>
-                      </span>
-                    </p>
-                    <div className='mt-1.5 hidden min-w-0 items-center gap-1 md:flex'>
-                      <code
-                        className='truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground'
-                        title={device._id}
-                      >
-                        {device._id}
-                      </code>
-                      <Button
-                        variant='ghost'
-                        size='icon'
-                        className='h-6 w-6 shrink-0'
-                        aria-label='Copy device ID'
-                        title='Copy device ID'
-                        onClick={() => handleCopyId(device._id)}
-                      >
-                        <Copy className='h-3 w-3' />
-                      </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant='ghost'
+                              size='icon'
+                              className="relative h-8 w-8 shrink-0 after:absolute after:-inset-y-1.5 after:-right-1.5 after:left-0 after:content-['']"
+                              aria-label='Device actions'
+                            >
+                              <MoreVertical className='h-4 w-4' />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end'>
+                            {!device.isDefault && device.enabled && (
+                              <DropdownMenuItem
+                                disabled={isSettingDefaultDevice}
+                                onClick={() => handleSetDefaultDevice(device._id)}
+                              >
+                                Set as default
+                              </DropdownMenuItem>
+                            )}
+                            {signInOn && (
+                              <DropdownMenuItem onClick={() => reconnect(device)}>
+                                Reconnect
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem
+                              onClick={() => setSimNumbersDeviceId(device._id)}
+                            >
+                              SIM numbers
+                            </DropdownMenuItem>
+                            {/* Absent means on */}
+                            <DropdownMenuCheckboxItem
+                              checked={device.offlineAlertsEnabled !== false}
+                              disabled={isSettingOfflineAlerts}
+                              onCheckedChange={(checked) =>
+                                handleOfflineAlerts(device._id, checked === true)
+                              }
+                            >
+                              Offline alerts
+                            </DropdownMenuCheckboxItem>
+                            {alertAfter !== null && (
+                              <DropdownMenuItem
+                                inset
+                                onClick={() => setAlertTimeDeviceId(device._id)}
+                              >
+                                Alert time
+                                <span className='ml-auto pl-4 text-xs text-muted-foreground'>
+                                  {alertTimeLabel(alertAfter)}
+                                </span>
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem
+                              className='text-destructive focus:text-destructive'
+                              onClick={() =>
+                                setDevicePendingDelete(device as DeviceRow)
+                              }
+                            >
+                              Delete
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
                     </div>
+                    <div className='mt-0.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[13px] leading-5 text-muted-foreground'>
+                      <DeviceStatus device={device} />
+                      <DeviceTags device={device} />
+                      <DeviceApp device={device} />
+                    </div>
+                    {help && <p className='mt-1.5 text-[13px] leading-5'>{help}</p>}
+                    {/* A device that needs a fix shows that instead; its SIMs are in the details. */}
+                    {!needsReconnect && !['offline', 'disabled'].includes(devicePresence(device)) && (
+                      <SimTags device={device} />
+                    )}
+                    <RevokedKeyNotice
+                      device={device}
+                      onCreateKey={() => generateApiKeyRef.current?.open()}
+                    />
+                    {signInOn && needsReconnect && (
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        className='mt-2.5 max-md:h-11 max-md:w-full max-md:text-sm'
+                        onClick={() => reconnect(device)}
+                      >
+                        <RefreshCw aria-hidden className='h-3.5 w-3.5' />
+                        Reconnect
+                      </Button>
+                    )}
                     {isDeviceOutdated(device as DeviceVersionCandidate) && (
                       <div className='mt-2 hidden flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-warning/30 bg-warning/[0.08] px-2.5 py-1.5 md:flex'>
                         <p className='flex min-w-0 items-center gap-1.5 text-xs text-warning'>
                           <ArrowUpCircle aria-hidden className='h-3.5 w-3.5 shrink-0' />
                           <span>
                             Update available:{' '}
-                            <span className='font-medium'>
-                              {latestAppVersionLabel}
-                            </span>
+                            <span className='font-medium'>{latestAppVersionLabel}</span>
                           </span>
                         </p>
                         <a
@@ -465,43 +638,28 @@ export default function DeviceList() {
                       </div>
                     )}
                   </div>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant='ghost'
-                        size='icon'
-                        className='h-8 w-8 shrink-0 max-md:h-11 max-md:w-11'
-                        aria-label='Device actions'
-                      >
-                        <MoreVertical className='h-4 w-4' />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align='end'>
-                      {!device.isDefault && device.enabled && (
-                        <DropdownMenuItem
-                          disabled={isSettingDefaultDevice}
-                          onClick={() => handleSetDefaultDevice(device._id)}
-                        >
-                          Set as default
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuItem
-                        className='text-destructive focus:text-destructive'
-                        onClick={() =>
-                          setDevicePendingDelete(device as DeviceRow)
-                        }
-                      >
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </CardContent>
-              </Card>
-            ))}
+                </div>
+              )
+            })}
           </div>
       </CardContent>
       </Card>
 
+      <SimNumbersDialog
+        device={simNumbersDevice}
+        open={Boolean(simNumbersDeviceId)}
+        onOpenChange={(open) => {
+          if (!open) setSimNumbersDeviceId(null)
+        }}
+      />
+
+      <AlertTimeDialog
+        device={alertTimeDevice}
+        open={Boolean(alertTimeDeviceId)}
+        onOpenChange={(open) => {
+          if (!open) setAlertTimeDeviceId(null)
+        }}
+      />
 
       <Dialog
         open={!!devicePendingDelete}

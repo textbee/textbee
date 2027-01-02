@@ -328,6 +328,14 @@ describe('MailService.sendTemplated', () => {
     process.env = env
   })
 
+  it('gives the bare address of the notifications sender', () => {
+    const { service } = setup()
+    expect(service.notificationsAddress()).toBe('notifications@textbee.dev')
+
+    process.env.MAIL_FROM_NOTIFICATIONS = 'Alerts <alerts@example.com>'
+    expect(service.notificationsAddress()).toBe('alerts@example.com')
+  })
+
   it('sends html and text from the notifications sender with the tag header', async () => {
     const { service, mailerService, sentEmailModel } = setup()
 
@@ -430,6 +438,38 @@ describe('MailService.sendTemplated', () => {
     expect(sentEmailModel.create.mock.calls[0][0]).toMatchObject({
       status: 'skipped',
       error: 'not_eligible',
+      type: 'V2',
+    })
+  })
+
+  it('skips an email the account no longer wants, read at send time', async () => {
+    const { service, mailerService, sentEmailModel } = setup({
+      user: {
+        _id: userId,
+        email: 'a@example.com',
+        emailPreferences: { productEmails: false },
+      },
+    })
+    const wanted = jest.fn(
+      (user: any) => user.emailPreferences?.productEmails !== false,
+    )
+
+    await expect(
+      service.sendTemplated({
+        key: 'V2',
+        userId,
+        vars: { verificationUrl: 'https://app.test/v', linkTtl: '24 hours' },
+        wanted,
+      }),
+    ).resolves.toBe('skipped')
+
+    expect(wanted).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'a@example.com' }),
+    )
+    expect(mailerService.sendMail).not.toHaveBeenCalled()
+    expect(sentEmailModel.create.mock.calls[0][0]).toMatchObject({
+      status: 'skipped',
+      error: 'unsubscribed',
       type: 'V2',
     })
   })

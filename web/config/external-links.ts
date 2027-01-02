@@ -20,6 +20,7 @@ export const ExternalLinks = {
   patreon: 'https://patreon.com/vernu',
   github: 'https://github.com/textbee/textbee',
   discord: 'https://textbee.dev/discord',
+  telegram: 'https://t.me/textbeedev',
   polar: 'https://donate.textbee.dev',
   twitter: 'https://x.com/textbeedotdev',
   linkedin: 'https://www.linkedin.com/company/textbeedotdev',

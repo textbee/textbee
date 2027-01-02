@@ -15,7 +15,12 @@ import { TestProviders } from '@/test/render'
 import { API_BASE_URL, mockUser } from '@/test/fixtures'
 import { ApiEndpoints } from '@/config/api'
 import { queryKeys } from './query-keys'
-import { useSendSms } from './hooks'
+import {
+  useCurrentUser,
+  useSendSms,
+  useSetOfflineAlerts,
+  useUpdateNotificationPreferences,
+} from './hooks'
 import VerifyEmailAlert from '@/app/(app)/dashboard/(components)/alerts/verify-email-alert'
 import GenerateApiKey from '@/app/(app)/dashboard/(components)/api-keys/generate-api-key'
 import { useBulkSend } from '@/app/(app)/dashboard/(components)/bulk-send/use-bulk-send'
@@ -217,8 +222,14 @@ describe('cache invalidation', () => {
 
   it('a bulk send refreshes the same caches as a single send', async () => {
     server.use(
-      http.post(url(ApiEndpoints.gateway.sendBulkSMS()), () =>
-        HttpResponse.json({ data: { success: true } })
+      http.post(url(ApiEndpoints.gateway.bulkJobs()), () =>
+        HttpResponse.json({ id: 'job-1', status: 'draft' }, { status: 201 })
+      ),
+      http.post(url(ApiEndpoints.gateway.bulkJobAction('job-1', 'start')), () =>
+        HttpResponse.json(
+          { id: 'job-1', status: 'queued', smsBatchId: 'batch-1' },
+          { status: 202 }
+        )
       )
     )
 
@@ -234,5 +245,72 @@ describe('cache invalidation', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     await expectSendKeysInvalidated(invalidatedKeys)
+  })
+
+  // The offline notice of a device reads its open alert, and turning the
+  // alerts of the device off removes that alert
+  it('turning off the alerts of a device refreshes the notification feed', async () => {
+    server.use(
+      http.patch(url(ApiEndpoints.gateway.setOfflineAlerts('d1')), () =>
+        HttpResponse.json({ data: { offlineAlertsEnabled: false } })
+      )
+    )
+    queryClient.setQueryData(queryKeys.notificationFeed(mockUser.id), { data: [] })
+    queryClient.setQueryData(queryKeys.devices, { data: [] })
+
+    const { result } = renderHook(() => useSetOfflineAlerts(), {
+      wrapper: ({ children }) => (
+        <TestProviders queryClient={queryClient}>{children}</TestProviders>
+      ),
+    })
+    await act(() => result.current.mutateAsync({ id: 'd1', enabled: false }))
+
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryState(queryKeys.notificationFeed(mockUser.id))
+          ?.isInvalidated
+      ).toBe(true)
+      expect(queryClient.getQueryState(queryKeys.devices)?.isInvalidated).toBe(
+        true
+      )
+    })
+  })
+
+  // A switch that is enabled again before the account is read again shows the
+  // old value, and a second click sends that value once more
+  it('keeps a preference save pending until the account is read again', async () => {
+    let reads = 0
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.patch(url(ApiEndpoints.auth.notificationPreferences()), () =>
+        HttpResponse.json({ data: { deviceOfflineEmail: false } })
+      ),
+      http.get(url(ApiEndpoints.auth.whoAmI()), async () => {
+        reads += 1
+        if (reads > 1) await gate
+        return HttpResponse.json({ data: mockUser })
+      })
+    )
+
+    const { result } = renderHook(
+      () => ({
+        user: useCurrentUser(),
+        save: useUpdateNotificationPreferences(),
+      }),
+      {
+        wrapper: ({ children }) => (
+          <TestProviders queryClient={queryClient}>{children}</TestProviders>
+        ),
+      }
+    )
+    await waitFor(() => expect(result.current.user.isSuccess).toBe(true))
+
+    act(() => result.current.save.mutate({ deviceOfflineEmail: false }))
+
+    await waitFor(() => expect(reads).toBe(2))
+    expect(result.current.save.isPending).toBe(true)
+    release()
+    await waitFor(() => expect(result.current.save.isPending).toBe(false))
   })
 })

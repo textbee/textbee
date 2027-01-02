@@ -50,61 +50,89 @@ const sms_sent_failed = {
   webhookEvent: 'MESSAGE_FAILED',
 }
 
-const VERIFICATION_CODE = `
-// Node.js example using crypto
-const crypto = require('crypto');
-
-function verifyWebhookSignature(payload, signature, secret) {
-  const hmac = crypto.createHmac('sha256', secret);
-  const digest = hmac.update(JSON.stringify(payload)).digest('hex');
-  
-  return crypto.timingSafeEqual(
-    Buffer.from(signature),
-    Buffer.from(digest)
-  );
+const device_offline_payload = {
+  webhookEvent: 'DEVICE_OFFLINE',
+  event: 'DEVICE_OFFLINE',
+  deviceId: 'deviceId',
+  deviceName: 'Office device',
+  lastHeartbeat: '2025-10-05T11:00:00.000Z',
+  offlineSince: '2025-10-05T11:00:00.000Z',
+  occurredAt: '2025-10-05T13:05:00.000Z',
+  webhookSubscriptionId: 'webhookSubscriptionId',
 }
 
-// Express middleware example
-app.post('/webhook', (req, res) => {
-  const signature = req.headers['x-signature'];
-  const payload = req.body;
-  
-  if (!verifyWebhookSignature(payload, signature, WEBHOOK_SECRET)) {
+const device_online_payload = {
+  ...device_offline_payload,
+  webhookEvent: 'DEVICE_ONLINE',
+  event: 'DEVICE_ONLINE',
+  lastHeartbeat: '2025-10-05T14:10:00.000Z',
+  occurredAt: '2025-10-05T14:10:00.000Z',
+}
+
+const VERIFICATION_CODE = `
+// Node.js (Express). Verify against the raw request body, not re-serialized JSON.
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+const WEBHOOK_SECRET = process.env.TEXTBEE_WEBHOOK_SECRET;
+const TOLERANCE_SECONDS = 300;
+
+function verifyTextbeeSignature(rawBody, header, secret) {
+  if (!header) return false;
+  const parts = Object.fromEntries(header.split(',').map((p) => p.trim().split('=')));
+  const t = Number(parts.t);
+  if (!Number.isFinite(t) || Math.abs(Date.now() / 1000 - t) > TOLERANCE_SECONDS) return false;
+  const expected = crypto.createHmac('sha256', secret).update(\`\${t}.\${rawBody}\`).digest('hex');
+  const given = String(parts.v1 || '');
+  return given.length === expected.length &&
+    crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}
+
+app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+  const rawBody = req.body.toString('utf8');
+  if (!verifyTextbeeSignature(rawBody, req.headers['x-textbee-signature'], WEBHOOK_SECRET)) {
     return res.status(401).json({ error: 'Invalid signature' });
   }
-  
-  // Process the webhook
-  console.log('Webhook verified:', payload);
+  const event = JSON.parse(rawBody);
+  // Use event.idempotencyKey to skip duplicates from retries.
   res.status(200).send('OK');
 });
 `
 
 const PYTHON_CODE = `
-# Python example using hmac
-import hmac
+# Python (Flask). Verify against the raw request body.
 import hashlib
-import json
+import hmac
+import os
+import time
 from flask import Flask, request
 
 app = Flask(__name__)
+WEBHOOK_SECRET = os.environ["TEXTBEE_WEBHOOK_SECRET"]
+TOLERANCE_SECONDS = 300
 
-def verify_signature(payload, signature, secret):
-    expected = hmac.new(
-        secret.encode('utf-8'),
-        json.dumps(payload).encode('utf-8'),
-        hashlib.sha256
-    ).hexdigest()
-    return hmac.compare_digest(signature, expected)
+def verify_textbee_signature(raw_body: bytes, header: str, secret: str) -> bool:
+    if not header:
+        return False
+    parts = dict(p.strip().split("=", 1) for p in header.split(",") if "=" in p)
+    try:
+        t = int(parts["t"])
+    except (KeyError, ValueError):
+        return False
+    if abs(time.time() - t) > TOLERANCE_SECONDS:
+        return False
+    signed = f"{t}.".encode() + raw_body
+    expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(parts.get("v1", "").encode(), expected.encode())
 
-@app.route('/webhook', methods=['POST'])
+@app.route("/webhook", methods=["POST"])
 def webhook():
-    signature = request.headers.get('X-Signature')
-    if not verify_signature(request.json, signature, WEBHOOK_SECRET):
-        return 'Invalid signature', 401
-        
-    # Process the webhook
-    print('Webhook verified:', request.json)
-    return 'OK', 200
+    if not verify_textbee_signature(request.get_data(), request.headers.get("X-Textbee-Signature"), WEBHOOK_SECRET):
+        return "Invalid signature", 401
+    event = request.get_json()
+    # Use event["idempotencyKey"] to skip duplicates from retries.
+    return "OK", 200
 `
 
 export function WebhookDocs() {
@@ -129,10 +157,24 @@ export function WebhookDocs() {
               <li>Process the request within 10 seconds</li>
             </ul>
             <p className='mt-2'>
-              If we don&apos;t receive a successful response, we&apos;ll retry the
-              delivery at increasing intervals: 3 minutes, 5 minutes, 30 minutes,
-              1 hour, 6 hours, 1 day, 3 days, 7 days, 30 days.
+              If we don&apos;t receive a successful response, we retry the
+              delivery. The waits between attempts are 3 minutes, 5 minutes,
+              30 minutes, 1 hour, 6 hours, 1 day, 3 days and 7 days. The answer
+              of your endpoint decides when we stop:
             </p>
+            <ul className='list-disc pl-6 space-y-1'>
+              <li>
+                5XX, a timeout or a network error: after 9 attempts, about 11
+                days
+              </li>
+              <li>429: after 7 attempts, about a day</li>
+              <li>Any other 4XX, or a 3XX: after 3 attempts</li>
+              <li>
+                410 on a webhook that a connected app added: at once, and we
+                delete the webhook. If you changed its URL, 410 counts as any
+                other 4XX.
+              </li>
+            </ul>
           </div>
         </AccordionContent>
       </AccordionItem>
@@ -157,9 +199,20 @@ export function WebhookDocs() {
                 <p>Each webhook request includes:</p>
                 <ul className='list-disc pl-6 space-y-1'>
                   <li>Payload in JSON format</li>
-                  <li>X-Signature header for verification</li>
                   <li>
-                    Signature format: HMAC_SHA256(payload, secret)
+                    <code>X-Textbee-Signature</code>:{' '}
+                    <code>{'t=<unix seconds>,v1=<signature>'}</code>, where the
+                    signature is the hex HMAC-SHA256 of{' '}
+                    <code>{'<t>.<raw body>'}</code> with your signing secret
+                  </li>
+                  <li>
+                    Reject the request if <code>t</code> is more than 5 minutes
+                    from your server time. This stops replayed requests.
+                  </li>
+                  <li>
+                    <code>X-Signature</code>: the older format, the hex
+                    HMAC-SHA256 of the raw body. It is still sent for existing
+                    integrations, but it does not protect against replays.
                   </li>
                 </ul>
               </div>
@@ -170,11 +223,13 @@ export function WebhookDocs() {
                 <h4 className='text-sm font-medium'>Sample Payload</h4>
                 <Tabs defaultValue='message_received'>
 
-                <TabsList>
+                <TabsList className='h-auto flex-wrap'>
                   <TabsTrigger value='message_received'>Message Received</TabsTrigger>
                   <TabsTrigger value='message_sent'>Message Sent</TabsTrigger>
                   <TabsTrigger value='message_delivered'>Message Delivered</TabsTrigger>
                   <TabsTrigger value='message_failed'>Message Failed</TabsTrigger>
+                  <TabsTrigger value='device_offline'>Device Offline</TabsTrigger>
+                  <TabsTrigger value='device_online'>Device Online</TabsTrigger>
                 </TabsList>
                 <TabsContent value='message_received'>
                   <Code>{JSON.stringify(message_received_payload, null, 2)}</Code>
@@ -188,15 +243,31 @@ export function WebhookDocs() {
                 <TabsContent value='message_failed'>
                   <Code>{JSON.stringify(sms_sent_failed, null, 2)}</Code>
                 </TabsContent>
+                <TabsContent value='device_offline'>
+                  <Code>{JSON.stringify(device_offline_payload, null, 2)}</Code>
+                </TabsContent>
+                <TabsContent value='device_online'>
+                  <Code>{JSON.stringify(device_online_payload, null, 2)}</Code>
+                </TabsContent>
                 </Tabs>
+                <p className='text-xs text-muted-foreground'>
+                  <code>DEVICE_ONLINE</code> does not follow every{' '}
+                  <code>DEVICE_OFFLINE</code>. It does not come when the
+                  offline alerts of the device are turned off, when the device
+                  is turned off or deleted, or when device alerts or their
+                  back-online message are off. Read <code>lastHeartbeat</code>{' '}
+                  in the device list to see whether a device reports again.
+                </p>
                 <p className='text-xs text-muted-foreground'>
                   Any event can also include <code>simUsed</code>, the SIM
                   that sent or received the message, for example{' '}
                   <code>
-                    {'"simUsed": { "subscriptionId": 19, "slotIndex": 1, "carrierName": "Example Mobile", "displayName": "Work", "countryIso": "us", "mcc": "310", "mnc": "260" }'}
+                    {'"simUsed": { "sim": 2, "subscriptionId": 19, "slotIndex": 1, "carrierName": "Example Mobile", "displayName": "Work", "countryIso": "us", "mcc": "310", "mnc": "260" }'}
                   </code>
                   . It is present only when the textbee app on the phone
-                  reports the SIM, and each field inside it is optional.
+                  reports the SIM, and each field inside it is optional.{' '}
+                  <code>sim</code> is 1 for SIM 1 and 2 for SIM 2.{' '}
+                  <code>slotIndex</code> is the same SIM counted from 0.
                 </p>
               </div>
             </TabsContent>

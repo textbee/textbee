@@ -23,7 +23,7 @@ textbee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jet
 | `dtos/GatewayStatsResponse.kt` | Nullable stats DTO |
 | `dtos/SubscriptionResponse.kt` | Plan, usage, renewal DTO |
 | `dtos/UserProfileResponse.kt` | `name`, `email` from `/auth/who-am-i` |
-| `dtos/MessagesResponse.kt` | `SmsMessage`, `PaginationMeta`, `SendSmsRequest` |
+| `dtos/MessagesResponse.kt` | `SmsMessage`, `PaginationMeta` |
 
 ### UI — Onboarding
 | File | Notes |
@@ -41,13 +41,11 @@ textbee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jet
 | File | Notes |
 |---|---|
 | `ui/splash/SplashActivity.kt` | Routes to legacy/onboarding/main based on SharedPrefs |
-| `ui/main/NewMainActivity.kt` | Bottom nav (Dashboard / Messages / Settings) + compose + filters routes |
+| `ui/main/NewMainActivity.kt` | Bottom nav (Dashboard / Messages / Settings) + filters route |
 | `ui/dashboard/DashboardScreen.kt` | Device card, stats, subscription, quick actions |
 | `ui/dashboard/DashboardViewModel.kt` | Stats, subscription, user profile, gateway toggle |
-| `ui/messages/MessagesScreen.kt` | Filter chips, message list, detail dialog, FAB |
+| `ui/messages/MessagesScreen.kt` | Filter chips, message list, detail dialog |
 | `ui/messages/MessagesViewModel.kt` | Paginated message fetch, filter state |
-| `ui/messages/ComposeScreen.kt` | Multi-recipient input, message field, send with snackbar feedback |
-| `ui/messages/ComposeViewModel.kt` | Send SMS, error body parsing, success/error state |
 | `ui/settings/SettingsScreen.kt` | Account, Gateway, SMS, Legal, System, UI sections |
 | `ui/settings/SettingsViewModel.kt` | Device name save, gateway toggle, SIM picker |
 
@@ -57,7 +55,7 @@ textbee Android is mid-migration from a Java/XML legacy codebase to Kotlin + Jet
 | `ui/settings/SMSFilterScreen.kt` | Full Compose SMS filter screen: enable switch, allow/block mode chips, rule list with FAB, add/edit dialog |
 | `ui/settings/SMSFilterViewModel.kt` | `AndroidViewModel` — loads/saves `FilterConfig` via StateFlow; deep-copies config on each mutation |
 
-`SMSFilterActivity.java` is still present for the legacy UI. The new UI navigates to the `"filters"` composable route inside `NewMainActivity`; bottom bar is hidden on both `"compose"` and `"filters"` routes.
+`SMSFilterActivity.java` is still present for the legacy UI. The new UI navigates to the `"filters"` composable route inside `NewMainActivity`; bottom bar is hidden on the `"filters"` route.
 
 ### Data Layer — Kotlin Stubs (Phase 4) ✅
 
@@ -107,12 +105,6 @@ All helpers are Kotlin `object` with `@JvmStatic` on every public method — at 
 | `TextbeeUtils.java` | Medium | Heavily used utility; convert once helpers are stable |
 | `ApiManager.java` | Low | Still used by legacy UI; delete after legacy removal |
 
-### Activities (Legacy UI)
-| File | Priority | Notes |
-|---|---|---|
-| `activities/MainActivity.java` | High | Legacy main UI — remove after full Compose rollout |
-| `activities/SMSFilterActivity.java` | Medium | Legacy filter screen — still reachable from legacy UI only |
-
 ### Helpers
 | File | Priority | Notes |
 |---|---|---|
@@ -161,19 +153,8 @@ All workers, receivers, and services ported to Kotlin; Java originals deleted.
 
 ---
 
-### Phase 7 — Legacy UI Removal
-Once Compose UI is stable and rolled out to all users, remove the legacy UI entirely.
-
-**Steps:**
-1. Remove the "Switch to Legacy UI" row from `SettingsScreen.kt`
-2. Remove `USE_NEW_UI_KEY` logic from `SplashActivity.kt` (always route to new UI)
-3. Delete `activities/MainActivity.java` and its XML layouts
-4. Delete `activities/SMSFilterActivity.java`
-5. Delete `services/GatewayApiService.java` (Java Retrofit interface)
-6. Delete `ApiManager.java`
-7. Remove "Try New UI" button from any remaining legacy layout XML
-8. Clean up `AppConstants.java` — remove `SHARED_PREFS_USE_NEW_UI_KEY`
-9. Convert `SMSGatewayApplication.java` → Kotlin
+### Phase 7 - Legacy UI Removal ✅ Complete
+Done in 2.10: the classic screen, its filter screen and their layouts are deleted. `.activities.MainActivity` is now an alias of `SplashActivity`, so old shortcuts still open the app.
 
 ---
 

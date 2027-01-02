@@ -6,18 +6,24 @@ import UploadStep from './step-upload'
 import MapStep from './step-map'
 import ComposeStep from './step-compose'
 import ReviewStep from './step-review'
+import RecentBulkSends from './recent-bulk-sends'
 
 export default function BulkSend() {
   const bulk = useBulkSend()
 
-  if (bulk.isSuccess) return <SuccessPanel bulk={bulk} />
-
   return (
     <div className='space-y-4'>
-      <UploadStep bulk={bulk} />
-      <MapStep bulk={bulk} />
-      <ComposeStep bulk={bulk} />
-      <ReviewStep bulk={bulk} />
+      {bulk.isSuccess ? (
+        <SuccessPanel bulk={bulk} />
+      ) : (
+        <>
+          <UploadStep bulk={bulk} />
+          <MapStep bulk={bulk} />
+          <ComposeStep bulk={bulk} />
+          <ReviewStep bulk={bulk} />
+        </>
+      )}
+      <RecentBulkSends />
     </div>
   )
 }

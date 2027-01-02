@@ -10,6 +10,7 @@ export type StatsShape = {
 export type UserShape = {
   email?: string
   emailVerifiedAt?: string | Date | null
+  emailVerificationWaived?: boolean
   createdAt?: string | Date
   onboarding?: {
     completedAt?: string | Date | null
@@ -45,7 +46,8 @@ export const STEPS: StepDef[] = [
     description: 'Required before you can send SMS.',
     optional: false,
     timeEstimate: '~1 min',
-    checkDone: (user) => !!user?.emailVerifiedAt,
+    checkDone: (user) =>
+      !!user?.emailVerifiedAt || !!user?.emailVerificationWaived,
   },
   {
     id: 'download_app',
@@ -99,15 +101,40 @@ export const STEPS: StepDef[] = [
   },
 ]
 
+// While phone sign-in is on for the account, a phone connects without an API
+// key. A key is only for the user's own code, so the checklist leaves it out:
+// the dashboard's API key page and the header button still create one.
+const SIGN_IN_CHANGES: Record<
+  string,
+  Partial<Pick<StepDef, 'label' | 'description' | 'doneDescription'>>
+> = {
+  register_device: {
+    label: 'Connect your phone',
+    description:
+      'Connect the Android phone that will send your SMS. In the textbee app, tap Sign in with textbee.',
+    doneDescription: 'Phone connected. Connect another the same way.',
+  },
+}
+
+const SIGN_IN_STEPS: StepDef[] = STEPS.filter((step) => step.id !== 'api_key').map(
+  (step) =>
+    SIGN_IN_CHANGES[step.id] ? { ...step, ...SIGN_IN_CHANGES[step.id] } : step
+)
+
+export function stepsFor(signIn: boolean): StepDef[] {
+  return signIn ? SIGN_IN_STEPS : STEPS
+}
+
 export type StepState = StepDef & { isDone: boolean }
 
 export function computeStepStates(
   user: UserShape | undefined,
   stats: StatsShape | undefined,
   sub: SubShape,
-  skipped: string[]
+  skipped: string[],
+  signIn = false
 ): StepState[] {
-  return STEPS.map((s) => ({
+  return stepsFor(signIn).map((s) => ({
     ...s,
     isDone: s.checkDone(user, stats, sub, skipped),
   }))

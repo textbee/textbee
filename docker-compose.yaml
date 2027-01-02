@@ -12,7 +12,8 @@ services:
       # - ./mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
       - mongodb_data:/data/db
     ports:
-      - "${MONGO_PORT:-27018}:27017"
+      # Reachable from this machine only. The other containers use the Docker network.
+      - "127.0.0.1:${MONGO_PORT:-27018}:27017"
     networks:
       - textbee-network
     healthcheck:
@@ -22,17 +23,24 @@ services:
       retries: 3
       start_period: 20s
 
-  # MongoDB Express (optional admin UI)
+  # MongoDB Express (optional admin UI). Off by default. Start it with:
+  #   docker compose up -d --scale mongo-express=1
+  # The login is MONGO_ROOT_USER and MONGO_ROOT_PASS.
   mongo-express:
     container_name: textbee-mongo-express
     image: mongo-express:latest
     restart: always
+    deploy:
+      replicas: 0
     ports:
-      - "${MONGO_EXPRESS_PORT:-8081}:8081"
+      - "127.0.0.1:${MONGO_EXPRESS_PORT:-8081}:8081"
     environment:
-      - ME_CONFIG_MONGODB_ADMINUSERNAME=${MONGO_ROOT_USER:-adminUser}
-      - ME_CONFIG_MONGODB_ADMINPASSWORD=${MONGO_ROOT_PASS:-adminPassword}
-      - ME_CONFIG_MONGODB_SERVER=textbee-db
+      - ME_CONFIG_MONGODB_URL=mongodb://${MONGO_ROOT_USER:-adminUser}:${MONGO_ROOT_PASS:-adminPassword}@textbee-db:27017/?authSource=admin
+      - ME_CONFIG_BASICAUTH_ENABLED=true
+      # Older images read this name instead
+      - ME_CONFIG_BASICAUTH=true
+      - ME_CONFIG_BASICAUTH_USERNAME=${MONGO_ROOT_USER:-adminUser}
+      - ME_CONFIG_BASICAUTH_PASSWORD=${MONGO_ROOT_PASS:-adminPassword}
     depends_on:
       textbee-db:
         condition: service_healthy
@@ -88,7 +96,7 @@ services:
     image: redis:alpine
     restart: always
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     networks:

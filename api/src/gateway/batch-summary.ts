@@ -5,6 +5,7 @@ export type BatchMessageCounts = {
   deliveredCount: number
   failureCount: number
   unknownCount: number
+  cancelledCount: number
 }
 
 export type DerivedBatchStatus =
@@ -13,6 +14,7 @@ export type DerivedBatchStatus =
   | 'partial_success'
   | 'failed'
   | 'unknown'
+  | 'cancelled'
 
 export type BatchSummary = BatchMessageCounts & {
   successCount: number
@@ -32,6 +34,7 @@ export function countMessageStatuses(
     deliveredCount: 0,
     failureCount: 0,
     unknownCount: 0,
+    cancelledCount: 0,
   }
   for (const { _id, n } of rows) {
     switch (String(_id ?? '').toLowerCase()) {
@@ -50,6 +53,9 @@ export function countMessageStatuses(
       case 'failed':
         counts.failureCount += n
         break
+      case 'cancelled':
+        counts.cancelledCount += n
+        break
       default:
         counts.unknownCount += n
     }
@@ -64,14 +70,19 @@ export function summarizeBatch(counts: BatchMessageCounts): BatchSummary {
     counts.dispatchedCount +
     successCount +
     counts.failureCount +
-    counts.unknownCount
+    counts.unknownCount +
+    counts.cancelledCount
+  // Cancelled messages were never sent, so they do not decide the outcome
+  const decided = total - counts.cancelledCount
 
   let status: DerivedBatchStatus
   if (counts.pendingCount + counts.dispatchedCount > 0) {
     status = 'processing'
-  } else if (successCount === total) {
+  } else if (decided === 0 && counts.cancelledCount > 0) {
+    status = 'cancelled'
+  } else if (successCount === decided) {
     status = 'completed'
-  } else if (counts.failureCount === total) {
+  } else if (counts.failureCount === decided) {
     status = 'failed'
   } else if (successCount > 0) {
     status = 'partial_success'

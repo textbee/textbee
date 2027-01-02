@@ -81,6 +81,15 @@ describe('classifyClient', () => {
   })
 
   it.each([
+    ['textbee-mcp-remote/1.4.0 textbee-mcp/0.2.2 textbee-js/0.6.1', 'textbee-mcp-remote'],
+    ['textbee-mcp/0.2.2 textbee-js/0.6.1', 'textbee-mcp'],
+    ['textbee-n8n/1.3.0', 'textbee-n8n'],
+    ['textbee-zapier/1.0.0', 'textbee-zapier'],
+  ])('names %s', (sdkClient, label) => {
+    expect(classifyClient({ sdkClient })).toBe(label)
+  })
+
+  it.each([
     ['Mozilla/5.0 (Macintosh) Chrome/127', 'browser'],
     ['curl/8.4.0', 'curl'],
     ['PostmanRuntime/7.37.0', 'postman'],
@@ -90,6 +99,11 @@ describe('classifyClient', () => {
     ['Go-http-client/2.0', 'go'],
     ['okhttp/4.12.0', 'java'],
     ['.NET/8.0', 'dotnet'],
+    ['Apprise', 'apprise'],
+    ['Apprise/1.9.0', 'apprise'],
+    ['HTTPie/3.2.2', 'httpie'],
+    ['HomeAssistant/2024.12.0 aiohttp/3.11.9 Python/3.13', 'home-assistant'],
+    ['aiohttp/3.11.9 Python/3.13', 'python'],
   ])('reads %s as %s', (agent, label) => {
     expect(classifyClient({ userAgent: agent })).toBe(label)
   })

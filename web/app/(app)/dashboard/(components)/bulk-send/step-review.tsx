@@ -15,6 +15,7 @@ import type { BulkSendState } from './use-bulk-send'
 export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
   const {
     plan,
+    hasFile,
     selectedDevice,
     composed,
     sendBulk,
@@ -24,7 +25,15 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
     estimatedSendMs,
     overWarnThreshold,
     simIdInvalid,
+    uploadProgress,
+    stoppedUpload,
   } = bulk
+  const { summary: parts, done: partsDone } = bulk.partsState
+  // A failed row upload resumes where it stopped
+  const resumable = stoppedUpload && !stoppedUpload.rowsDone
+  const progressPercent = uploadProgress?.total
+    ? Math.round((uploadProgress.sent / uploadProgress.total) * 100)
+    : 0
 
   return (
     <>
@@ -36,14 +45,36 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
         locked={!composed}
       >
         <div className='rounded-lg border border-border bg-muted/30 p-3 text-sm'>
-          <p>
-            Sending{' '}
-            <strong>{plan.valid.length.toLocaleString()} messages</strong> from{' '}
-            <strong>
-              {selectedDevice ? formatDeviceName(selectedDevice) : 'your device'}
-            </strong>
-            .
-          </p>
+          {plan.valid.length > 0 ? (
+            <p>
+              Sending{' '}
+              <strong>{plan.valid.length.toLocaleString()} messages</strong>{' '}
+              from{' '}
+              <strong>
+                {selectedDevice
+                  ? formatDeviceName(selectedDevice)
+                  : 'your device'}
+              </strong>
+              .
+              {!partsDone && parts.recipients > 0 && (
+                <span className='text-muted-foreground'> Checking SMS parts...</span>
+              )}
+              {partsDone && parts.totalParts > parts.recipients && (
+                <>
+                  {' '}
+                  That is about{' '}
+                  <strong>{parts.totalParts.toLocaleString()} SMS parts</strong>{' '}
+                  in total. Your carrier may charge each part as one SMS.
+                </>
+              )}
+            </p>
+          ) : (
+            <p className='text-muted-foreground'>
+              {hasFile
+                ? 'No usable phone numbers yet. Check the phone column in step 2.'
+                : 'No recipients yet. Upload your file in step 1.'}
+            </p>
+          )}
           {plan.excluded.length > 0 && (
             <details className='mt-2'>
               <summary className='cursor-pointer text-xs text-muted-foreground hover:text-foreground'>
@@ -97,8 +128,14 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
             return (
               <Alert variant='destructive'>
                 <AlertCircle className='h-4 w-4' />
-                <AlertTitle>Could not send</AlertTitle>
-                <AlertDescription>{formatted.message}</AlertDescription>
+                <AlertTitle>
+                  {resumable ? 'The upload stopped' : 'Could not send'}
+                </AlertTitle>
+                <AlertDescription>
+                  {resumable &&
+                    `${stoppedUpload.sent.toLocaleString()} of ${stoppedUpload.total.toLocaleString()} rows are uploaded. Retry to upload the rest. `}
+                  {formatted.message}
+                </AlertDescription>
               </Alert>
             )
           })()}
@@ -107,6 +144,28 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
           <p className='text-sm text-destructive'>
             Fix the SIM subscription ID in step 2 before you send.
           </p>
+        )}
+
+        {uploadProgress && (
+          <div className='space-y-1.5'>
+            <div
+              className='h-1.5 overflow-hidden rounded-full bg-muted'
+              role='progressbar'
+              aria-label='Upload progress'
+              aria-valuenow={progressPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className='h-full bg-primary transition-[width]'
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+            <p className='text-xs text-muted-foreground'>
+              Uploaded {uploadProgress.sent.toLocaleString()} of{' '}
+              {uploadProgress.total.toLocaleString()} rows
+            </p>
+          </div>
         )}
 
         <Button
@@ -119,6 +178,8 @@ export default function ReviewStep({ bulk }: { bulk: BulkSendState }) {
               <Spinner size='sm' className='mr-2 text-primary-foreground' />
               Sending...
             </>
+          ) : resumable ? (
+            'Retry upload'
           ) : (
             <>
               <Send className='mr-2 h-4 w-4' />

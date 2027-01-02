@@ -9,13 +9,14 @@ import { useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
 import { CopyButton } from '@/components/shared/copy-button'
 import { WebhookData } from '@/lib/types'
-import { useUpdateWebhook } from '@/lib/api'
+import { useDevices, useUpdateWebhook } from '@/lib/api'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
+import { deviceSelectionLabel } from './webhook-device-field'
 
 interface WebhookCardProps {
   webhook: WebhookData
@@ -33,6 +34,8 @@ export function WebhookCard({
   const { toast } = useToast()
   const [showSecret, setShowSecret] = useState(false)
   const [open, setOpen] = useState(defaultOpen)
+
+  const { data: devices, isSuccess: devicesLoaded } = useDevices()
 
   const { mutate: updateWebhook, isPending: isLoading } = useUpdateWebhook(
     webhook._id
@@ -67,6 +70,7 @@ export function WebhookCard({
   }
 
   const title = webhook.name?.trim() || 'Webhook Endpoint'
+  const addedBy = webhook.createdBy?.name?.trim()
   const eventCount = webhook.events?.length ?? 0
 
   // Stop the trigger from toggling when interacting with inline actions.
@@ -90,31 +94,49 @@ export function WebhookCard({
             )}
           />
 
-          <div className='flex min-w-0 flex-1 items-center gap-2'>
-            <span
-              className={cn(
-                'truncate text-sm font-medium',
-                !webhook.isActive && 'text-muted-foreground',
-              )}
-              title={title}
-            >
-              {title}
-            </span>
-            <Badge
-              variant={webhook.isActive ? 'default' : 'secondary'}
-              className='h-5 shrink-0 px-1.5 text-[11px] uppercase tracking-wide'
-            >
-              {webhook.isActive ? 'Active' : 'Inactive'}
-            </Badge>
-            <span
-              className='hidden md:inline truncate text-xs font-mono text-muted-foreground'
-              title={webhook.deliveryUrl}
-            >
-              {webhook.deliveryUrl}
-            </span>
-            <span className='ml-auto hidden sm:inline shrink-0 text-xs text-muted-foreground whitespace-nowrap'>
-              {eventCount} {eventCount === 1 ? 'event' : 'events'}
-            </span>
+          {/* The app that added the webhook goes on a line of its own, so the
+              name row keeps its width */}
+          <div className='flex min-w-0 flex-1 flex-col'>
+            <div className='flex min-w-0 items-center gap-2'>
+              <span
+                className={cn(
+                  'truncate text-sm font-medium',
+                  !webhook.isActive && 'text-muted-foreground',
+                )}
+                title={title}
+              >
+                {title}
+              </span>
+              <Badge
+                variant={webhook.isActive ? 'default' : 'secondary'}
+                className='h-5 shrink-0 px-1.5 text-[11px] uppercase tracking-wide'
+              >
+                {webhook.isActive ? 'Active' : 'Inactive'}
+              </Badge>
+              <span
+                className='hidden md:inline truncate text-xs font-mono text-muted-foreground'
+                title={webhook.deliveryUrl}
+              >
+                {webhook.deliveryUrl}
+              </span>
+              <span className='ml-auto hidden sm:inline shrink-0 text-xs text-muted-foreground whitespace-nowrap'>
+                {eventCount} {eventCount === 1 ? 'event' : 'events'}
+              </span>
+            </div>
+            {addedBy && (
+              <span
+                className='truncate text-xs text-muted-foreground'
+                title={`Added by ${addedBy}`}
+              >
+                Added by {addedBy}
+              </span>
+            )}
+            {webhook.isZapier && !webhook.isActive && (
+              <span className='text-xs text-muted-foreground'>
+                This webhook has ended. To use the Zap again, turn it on in
+                Zapier, not here. If it is on already, turn it off and on again.
+              </span>
+            )}
           </div>
 
           <div
@@ -144,6 +166,7 @@ export function WebhookCard({
             <DeleteWebhookButton
               webhookId={webhook._id ?? ''}
               webhookLabel={webhook.name?.trim() || webhook.deliveryUrl}
+              turnsOffZap={webhook.isZapier && webhook.isActive}
               onDeleted={onDeleted}
             />
           </div>
@@ -195,6 +218,16 @@ export function WebhookCard({
                   {event}
                 </Badge>
               ))}
+            </dd>
+
+            <dt className='pt-1 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              Devices
+            </dt>
+            <dd className='text-sm'>
+              {deviceSelectionLabel(
+                webhook.deviceIds ?? [],
+                devicesLoaded ? devices : undefined
+              )}
             </dd>
           </dl>
         </div>

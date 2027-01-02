@@ -1,11 +1,8 @@
 import { evaluateCondition, referencedAttributes } from './condition-evaluator'
 import { selectNotifications, Candidate } from './notification-ranker'
+import { limitForPage } from './page-limits'
 import { validateCondition } from './condition-validator'
-import {
-  interpolateHref,
-  referencedTokens,
-  unknownTokens,
-} from './interpolate-href'
+import { fillLink, textValueNames, unknownValueNames } from './text-values'
 import { ATTRIBUTES, ATTRIBUTES_BY_KEY } from './attributes'
 import {
   CONDITION_CASES,
@@ -34,22 +31,27 @@ describe('selection conformance', () => {
   it.each(SELECTION_CASES.map((c) => [c.name, c] as const))(
     '%s',
     (_name, testCase) => {
+      const settings = {
+        maxTilesAtOnce: 2,
+        maxModalsPerLoad: 1,
+        systemBypassesCap: false,
+        ...testCase.settings,
+      }
       const result = selectNotifications({
         candidates: testCase.candidates,
         states: testCase.states ?? [],
-        settings: {
-          maxTilesAtOnce: 2,
-          maxModalsPerLoad: 1,
-          systemBypassesCap: false,
-          ...testCase.settings,
-        },
+        settings,
+        accountId: 'user1',
         baseContext: testCase.baseContext ?? {},
         now: new Date(testCase.nowIso ?? SELECTION_DEFAULT_NOW),
         seed: testCase.seed ?? 'seed:2026-09-27',
-        tokens: testCase.tokens,
+        values: testCase.values,
       })
 
-      expect(result.served.map((s) => s.key)).toEqual(testCase.expectedServed)
+      const { shown, hidden } = limitForPage(result.served, settings)
+      const filtered = [...result.filtered, ...hidden]
+
+      expect(shown.map((s) => s.key)).toEqual(testCase.expectedServed)
 
       // Ranks are 1-based and contiguous in served order.
       expect(result.served.map((s) => s.rank)).toEqual(
@@ -59,7 +61,7 @@ describe('selection conformance', () => {
       for (const [key, reason] of Object.entries(
         testCase.expectedReasons ?? {},
       )) {
-        const entry = result.filtered.find((f) => f.key === key)
+        const entry = filtered.find((f) => f.key === key)
         expect(entry?.reason).toBe(reason)
       }
 
@@ -75,17 +77,17 @@ describe('link token conformance', () => {
   it.each(HREF_CASES.map((c) => [c.name, c] as const))(
     '%s',
     (_name, testCase) => {
-      expect(interpolateHref(testCase.href, testCase.values)).toBe(
-        testCase.expected,
-      )
+      expect(fillLink(testCase.href, testCase.values)).toBe(testCase.expected)
     },
   )
 
   it('reports the tokens an author got wrong', () => {
     const href = 'https://x.example/?a={{user.email}}&b={{user.secret}}'
-    expect(referencedTokens(href)).toEqual(['user.email', 'user.secret'])
-    expect(unknownTokens(href)).toEqual(['user.secret'])
-    expect(unknownTokens('https://x.example/?a={{user.name}}')).toEqual([])
+    expect(textValueNames(href)).toEqual(['user.email', 'user.secret'])
+    expect(unknownValueNames(href, 'link')).toEqual(['user.secret'])
+    expect(
+      unknownValueNames('https://x.example/?a={{user.name}}', 'link'),
+    ).toEqual([])
   })
 })
 
@@ -156,7 +158,8 @@ describe('seeded variant choice', () => {
     selectNotifications({
       candidates: [candidate],
       states: [],
-      settings: { maxTilesAtOnce: 2, maxModalsPerLoad: 1 },
+      settings: {},
+      accountId: 'user1',
       baseContext: {},
       now: new Date(SELECTION_DEFAULT_NOW),
       seed,
@@ -190,7 +193,8 @@ describe('seeded variant choice', () => {
       const served = selectNotifications({
         candidates: [weighted],
         states: [],
-        settings: { maxTilesAtOnce: 2, maxModalsPerLoad: 1 },
+        settings: {},
+        accountId: 'user1',
         baseContext: {},
         now: new Date(SELECTION_DEFAULT_NOW),
         seed: `user${i}:2026-09-27`,
@@ -220,7 +224,8 @@ describe('weighted rotation among equal priority', () => {
       const result = selectNotifications({
         candidates: [make('a', 1), make('b', 1), make('c', 1)],
         states: [],
-        settings: { maxTilesAtOnce: 1, maxModalsPerLoad: 1 },
+        settings: {},
+        accountId: 'user1',
         baseContext: {},
         now: new Date(SELECTION_DEFAULT_NOW),
         seed: `user${i}:2026-09-27`,
@@ -237,7 +242,8 @@ describe('weighted rotation among equal priority', () => {
       const result = selectNotifications({
         candidates: [make('heavy', 9), make('light', 1)],
         states: [],
-        settings: { maxTilesAtOnce: 1, maxModalsPerLoad: 1 },
+        settings: {},
+        accountId: 'user1',
         baseContext: {},
         now: new Date(SELECTION_DEFAULT_NOW),
         seed: `user${i}:2026-09-27`,

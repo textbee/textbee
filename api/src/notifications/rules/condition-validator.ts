@@ -194,3 +194,53 @@ export function validateCondition(
   walk(node, 'audience', 0, { seen: 0 }, issues)
   return issues
 }
+
+const OPPOSITE: Partial<Record<Operator, Operator>> = {
+  eq: 'ne',
+  ne: 'eq',
+  in: 'nin',
+  nin: 'in',
+}
+
+// One text per meaning: `not` is pushed down to the single conditions, and the
+// order inside all and any does not count. gt and lte stay apart, because both
+// are false for an account without the number.
+function canonical(node: ConditionNode, negated = false): string {
+  if ('not' in node) return canonical(node.not, !negated)
+  if ('all' in node || 'any' in node) {
+    const all = 'all' in node
+    const children = all ? node.all : (node as { any: ConditionNode[] }).any
+    const parts = children.map((child) => canonical(child, negated)).sort()
+    if (parts.length === 1) return parts[0]
+    return `${all !== negated ? 'all' : 'any'}(${parts.join()})`
+  }
+  let { op, value } = node
+  let flipped = negated
+  if (op === 'ne' && typeof value === 'boolean') {
+    op = 'eq'
+    value = !value
+  }
+  if (op === 'exists') value = value === undefined || value === true
+  if (flipped && typeof value === 'boolean') {
+    value = !value
+    flipped = false
+  } else if (flipped && OPPOSITE[op]) {
+    op = OPPOSITE[op]
+    flipped = false
+  }
+  return JSON.stringify([flipped, node.attr, op, value])
+}
+
+/**
+ * Whether some variant can be used for every account: one without a condition,
+ * or two whose conditions are exact opposites. Expects valid conditions.
+ */
+export function coversEveryCase(
+  variants: Array<{ when?: ConditionNode | null }>,
+): boolean {
+  if (variants.some((variant) => !variant.when)) return true
+  const meanings = new Set(variants.map((variant) => canonical(variant.when)))
+  // An empty "all" requires nothing.
+  if (meanings.has('all()')) return true
+  return variants.some((variant) => meanings.has(canonical(variant.when, true)))
+}

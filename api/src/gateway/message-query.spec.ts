@@ -161,6 +161,25 @@ describe('parseMessageQuery', () => {
     })
   })
 
+  describe('contact', () => {
+    it('is absent unless given, and trimmed', () => {
+      expect(parseMessageQuery({}).contact).toBeUndefined()
+      expect(parseMessageQuery({ contact: '  ' }).contact).toBeUndefined()
+      expect(parseMessageQuery({ contact: ' +15555550123 ' }).contact).toBe('+15555550123')
+      expect(parseMessageQuery({ contact: 'MyBank' }).contact).toBe('MyBank')
+    })
+
+    it('rejects arrays, objects, long input and input with no digit or letter', () => {
+      expect400(() => parseMessageQuery({ contact: ['1', '2'] }), /once/)
+      expect400(() => parseMessageQuery({ contact: { $ne: null } }), /string/)
+      expect400(() => parseMessageQuery({ contact: '1'.repeat(321) }), /too long/)
+      // A long email sender still reads its thread
+      const email = `${'a'.repeat(300)}@example.com`
+      expect(parseMessageQuery({ contact: email }).contact).toBe(email)
+      expect400(() => parseMessageQuery({ contact: '+--' }), /phone number or a sender name/)
+    })
+  })
+
   describe('order, status, cursor', () => {
     it('defaults to desc and accepts asc', () => {
       expect(parseMessageQuery({}).order).toBe('desc')

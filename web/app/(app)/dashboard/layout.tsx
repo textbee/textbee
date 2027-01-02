@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { NotificationProvider } from '@/components/notifications/notification-provider'
@@ -8,9 +8,11 @@ import { NotificationTileStack } from '@/components/notifications/notification-t
 import { NotificationModalHost } from '@/components/notifications/notification-modal-host'
 import Footer from '@/components/shared/footer'
 import ThemeToggle from '@/components/shared/theme-toggle'
+import UpdateNotice from '@/components/update-notice'
 import BreadcrumbNav from './(components)/breadcrumb-nav'
 import CommandMenu from './(components)/search/command-menu'
 import SearchTrigger from './(components)/search/search-trigger'
+import SidebarPlanCard from './(components)/sidebar-plan-card'
 import {
   isNavItemActive,
   mobileNavItems,
@@ -18,6 +20,8 @@ import {
   type NavItem,
 } from './(components)/nav-items'
 import { cn } from '@/lib/utils'
+import { captureCheckoutSource } from '@/lib/analytics/checkout-source'
+import { useDeviceLinkSettings } from '@/lib/api'
 
 export default function DashboardLayout({
   children,
@@ -28,6 +32,12 @@ export default function DashboardLayout({
   // Owned here, not inside the palette, so both the sidebar trigger (desktop)
   // and the app header search button (mobile) open the same dialog.
   const [searchOpen, setSearchOpen] = useState(false)
+  // Phone sign-in settings, asked once when the dashboard loads
+  useDeviceLinkSettings()
+
+  useEffect(() => {
+    captureCheckoutSource()
+  }, [pathname])
 
   return (
     // One feed query, shared by the tile slot and the modal host, so they cannot
@@ -62,6 +72,7 @@ export default function DashboardLayout({
             ))}
           </nav>
         </div>
+        <SidebarPlanCard />
         <div className='space-y-3 border-t border-border px-4 py-3'>
           <p className='text-xs text-muted-foreground'>
             Need help?{' '}
@@ -109,6 +120,7 @@ export default function DashboardLayout({
       </nav>
 
       <NotificationModalHost />
+      <UpdateNotice />
     </div>
     </NotificationProvider>
   )

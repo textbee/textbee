@@ -8,6 +8,7 @@ export const STATUSES = [
   { value: 'delivered', label: 'Delivered' },
   { value: 'failed', label: 'Failed' },
   { value: 'unknown', label: 'Unknown' },
+  { value: 'cancelled', label: 'Cancelled' },
   { value: 'received', label: 'Received' },
 ] as const
 

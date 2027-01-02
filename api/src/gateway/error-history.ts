@@ -187,7 +187,29 @@ export function storedErrorHistory(doc: {
 
 // Written by the server when it could not hand a message off
 export const DISPATCH_FAILED_ERROR_CODE = 'DISPATCH_FAILED'
-const SERVER_FAILURE_CODES = [DISPATCH_FAILED_ERROR_CODE, 'QUEUE_ADD_FAILED']
+// Written when no phone took a message before it became too old to send
+export const SEND_TIMEOUT_ERROR_CODE = 'SEND_TIMEOUT'
+export const SEND_TIMEOUT_MESSAGE =
+  'The device did not collect the message in time, so it was not sent. Open the textbee app on the device, then send it again.'
+// Written when a device took a message and never reported a result
+export const NO_STATUS_REPORT_ERROR_CODE = 'NO_STATUS_REPORT'
+export const NO_STATUS_REPORT_MESSAGE =
+  'The device took this message but did not report a result in time. It may have been sent. Check with the recipient before you send it again.'
+// Written when nothing can bring a message to the device
+export const PUSH_UNAVAILABLE_ERROR_CODE = 'PUSH_UNAVAILABLE'
+export const PUSH_UNAVAILABLE_MESSAGE =
+  'This device has no push connection and does not check for messages, so the message was not sent. Open the textbee app on the device and update it if you can, then send the message again.'
+// Reported by the app for a message it handed to the radio before it stopped
+export const SEND_INTERRUPTED_ERROR_CODE = 'SEND_INTERRUPTED'
+export const SEND_INTERRUPTED_MESSAGE =
+  'The app stopped before the result of this send arrived. The message may have been sent, and the phone does not send it again.'
+const SERVER_FAILURE_CODES = [
+  DISPATCH_FAILED_ERROR_CODE,
+  'QUEUE_ADD_FAILED',
+  SEND_TIMEOUT_ERROR_CODE,
+  PUSH_UNAVAILABLE_ERROR_CODE,
+  NO_STATUS_REPORT_ERROR_CODE,
+]
 
 /** Where a failure stored only in the top-level fields came from. */
 export function inferFailureSource(
@@ -225,6 +247,14 @@ export function currentFailureEntry(
       ? doc.errorCode.trim()
       : ''
   if (!failedAt && !code) return null
+  // An interrupted send has no failedAt, and its report wrote its own entry
+  if (
+    !failedAt &&
+    code === SEND_INTERRUPTED_ERROR_CODE &&
+    history.some((existing) => existing.code === code)
+  ) {
+    return null
+  }
 
   const message = isStatusTimeoutNote(doc.errorMessage) ? undefined : doc.errorMessage
   const at = failedAt ?? toDate(doc.createdAt) ?? new Date(0)

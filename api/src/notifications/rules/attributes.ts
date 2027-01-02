@@ -26,6 +26,14 @@ const LIST: Operator[] = ['contains', 'exists']
 export const ATTRIBUTES: ReadonlyArray<AttributeDescriptor> = [
   // ---------- user ----------
   {
+    key: 'user.id',
+    label: 'Account id',
+    type: 'string',
+    group: 'user',
+    operators: TEXT,
+    hint: 'For a list of accounts.',
+  },
+  {
     key: 'user.accountAgeDays',
     label: 'Account age (days)',
     type: 'number',
@@ -246,6 +254,28 @@ export const ATTRIBUTES: ReadonlyArray<AttributeDescriptor> = [
     group: 'subscription',
     operators: NUMERIC,
   },
+  {
+    key: 'subscription.paymentHold',
+    label: 'Limits reduced after a failed payment',
+    type: 'boolean',
+    group: 'subscription',
+    operators: FLAG,
+  },
+  {
+    key: 'subscription.hasPaymentIssue',
+    label: 'Payment problem on a paid plan',
+    type: 'boolean',
+    group: 'subscription',
+    operators: FLAG,
+    hint: 'Status past_due, incomplete or unpaid, on any plan but free. A plan change is refused until it is paid.',
+  },
+  {
+    key: 'subscription.hasAmount',
+    label: 'Pays an amount',
+    type: 'boolean',
+    group: 'subscription',
+    operators: FLAG,
+  },
 
   // ---------- usage ----------
   {
@@ -276,6 +306,21 @@ export const ATTRIBUTES: ReadonlyArray<AttributeDescriptor> = [
     type: 'number',
     group: 'usage',
     operators: NUMERIC,
+  },
+  {
+    key: 'usage.planPercent',
+    label: 'Percent of the monthly plan limit used',
+    type: 'number',
+    group: 'usage',
+    operators: NUMERIC,
+    hint: 'The number on the billing page. Measured against the plan limit, not the larger allowance.',
+  },
+  {
+    key: 'usage.limitReached',
+    label: 'Monthly plan limit reached',
+    type: 'boolean',
+    group: 'usage',
+    operators: FLAG,
   },
 
   // ---------- stats ----------
@@ -308,6 +353,16 @@ export const ATTRIBUTES: ReadonlyArray<AttributeDescriptor> = [
     operators: FLAG,
   },
 
+  // ---------- devices ----------
+  {
+    key: 'devices.offlineCount',
+    label: 'Devices offline with an alert on the dashboard',
+    type: 'number',
+    group: 'devices',
+    operators: NUMERIC,
+    hint: 'Devices whose offline alert went to the dashboard and that have not reported since. Device alerts settings decide which devices get one.',
+  },
+
   // ---------- sending ----------
   {
     key: 'sending.needsSmsPermission',
@@ -324,6 +379,42 @@ export const ATTRIBUTES: ReadonlyArray<AttributeDescriptor> = [
     group: 'sending',
     operators: NUMERIC,
     hint: 'Only set while sending is blocked.',
+  },
+  {
+    key: 'sending.permissionSource',
+    label: 'How the missing SMS permission was found',
+    type: 'enum',
+    group: 'sending',
+    operators: TEXT,
+    options: ['failure', 'heartbeat'],
+    hint: 'heartbeat: the device reported it. failure: the last message failed, or it is unknown.',
+  },
+
+  // ---------- promo ----------
+  {
+    key: 'promo.proActive',
+    label: 'Pro promotion this account can use',
+    type: 'boolean',
+    group: 'promo',
+    operators: FLAG,
+  },
+
+  // ---------- notices ----------
+  {
+    key: 'notices.dismissed',
+    label: 'Notifications this account closed',
+    type: 'stringArray',
+    group: 'notices',
+    operators: LIST,
+    hint: 'Keys of notifications.',
+  },
+  {
+    key: 'notices.clicked',
+    label: 'Notifications this account clicked',
+    type: 'stringArray',
+    group: 'notices',
+    operators: LIST,
+    hint: 'Keys of notifications.',
   },
 
   // ---------- state ----------

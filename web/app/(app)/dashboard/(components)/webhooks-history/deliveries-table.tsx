@@ -1,11 +1,17 @@
 'use client'
 
+import { useContext } from 'react'
 import { Button } from '@/components/ui/button'
-import { DataTable } from './data-table'
+import {
+  DataTable,
+  OpenDetailsContext,
+  canOpenDetails,
+  type WebhookTableFeatures,
+} from './data-table'
 import type { ColumnDef } from '@tanstack/react-table'
-import { format } from 'date-fns'
 import { Eye } from 'lucide-react'
 import { formatDeviceName } from '@/lib/utils'
+import { formatTimestamp } from '@/lib/format'
 
 // This interface was declared but never applied to the component, which
 // destructured its props untyped, so none of it was enforced. isLoading and
@@ -34,7 +40,7 @@ export type ProductColumns = {
 }
 
 
-export const columns: ColumnDef<ProductColumns>[] = [
+export const columns: ColumnDef<WebhookTableFeatures, ProductColumns>[] = [
   {
     accessorKey: 'event',
     header: 'Event',
@@ -74,20 +80,9 @@ export const columns: ColumnDef<ProductColumns>[] = [
   {
     id: 'actions',
     header: 'Actions',
-    cell: ({ row }) => (
-      <Button variant="ghost" size="sm" disabled={!row.original.payload}>
-        <Eye className="h-4 w-4" />
-      </Button>
-    ),
+    cell: ({ row }) => <ViewPayloadButton row={row} />,
   },
 ]
-const formatDate = (dateString?: string) => {
-  if (!dateString) return ''
-  const date = new Date(dateString)
-  if (Number.isNaN(date.getTime())) return ''
-  return format(date, 'MMM dd, yyyy h:mm a')
-}
-
 const buildDeviceLabel = (d: any): string | string[] => {
   const device = d?.deviceData
   const sms = d?.smsData
@@ -106,6 +101,25 @@ const buildDeviceLabel = (d: any): string | string[] => {
   return 'Unknown device'
 }
 
+function ViewPayloadButton({ row }: { row: any }) {
+  const openDetails = useContext(OpenDetailsContext)
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label="View payload"
+      disabled={!canOpenDetails(row)}
+      onClick={(event) => {
+        // The row has its own click handler; don't open the modal twice.
+        event.stopPropagation()
+        openDetails(row)
+      }}
+    >
+      <Eye className="h-4 w-4" />
+    </Button>
+  )
+}
+
 const WebhookDeliveriesTable = ({
   data,
   isLoading = false,
@@ -114,7 +128,7 @@ const WebhookDeliveriesTable = ({
   const formatted = data.map((d) => ({
     ...d,
     deviceName: buildDeviceLabel(d),
-    createdAt: formatDate(d?.createdAt?.toString?.()),
+    createdAt: formatTimestamp(d?.createdAt?.toString?.()),
     status: d.computedStatus || status,
     payload: d.payload,
   }))

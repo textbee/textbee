@@ -24,7 +24,7 @@ const NOTICES =
 export const unsubscribeConfirmPage = (token: string) =>
   page(
     'Unsubscribe from textbee product emails?',
-    '<p>You will stop getting product tips and offers from textbee.</p>' +
+    '<p>You will stop getting product tips, offers and device offline emails from textbee.</p>' +
       NOTICES +
       form('unsubscribe', token, 'Unsubscribe'),
   )
@@ -32,7 +32,7 @@ export const unsubscribeConfirmPage = (token: string) =>
 export const unsubscribedPage = (token: string) =>
   page(
     'You are unsubscribed',
-    '<p>You will not get product emails from textbee anymore.</p>' +
+    '<p>You will not get product emails or device offline emails from textbee anymore.</p>' +
       NOTICES +
       '<p>Changed your mind?</p>' +
       form('resubscribe', token, 'Subscribe again'),

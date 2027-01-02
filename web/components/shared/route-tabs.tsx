@@ -11,6 +11,9 @@ export type RouteTab = {
   // Exact-match only (used for index routes like /dashboard/messaging so they
   // don't stay active on sibling subroutes).
   exact?: boolean
+  // Short count after the label, such as unread items
+  badge?: string
+  badgeLabel?: string
 }
 
 function isTabActive(tab: RouteTab, pathname: string): boolean {
@@ -73,6 +76,16 @@ export default function RouteTabs({
             )}
           >
             {tab.label}
+            {tab.badge && ' '}
+            {tab.badge && (
+              <span className='ml-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-[1.125rem] text-primary-foreground'>
+                {tab.badge}
+                {tab.badgeLabel && ' '}
+                {tab.badgeLabel && (
+                  <span className='sr-only'>{tab.badgeLabel}</span>
+                )}
+              </span>
+            )}
           </Link>
         )
       })}

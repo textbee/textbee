@@ -21,14 +21,21 @@ import {
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger'
+import { Throttle } from '@nestjs/throttler'
 import {
   ApiKeyCreatedResponseDTO,
   ApiKeyListResponseDTO,
   AuthSessionResponseDTO,
   ChangePasswordInputDTO,
+  CorrectEmailEligibilityDTO,
+  VerificationResendStatusDTO,
+  CorrectEmailInputDTO,
+  CorrectEmailResponseDTO,
   GoogleLoginInputDTO,
   LoginInputDTO,
   MessageResponseDTO,
+  NotificationPreferencesInputDTO,
+  NotificationPreferencesResponseDTO,
   RegisterInputDTO,
   RenameApiKeyInputDTO,
   RequestResetPasswordInputDTO,
@@ -36,6 +43,7 @@ import {
   UpdateOnboardingDTO,
   UpdateProfileInputDTO,
   UserResponseDTO,
+  WhoAmIResponseDTO,
   VerifyEmailInputDTO,
 } from './auth.dto'
 import { AuthGuard } from './guards/auth.guard'
@@ -43,6 +51,15 @@ import { AuthService } from './auth.service'
 import { resolveRequestContext } from '../common/request-context'
 import { UsersService } from '../users/users.service'
 import { CanModifyApiKey } from './guards/can-modify-api-key.guard'
+import { LoginSessionGuard } from './guards/login-session.guard'
+import { EmailCorrectionService } from './email-correction.service'
+import {
+  APP_CONNECTION_KEY_SOURCE,
+  DEVICE_LINK_KEY_SOURCE,
+} from './schemas/api-key.schema'
+import { ModuleRef } from '@nestjs/core'
+import { GatewayService } from '../gateway/gateway.service'
+import { ZapierWebhooksService } from '../webhook/zapier-webhooks.service'
 
 const API_KEY_ID_PARAM = {
   name: 'id',
@@ -60,6 +77,9 @@ export class AuthController {
   constructor(
     private authService: AuthService,
     private usersService: UsersService,
+    private emailCorrectionService: EmailCorrectionService,
+    // The gateway module imports this one, so its service is looked up when used
+    private moduleRef: ModuleRef,
   ) {}
 
   @ApiOperation({
@@ -105,6 +125,10 @@ export class AuthController {
     description:
       'The Google token is invalid, was issued for another app, or its email is unverified.',
   })
+  @ApiResponse({
+    status: 409,
+    description: 'The email belongs to an account linked to another Google account.',
+  })
   @HttpCode(HttpStatus.OK)
   @Post('/google-login')
   async googleLogin(@Body() input: GoogleLoginInputDTO, @Request() req) {
@@ -146,7 +170,7 @@ export class AuthController {
   @ApiResponse({
     status: 200,
     description: 'The current account.',
-    type: UserResponseDTO,
+    type: WhoAmIResponseDTO,
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @ApiBearerAuth()
@@ -154,7 +178,27 @@ export class AuthController {
   @UseGuards(AuthGuard)
   @Get('/who-am-i')
   async whoAmI(@Request() req) {
-    return { data: req.user }
+    const user =
+      typeof req.user?.toJSON === 'function' ? req.user.toJSON() : req.user
+    if (!req.apiKey) {
+      if (req.user?.emailVerifiedAt) return { data: req.user }
+      // The dashboard reads this to skip the verify email prompts
+      try {
+        const emailVerificationWaived =
+          await this.usersService.isEmailVerificationWaived(req.user._id)
+        return { data: { ...user, emailVerificationWaived } }
+      } catch (error) {
+        console.error('failed to read the email waiver', error?.message)
+        return { data: req.user }
+      }
+    }
+    // The app shows this label for the account; left out without an email
+    const label = req.user?.email ? { accountLabel: req.user.email } : {}
+    // A phone sign-in key gets only what the app shows
+    if (req.apiKey.source === DEVICE_LINK_KEY_SOURCE) {
+      return { data: { name: req.user?.name, email: req.user?.email, ...label } }
+    }
+    return { data: { ...user, ...label } }
   }
 
   @ApiOperation({
@@ -248,7 +292,10 @@ export class AuthController {
     @Request() req,
     @Query('status') status?: string,
   ) {
-    const data = await this.authService.getUserApiKeys(req.user, status)
+    const data = await this.authService.getUserApiKeysWithDevices(
+      req.user,
+      status,
+    )
     return { data }
   }
 
@@ -279,7 +326,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Revoke an API key',
     description:
-      'Stops the key working immediately while keeping it in the list. Use this when a key may have leaked.',
+      'Stops the key working immediately while keeping it in the list. Use this when a key may have leaked. For a key made by signing in from the textbee app, the server also tries to disconnect its device: the device is turned off, loses its push address, and its waiting messages fail, unless another working key is in use by that device. The answer confirms the revoke of the key only. The device step is best effort; revoking the key again tries it again. When the last key of the connected Zapier app ends, the webhooks that app added on hooks.zapier.com are deleted too. Webhooks of other connected apps stay.',
   })
   @ApiParam(API_KEY_ID_PARAM)
   @ApiResponse({
@@ -294,7 +341,28 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Post('/api-keys/:id/revoke')
   async revokeApiKey(@Param() params) {
-    await this.authService.revokeApiKey(params.id)
+    const apiKey = await this.authService.revokeApiKey(params.id)
+    // A sign-in key: its device stops sending, as with the app's own
+    // disconnect. Safe to repeat, so a second revoke finishes one that
+    // failed; the key is revoked either way.
+    if (apiKey.source === DEVICE_LINK_KEY_SOURCE) {
+      try {
+        await this.moduleRef
+          .get(GatewayService, { strict: false })
+          .disconnectRevokedSignInKey(apiKey)
+      } catch (error) {
+        console.error('failed to disconnect the device of a revoked sign-in key', error)
+      }
+    }
+    if (apiKey.source === APP_CONNECTION_KEY_SOURCE) {
+      try {
+        await this.moduleRef
+          .get(ZapierWebhooksService, { strict: false })
+          .removeIfDisconnected(apiKey.user)
+      } catch (error) {
+        console.error('failed to delete the webhooks of a disconnected app', error)
+      }
+    }
     return { message: 'API Key Revoked' }
   }
 
@@ -343,6 +411,38 @@ export class AuthController {
   }
 
   @ApiOperation({
+    summary: 'Change your notification preferences',
+    description:
+      'Turns the email for a device that goes offline on or off, and product emails. Both are on until you turn them off. Dashboard login only: a request with an API key is refused.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The preferences as stored.',
+    type: NotificationPreferencesResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Neither field was sent, or a field is not true or false.',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'No dashboard login, or an API key was sent.',
+  })
+  @ApiBearerAuth()
+  @UseGuards(LoginSessionGuard, AuthGuard)
+  @Patch('/notification-preferences')
+  async updateNotificationPreferences(
+    @Body() input: NotificationPreferencesInputDTO,
+    @Request() req,
+  ) {
+    const data = await this.usersService.updateNotificationPreferences(
+      req.user._id,
+      input,
+    )
+    return { data }
+  }
+
+  @ApiOperation({
     summary: 'Request a password reset code',
     description:
       'Emails a one time code. The response is the same whether or not the address has an account.',
@@ -378,16 +478,43 @@ export class AuthController {
     return await this.authService.resetPassword(input)
   }
 
+  @ApiOperation({
+    summary: 'Check when a verification email can be sent',
+    description:
+      'Returns how many verification emails went to the current address in the last 24 hours, and how long to wait before the next one, and the address they come from.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The current resend status.',
+    type: VerificationResendStatusDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiBearerAuth()
+  @ApiSecurity('x-api-key')
+  @UseGuards(AuthGuard)
+  @Get('/send-email-verification-email')
+  async verificationEmailStatus(@Request() req) {
+    return await this.authService.verificationEmailStatus(req.user)
+  }
+
   // send email verification code
   @ApiOperation({
-    summary: 'Send an email verification code',
+    summary: 'Send a verification email',
     description:
-      'Emails a code to the current account. Sending messages is blocked until the email is verified.',
+      'Emails a verification link to the current account. The link works for 24 hours. The wait between emails grows with each one: 1, 3, 5, 30, then 60 minutes. An account can request 10 emails in 24 hours. Sending messages is blocked until the email is verified.',
   })
   @ApiResponse({
     status: 200,
     description: 'The email was sent.',
     type: MessageResponseDTO,
+  })
+  @ApiResponse({
+    status: 422,
+    description: 'The email could not be sent, for example after a bounce.',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too early for another email. The error says how long to wait.',
   })
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @HttpCode(HttpStatus.OK)
@@ -418,5 +545,60 @@ export class AuthController {
   @Post('/verify-email')
   async verifyEmail(@Body() input: VerifyEmailInputDTO) {
     return await this.authService.verifyEmail(input)
+  }
+
+  @ApiOperation({
+    summary: 'Check if you can correct your email',
+    description:
+      'Tells the verify page whether to offer the email correction form. Only unverified password accounts with no devices, API keys, messages, webhooks or billing records can correct their own email. Always answers 200.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Whether the account can correct its email, and why not.',
+    type: CorrectEmailEligibilityDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @Get('/correct-email')
+  async correctEmailEligibility(@Request() req) {
+    return await this.emailCorrectionService.eligibility(req)
+  }
+
+  @ApiOperation({
+    summary: 'Correct the email of an unverified account',
+    description:
+      'Changes the email of an unverified account with no activity and sends a verification link to the new address. Requires a dashboard session and the current password. Old verification links and password reset codes stop working. Limited to 3 changes and 10 attempts per account per day, and 10 requests per hour per IP address.',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'The email was changed. sent says whether the verification link went out, and the message says what to do next.',
+    type: CorrectEmailResponseDTO,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'The email is invalid, is the current email or cannot receive mail, or the password is wrong.',
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @ApiResponse({
+    status: 403,
+    description:
+      'The request used an API key, the email is already verified, or the account must contact support.',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Another account uses the email, or another request changed the email at the same time.',
+  })
+  @ApiResponse({ status: 429, description: 'Too many changes or attempts.' })
+  @Throttle({ default: { limit: 10, ttl: 60 * 60 * 1000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @UseGuards(AuthGuard)
+  @Post('/correct-email')
+  async correctEmail(@Body() input: CorrectEmailInputDTO, @Request() req) {
+    return await this.emailCorrectionService.correctEmail(req, input)
   }
 }

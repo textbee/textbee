@@ -11,6 +11,7 @@ import {
 } from '../../mail/schemas/sent-email.schema'
 import { MailService } from '../../mail/mail.service'
 import { AuthService } from '../auth.service'
+import { MonitoredJob, pingJob } from '../../common/job-monitor'
 
 const HOUR_MS = 60 * 60 * 1000
 const BATCH = 500
@@ -38,7 +39,11 @@ export class VerificationReminderTask implements OnModuleDestroy {
   /** Same Redis the queues use, connected on first use. */
   protected redisClient(): Redis | null {
     if (!process.env.REDIS_URL) return null
-    this.redis ??= new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 1 })
+    // RESP2 works on any Redis version; ioredis 6 defaults to RESP3 (Redis 6+)
+    this.redis ??= new Redis(process.env.REDIS_URL, {
+      maxRetriesPerRequest: 1,
+      protocol: 2,
+    })
     return this.redis
   }
 
@@ -67,6 +72,7 @@ export class VerificationReminderTask implements OnModuleDestroy {
     try {
       const sent = await this.sendDue(new Date())
       if (sent) this.logger.log(`Sent ${sent} verification reminders`)
+      pingJob(MonitoredJob.verificationReminder)
     } catch (e) {
       this.logger.error(`Verification reminder run failed: ${e?.message ?? e}`)
     } finally {
@@ -104,11 +110,13 @@ export class VerificationReminderTask implements OnModuleDestroy {
         if (done.has(String(user._id))) continue
         const verificationUrl = await this.authService.mintEmailVerificationLink(
           user,
+          user.email,
           { lifetimeMs: 24 * HOUR_MS, source: 'reminder' },
         )
         const result = await this.mailService.sendTemplated({
           key: 'V2',
           userId: user._id,
+          to: user.email,
           vars: { verificationUrl, linkTtl: '24 hours' },
           redactVars: ['verificationUrl'],
         })

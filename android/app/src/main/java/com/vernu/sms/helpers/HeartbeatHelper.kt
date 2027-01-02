@@ -10,7 +10,6 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
-import com.google.firebase.messaging.FirebaseMessaging
 import com.vernu.sms.ApiManager
 import com.vernu.sms.AppConstants
 import com.vernu.sms.BuildConfig
@@ -20,8 +19,6 @@ import com.vernu.sms.dtos.SimInfoCollectionDTO
 import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 object HeartbeatHelper {
     private const val TAG = "HeartbeatHelper"
@@ -41,19 +38,9 @@ object HeartbeatHelper {
 
         return try {
             // FCM token (blocking wait up to 5 seconds)
-            try {
-                val latch = CountDownLatch(1)
-                var fcmTokenResult: String? = null
-                FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                    if (task.isSuccessful) fcmTokenResult = task.result
-                    latch.countDown()
-                }
-                if (latch.await(5, TimeUnit.SECONDS) && fcmTokenResult != null) {
-                    heartbeatInput.fcmToken = fcmTokenResult
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to get FCM token: ${e.message}")
-            }
+            val push = PushToken.readBlocking(context, 5)
+            if (push.token == null) Log.w(TAG, "No FCM token: ${push.error}")
+            push.applyTo(heartbeatInput)
 
             // Battery info
             val batteryStatus = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -136,13 +123,25 @@ object HeartbeatHelper {
             heartbeatInput.hasReadPhoneStatePermission = health.hasReadPhoneStatePermission
             heartbeatInput.hasPostNotificationsPermission = health.hasPostNotificationsPermission
             heartbeatInput.stickyNotificationEnabled = health.stickyNotificationEnabled
-            heartbeatInput.usingLegacyUi = health.usingLegacyUi
             val settingsKey = settingsKey(
                 health,
                 heartbeatInput.receiveSMSEnabled ?: false,
                 heartbeatInput.smsSendDelaySeconds ?: AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS,
-                heartbeatInput.isIgnoringBatteryOptimizations
+                heartbeatInput.isIgnoringBatteryOptimizations,
+                PushFacts.blocksPush(push.playServicesStatus)
             )
+
+            // Pull delivery
+            heartbeatInput.installId = InstallId.get(context)
+            heartbeatInput.pullCapable = true
+            heartbeatInput.lastPushReceivedAt = SharedPreferenceHelper.getSharedPreferenceLong(
+                context, AppConstants.SHARED_PREFS_LAST_PUSH_RECEIVED_AT_MS_KEY, 0L
+            ).takeIf { it > 0 }
+            heartbeatInput.dedupeSkipCount = DuplicateSkip.count(context)
+            heartbeatInput.closedNoticeIds = Notices.closedIds(context)
+
+            // Install source, raw as Android reports it
+            InstallSource.applyTo(heartbeatInput, context)
 
             // SIM info
             heartbeatInput.simInfo = SimInfoCollectionDTO().apply {
@@ -152,8 +151,17 @@ object HeartbeatHelper {
 
             // Send heartbeat (blocking)
             val response = ApiManager.getApiService().heartbeat(deviceId, apiKey, heartbeatInput).execute()
+            // The device was disconnected during the call; its reply is not saved
+            val storedDeviceId = SharedPreferenceHelper.getSharedPreferenceString(
+                context, AppConstants.SHARED_PREFS_DEVICE_ID_KEY, ""
+            )
+            if (!RegistrationChecks.isCurrentDevice(deviceId, storedDeviceId)) {
+                DeviceLog.log(context, "heartbeat_dropped", "other connection")
+                return false
+            }
+            ApiKeyStatus.record(context, response.code(), apiKey)
             if (response.isSuccessful && response.body() != null) {
-                val body = response.body()!!
+                val body = response.body() ?: return false
                 if (body.fcmTokenUpdated) Log.d(TAG, "FCM token was updated during heartbeat")
                 if (!body.name.isNullOrBlank()) {
                     SharedPreferenceHelper.setSharedPreferenceString(
@@ -168,11 +176,17 @@ object HeartbeatHelper {
                 SharedPreferenceHelper.setSharedPreferenceString(
                     context, AppConstants.SHARED_PREFS_LAST_REPORTED_SETTINGS_KEY, settingsKey
                 )
-                DeviceConfig.save(context, body.config)
+                DeviceConfig.read(context, body.config)
+                PushState.heartbeatAnswered(context, push)
                 Log.d(TAG, "Heartbeat sent successfully")
                 DeviceLog.log(context, "heartbeat_ok", "pending ${body.pendingCount}")
                 UpdateNotifier.maybeNotify(context)
-                if (body.pendingCount > 0) RecoveryPoll.run(context, "heartbeat")
+                NoticeNotifier.maybeNotify(context)
+                if (body.pendingCount > 0) {
+                    // Already on a background thread, like the recovery poll
+                    if (DeviceConfig.pullEnabled(context)) PullClient.claimBlocking(context, "heartbeat")
+                    else RecoveryPoll.run(context, "heartbeat")
+                }
                 true
             } else {
                 Log.e(TAG, "Failed to send heartbeat. Response code: ${response.code()}")
@@ -212,7 +226,9 @@ object HeartbeatHelper {
                 context, AppConstants.SHARED_PREFS_SMS_SEND_DELAY_SECONDS_KEY,
                 AppConstants.DEFAULT_SMS_SEND_DELAY_SECONDS
             ),
-            ignoringBatteryOptimizations
+            ignoringBatteryOptimizations,
+            // Push went away or came back, so the server learns it when the user opens the app
+            PushFacts.blocksPush(PushToken.playServicesStatus(context))
         )
     }
 
@@ -220,8 +236,9 @@ object HeartbeatHelper {
         health: DeviceHealthSnapshot,
         receiveSmsEnabled: Boolean,
         smsSendDelaySeconds: Int,
-        ignoringBatteryOptimizations: Boolean?
-    ): String = "$health|$receiveSmsEnabled|$smsSendDelaySeconds|$ignoringBatteryOptimizations"
+        ignoringBatteryOptimizations: Boolean?,
+        pushBlocked: Boolean
+    ): String = "$health|$receiveSmsEnabled|$smsSendDelaySeconds|$ignoringBatteryOptimizations|$pushBlocked"
 
     @JvmStatic
     fun isDeviceEligibleForHeartbeat(context: Context): Boolean {
@@ -230,13 +247,8 @@ object HeartbeatHelper {
         ) ?: ""
         if (deviceId.isEmpty()) return false
 
-        val deviceEnabled = SharedPreferenceHelper.getSharedPreferenceBoolean(
-            context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, false
-        )
-        if (!deviceEnabled) return false
-
         return SharedPreferenceHelper.getSharedPreferenceBoolean(
-            context, AppConstants.SHARED_PREFS_HEARTBEAT_ENABLED_KEY, true
+            context, AppConstants.SHARED_PREFS_GATEWAY_ENABLED_KEY, false
         )
     }
 }

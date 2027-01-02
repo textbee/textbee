@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common'
+import { appPublicUrl } from '../mail/email-links'
 import axios from 'axios'
 import { createHash } from 'crypto'
 
@@ -97,9 +98,7 @@ export class MetaCapiService {
           event_time: Math.floor(Date.now() / 1000),
           event_id: eventId,
           action_source: 'website',
-          event_source_url: `${
-            process.env.FRONTEND_URL ?? 'https://app.textbee.dev'
-          }${event.sourcePath ?? '/'}`,
+          event_source_url: `${appPublicUrl()}${event.sourcePath ?? '/'}`,
           user_data: this.userData(event.user),
           ...(event.customData && { custom_data: event.customData }),
         },

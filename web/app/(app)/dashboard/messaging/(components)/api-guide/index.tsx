@@ -25,6 +25,7 @@ import PackageManagerTabs from '@/components/shared/package-manager-tabs'
 import CodeBlock from './code-block'
 import {
   API_BASE_URL,
+  apiReferenceUrl,
   buildEndpoints,
   LANGUAGES,
   PYTHON_SDK_PACKAGE,
@@ -253,7 +254,7 @@ export default function ApiGuide() {
           </Button>
           <Button asChild variant='outline' size='sm'>
             <a
-              href='https://api.textbee.dev/'
+              href={apiReferenceUrl()}
               target='_blank'
               rel='noopener noreferrer'
             >

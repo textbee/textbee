@@ -1,5 +1,6 @@
 'use client'
 
+import { useId, useState } from 'react'
 import Link from 'next/link'
 import {
   Card,
@@ -22,10 +23,18 @@ import {
   formatPlanPrice,
   formatPriceCaption,
   isFreeTier,
+  monthlyEquivalent,
+  monthsFreeSuffix,
   priceTiers,
+  promotionChip,
+  promotionDurationNote,
+  promotionEndNote,
+  salePriceFor,
   yearlySavingPercent,
+  type BillingInterval,
   type PricedPlanTier,
 } from '@/lib/plans'
+import { promotionEligible } from '@/lib/billing'
 import { cn } from '@/lib/utils'
 
 type PlanPickerProps = {
@@ -35,19 +44,129 @@ type PlanPickerProps = {
   onSkip: () => void
 }
 
+/**
+ * The interval a card sells: the chosen one, unless the tier has no price
+ * for it but has one for the other. The headline then never names a price
+ * the CTA does not charge.
+ */
+function cardInterval(
+  tier: PricedPlanTier,
+  chosen: BillingInterval
+): BillingInterval {
+  if (!tier.hasYearly) return 'monthly'
+  if (chosen === 'yearly') {
+    return tier.yearlyPrice === undefined && tier.monthlyPrice !== undefined
+      ? 'monthly'
+      : 'yearly'
+  }
+  return tier.monthlyPrice === undefined && tier.yearlyPrice !== undefined
+    ? 'yearly'
+    : 'monthly'
+}
+
+const INTERVALS: Array<{ value: BillingInterval; label: string }> = [
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'yearly', label: 'Yearly' },
+]
+
+/** Monthly or yearly prices on every card at once. */
+function IntervalSwitch({
+  value,
+  saving,
+  onChange,
+}: {
+  value: BillingInterval
+  // The best yearly saving of the paid tiers, if any
+  saving?: { percent: number; upTo: boolean }
+  onChange: (value: BillingInterval) => void
+}) {
+  // One radio group per switch, even if two pickers ever show at once
+  const name = useId()
+  return (
+    <fieldset>
+      <legend className='sr-only'>Billing period</legend>
+      <div className='inline-flex rounded-full border bg-muted/50 p-0.5 text-sm'>
+        {INTERVALS.map((option) => {
+          const checked = value === option.value
+          return (
+            <label
+              key={option.value}
+              className={cn(
+                'flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 font-medium transition-colors',
+                'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                checked
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <input
+                type='radio'
+                name={name}
+                value={option.value}
+                checked={checked}
+                onChange={() => onChange(option.value)}
+                className='sr-only'
+              />
+              {option.label}
+              {option.value === 'yearly' && saving && (
+                <span className='text-xs font-medium text-primary'>
+                  Save {saving.upTo ? 'up to ' : ''}
+                  {saving.percent}%
+                </span>
+              )}
+            </label>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
 function PlanCard({
   tier,
+  chosenInterval,
   isCurrent,
   isSaving,
+  showPromotion,
   onSkip,
 }: {
   tier: PricedPlanTier
+  chosenInterval: BillingInterval
   isCurrent: boolean
   isSaving: boolean
+  showPromotion: boolean
   onSkip: () => void
 }) {
   const free = isFreeTier(tier)
-  const caption = formatPriceCaption(tier)
+  const interval = cardInterval(tier, chosenInterval)
+  const perMonth = monthlyEquivalent(tier)
+  const yearly = interval === 'yearly' && tier.yearlyPrice !== undefined
+  const headline = yearly ? tier.yearlyPrice : tier.monthlyPrice
+  const promotion = showPromotion && !isCurrent ? tier.promotion : undefined
+  const sale =
+    promotion && headline !== undefined
+      ? salePriceFor(tier, yearly ? 'yearly' : 'monthly')
+      : undefined
+  const onSale =
+    promotion && sale !== undefined ? { promotion, price: sale } : undefined
+  // Monthly shown while only yearly is on sale: point at the yearly sale
+  const yearlySale =
+    !yearly && !onSale && promotion && tier.monthlyPrice !== undefined
+      ? salePriceFor(tier, 'yearly')
+      : undefined
+  const yearlyOnSale =
+    promotion && yearlySale !== undefined
+      ? { promotion, price: yearlySale }
+      : undefined
+  const caption = yearlyOnSale
+    ? `or ${formatPlanPrice(yearlyOnSale.price / 12)}/month billed yearly at ${formatPlanPrice(yearlyOnSale.price)}`
+    : onSale
+    ? yearly
+      ? `${formatPlanPrice(onSale.price / 12)}/month, billed yearly. ${promotionDurationNote(onSale.promotion)}`
+      : `Billed monthly. ${promotionDurationNote(onSale.promotion)}`
+    : yearly && perMonth !== undefined
+      ? `${formatPlanPrice(perMonth)}/month, billed yearly`
+      : formatPriceCaption(tier)
   const highlight = tier.isPopular && !isCurrent
   const saving = yearlySavingPercent(tier)
 
@@ -76,14 +195,21 @@ function PlanCard({
         </div>
 
         <div className='pt-2'>
-          {tier.monthlyPrice !== undefined ? (
+          {headline !== undefined ? (
             <div className='flex items-baseline gap-1'>
               {/* The headline is what the CTA charges, not the yearly
                   per-month equivalent. */}
+              {onSale && (
+                <s className='text-base text-muted-foreground tabular-nums'>
+                  {formatPlanPrice(headline)}
+                </s>
+              )}
               <span className='text-3xl font-semibold tabular-nums'>
-                {formatPlanPrice(tier.monthlyPrice)}
+                {formatPlanPrice(onSale ? onSale.price : headline)}
               </span>
-              <span className='text-sm text-muted-foreground'>/month</span>
+              <span className='text-sm text-muted-foreground'>
+                {yearly ? '/year' : '/month'}
+              </span>
             </div>
           ) : (
             <a
@@ -101,10 +227,20 @@ function PlanCard({
               {caption}
             </CardDescription>
           )}
-          {saving !== undefined && (
+          {onSale ? (
             <Badge variant='secondary' className='mt-2 text-[11px]'>
-              Save {saving}% yearly
+              {promotionChip(onSale.promotion)}
             </Badge>
+          ) : yearlyOnSale ? (
+            <Badge variant='secondary' className='mt-2 text-[11px]'>
+              Yearly: {promotionChip(yearlyOnSale.promotion)}
+            </Badge>
+          ) : (
+            saving !== undefined && (
+              <Badge variant='secondary' className='mt-2 text-[11px]'>
+                Save {saving}% yearly{monthsFreeSuffix(tier)}
+              </Badge>
+            )
           )}
         </div>
       </CardHeader>
@@ -149,12 +285,19 @@ function PlanCard({
             <p className='text-center text-xs text-muted-foreground'>
               Cancel anytime, keep access until the end of your billing period.
               {' '}
-              {MONEY_BACK_DAYS[DEFAULT_CHECKOUT_INTERVAL]}-day money-back
+              {MONEY_BACK_DAYS[interval]}-day money-back
               guarantee.
             </p>
             <Button className='w-full' asChild>
-              <Link href={checkoutPath(tier.id)}>Upgrade to {tier.name}</Link>
+              <Link href={checkoutPath(tier.id, interval, 'app_get_started')}>
+                Upgrade to {tier.name}
+              </Link>
             </Button>
+            {onSale && (
+              <p className='text-center text-xs text-muted-foreground'>
+                {promotionEndNote(onSale.promotion)}
+              </p>
+            )}
           </>
         )}
       </CardFooter>
@@ -180,6 +323,9 @@ export default function PlanPicker({
 }: PlanPickerProps) {
   const { data: subscription } = useSubscription()
   const { data: plans, isPending: plansPending } = useBillingPlans()
+  const [chosenInterval, setChosenInterval] = useState<BillingInterval>(
+    DEFAULT_CHECKOUT_INTERVAL
+  )
 
   // Wait for prices so a card never flashes "See pricing" first. A failed
   // request falls through to the cards without prices.
@@ -195,17 +341,51 @@ export default function PlanPicker({
 
   const currentPlan = subscription?.plan?.name?.trim().toLowerCase()
   const tiers = priceTiers(plans)
+  const showPromotion = promotionEligible(subscription)
+  // The switch shows only when some paid tier has both prices to compare
+  // Only tiers the user can buy here count toward the label
+  const savings = tiers
+    .filter(
+      (tier) =>
+        !isFreeTier(tier) &&
+        currentPlan !== tier.id &&
+        tier.monthlyPrice !== undefined &&
+        tier.yearlyPrice !== undefined
+    )
+    .map((tier) => Math.max(0, yearlySavingPercent(tier) ?? 0))
+  const canSwitch = tiers.some(
+    (tier) =>
+      !isFreeTier(tier) &&
+      tier.monthlyPrice !== undefined &&
+      tier.yearlyPrice !== undefined
+  )
+  const bestSaving =
+    savings.some((percent) => percent > 0)
+      ? {
+          percent: Math.max(...savings),
+          upTo: new Set(savings).size > 1,
+        }
+      : undefined
 
   return (
     <div className='w-full space-y-3'>
+      {canSwitch && (
+        <IntervalSwitch
+          value={chosenInterval}
+          saving={bestSaving}
+          onChange={setChosenInterval}
+        />
+      )}
       {/* Stacked on a phone, two up on a tablet, all three from lg. */}
       <div className='grid w-full gap-3 sm:grid-cols-2 lg:grid-cols-3'>
         {tiers.map((tier) => (
           <PlanCard
             key={tier.id}
             tier={tier}
+            chosenInterval={chosenInterval}
             isCurrent={currentPlan === tier.id}
             isSaving={isSaving}
+            showPromotion={showPromotion}
             onSkip={onSkip}
           />
         ))}

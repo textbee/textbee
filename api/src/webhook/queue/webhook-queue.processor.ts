@@ -26,4 +26,14 @@ export class WebhookQueueProcessor {
       throw error
     }
   }
+
+  @Process({ name: 'end-zapier-hook', concurrency: 1 })
+  async handleZapierHookEnded(
+    job: Job<{ webhookId: string; deliveryUrl: string }>,
+  ) {
+    await this.webhookService.sendZapierHookEnded(
+      job.data.webhookId,
+      job.data.deliveryUrl,
+    )
+  }
 }

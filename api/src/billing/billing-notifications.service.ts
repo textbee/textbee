@@ -98,9 +98,10 @@ export class BillingNotificationsService {
         update.$addToSet = { hitDays: day }
         update.$set = { ...update.$set, lastHitAt: now }
       }
-      doc = await this.notificationModel.findOneAndUpdate({ user, type }, update, {
+      // Model<any> here: mongoose 9.13 overloads hit TS2589 on this call.
+      doc = await (this.notificationModel as Model<any>).findOneAndUpdate({ user, type }, update, {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
         setDefaultsOnInsert: true,
       })
     }

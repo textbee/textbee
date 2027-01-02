@@ -2,6 +2,10 @@ package com.vernu.sms.dtos
 
 class HeartbeatInputDTO {
     var fcmToken: String? = null
+    // Set only when the token request gave no token
+    var pushUnavailable: Boolean? = null
+    var playServicesStatus: Int? = null
+    var pushTokenError: String? = null
     var batteryPercentage: Int? = null
     var isCharging: Boolean? = null
     var networkType: String? = null
@@ -27,6 +31,13 @@ class HeartbeatInputDTO {
     var hasReadPhoneStatePermission: Boolean? = null
     var hasPostNotificationsPermission: Boolean? = null
     var stickyNotificationEnabled: Boolean? = null
-    var usingLegacyUi: Boolean? = null
     var simInfo: SimInfoCollectionDTO? = null
+    var installId: String? = null
+    var pullCapable: Boolean? = null
+    var lastPushReceivedAt: Long? = null
+    var dedupeSkipCount: Long? = null
+    var installerPackage: String? = null
+    var initiatingPackage: String? = null
+    var appLastUpdateTime: Long? = null
+    var closedNoticeIds: List<String>? = null
 }

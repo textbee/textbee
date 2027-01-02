@@ -5,6 +5,7 @@ import { BarChart3, Smartphone, Key, MessageSquare } from 'lucide-react'
 import GetStartedCard from './get-started'
 import UsageSummary from './billing/usage-summary'
 import { useApiKeys, useDevices, useGatewayStats } from '@/lib/api'
+import { SIGN_IN_KEY_SOURCE } from '@/lib/api/types'
 import { Skeleton } from '@/components/ui/skeleton'
 
 // Compact all-time totals. Deliberately no trend indicators: the stats
@@ -46,6 +47,10 @@ export function Totals() {
   // to be derived from the device list we already fetch.
   const enabledDevices = devices?.filter((d) => d.enabled).length
   const totalDevices = devices?.length ?? stats?.totalDeviceCount
+  // A device's sign-in key is not a key for the user's own code
+  const ownKeyCount = apiKeys?.filter(
+    (k) => k.source !== SIGN_IN_KEY_SOURCE
+  ).length
 
   return (
     <>
@@ -72,7 +77,7 @@ export function Totals() {
       <Stat
         label='API keys'
         caption='active'
-        value={apiKeys?.length ?? stats?.totalApiKeyCount}
+        value={ownKeyCount ?? stats?.totalApiKeyCount}
         icon={Key}
       />
     </>

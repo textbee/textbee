@@ -5,10 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -42,13 +44,12 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import com.vernu.sms.ui.components.AppOutlinedButton
+import com.vernu.sms.ui.components.AppFilterChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MessagesScreen(
-    viewModel: MessagesViewModel = viewModel(),
-    onNavigateToCompose: () -> Unit = {}
-) {
+fun MessagesScreen(viewModel: MessagesViewModel = viewModel()) {
     val state by viewModel.state.collectAsState()
     var selectedMessage by remember { mutableStateOf<SmsMessage?>(null) }
     val context = LocalContext.current
@@ -60,7 +61,9 @@ fun MessagesScreen(
         withContext(Dispatchers.IO) { DeviceLog.load(context) }
     }
 
+    // The main frame already applies the navigation bar
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -95,18 +98,6 @@ fun MessagesScreen(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onNavigateToCompose,
-                containerColor = MaterialTheme.colorScheme.primary
-            ) {
-                Icon(
-                    Icons.Default.Create,
-                    contentDescription = "Compose",
-                    tint = MaterialTheme.colorScheme.onPrimary
-                )
-            }
         }
     ) { padding ->
         Column(
@@ -121,7 +112,7 @@ fun MessagesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf("all" to "All", "sent" to "Sent", "received" to "Received", EVENTS_FILTER to "Events").forEach { (value, label) ->
-                    FilterChip(
+                    AppFilterChip(
                         selected = state.filter == value,
                         onClick = { viewModel.setFilter(value) },
                         label = { Text(label) }
@@ -161,7 +152,10 @@ fun MessagesScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Icon(
                                 Icons.Default.Forum,
                                 contentDescription = null,
@@ -173,6 +167,15 @@ fun MessagesScreen(
                                 text = "No messages yet",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (state.filter != "received") {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Send and read texts on your computer in the textbee web dashboard.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -200,15 +203,13 @@ fun MessagesScreen(
                                     if (state.isLoadingMore) {
                                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
                                     } else {
-                                        OutlinedButton(onClick = { viewModel.loadMore() }) {
+                                        AppOutlinedButton(onClick = { viewModel.loadMore() }) {
                                             Text("Load more")
                                         }
                                     }
                                 }
                             }
                         }
-
-                        item { Spacer(modifier = Modifier.height(80.dp)) }
                     }
                 }
             }
@@ -260,7 +261,6 @@ private fun EventsList(events: List<LogEntry>) {
             }
             Divider()
         }
-        item { Spacer(modifier = Modifier.height(80.dp)) }
     }
 }
 
@@ -306,7 +306,7 @@ private fun MessageItem(message: SmsMessage, onClick: () -> Unit) {
             .fillMaxWidth()
             .clickable(onClick = onClick),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
     ) {
         Row(
             modifier = Modifier
@@ -416,7 +416,10 @@ private fun MessageDetailDialog(message: SmsMessage, events: List<LogEntry>, onD
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
                     text = message.counterparty,
                     style = MaterialTheme.typography.bodyLarge,

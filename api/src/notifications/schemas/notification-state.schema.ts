@@ -47,6 +47,14 @@ export class NotificationState {
   @Prop({ type: Date })
   snoozedUntil?: Date
 
+  /** Closed for good by a done action, whatever the close mode of the record. */
+  @Prop({ type: Date })
+  doneAt?: Date
+
+  /** UTC day of the last counted view, as 2026-10-26. One view a day counts. */
+  @Prop({ type: String })
+  countedDay?: string
+
   /** Which copy this account was last shown, so reporting can attribute it. */
   @Prop({ type: String })
   lastVariantId?: string

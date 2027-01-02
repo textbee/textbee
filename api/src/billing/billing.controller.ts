@@ -10,17 +10,19 @@ import {
 } from '@nestjs/common'
 import { Response } from 'express'
 import { BillingService, PolarSubscriptionSync, toDate } from './billing.service'
-import { AuthGuard } from 'src/auth/guards/auth.guard'
+import { AuthGuard } from '../auth/guards/auth.guard'
 import {
   ApiTags,
   ApiBearerAuth,
   ApiExcludeEndpoint,
   ApiOperation,
+  ApiQuery,
   ApiResponse,
   ApiSecurity,
 } from '@nestjs/swagger'
 import {
   BillingNotificationDTO,
+  BillingUsageResponseDTO,
   ChangePlanInputDTO,
   ChangePlanResponseDTO,
   CheckoutInputDTO,
@@ -30,10 +32,16 @@ import {
   PlansResponseDTO,
 } from './billing.dto'
 import { BillingNotificationsService } from './billing-notifications.service'
+import { BillingUsageService } from './billing-usage.service'
 
 const UNAUTHORIZED_RESPONSE = {
   status: 401,
   description: 'Missing, invalid, or revoked API key.',
+} as const
+
+const FORBIDDEN_RESPONSE = {
+  status: 403,
+  description: 'The account cannot make purchases.',
 } as const
 
 @ApiTags('billing')
@@ -42,6 +50,7 @@ export class BillingController {
   constructor(
     private billingService: BillingService,
     private billingNotifications: BillingNotificationsService,
+    private billingUsage: BillingUsageService,
   ) {}
 
   @ApiOperation({
@@ -78,6 +87,25 @@ export class BillingController {
   }
 
   @ApiOperation({
+    summary: 'Get plan limits and usage',
+    description:
+      'The plan in force, its message, device and webhook limits, what is used and left today and in the billing period, and the renewal or end date. -1 means unlimited. Message counts include sent and received messages. Accounts without a paid plan get the free one.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Plan and usage.',
+    type: BillingUsageResponseDTO,
+  })
+  @ApiResponse(UNAUTHORIZED_RESPONSE)
+  @Get('usage')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiSecurity('x-api-key')
+  async getUsage(@Request() req: any): Promise<BillingUsageResponseDTO> {
+    return this.billingUsage.getUsage(req.user)
+  }
+
+  @ApiOperation({
     summary: 'List billing notifications',
     description:
       'Alerts raised for the account, newest first, such as a limit being reached or an email needing verification.',
@@ -110,6 +138,7 @@ export class BillingController {
     status: 400,
     description: 'Unknown plan, or the plan cannot be subscribed to.',
   })
+  @ApiResponse(FORBIDDEN_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Post('checkout')
   @UseGuards(AuthGuard)
@@ -129,7 +158,7 @@ export class BillingController {
   @ApiOperation({
     summary: 'Switch to another plan',
     description:
-      'Applies a plan change for an account that already has a paid subscription. Polar handles the proration.',
+      'Applies a plan change for an account that already has a paid subscription. Polar handles the proration. A live promotion that covers the new plan is applied when the subscription has no discount yet.',
   })
   @ApiResponse({
     status: 201,
@@ -140,6 +169,7 @@ export class BillingController {
     status: 400,
     description: 'Unknown plan, or there is no subscription to change.',
   })
+  @ApiResponse(FORBIDDEN_RESPONSE)
   @ApiResponse(UNAUTHORIZED_RESPONSE)
   @Post('change-plan')
   @UseGuards(AuthGuard)
@@ -160,6 +190,29 @@ export class BillingController {
   @Get('card')
   async cardUpdate(@Query('t') t: string, @Res() res: Response) {
     const url = await this.billingService.cardUpdateRedirect(t)
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
+    return res.redirect(302, url)
+  }
+
+  @ApiExcludeEndpoint()
+  @ApiOperation({
+    summary: 'Follow a switch-to-yearly email link',
+    description:
+      'Checks a signed link from a billing email and redirects to the yearly checkout for the current plan. A past due subscription goes through the customer portal first, which returns to the billing page. An invalid or expired link, a custom plan, a plan with no yearly option, or a yearly price that saves under 1% against the current monthly charge redirects to the billing page.',
+  })
+  @ApiQuery({
+    name: 't',
+    required: true,
+    description: 'Signed link token from the email.',
+  })
+  @ApiResponse({
+    status: 302,
+    description:
+      'Redirect to the yearly checkout, the customer portal, or the billing page.',
+  })
+  @Get('yearly')
+  async yearlySwitch(@Query('t') t: string, @Res() res: Response) {
+    const url = await this.billingService.yearlySwitchRedirect(t)
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
     return res.redirect(302, url)
   }
@@ -219,6 +272,7 @@ export class BillingController {
         polarSubscriptionId: event?.id,
         polarCustomerId: event?.customer_id,
         cancelAtPeriodEnd: event?.cancel_at_period_end,
+        discountId: event?.discount_id,
         ...extra,
       })
 

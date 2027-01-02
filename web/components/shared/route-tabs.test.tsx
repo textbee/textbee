@@ -42,4 +42,14 @@ describe('RouteTabs', () => {
       screen.getByRole('link', { name: 'Bulk Send' })
     ).not.toHaveAttribute('aria-current')
   })
+
+  it('shows a badge with its label for screen readers', () => {
+    render(
+      <RouteTabs
+        tabs={[...tabs, { href: '/dashboard/messaging/conversations', label: 'Conversations', badge: '99+', badgeLabel: 'unread' }]}
+      />
+    )
+    expect(screen.getByRole('link', { name: 'Conversations 99+ unread' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'History' })).toBeInTheDocument()
+  })
 })

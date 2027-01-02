@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose'
 import { Document, SchemaTypes, Types } from 'mongoose'
 import { User } from '../../users/schemas/user.schema'
+import { Device } from '../../gateway/schemas/device.schema'
 import { WebhookEvent } from '../webhook-event.enum'
 
 export type WebhookSubscriptionDocument = WebhookSubscription & Document
@@ -20,6 +21,14 @@ export class WebhookSubscription {
 
   @Prop({ type: [String], default: [WebhookEvent.MESSAGE_RECEIVED] })
   events: string[]
+
+  // Only messages handled by these devices are delivered. Empty or missing
+  // means every device on the account.
+  @Prop({
+    type: [{ type: SchemaTypes.ObjectId, ref: Device.name }],
+    default: [],
+  })
+  deviceIds: Types.ObjectId[]
 
   @Prop({ type: String, required: true })
   deliveryUrl: string
@@ -58,6 +67,22 @@ export class WebhookSubscription {
 
   @Prop({ type: Date })
   deletedAt?: Date
+
+  // The API key that created it, when one did. Absent on webhooks made in a
+  // dashboard session and on webhooks made before this field existed.
+  @Prop({ type: SchemaTypes.ObjectId })
+  createdByApiKey?: Types.ObjectId
+
+  // The clientKey of the connected app that created it. It stays the same
+  // when the app connects again and when its old key is deleted. Absent on
+  // webhooks that no app created or that were made before this field existed.
+  @Prop({ type: String })
+  createdByClientKey?: string
+
+  // The address the app that created the webhook gave it. Stored once someone
+  // else changes the address. Absent means it never changed.
+  @Prop({ type: String })
+  appDeliveryUrl?: string
 }
 
 export const WebhookSubscriptionSchema =

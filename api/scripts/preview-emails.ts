@@ -1,7 +1,7 @@
 /**
  * Renders every mail template to HTML you can open in a browser.
  *
- * Mirrors what MailerModule actually does at send time, including the
+ * Mirrors what MailSender does at send time, including the
  * inline-css pass, so what you see here is what lands in the inbox. Without
  * this the only way to review an email was to send one.
  *
@@ -34,8 +34,10 @@ const SAMPLES: Record<string, Record<string, any>> = {
   'webhook-subscription-disabled': {
     name: 'Alex',
     title: 'A webhook was turned off',
+    preheader:
+      'Repeated delivery failures, so we turned it off. Re-enable it when the endpoint is fixed.',
     subscriptionName: 'Order updates',
-    deliveryUrl: 'https://example.com/hooks/textbee',
+    deliveryHost: 'example.com',
     failureCount: 42,
     ctaLabel: 'Review webhooks',
     ctaUrl: 'https://app.textbee.dev/dashboard/webhooks',
@@ -47,7 +49,7 @@ const SAMPLES: Record<string, Record<string, any>> = {
     rows: [
       {
         id: '66f1a2b3c4d5e6f708192a3b',
-        deliveryUrl: 'https://example.com/hooks/one',
+        deliveryHost: 'example.com',
         failed: 120,
         success: 3,
         total: 123,
@@ -55,7 +57,7 @@ const SAMPLES: Record<string, Record<string, any>> = {
       },
       {
         id: '66f1a2b3c4d5e6f708192a3c',
-        deliveryUrl: 'https://example.org/webhook',
+        deliveryHost: 'example.org',
         failed: 88,
         success: 0,
         total: 88,
@@ -121,7 +123,7 @@ async function main() {
   for (const name of names) {
     const context = { currentYear: YEAR, ...(SAMPLES[name] ?? {}) }
     const html = renderTemplate(name, context)
-    // The adapter inlines CSS before sending, so the preview must too.
+    // MailSender inlines CSS before sending, so the preview must too.
     const inlined = await inlineCss(html, { url: ' ' })
     fs.writeFileSync(path.join(OUT_DIR, `${name}.html`), inlined)
     rendered.push(name)

@@ -26,8 +26,13 @@ import {
   useUpdatePromptSnooze,
 } from './update-app-helpers'
 
-export default function UpdateAppModal() {
+export default function UpdateAppModal({
+  onOpenChange,
+}: {
+  onOpenChange?: (open: boolean) => void
+}) {
   const [isOpen, setIsOpen] = useState(false)
+  useEffect(() => onOpenChange?.(isOpen), [isOpen, onOpenChange])
   const ignoreNextOpenChangeRef = useRef(false)
   const { isSnoozed } = useUpdatePromptSnooze()
 
