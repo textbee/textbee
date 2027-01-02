@@ -25,6 +25,7 @@ function matches(row: Row, query: Row): boolean {
     ) {
       if ('$ne' in condition) return !same(value, condition.$ne)
       if ('$lte' in condition) return !isMissing(value) && value <= condition.$lte
+      if ('$lt' in condition) return !isMissing(value) && value < condition.$lt
       if ('$in' in condition) {
         return condition.$in.some((x: unknown) =>
           x === null ? isMissing(value) : same(value, x),
@@ -52,6 +53,8 @@ function apply(row: Row, update: Row) {
 class FakeSubscriptionModel {
   rows: Row[] = []
 
+  constructor(private plans: Row[] = []) {}
+
   seed(...rows: Row[]) {
     for (const row of rows) this.rows.push({ _id: new Types.ObjectId(), ...row })
     return this
@@ -70,6 +73,14 @@ class FakeSubscriptionModel {
         code: 11000,
         keyPattern: { polarSubscriptionId: 1, plan: 1 },
       })
+    }
+  }
+
+  findOne(query: Row) {
+    const row = this.rows.find((r) => matches(r, query))
+    return {
+      populate: async () =>
+        row ? { ...row, plan: this.plans.find((plan) => same(plan._id, row.plan)) } : null,
     }
   }
 
@@ -188,6 +199,7 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
     { _id: new Types.ObjectId(), name: 'pro', polarMonthlyProductId: 'prod_pro_m', polarYearlyProductId: 'prod_pro_y' },
     { _id: new Types.ObjectId(), name: 'scale', polarMonthlyProductId: 'prod_scale_m', polarYearlyProductId: 'prod_scale_y' },
     { _id: new Types.ObjectId(), name: 'custom0' },
+    { _id: new Types.ObjectId(), name: 'free' },
   ]
   const plan = (name: string) => plans.find((p) => p.name === name)!
   const planModel = {
@@ -225,7 +237,7 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
     jest.spyOn(console, 'log').mockImplementation(() => undefined)
     jest.spyOn(console, 'warn').mockImplementation(() => undefined)
     jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    subs = new FakeSubscriptionModel()
+    subs = new FakeSubscriptionModel(plans)
     service = new BillingService(
       planModel as any,
       subs as any,
@@ -650,5 +662,185 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
     await service.switchPlan(event())
 
     expect(JSON.stringify(subs.rows)).toBe(first)
+  })
+
+  describe('a checkout request with no paid plan stored', () => {
+    const live = {
+      id: 'sub_A',
+      status: 'active',
+      product_id: 'prod_pro_m',
+      customer_id: 'cus_1',
+      amount: 1499,
+      currency: 'usd',
+      recurring_interval: 'month',
+      cancel_at_period_end: false,
+      metadata: { userId },
+      customer: { external_id: userId },
+      started_at: '2031-08-13T04:12:41Z',
+      current_period_start: '2031-09-13T04:12:41Z',
+      current_period_end: '2031-10-13T04:12:41Z',
+      modified_at: '2031-09-13T06:37:00Z',
+    }
+    const down = new Error('timeout')
+
+    const request = async (lookups: any[], planName = 'scale') => {
+      const list = jest.fn()
+      for (const found of lookups) {
+        if (found instanceof Error) list.mockRejectedValueOnce(found)
+        else list.mockResolvedValueOnce({ items: [found ?? []].flat() })
+      }
+      const create = jest.fn().mockResolvedValue({
+        id: 'co_1',
+        url: 'https://pay.test/co_1',
+        expires_at: '2031-10-01T00:00:00Z',
+      })
+      Object.assign(service as any, {
+        polarApi: { subscriptions: { list }, checkouts: { create } },
+        checkoutSessionModel: {
+          findOne: jest.fn().mockResolvedValue(null),
+          updateOne: jest.fn().mockResolvedValue({}),
+        },
+        analyticsService: { checkoutStarted: jest.fn(), purchase: jest.fn() },
+      })
+      const result: any = await service
+        .getCheckoutUrl({
+          user: { _id: new Types.ObjectId(userId), email: 'a@example.com' },
+          payload: { planName, billingInterval: 'monthly' },
+          req: { ip: '127.0.0.1', headers: {} },
+        })
+        .catch((error) => ({ code: error.response?.code, status: error.status }))
+      return { result, create }
+    }
+
+    it('opens a checkout when Polar has no subscription', async () => {
+      const { result, create } = await request([null, null])
+
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(result.redirectUrl).toBe('https://pay.test/co_1')
+      expect(subs.rows).toHaveLength(0)
+    })
+
+    it.each([
+      ['the external id', [live, null]],
+      ['the metadata', [null, live]],
+      ['one lookup while the other fails', [down, live]],
+    ])('stores a live subscription found by %s and offers a plan change', async (_label, lookups) => {
+      const { result, create } = await request(lookups)
+
+      expect(create).not.toHaveBeenCalled()
+      expect(result.planChange).toMatchObject({ currentPlan: 'pro', newPlan: 'scale' })
+      expect(activeRows()).toHaveLength(1)
+      expect(activeRows()[0]).toMatchObject({
+        polarSubscriptionId: 'sub_A',
+        plan: plan('pro')._id,
+        currentPeriodEnd: t('2031-10-13T04:12:41Z'),
+      })
+    })
+
+    it('replaces a stored free plan with the live subscription', async () => {
+      subs.seed({ user: new Types.ObjectId(userId), plan: plan('free')._id, isActive: true })
+      const { result } = await request([live, null])
+
+      expect(result.planChange).toMatchObject({ currentPlan: 'pro', newPlan: 'scale' })
+      expect(activeRows()).toHaveLength(1)
+      expect(activeRows()[0].plan).toBe(plan('pro')._id)
+    })
+
+    const pastDue = { ...live, id: 'sub_B', status: 'past_due', started_at: '2031-09-01T00:00:00Z' }
+    const newer = { ...live, id: 'sub_C', started_at: '2031-09-02T00:00:00Z' }
+
+    it.each([
+      ['an active one over a newer past due one', [[pastDue, live], null], 'sub_A'],
+      ['an active one over a past due one of the first lookup', [pastDue, live], 'sub_A'],
+      ['the newest active one of both lookups', [live, newer], 'sub_C'],
+    ])('picks %s', async (_label, lookups, id) => {
+      await request(lookups)
+
+      expect(activeRows().map((row) => row.polarSubscriptionId)).toEqual([id])
+    })
+
+    it('opens a checkout when the live subscription is of another account', async () => {
+      const other = '507f1f77bcf86cd799439022'
+      await service.switchPlan(event({ userId: other }))
+      const { result, create } = await request([{ ...live, metadata: { userId: other } }, null])
+
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(result.redirectUrl).toBe('https://pay.test/co_1')
+      expect(activeRows()).toHaveLength(0)
+      expect(subs.active(other)).toHaveLength(1)
+    })
+
+    it('changes a newer subscription that was stored during the lookup', async () => {
+      const get = jest.fn().mockResolvedValue({ ...live, id: 'sub_C', product_id: 'prod_scale_m' })
+      const list = jest.fn(async () => {
+        await service.switchPlan(
+          event({
+            polarSubscriptionId: 'sub_C',
+            newPlanPolarProductId: 'prod_scale_m',
+            subscriptionStartDate: t('2031-09-02T00:00:00Z'),
+          }),
+        )
+        return { items: [live] }
+      })
+      Object.assign(service as any, { polarApi: { subscriptions: { list, get } } })
+
+      const result: any = await service.getCheckoutUrl({
+        user: { _id: new Types.ObjectId(userId) },
+        payload: { planName: 'pro', billingInterval: 'monthly' },
+        req: { headers: {} },
+      })
+
+      expect(get).toHaveBeenCalledWith('sub_C')
+      expect(result.planChange).toMatchObject({ currentPlan: 'scale', newPlan: 'pro' })
+    })
+
+    it('reports the plan the account already pays for', async () => {
+      const { result, create } = await request([live, null], 'pro')
+
+      expect(create).not.toHaveBeenCalled()
+      expect(result.code).toBe('ALREADY_ON_PLAN')
+      expect(activeRows()).toHaveLength(1)
+    })
+
+    it('reports a payment issue and stores when it started', async () => {
+      const { result, create } = await request([
+        { ...live, status: 'past_due', past_due_at: '2031-09-13T05:00:00Z' },
+        null,
+      ])
+
+      expect(create).not.toHaveBeenCalled()
+      expect(result.code).toBe('PAYMENT_ISSUE')
+      expect(activeRows()[0]).toMatchObject({
+        status: 'past_due',
+        pastDueAt: t('2031-09-13T05:00:00Z'),
+      })
+    })
+
+    it.each([
+      [[down, null]],
+      [[null, down]],
+      [[down, down]],
+    ])('opens no checkout when a lookup fails and none is found', async (lookups) => {
+      const { result, create } = await request(lookups)
+
+      expect(create).not.toHaveBeenCalled()
+      expect(result).toEqual({ code: 'SUBSCRIPTION_CHECK_FAILED', status: 503 })
+    })
+
+    it('opens no checkout when the subscription is on an unknown product', async () => {
+      const { result, create } = await request([{ ...live, product_id: 'prod_other' }, null])
+
+      expect(create).not.toHaveBeenCalled()
+      expect(result.code).toBe('CONTACT_BILLING')
+    })
+
+    it('never revives a subscription stored as ended', async () => {
+      await service.switchPlan(revoked())
+      const { result, create } = await request([live, null])
+
+      expect(create).not.toHaveBeenCalled()
+      expect(result.code).toBe('CONTACT_BILLING')
+      expect(activeRows()).toHaveLength(0)
+    })
   })
 })

@@ -119,6 +119,14 @@ export type PolarSubscriptionSync = {
 
 export const PAYMENT_ISSUE_STATUSES = ['past_due', 'incomplete', 'unpaid']
 
+// A subscription Polar still bills. Its `active` filter leaves out past_due.
+const LIVE_STATUSES: models.SubscriptionStatus[] = [
+  'active',
+  'trialing',
+  'past_due',
+  'unpaid',
+]
+
 // Admin tools store these on a subscription, outside the schema. They are not
 // for the customer.
 const ADMIN_ONLY_FIELDS = ['assignedBy', 'assignedAt', 'assignedNote', 'mergedInto']
@@ -144,8 +152,39 @@ const defined = <T extends Record<string, any>>(fields: T): Partial<T> =>
 export const toDate = (value?: string | null): Date | null | undefined =>
   value == null ? (value as null | undefined) : new Date(value)
 
+const subscriptionSync = (
+  userId: string,
+  subscription: models.Subscription,
+): PolarSubscriptionSync => ({
+  userId,
+  newPlanPolarProductId: subscription.product_id,
+  currentPeriodStart: toDate(subscription.current_period_start),
+  currentPeriodEnd: toDate(subscription.current_period_end),
+  subscriptionStartDate: toDate(
+    subscription.started_at ?? subscription.created_at,
+  ),
+  endsAt: toDate(subscription.ends_at),
+  endedAt: toDate(subscription.ended_at),
+  modifiedAt: toDate(subscription.modified_at),
+  status: subscription.status,
+  amount: subscription.amount,
+  currency: subscription.currency,
+  recurringInterval: subscription.recurring_interval,
+  polarSubscriptionId: subscription.id,
+  polarCustomerId: subscription.customer_id,
+  cancelAtPeriodEnd: subscription.cancel_at_period_end,
+  discountId: subscription.discount_id,
+})
+
 const LIMIT_HIT_LOG_INTERVAL_MS = 60 * 60 * 1000
 const LIMIT_HIT_LOG_MAX_KEYS = 10_000
+
+const subscriptionCheckFailed = () =>
+  new ServiceUnavailableException({
+    message:
+      'We could not check your current subscription. Please try again in a few minutes.',
+    code: 'SUBSCRIPTION_CHECK_FAILED',
+  })
 
 const accountBlocked = () =>
   new HttpException(
@@ -613,6 +652,72 @@ export class BillingService {
     }
   }
 
+  /**
+   * The subscription Polar still bills for an account, or null. One without a
+   * payment issue comes first, then the newest. Older customers have no
+   * external id, but their checkouts carry the user id in the metadata. Throws
+   * when nothing is found and a lookup failed.
+   */
+  private async findLivePolarSubscription(
+    id: unknown,
+  ): Promise<models.Subscription | null> {
+    const userId = String(id)
+    const lookups = await Promise.allSettled(
+      [{ external_customer_id: userId }, { metadata: { userId } }].map(
+        async (filter) => {
+          const page = await this.polarApi.subscriptions.list({
+            ...filter,
+            status: LIVE_STATUSES,
+            limit: 100,
+          })
+          return page?.items ?? []
+        },
+      ),
+    )
+    const found: models.Subscription[] = []
+    let failed = false
+    for (const lookup of lookups) {
+      if (lookup.status === 'fulfilled') {
+        found.push(...lookup.value)
+      } else {
+        failed = true
+        console.error('failed to list polar subscriptions', lookup.reason)
+      }
+    }
+    // Two accounts can share one Polar customer
+    const own = found.filter((subscription) => polarUserId(subscription) === userId)
+    if (!own.length && failed) throw subscriptionCheckFailed()
+
+    const unpaid = (subscription: models.Subscription) =>
+      Number(PAYMENT_ISSUE_STATUSES.includes(subscription.status))
+    const started = (subscription: models.Subscription) =>
+      toDate(subscription.started_at)?.getTime() ?? 0
+    own.sort((a, b) => unpaid(a) - unpaid(b) || started(b) - started(a))
+    return own[0] ?? null
+  }
+
+  /** Stores a live subscription that has no row yet. */
+  private async restorePolarSubscription(
+    id: unknown,
+    subscription: models.Subscription,
+  ) {
+    console.warn(`Restoring Polar subscription ${subscription.id} at checkout`)
+    try {
+      await this.switchPlan(subscriptionSync(String(id), subscription))
+      await this.syncPastDue({
+        polarSubscriptionId: subscription.id,
+        status: subscription.status,
+        pastDueAt: subscription.past_due_at,
+        eventAt: toDate(subscription.modified_at) ?? new Date(),
+      })
+    } catch (error) {
+      console.error(
+        `failed to restore Polar subscription ${subscription.id}`,
+        error?.message,
+      )
+    }
+  }
+
   // Decides whether a checkout request is actually a plan change on an
   // existing paid Polar subscription. Throws for requests that are valid in
   // neither path (same plan+interval, custom plans, payment issues).
@@ -662,9 +767,36 @@ export class BillingService {
       throw new BadRequestException('Plan cannot be purchased')
     }
 
-    const currentSubscription = await this.subscriptionModel
-      .findOne({ user: user._id, isActive: true })
-      .populate('plan')
+    const readCurrent = () =>
+      this.subscriptionModel
+        .findOne({ user: user._id, isActive: true })
+        .populate('plan')
+    const isPaid = (subscription: any) =>
+      !!subscription?.plan && subscription.plan.name !== 'free'
+
+    let currentSubscription = await readCurrent()
+    let polarSubscription: models.Subscription | null = null
+
+    // The stored plan can lag behind Polar, so ask before opening a checkout
+    if (!isPaid(currentSubscription)) {
+      polarSubscription = await this.findLivePolarSubscription(user._id)
+      if (!polarSubscription) {
+        return { selectedPlan, isPlanChange: false, currentSubscription }
+      }
+      await this.restorePolarSubscription(user._id, polarSubscription)
+      currentSubscription = await readCurrent()
+      if (!isPaid(currentSubscription)) {
+        throw new BadRequestException({
+          message:
+            'You already have a subscription, please contact billing@textbee.dev to change your plan',
+          code: 'CONTACT_BILLING',
+        })
+      }
+      // A newer subscription stored in the meantime wins; it is read by its id
+      if (currentSubscription.polarSubscriptionId !== polarSubscription.id) {
+        polarSubscription = null
+      }
+    }
 
     const currentPlan = currentSubscription?.plan as Plan | undefined
     const currentInterval = this.normalizeBillingInterval(
@@ -690,14 +822,8 @@ export class BillingService {
         code: 'ALREADY_ON_PLAN',
       })
 
-    if (!currentPlan || currentPlan.name === 'free') {
-      if (isSamePlan) throw alreadyOnPlan()
-      return { selectedPlan, isPlanChange: false, currentSubscription }
-    }
-
-    let polarSubscription: models.Subscription | null = null
     let lookupFailed = false
-    if (currentSubscription.polarSubscriptionId) {
+    if (!polarSubscription && currentSubscription.polarSubscriptionId) {
       try {
         polarSubscription = await this.polarApi.subscriptions.get(
           currentSubscription.polarSubscriptionId,
@@ -709,43 +835,31 @@ export class BillingService {
       }
     }
 
-    // Older subscriptions predate storing polarSubscriptionId, and older
-    // customers have no external id; their checkouts still carry the user id
-    // in the metadata
+    // Older subscriptions predate storing polarSubscriptionId
     if (!polarSubscription || polarSubscription.status === 'canceled') {
       polarSubscription = null
-      const userId = user._id.toString()
-      for (const filter of [
-        { external_customer_id: userId },
-        { metadata: { userId } },
-      ]) {
-        try {
-          const page = await this.polarApi.subscriptions.list({
-            ...filter,
-            active: true,
-            limit: 1,
-          })
-          polarSubscription = page?.items?.[0] ?? null
-        } catch (error) {
-          console.error('failed to list polar subscriptions', error)
-          lookupFailed = true
-          continue
-        }
+      try {
+        polarSubscription = await this.findLivePolarSubscription(user._id)
+      } catch {
+        lookupFailed = true
+      }
 
-        if (polarSubscription) {
-          this.subscriptionModel
-            .updateOne(
-              { _id: currentSubscription._id },
-              {
-                polarSubscriptionId: polarSubscription.id,
-                polarCustomerId: polarSubscription.customer_id,
-              },
-            )
-            .catch((error) => {
-              console.error(error)
-            })
-          break
-        }
+      // The end of an unpaid subscription must not end a plan set by hand
+      if (
+        polarSubscription &&
+        !PAYMENT_ISSUE_STATUSES.includes(polarSubscription.status)
+      ) {
+        this.subscriptionModel
+          .updateOne(
+            { _id: currentSubscription._id },
+            {
+              polarSubscriptionId: polarSubscription.id,
+              polarCustomerId: polarSubscription.customer_id,
+            },
+          )
+          .catch((error) => {
+            console.error(error)
+          })
       }
     }
 
@@ -764,13 +878,7 @@ export class BillingService {
     if (isSamePlan) throw alreadyOnPlan()
 
     // A checkout is safe only when Polar answered that there is no subscription
-    if (!polarSubscription && lookupFailed) {
-      throw new ServiceUnavailableException({
-        message:
-          'We could not check your current subscription. Please try again in a few minutes.',
-        code: 'SUBSCRIPTION_CHECK_FAILED',
-      })
-    }
+    if (!polarSubscription && lookupFailed) throw subscriptionCheckFailed()
 
     if (!polarSubscription) {
       // Paid subscription with no Polar record (e.g. manually granted):
@@ -911,22 +1019,8 @@ export class BillingService {
       // Update local state right away so the dashboard reflects the change;
       // the subscription.updated webhook that follows is an idempotent no-op
       await this.switchPlan({
-        userId: user._id.toString(),
+        ...subscriptionSync(user._id.toString(), updated),
         newPlanPolarProductId: updated.product_id ?? targetProductId,
-        currentPeriodStart: toDate(updated.current_period_start),
-        currentPeriodEnd: toDate(updated.current_period_end),
-        subscriptionStartDate: toDate(updated.started_at ?? updated.created_at),
-        endsAt: toDate(updated.ends_at),
-        endedAt: toDate(updated.ended_at),
-        modifiedAt: toDate(updated.modified_at),
-        status: updated.status,
-        amount: updated.amount,
-        currency: updated.currency,
-        recurringInterval: updated.recurring_interval,
-        polarSubscriptionId: updated.id,
-        polarCustomerId: updated.customer_id,
-        cancelAtPeriodEnd: updated.cancel_at_period_end,
-        discountId: updated.discount_id,
       })
 
       // An open cached checkout for the old plan must not be reusable anymore
