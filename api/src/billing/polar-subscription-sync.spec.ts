@@ -770,6 +770,30 @@ describe('BillingService.switchPlan - Polar event sequences', () => {
       expect(subs.active(other)).toHaveLength(1)
     })
 
+    it('changes a newer subscription that was stored during the lookup', async () => {
+      const get = jest.fn().mockResolvedValue({ ...live, id: 'sub_C', product_id: 'prod_scale_m' })
+      const list = jest.fn(async () => {
+        await service.switchPlan(
+          event({
+            polarSubscriptionId: 'sub_C',
+            newPlanPolarProductId: 'prod_scale_m',
+            subscriptionStartDate: t('2031-09-02T00:00:00Z'),
+          }),
+        )
+        return { items: [live] }
+      })
+      Object.assign(service as any, { polarApi: { subscriptions: { list, get } } })
+
+      const result: any = await service.getCheckoutUrl({
+        user: { _id: new Types.ObjectId(userId) },
+        payload: { planName: 'pro', billingInterval: 'monthly' },
+        req: { headers: {} },
+      })
+
+      expect(get).toHaveBeenCalledWith('sub_C')
+      expect(result.planChange).toMatchObject({ currentPlan: 'scale', newPlan: 'pro' })
+    })
+
     it('reports the plan the account already pays for', async () => {
       const { result, create } = await request([live, null], 'pro')
 

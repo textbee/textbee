@@ -2549,7 +2549,7 @@ describe('BillingService - Polar SDK calls', () => {
       expect(list).toHaveBeenCalledWith({
         external_customer_id: userId.toString(),
         status: ['active', 'trialing', 'past_due', 'unpaid'],
-        limit: 10,
+        limit: 100,
       })
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
         { _id: 'local_sub' },
@@ -2584,7 +2584,7 @@ describe('BillingService - Polar SDK calls', () => {
       expect(list).toHaveBeenLastCalledWith({
         metadata: { userId: userId.toString() },
         status: ['active', 'trialing', 'past_due', 'unpaid'],
-        limit: 10,
+        limit: 100,
       })
       expect(update.mock.calls[0][0]).toBe('sub_1')
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(

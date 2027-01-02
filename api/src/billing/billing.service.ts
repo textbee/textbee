@@ -668,7 +668,7 @@ export class BillingService {
           const page = await this.polarApi.subscriptions.list({
             ...filter,
             status: LIVE_STATUSES,
-            limit: 10,
+            limit: 100,
           })
           return page?.items ?? []
         },
@@ -791,6 +791,10 @@ export class BillingService {
             'You already have a subscription, please contact billing@textbee.dev to change your plan',
           code: 'CONTACT_BILLING',
         })
+      }
+      // A newer subscription stored in the meantime wins; it is read by its id
+      if (currentSubscription.polarSubscriptionId !== polarSubscription.id) {
+        polarSubscription = null
       }
     }
 
