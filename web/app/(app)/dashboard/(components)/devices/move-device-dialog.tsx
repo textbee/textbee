@@ -17,16 +17,16 @@ import { moveSignInPath, newAppLinks } from './move-app-helpers'
 
 type MoveDeviceDialogProps = {
   device?: Device | null
+  /** The old app has no working push, so only the APK, with its always-on service, sends on time. */
+  apkOnly: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-export function MoveDeviceDialog({ device, open, onOpenChange }: MoveDeviceDialogProps) {
+export function MoveDeviceDialog({ device, apkOnly, open, onOpenChange }: MoveDeviceDialogProps) {
   const links = newAppLinks()
   if (!device || !links) return null
   const name = formatDeviceName(device)
-  // Without push only the APK, with its always-on service, sends on time
-  const apkOnly = device.moveNeedsApk === true
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-[460px]'>
@@ -80,7 +80,8 @@ export function MoveDeviceDialog({ device, open, onOpenChange }: MoveDeviceDialo
           <li>
             <p className='font-medium'>2. Open it and sign in</p>
             <p className='mt-1 text-muted-foreground'>
-              The new app is named textbee. Tap Sign in with textbee. The app shows a code.
+              The new app is named textbee. Tap Get Started, then Sign in with textbee. The app
+              shows a code.
             </p>
           </li>
           <li>
@@ -107,7 +108,8 @@ export function MoveDeviceDialog({ device, open, onOpenChange }: MoveDeviceDialo
             <p className='font-medium'>5. Remove the old app</p>
             <p className='mt-1 text-muted-foreground'>
               If you receive SMS, first turn off Receive SMS in the old app. Then send an SMS
-              to the phone and check that it shows in the dashboard. After that, go to
+              to the phone and check that it shows in the dashboard. Wait until the old app has
+              sent its last messages. After that, go to
               Settings &gt; Apps on the phone and remove the old app. It is the one named
               textbee.dev. Keep the new one, named textbee.
             </p>

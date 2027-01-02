@@ -277,7 +277,7 @@ function MoveNotices({
     lines.push({
       key: 'old-app-running',
       tone: 'info',
-      text: 'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove the old app. It is the one named textbee.dev.',
+      text: 'The old app is still running. It gets no new messages to send. Wait until it has sent its last ones. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove the old app. It is the one named textbee.dev.',
     })
   }
   // The new app was connected as a new device; the old device ID can still be kept
@@ -370,7 +370,10 @@ export default function DeviceList() {
   const [devicePendingDelete, setDevicePendingDelete] =
     useState<DeviceRow | null>(null)
   const [simNumbersDeviceId, setSimNumbersDeviceId] = useState<string | null>(null)
-  const [moveDeviceId, setMoveDeviceId] = useState<string | null>(null)
+  // apkOnly is kept from the moment it opens: the device stops saying it once the new app connects
+  const [move, setMove] = useState<{ id: string; apkOnly: boolean } | null>(null)
+  const openMove = (device: Device) =>
+    setMove({ id: device._id, apkOnly: device.moveNeedsApk === true })
   const [alertTimeDeviceId, setAlertTimeDeviceId] = useState<string | null>(null)
   const { toast } = useToast()
   // Polled so online status and last seen stay current while the page is open.
@@ -385,7 +388,7 @@ export default function DeviceList() {
   const reconnect = (device: Device) =>
     addDeviceRef.current?.open({ id: device._id, name: formatDeviceName(device) })
   const simNumbersDevice = devices?.find((d) => d._id === simNumbersDeviceId)
-  const moveDevice = devices?.find((d) => d._id === moveDeviceId)
+  const moveDevice = devices?.find((d) => d._id === move?.id)
   const alertTimeDevice = devices?.find((d) => d._id === alertTimeDeviceId)
 
   // -1 (or missing) means unlimited; only enabled devices count toward the limit
@@ -653,7 +656,7 @@ export default function DeviceList() {
                               </DropdownMenuItem>
                             )}
                             {canMove(device, signInOn) && (
-                              <DropdownMenuItem onClick={() => setMoveDeviceId(device._id)}>
+                              <DropdownMenuItem onClick={() => openMove(device)}>
                                 Move to the new app
                               </DropdownMenuItem>
                             )}
@@ -709,7 +712,7 @@ export default function DeviceList() {
                       device={device}
                       devices={devices}
                       signInOn={signInOn}
-                      onMove={() => setMoveDeviceId(device._id)}
+                      onMove={() => openMove(device)}
                     />
                     <RevokedKeyNotice
                       device={device}
@@ -755,9 +758,10 @@ export default function DeviceList() {
 
       <MoveDeviceDialog
         device={moveDevice}
-        open={Boolean(moveDeviceId)}
+        apkOnly={move?.apkOnly === true}
+        open={Boolean(move)}
         onOpenChange={(open) => {
-          if (!open) setMoveDeviceId(null)
+          if (!open) setMove(null)
         }}
       />
 

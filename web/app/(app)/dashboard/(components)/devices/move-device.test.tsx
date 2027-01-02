@@ -178,7 +178,7 @@ describe('move to the new app', () => {
     render(<DeviceList />)
     expect(
       screen.getByText(
-        'The old app is still running. It no longer sends SMS. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove the old app. It is the one named textbee.dev.',
+        'The old app is still running. It gets no new messages to send. Wait until it has sent its last ones. If you receive SMS, turn on Receive SMS in the new app first. Then go to Settings > Apps on the phone and remove the old app. It is the one named textbee.dev.',
       ),
     ).toBeInTheDocument()
   })
