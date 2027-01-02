@@ -2570,10 +2570,8 @@ describe('BillingService - Polar SDK calls', () => {
         .mockImplementationOnce(first)
         .mockResolvedValueOnce({ items: [polarSubscription], pagination: {} })
       const update = jest.fn().mockResolvedValue(updated)
-      const create = jest.fn()
       ;(service as any).polarApi = {
         subscriptions: { get: jest.fn(), list, update },
-        checkouts: { create },
       }
       jest.spyOn(service, 'switchPlan').mockResolvedValue({} as any)
 
@@ -2588,11 +2586,88 @@ describe('BillingService - Polar SDK calls', () => {
         limit: 1,
       })
       expect(update.mock.calls[0][0]).toBe('sub_1')
-      expect(create).not.toHaveBeenCalled()
       expect(subscriptionModel.updateOne).toHaveBeenCalledWith(
         { _id: 'local_sub' },
         { polarSubscriptionId: 'sub_1', polarCustomerId: 'cus_1' },
       )
+    })
+
+    describe('checkout request on a paid plan', () => {
+      const none = { items: [], pagination: {} }
+      const down = new Error('timeout')
+      const canceled = { ...polarSubscription, status: 'canceled' }
+
+      const request = async (get: any, lists: any[], stored = true) => {
+        jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { service } = build({
+          plan,
+          current: stored ? current : { ...current, polarSubscriptionId: undefined },
+        })
+        const reply = (value: any) =>
+          value instanceof Error ? Promise.reject(value) : Promise.resolve(value)
+        const list = jest.fn()
+        lists.forEach((value) => list.mockImplementationOnce(() => reply(value)))
+        const create = jest.fn().mockResolvedValue({
+          id: 'co_1',
+          url: 'https://pay.test/co_1',
+          expires_at: '2026-09-28T00:00:00Z',
+        })
+        ;(service as any).polarApi = {
+          subscriptions: { get: jest.fn(() => reply(get)), list },
+          checkouts: { create },
+        }
+        ;(service as any).checkoutSessionModel.findOne = jest.fn().mockResolvedValue(null)
+        ;(service as any).analyticsService = { checkoutStarted: jest.fn() }
+        const result: any = await service
+          .getCheckoutUrl({
+            user: { _id: userId, email: 'a@example.com' },
+            payload: { planName: 'pro', billingInterval: 'monthly' },
+            req: { ip: '127.0.0.1', headers: {} },
+          })
+          .catch((error) => ({ error }))
+        return { result, create }
+      }
+
+      const statusError = (statusCode: number) =>
+        Object.assign(new Error(String(statusCode)), { statusCode })
+
+      it.each([
+        ['no stored id and both lookups are empty', null, [none, none], false],
+        ['a canceled one and both lookups are empty', canceled, [none, none], true],
+        ['an unknown stored id', statusError(404), [none, none], true],
+        ['a malformed stored id', statusError(422), [none, none], true],
+      ])('opens a checkout for %s', async (_label, get, lists, stored) => {
+        const { result, create } = await request(get, lists, stored)
+
+        expect(create).toHaveBeenCalledTimes(1)
+        expect(result).toEqual({ redirectUrl: 'https://pay.test/co_1' })
+      })
+
+      it.each([
+        ['the external id lookup', null, [down, none], false],
+        ['the metadata lookup', null, [none, down], false],
+        ['the lookup of a stored id', down, [none, none], true],
+        ['a lookup after a canceled one', canceled, [down, none], true],
+      ])('opens no checkout when %s fails', async (_label, get, lists, stored) => {
+        const { result, create } = await request(get, lists, stored)
+
+        expect(create).not.toHaveBeenCalled()
+        expect(result.error).toMatchObject({
+          status: 503,
+          response: { code: 'SUBSCRIPTION_CHECK_FAILED' },
+        })
+      })
+
+      it.each([
+        ['no stored id', null, [none, { items: [polarSubscription] }], false],
+        ['a canceled one', canceled, [down, { items: [polarSubscription] }], true],
+      ])('offers a plan change when metadata finds one for %s', async (_label, get, lists, stored) => {
+        const { result, create } = await request(get, lists, stored)
+
+        expect(create).not.toHaveBeenCalled()
+        expect(result.planChange).toMatchObject({ currentPlan: 'starter', newPlan: 'pro' })
+      })
     })
 
     describe('same plan', () => {

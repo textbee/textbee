@@ -3,6 +3,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  ServiceUnavailableException,
 } from '@nestjs/common'
 import { InjectModel } from '@nestjs/mongoose'
 import { Model, Types } from 'mongoose'
@@ -695,6 +696,7 @@ export class BillingService {
     }
 
     let polarSubscription: models.Subscription | null = null
+    let lookupFailed = false
     if (currentSubscription.polarSubscriptionId) {
       try {
         polarSubscription = await this.polarApi.subscriptions.get(
@@ -702,6 +704,8 @@ export class BillingService {
         )
       } catch (error) {
         console.error('failed to fetch polar subscription by stored id', error)
+        // 404 and 422 mean the stored id names no subscription
+        lookupFailed = ![404, 422].includes((error as any)?.statusCode)
       }
     }
 
@@ -709,6 +713,7 @@ export class BillingService {
     // customers have no external id; their checkouts still carry the user id
     // in the metadata
     if (!polarSubscription || polarSubscription.status === 'canceled') {
+      polarSubscription = null
       const userId = user._id.toString()
       for (const filter of [
         { external_customer_id: userId },
@@ -723,6 +728,7 @@ export class BillingService {
           polarSubscription = page?.items?.[0] ?? null
         } catch (error) {
           console.error('failed to list polar subscriptions', error)
+          lookupFailed = true
           continue
         }
 
@@ -756,6 +762,15 @@ export class BillingService {
     }
 
     if (isSamePlan) throw alreadyOnPlan()
+
+    // A checkout is safe only when Polar answered that there is no subscription
+    if (!polarSubscription && lookupFailed) {
+      throw new ServiceUnavailableException({
+        message:
+          'We could not check your current subscription. Please try again in a few minutes.',
+        code: 'SUBSCRIPTION_CHECK_FAILED',
+      })
+    }
 
     if (!polarSubscription) {
       // Paid subscription with no Polar record (e.g. manually granted):
