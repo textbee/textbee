@@ -364,7 +364,7 @@ Le [serveur MCP textbee](https://github.com/textbee/textbee-mcp) officiel donne 
 | Outil | Ce qu’il fait |
 |---|---|
 | `send_sms` | Envoyer un SMS à un ou plusieurs destinataires |
-| `wait_for_incoming_sms` | Attendre une réponse, un code de connexion ou une confirmation provenant de certains numéros ou contenant certains mots |
+| `wait_for_incoming_sms` | Attendre une réponse, une mise à jour de commande ou une confirmation provenant de certains numéros ou contenant certains mots |
 | `get_message_status` | Vérifier si un envoi a été remis, par destinataire, avec la raison d’un échec |
 | `get_messages` | Lire les messages envoyés et reçus sur tous les appareils |
 | `get_conversation` | Lire tous les messages échangés avec une personne, du plus ancien au plus récent |

@@ -363,7 +363,7 @@ def textbee_webhook():
 | 工具 | 作用 |
 |---|---|
 | `send_sms` | 向一个或多个收件人发送短信 |
-| `wait_for_incoming_sms` | 等待指定号码发来或包含指定词语的回复、登录验证码或确认消息 |
+| `wait_for_incoming_sms` | 等待指定号码发来或包含指定词语的回复、订单更新或确认消息 |
 | `get_message_status` | 按收件人检查发送是否已送达，并给出失败原因 |
 | `get_messages` | 读取所有设备上已发送和已收到的消息 |
 | `get_conversation` | 读取与某个人的全部消息，最早的在前 |

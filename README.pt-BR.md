@@ -363,7 +363,7 @@ O [servidor MCP do textbee](https://github.com/textbee/textbee-mcp) oficial dá 
 | Ferramenta | O que faz |
 |---|---|
 | `send_sms` | Envia um SMS para um ou vários destinatários |
-| `wait_for_incoming_sms` | Espera uma resposta, um código de login ou uma confirmação de números específicos ou com palavras específicas |
+| `wait_for_incoming_sms` | Espera uma resposta, uma atualização de pedido ou uma confirmação de números específicos ou com palavras específicas |
 | `get_message_status` | Verifica se um envio foi entregue, por destinatário, com o motivo de uma falha |
 | `get_messages` | Lê mensagens enviadas e recebidas em todos os dispositivos |
 | `get_conversation` | Lê todas as mensagens com uma pessoa, das mais antigas para as mais recentes |

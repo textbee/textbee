@@ -361,7 +361,7 @@ The official [textbee MCP server](https://github.com/textbee/textbee-mcp) gives 
 | Tool | What it does |
 |---|---|
 | `send_sms` | Send an SMS to one or many recipients |
-| `wait_for_incoming_sms` | Wait for a reply, a login code, or a confirmation from given numbers or with given words |
+| `wait_for_incoming_sms` | Wait for a reply, an order update, or a confirmation from given numbers or with given words |
 | `get_message_status` | Check if a send was delivered, per recipient, with the reason for a failure |
 | `get_messages` | Read sent and received messages across every device |
 | `get_conversation` | Read all messages with one person, oldest first |
